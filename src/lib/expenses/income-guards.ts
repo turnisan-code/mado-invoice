@@ -13,7 +13,7 @@
 // Pure and client-safe: a stored answer is checked again each time its row is built, so a new
 // Buchungsregel or account list applies without asking Claude again. The call itself is
 // lib/expenses/income-classifier.ts.
-import type { AiIncomeSuggestion, BookamatAccount, BookamatAccounts, EasybankTransaction } from './types'
+import type { AiIncomeSuggestion, BookamatAccount, BookamatAccounts, EasybankTransaction, UncertainPart } from './types'
 import { bankTextOf, guardRevenueAccount, namesInterest } from './revenue-account'
 import { isPurchaseTaxAccount, linkedTaxAccounts } from './tax-accounts'
 import { resolveExampleAccount } from './rule-accounts'
@@ -34,8 +34,15 @@ export type IncomeLists = Pick<BookamatAccounts, 'revenue_accounts' | 'purchaset
 
 // Where the classifier says it is unsure, field by field
 export type FieldUncertainty = { account: boolean; vat: boolean }
-// A suggestion of the classifier, with where it said it is unsure
+// A suggestion of the classifier, with where it said it is unsure (on a row this becomes the
+// array form every suggestion carries: incomeUncertainParts)
 export type IncomeSuggestion = AiIncomeSuggestion & { uncertain?: FieldUncertainty }
+
+// The classifier's per-field uncertainty in the shape every row's suggestion carries
+// („Unsicher“ on the page): its Ertragskonto → 'accounts', its Umsatzsteuerkonto or rate → 'vat_rate'
+export function incomeUncertainParts(u: FieldUncertainty | null | undefined): Extract<UncertainPart, 'accounts' | 'vat_rate'>[] {
+  return [...(u?.account ? ['accounts' as const] : []), ...(u?.vat ? ['vat_rate' as const] : [])]
+}
 
 // A credit as the checks read it: the line, the year's lists, the Buchungsregeln (the refund
 // question, lib/expenses/refunds.ts refundQuestion)

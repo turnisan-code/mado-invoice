@@ -6,16 +6,22 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLineReceiptSearch, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
 import { vendorsOf } from './rules'
-import { analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, type AnalysedLine, type StoredGmailFind } from './analyse'
+import {
+  analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, withRuleFactNotes, withStoredAnswer,
+  type AnalysedLine, type StoredGmailFind,
+} from './analyse'
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './rule-match'
 import { withGmailCandidate } from './gmail-attach'
 import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
+import { bookingDateOf } from './booking-dates'
+import { refundReason, privateDepositKind } from './refunds'
+import { aiInputsHash, lineAiInputs, lineReceiptOf, noRuleDebit, NO_AI_CONTEXT, NO_RECEIPT, type AiContext, type AiView } from './ai-answer'
 import type { BookamatAccounts, DuplicateInfo, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction, Vendor } from './types'
 
-export const LINE_COLUMNS = 'id, line_key, cells, booked_on, amount, currency, statement_iban, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, bookamat_claim, bookamat_pending'
+export const LINE_COLUMNS = 'id, line_key, cells, booked_on, amount, currency, statement_iban, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, bookamat_claim, bookamat_pending'
 
-export type StoredLine = Pick<BankLine, 'id' | 'line_key' | 'cells' | 'booked_on' | 'amount' | 'currency' | 'statement_iban' | 'status' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'bookamat_claim' | 'bookamat_pending'>
+export type StoredLine = Pick<BankLine, 'id' | 'line_key' | 'cells' | 'booked_on' | 'amount' | 'currency' | 'statement_iban' | 'status' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'bookamat_claim' | 'bookamat_pending'>
 
 export const lineKind = (line: Pick<BankLine, 'amount'>): BankBookingKind => (Number(line.amount) < 0 ? 'expense' : 'bank_income')
 export const engineKind = (kind: BankBookingKind): 'expense' | 'income' => (kind === 'expense' ? 'expense' : 'income')
@@ -26,19 +32,34 @@ export function lineTransaction(line: Pick<BankLine, 'cells'>): EasybankTransact
   return tx
 }
 
-export type LineRow = { kind: 'expense'; row: MatchedTransaction } | { kind: 'bank_income'; row: MatchedIncomeTransaction }
+// `ai`: Claude's last answer for the line as the page sees it (LineView.ai), when the row takes
+// answers (no Buchungsregel, no fixed rule); null else
+export type LineRow =
+  | { kind: 'expense'; row: MatchedTransaction; ai?: AiView | null }
+  | { kind: 'bank_income'; row: MatchedIncomeTransaction; ai?: AiView | null }
 
 // A line as the engine books it: the Analyse (lib/expenses/analyse.ts) with what the owner set
-// on it — the rule picked, the fields, the split lines, the bookings said not to be it.
+// on it — the rule picked, the fields, the split lines, the bookings said not to be it — and
+// Claude's stored answer (PR 9c), checked with `ai` (the rules as read, the owner's vendor
+// hints): every caller that builds rows for the page or the booking passes the same.
 export function lineRow(
-  line: Pick<BankLine, 'cells' | 'amount' | 'review' | 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail'>>,
-  vendors: readonly Vendor[], lists: BookamatAccounts | null,
+  line: Pick<BankLine, 'cells' | 'amount' | 'review' | 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail' | 'ai_answer'>>,
+  vendors: readonly Vendor[], lists: BookamatAccounts | null, ai: AiContext = NO_AI_CONTEXT,
 ): LineRow {
   const tx = lineTransaction(line)
   const review = line.review ?? {}
   const override = review.override ?? {}
   const ack = review.ack_duplicate_ids ?? []
-  if (lineKind(line) === 'expense') {
+  const kind = lineKind(line)
+  // Claude's last answer, and whether the line has outgrown it: its cells, its year (the
+  // Buchungsdatum as the owner set it), its receipt, the rules, the hints (ai-answer.ts)
+  const answerKind = kind === 'expense' ? 'expense' : 'income'
+  const stored = line.ai_answer && line.ai_answer.kind === answerKind ? line.ai_answer : null
+  const year = Number(bookingDateOf(tx, override, answerKind).slice(0, 4))
+  const outdated = !!stored && stored.inputs !== aiInputsHash(lineAiInputs(line, answerKind, year, ai))
+  const view = (takes: boolean): AiView | null =>
+    stored && takes ? { kind: stored.kind, model: stored.model, at: stored.at, error: stored.error, outdated } : null
+  if (kind === 'expense') {
     // The receipt the line's Gmail search attached, with what it found (PR 9b); a PDF of its list
     // the owner attached („Anhängen“) as Bookmatic's page made it the row's (lib/expenses/gmail-attach.ts),
     // its invoice address deciding among the rules the row was chosen among (recheckRuleChoice);
@@ -52,9 +73,24 @@ export function lineRow(
       row = recheckRuleChoice(row, addressesOnReceipt(fromList.text, ruleChoiceAddresses(row))).row
     }
     row = applyRulePick(row, review.rule_id, hand)
-    return { kind: 'expense', row: { ...row, override, ...(review.lines?.length ? { booking_lines: review.lines } : {}), ack_duplicate_ids: ack } }
+    // Claude's answer once the receipt is settled (a row no rule takes), then D20's notes on a
+    // Buchungsregel's row with the receipt it keeps (lib/expenses/analyse.ts) — last, so no later
+    // step makes such a row „Bereit“ again
+    const receipt = lineReceiptOf(line)
+    row = withStoredAnswer(row, lists, { stored, outdated, receipt, hints: ai.hints, review })
+    row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
+    return {
+      kind: 'expense',
+      row: { ...row, override, ...(review.lines?.length ? { booking_lines: review.lines } : {}), ack_duplicate_ids: ack },
+      ai: view(noRuleDebit(row)),
+    }
   }
-  return { kind: 'bank_income', row: { ...analyseCredit(tx, vendors, lists), override, ack_duplicate_ids: ack } }
+  return {
+    kind: 'bank_income',
+    row: { ...analyseCredit(tx, vendors, lists, { ai: { stored, outdated } }), override, ack_duplicate_ids: ack },
+    // A refund and a Privateinlage follow their fixed rules: no answer of Claude's is theirs
+    ai: view(!refundReason(tx, [...vendors]) && !privateDepositKind(tx)),
+  }
 }
 
 // A line's stored search as the row reads it (lib/expenses/analyse.ts StoredGmailFind)
@@ -178,6 +214,8 @@ export async function checkDuplicates(
   rules: readonly BookingRule[],
   accounts: (year: number) => BookamatAccounts | null,
   deadline?: number,
+  // The rows' AI context (lineRow): the other open lines' rows are built as the page's are
+  ai: AiContext = { rules, hints: [] },
 ): Promise<DuplicateCheck> {
   const rows = new Map<string, MatchedTransaction | MatchedIncomeTransaction>()
   const toAnalysed = (l: StoredLine, b: LineRow): AnalysedLine => (b.kind === 'expense'
@@ -198,9 +236,10 @@ export async function checkDuplicates(
     const ids = new Set(given.map(g => g.line.id))
     const others = ((data ?? []) as StoredLine[]).filter(l => !ids.has(l.id)).flatMap(l => {
       try {
-        // Their titles need no accounts: a rule's comes from its template
+        // Their titles need no accounts: a rule's comes from its template, an AI row's from
+        // Claude's answer (lib/expenses/analyse.ts withStoredAnswer), lists or not
         const lists = accounts(Number(String(l.booked_on).slice(0, 4)))
-        return [{ line: l, built: lineRow(l, vendorsOf(rules, lists), lists) }]
+        return [{ line: l, built: lineRow(l, vendorsOf(rules, lists), lists, ai) }]
       } catch { return [] }
     })
     const all = [...given, ...others].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))

@@ -1,17 +1,22 @@
-// Mado's Analyse of a statement line (PR 9a, 9b): what Bookmatic's Analyse (lib/matcher.ts
+// Mado's Analyse of a statement line (PR 9a, 9b, 9c): what Bookmatic's Analyse (lib/matcher.ts
 // enrichExpense, processExpenseTransaction, processIncomeTransaction, findCsvDuplicates) makes
-// of a line, without an AI or a Drive invoice (PR 9c). The receipt a debit's Gmail search found
-// (PR 9b) is stored on the line and given to its row here (ExpenseLineState.found).
+// of a line, without a Drive invoice. The receipt a debit's Gmail search found (PR 9b) is stored
+// on the line and given to its row here (ExpenseLineState.found); so is Claude's last answer for
+// the line (PR 9c, bank_lines.ai_answer), checked by the guards each time the row is built.
 // A debit: the fixed rules (a transfer to the owner's own account, a card issuer's
-// settlement), then the Buchungsregeln; any other debit is the owner's to fill in. A credit
-// that pays no Mado invoice (the „Einnahmen“ tab decides that): a refund of an expense is
-// said and not booked, a Privateinlage follows its fixed rule, any other is the owner's.
-// Then every line is checked against the bookings Bookamat already has.
+// settlement), then the Buchungsregeln; any other debit gets Claude's suggestion, or is the
+// owner's to fill in (withStoredAnswer). A credit that pays no Mado invoice (the „Einnahmen“ tab
+// decides that): a refund of an expense is said and not booked, a Privateinlage follows its
+// fixed rule, any other gets Claude's suggestion or is the owner's. A Buchungsregel's row is
+// checked by the fact guards as notes (decision D20, withRuleFactNotes). Then every line is
+// checked against the bookings Bookamat already has.
 //
-// Pure and client-safe: the server and the page run it on the same inputs.
+// Pure and client-safe: the server and the page run it on the same inputs. Only SDK-free
+// modules: Claude is asked elsewhere (lib/expenses/classify.ts).
 import type {
-  BookamatAccounts, DuplicateInfo, EasybankTransaction, GmailCandidate, MatchedIncomeTransaction, MatchedTransaction, Vendor,
+  AiSuggestion, BookamatAccounts, DuplicateInfo, EasybankTransaction, GmailCandidate, MatchedIncomeTransaction, MatchedTransaction, Vendor,
 } from './types'
+import type { BankLineAiAnswer, BankLineReview } from '@/types'
 import {
   findCounterpartyAccount, ownerNameWithExtras, ownTransfer, ownTransferExpenseSuggestion, withInvoiceQuestion,
   OWN_BUSINESS_IBANS, type OwnTransfer,
@@ -25,8 +30,17 @@ import { authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion,
 import { statementBankAccountId } from './bank-account'
 import { assignDuplicates, bankRows, nearBankDate, windowFor, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
-import { cleanCounterparty, emailDateToIso, extractInvoiceNumberFromReference } from './invoice-parsing'
-import type { ReceiptPick, ReceiptRead, ReceiptVia } from './receipt-match'
+import { cleanCounterparty, emailDateToIso, extractInvoiceNumberFromReference, incomeInvoiceNumbers, incomeTitle } from './invoice-parsing'
+import { receiptDoubt, RECEIPT_NO_TEXT_NOTE, type ReceiptPick, type ReceiptRead, type ReceiptVia } from './receipt-match'
+import { ruleAddressDroppedNote } from './rule-match'
+import { guardedExpenseSuggestion, parseExpenseSuggestion } from './classifier-answer'
+import { classifierFacts, type VendorHint } from './classifier-guards'
+import { incomeOutcomeOf, incomeUncertainParts } from './income-guards'
+import { ruleFactNotes } from './rule-facts'
+import {
+  belegRequired, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
+  type LineReceipt,
+} from './ai-answer'
 
 const EMPTY_RECEIPT = {
   gmail_message_id: null,
@@ -227,14 +241,122 @@ export function applyRulePick(row: MatchedTransaction, ruleId: string | null | u
   return choice ? row : withReceipt(row)
 }
 
+// ─── Claude's stored answer on a debit (PR 9c) ───────────────────────────────
+
+// What a debit's row reads besides its stored answer: the line's receipt (lib/expenses/ai-answer.ts
+// lineReceiptOf), the owner's vendor hints, and the owner's review — the fields set (the
+// Steuerkonto booked) and „ohne Beleg“
+export type ExpenseAnswerState = StoredAnswerState & {
+  receipt: LineReceipt
+  hints: readonly VendorHint[]
+  review: Pick<BankLineReview, 'override' | 'lines' | 'no_receipt'>
+}
+
+// The note of the one rule that fit by its keyword and lost by its invoice address (rule-match.ts
+// ruleAddressDroppedNote): Claude's answer is unsure then
+const DROPPED_HEAD = '⚠ Regel „'
+const DROPPED_TAIL = ruleAddressDroppedNote({ name: '' }).slice(DROPPED_HEAD.length + 1)
+const isAddressDroppedNote = (part: string) => part.startsWith(DROPPED_HEAD) && part.endsWith(DROPPED_TAIL)
+const noteParts = (note: string | null | undefined) => (note || '').split(' · ').filter(Boolean)
+
+/**
+ * A debit no fixed rule and no Buchungsregel books, once its receipt is settled (the Gmail
+ * search's, one attached from its list, one uploaded by hand) — Claude's stored answer on it, as
+ * Bookmatic's Analyse (lib/matcher.ts enrichExpense) put the classifier's on the row:
+ * - the answer through the guard chain (lib/expenses/classifier-answer.ts
+ *   guardedExpenseSuggestion) with the receipt's text and facts, the vendor hints, the owner and
+ *   the statement's own Zahlungsmittelkonto; then „niedrig“ for a Gmail receipt attached without
+ *   amount proof, or when the one rule that fit lost by its invoice address;
+ * - its title the AI's; its notes: outdated („KI-Vorschlag veraltet — erneut fragen“), the safety
+ *   net's, the receipt's (said plainly when it needs no Beleg), a scan or a hand upload Claude did
+ *   not read; a note of an account of the owner's goes (the guards say it in the reasoning);
+ * - never „Bereit“ — only the owner ticks it: „Beleg fehlt“ without a Beleg when it needs one
+ *   (requires_invoice) or books a business Steuerkonto (D15 (1), lib/expenses/ai-answer.ts
+ *   belegRequired) and the owner did not say „ohne Beleg“; else „Prüfen“.
+ * A failed answer is the row's ai_error; a skip leaves it the owner's, with a note. Without the
+ * year's lists nothing unchecked is shown — but its title, Claude's, which no guard reads: the
+ * duplicate check reads a row's title (a „Privatentnahme“), and builds other years' lines without
+ * their lists (lib/expenses/lines.ts checkDuplicates). A row without an answer is the owner's:
+ * „Beleg fehlt“ only once the owner set a business Steuerkonto for it, without a Beleg (D15 (1)).
+ */
+export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccounts | null | undefined, state: ExpenseAnswerState): MatchedTransaction {
+  if (!noRuleDebit(row)) return row
+  const tx = row.transaction
+  const stored = state.stored?.kind === 'expense' && (state.stored.error || state.stored.answer) ? state.stored : null
+  const { receipt, review } = state
+
+  let suggestion: AiSuggestion | null = null
+  let aiError: string | undefined
+  if (stored?.error) aiError = stored.error
+  else if (stored && !lists) aiError = AI_LISTS_MISSING_NOTE
+  else if (stored && lists) {
+    suggestion = guardedExpenseSuggestion(stored.answer!, {
+      transaction: tx, accounts: lists, vendorHints: state.hints, invoiceText: receipt.text, receipt: receipt.facts,
+    })
+    if (suggestion && (receiptDoubt(row) || noteParts(row.match_note).some(isAddressDroppedNote))) {
+      suggestion = { ...suggestion, certainty: 'niedrig' }
+    }
+  }
+  const skipped = !!stored && !!lists && !stored.error && !suggestion
+  const skip = stored?.answer?.skip === true || stored?.answer?.skip === 'true'
+  const title = suggestion?.title
+    || (stored?.answer && !lists && !skip ? parseExpenseSuggestion(stored.answer, cleanCounterparty(tx.counterparty), 0).title : row.title)
+  const withAi = suggestion ? { ...row, ai_suggested: suggestion } : row
+  const net = belegRequired(withAi, review, lists, receipt.attached)
+  if (!stored && !net) return row
+
+  // The receipt's notes: said plainly on a row that needs no Beleg; an account of the owner's
+  // is in the suggestion's reasoning
+  let note = row.match_note ?? ''
+  if (suggestion && !suggestion.requires_invoice && receipt.note && receipt.plainNote) note = note.replace(receipt.note, receipt.plainNote)
+  const own = suggestion ? ownAccountNoteOf(tx) : null
+  const parts = noteParts(note).filter(p => p !== own)
+  const unread = suggestion && receipt.attached
+    ? (receipt.kind === 'hand' ? HAND_RECEIPT_AI_NOTE : !receipt.text ? RECEIPT_NO_TEXT_NOTE : null)
+    : null
+
+  const needsBeleg = !receipt.attached && !review.no_receipt && (net || !!suggestion?.requires_invoice)
+  const out: MatchedTransaction = {
+    ...withAi,
+    title,
+    status: needsBeleg ? 'missing_invoice' : suggestion ? 'needs_review' : row.status,
+    match_note: join(stored && state.outdated ? AI_OUTDATED_NOTE : null, net ? BELEG_NET_NOTE : null, ...parts, skipped ? AI_SKIPPED_NOTE : null, unread),
+  }
+  if (aiError) out.ai_error = aiError
+  return out
+}
+
+/**
+ * Decision D20: a Buchungsregel's row checked by the fact guards with the facts of the receipt it
+ * keeps (lib/expenses/rule-facts.ts ruleFactNotes) — as notes, first, never changing the rule's
+ * accounts. A row with a note is „Prüfen“ instead of „Bereit“ („Kein Beleg“ stays). Rules to
+ * choose among, and rows of other kinds, as they are.
+ */
+export function withRuleFactNotes(row: MatchedTransaction, lists: BookamatAccounts | null | undefined, receipt: LineReceipt): MatchedTransaction {
+  if (!row.vendor || !lists) return row
+  const facts = classifierFacts({ transaction: row.transaction, invoiceText: receipt.text, receipt: receipt.facts })
+  const notes = ruleFactNotes(row.vendor, lists, facts)
+  if (!notes.length) return row
+  return { ...row, status: row.status === 'ready' ? 'needs_review' : row.status, match_note: join(...notes, row.match_note) }
+}
+
 // ─── Credits that pay no Mado invoice ────────────────────────────────────────
 
 export const PRIVATE_DEPOSIT_RULE_NOTE = 'Regel: Privateinlagen (allgemein) · Keine Umsatzsteuer · 0%'
 
 const monthYear = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(0, 4)}`
 
+// Claude's last answer for a line (bank_lines.ai_answer) and whether the line has outgrown it
+// (lib/expenses/ai-answer.ts aiInputsHash)
+export type StoredAnswerState = { stored: BankLineAiAnswer | null; outdated: boolean }
+
+export type CreditLineState = {
+  // PR 9c: Claude's last answer for the credit (kind 'income'; any other is not its)
+  ai?: StoredAnswerState | null
+}
+
 export function analyseCredit(
-  tx: EasybankTransaction, vendors: readonly Vendor[], lists: BookamatAccounts | null | undefined,
+  tx: EasybankTransaction, vendors: readonly Vendor[], lists: BookamatAccounts | null | undefined, state: CreditLineState = {},
 ): MatchedIncomeTransaction {
   const base = {
     transaction: tx,
@@ -280,7 +402,30 @@ export function analyseCredit(
   // A client's text naming the Finanzamt or the Sozialversicherung is asked about (Bookmatic
   // lib/matcher.ts bareIncomeRow), and so is a credit whose payer and text point different ways
   // as to a Buchungsregel (refundQuestion: a rule decides no credit since PR „Payer names“)
-  return { ...base, title: tx.counterparty.slice(0, 50), status: 'unknown', match_note: authorityMentionNoteOf(tx) ?? refundQuestion(tx, vendors) }
+  const question = authorityMentionNoteOf(tx) ?? refundQuestion(tx, vendors)
+  const plain: MatchedIncomeTransaction = { ...base, title: tx.counterparty.slice(0, 50), status: 'unknown', match_note: question }
+  // PR 9c: Claude's stored answer, checked again (lib/expenses/income-guards.ts incomeOutcomeOf):
+  // its suggestion always „Prüfen“ (a guess of the AI is never ready); none when it said the credit
+  // is not bookable; its failure as the row's ai_error. Without the year's lists nothing unchecked
+  // is shown.
+  const stored = state.ai?.stored?.kind === 'income' ? state.ai.stored : null
+  if (!stored || (!stored.error && !stored.answer)) return plain
+  const outdated = state.ai?.outdated ? AI_OUTDATED_NOTE : null
+  if (stored.error) return { ...plain, match_note: join(outdated, question), ai_error: stored.error }
+  if (!lists) return { ...plain, match_note: join(outdated, question), ai_error: AI_LISTS_MISSING_NOTE }
+  const outcome = incomeOutcomeOf(stored.answer!, { tx, lists, vendors })
+  if (!outcome.suggestion) return { ...plain, match_note: join(outdated, AI_SKIPPED_NOTE, outcome.note) }
+  const { uncertain, ...suggestion } = outcome.suggestion
+  return {
+    ...base,
+    // „RN_<Nr> - <payer>“ with an invoice number in the bank text, else the AI's title (Bookmatic
+    // lib/matcher.ts incomeTitle)
+    title: incomeTitle(tx, incomeInvoiceNumbers(tx)[0] ?? null, suggestion.title),
+    status: 'needs_review',
+    match_note: join(outdated, outcome.note),
+    // „Unsicher“ in the one shape every row's suggestion carries
+    ai_suggested: { ...suggestion, uncertain: incomeUncertainParts(uncertain) },
+  }
 }
 
 // ─── Bookings Bookamat already has ───────────────────────────────────────────

@@ -34,6 +34,8 @@ import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers
 import { payloadFingerprint } from './fingerprint'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, LINE_COLUMNS, type LineRow, type StoredLine } from './lines'
+import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
+import { vendorHintsOf } from './vendor-hints'
 import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
 
 export { lineKind, lineRow, lineTransaction } from './lines'
@@ -48,7 +50,8 @@ const MIN_ATTACH_MS = 10_000
 // As Bookmatic: the first post and up to four corrections
 const MAX_POSTS = 5
 
-export type LineSettings = BookamatSettings & OwnerSettings & { expenses_from?: string | null }
+// `vendor_hints`: the owner's „Lieferanten-Hinweise (KI)“ as stored (lib/expenses/vendor-hints.ts)
+export type LineSettings = BookamatSettings & OwnerSettings & { expenses_from?: string | null; vendor_hints?: unknown }
 
 // What the booking says about a line, in the words the page shows
 const deDay = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
@@ -58,6 +61,9 @@ export const LINE_TEXT = {
   notBusiness: (iban: string) => `Konto ${iban || '—'} ist keines deiner Geschäftskonten (Einstellungen → Buchungsregeln) — nicht gebucht`,
   currency: (currency: string) => `In ${currency}, nicht in Euro — in Bookamat selbst buchen`,
   accounts: (year: number) => `Konten von Bookamat ${year} nicht ladbar — nichts gebucht`,
+  // D15 (1): a debit no Buchungsregel and no fixed rule books, on a business Steuerkonto, without
+  // a Beleg and without „ohne Beleg“ (lib/expenses/ai-answer.ts belegRequired)
+  receiptRequired: BELEG_REQUIRED_TEXT,
   split: 'Eine Aufteilung braucht mindestens zwei Zeilen',
   changed: 'Die Zeile hat sich seit der Anzeige geändert — Seite neu laden, prüfen, dann buchen',
   unconfirmed: 'Bookamat hat die Buchung noch nicht bestätigt — in zwei Minuten erneut buchen: Mado sieht dann zuerst in Bookamat nach',
@@ -159,6 +165,8 @@ export async function bookLines(
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
   const rules = (ruleData ?? []) as BookingRule[]
+  // Claude's stored answers are checked as the page checked them: the rules as read, the hints
+  const ai: AiContext = { rules, hints: vendorHintsOf(settings.vendor_hints) }
 
   // Credits recorded on an invoice in the „Einnahmen“ tab are that invoice's money (8b books it)
   const keys = [...byId.values()].map(l => l.line_key)
@@ -184,10 +192,10 @@ export async function bookLines(
   const open = [...byId.values()].filter(l => l.status === 'open').flatMap(l => {
     try {
       const l2 = listsOf(yearOf(l, lineTransaction(l)))
-      return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2) }]
+      return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2, ai) }]
     } catch { return [] }
   })
-  const dup = await checkDuplicates(supabase, creds, open, rules, listsOf, opts.deadline)
+  const dup = await checkDuplicates(supabase, creds, open, rules, listsOf, opts.deadline, ai)
   const builtOf = new Map(open.map(o => [o.id, o.built]))
 
   const results: LineResult[] = []
@@ -223,7 +231,7 @@ export async function bookLines(
     if (currency !== 'EUR') return { result: error(line.id, LINE_TEXT.currency(currency), 'currency') }
 
     const vendors = vendorsOf(rules, yearLists)
-    const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists)
+    const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists, ai)
     const ov = (built.row.override ?? {}) as Record<string, string>
     if (built.kind === 'expense') {
       if ((built.row.booking_lines?.length ?? 0) === 1) return { result: error(line.id, LINE_TEXT.split, 'split') }
@@ -251,7 +259,14 @@ export async function bookLines(
     const match = checked.duplicate_of ?? null
     if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
     if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
-    return { payload, problems, year, kind, receipt: receiptKept(line, built.kind === 'expense' ? built.row : null) }
+    // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
+    // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
+    // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt)
+    const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
+    if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
+      return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }
+    }
+    return { payload, problems, year, kind, receipt }
   }
 
   async function bookLine(line: StoredLine, entry: BookEntry): Promise<LineResult> {

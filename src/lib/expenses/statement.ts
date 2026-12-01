@@ -18,6 +18,8 @@ import { withoutRefundQuestion } from './refunds'
 import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
 import { receiptSearchForPage } from './receipt-state'
+import { vendorHintsOf } from './vendor-hints'
+import type { AiContext, AiView } from './ai-answer'
 import type { BookamatAccounts, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction } from './types'
 
 export { MAX_LINES } from './limits'
@@ -31,7 +33,7 @@ const dayOf = (raw: string | undefined): string | null => {
 }
 
 // The stored row of a line, from its cells; null when they are no transaction
-export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'bookamat_claim' | 'bookamat_pending' | 'status' | 'created_at' | 'updated_at'> | null {
+export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'bookamat_claim' | 'bookamat_pending' | 'status' | 'created_at' | 'updated_at'> | null {
   const tx = transactionOfCells(input.cells)
   if (!tx) return null
   return {
@@ -48,7 +50,7 @@ export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | '
   }
 }
 
-export const LINE_SELECT = 'id, line_key, cells, statement_iban, booked_on, value_on, amount, currency, counterparty, bank_text, fee, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, bookamat_claim, bookamat_pending, created_at, updated_at'
+export const LINE_SELECT = 'id, line_key, cells, statement_iban, booked_on, value_on, amount, currency, counterparty, bank_text, fee, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, bookamat_claim, bookamat_pending, created_at, updated_at'
 
 // Stores the lines it has not seen (a line's review and status stay as they are) and returns
 // every line of these keys, in the order given. Lines whose cells are no transaction are left
@@ -70,11 +72,12 @@ export async function storeLines(supabase: SupabaseClient, inputs: readonly Line
   return { lines: keys.map(k => found.get(k)).filter((l): l is BankLine => !!l), unreadable: records.length - rows.length }
 }
 
-// A line as the page shows it: the stored line (without its cells and its text a second time),
-// its kind, the year it is booked in, the Analyse with the bookings Bookamat has, its booking,
-// and what keeps it from being booked here
+// A line as the page shows it: the stored line (without its cells and its text a second time, and
+// without Claude's answer as it came: the row has its checked suggestion), its kind, the year it is
+// booked in, the Analyse with the bookings Bookamat has, its booking, and what keeps it from being
+// booked here
 export type LineView = {
-  line: Omit<BankLine, 'cells' | 'bank_text'>
+  line: Omit<BankLine, 'cells' | 'bank_text' | 'ai_answer'>
   kind: 'expense' | 'bank_income'
   year: number
   // A credit recorded on an invoice in the „Einnahmen“ tab
@@ -92,6 +95,11 @@ export type LineView = {
   receiptDropped: boolean
   row: MatchedTransaction | MatchedIncomeTransaction
   booking: { year: number; booking_id: string; pdf_attached_at: string | null } | null
+  // PR 9c: Claude's last answer for a line no Buchungsregel and no fixed rule books — its kind,
+  // model, when it was asked, why it failed, and whether the line has outgrown it („KI-Vorschlag
+  // veraltet“) — or null (never asked, or a row the answer is not for). The row carries what it
+  // suggests (ai_suggested, checked by the guards) or its failure (ai_error).
+  ai: AiView | null
 }
 
 export type StatementView = {
@@ -112,6 +120,8 @@ export async function analyseStored(
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
   const rules = (ruleData ?? []) as BookingRule[]
+  // Claude's stored answers are checked with the rules as read and the owner's vendor hints
+  const ai: AiContext = { rules, hints: vendorHintsOf(settings.vendor_hints) }
 
   const ids = lines.map(l => l.id)
   const keys = lines.map(l => l.line_key)
@@ -146,10 +156,10 @@ export async function analyseStored(
   }
   const listsOf = (year: number) => accounts[year] ?? null
 
-  const built = planned.map(p => ({ ...p, built: lineRow(p.line, vendorsOf(rules, listsOf(p.year)), listsOf(p.year)) as LineRow }))
+  const built = planned.map(p => ({ ...p, built: lineRow(p.line, vendorsOf(rules, listsOf(p.year)), listsOf(p.year), ai) as LineRow }))
   // Bookamat's bookings of the lines still to book: the booking's own check
   const open = built.filter(b => b.line.status === 'open' && !b.madoDocument && !(b.kind === 'bank_income' && paid.has(b.line.line_key)))
-  const dup = await checkDuplicates(supabase, creds, open.map(b => ({ ...(b.line as StoredLine), built: b.built })), rules, listsOf, opts.deadline)
+  const dup = await checkDuplicates(supabase, creds, open.map(b => ({ ...(b.line as StoredLine), built: b.built })), rules, listsOf, opts.deadline, ai)
 
   const gateOf = (b: (typeof built)[number]): string | null => {
     if (!settings.expenses_from) return LINE_TEXT.notSwitched
@@ -159,8 +169,8 @@ export async function analyseStored(
 
   return {
     lines: built.map(b => {
-      const { cells: _cells, bank_text: _text, ...stored } = b.line
-      void _cells; void _text
+      const { cells: _cells, bank_text: _text, ai_answer: _answer, ...stored } = b.line
+      void _cells; void _text; void _answer
       // The receipt's text and its e-mail's stay on the server (the row has what the page shows)
       const line = {
         ...stored,
@@ -179,7 +189,7 @@ export async function analyseStored(
         line, kind: b.kind, year: b.year, invoicePayment: paid.has(b.line.line_key), madoDocument,
         gate: b.line.status === 'open' ? gateOf(b) : null, accountGate: accountGate(settings, b.tx, listsOf(b.year)),
         receiptDropped: b.kind === 'expense' && !!b.line.receipt_path && !receiptKept(b.line, b.built.row as MatchedTransaction),
-        row: shown, booking: bookingOf.get(b.line.id) ?? null,
+        row: shown, booking: bookingOf.get(b.line.id) ?? null, ai: b.built.ai ?? null,
       }
     }),
     accounts,

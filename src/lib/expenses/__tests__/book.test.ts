@@ -7,10 +7,11 @@ import './owner'
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, type LineResult, type LineSettings } from '../book'
+import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, type LineResult, type LineSettings } from '../book'
 import { payloadFingerprint } from '../fingerprint'
 import { SVS_CREDIT_NOTE } from '../refunds'
-import type { BankLine, BankLinePending, BookingRule } from '@/types'
+import { aiInputsHash, lineAiInputs, BELEG_REQUIRED_TEXT } from '../ai-answer'
+import type { BankLine, BankLineAiAnswer, BankLinePending, BookingRule } from '@/types'
 
 const OWN = 'AT611904300234573201'
 const SETTINGS = {
@@ -32,6 +33,8 @@ const RULES = [
   rule({ id: 'r-tel-a', name: 'Telefon Büro', match_strings: ['MUSTER TELEKOM'], cost_account: 'Internet' }),
   rule({ id: 'r-tel-b', name: 'Telefon Studio', match_strings: ['MUSTER TELEKOM'], cost_account: 'Internet' }),
   rule({ id: 'r-soft', name: 'Software Abo', match_strings: ['MUSTER SOFTWARE'], cost_account: 'Lizenzgebühren', skip_receipt: false }),
+  // A rule that stores the owner's own UID (D20 says so on its row)
+  rule({ id: 'r-buero', name: 'Büro Wien', match_strings: ['MUSTER BUERO'], vatin: 'ATU12345675' }),
 ]
 
 const bankLine = (id: string, text: string, amount: number, o: Partial<BankLine> = {}, iban = OWN, currency = 'EUR'): BankLine => ({
@@ -85,6 +88,7 @@ const ACCOUNTS: Record<string, unknown[]> = {
     { id: 11, name: 'Lizenzgebühren', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }, { id: 22, name: 'IG Erwerb von Leistungen' }] },
     { id: 12, name: 'Miete und Pacht', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 14, name: 'Internet', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
+    { id: 13, name: 'Privatentnahmen (allgemein)', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }], deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
   ],
   'preferences/costaccounts/?group=1': [
     { id: 31, name: 'Privateinlagen (allgemein)', group: '1', deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
@@ -495,4 +499,68 @@ test('an open attempt is discarded under the line\'s claim: never within two min
   // Another tab holds the line
   db = setup({ lines: [], pending, claimTaken: true })
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /gerade gebucht/)
+})
+
+// PR 9c, decision D15 (1): Claude's stored answer on a debit no Buchungsregel books (its inputs as
+// the booking reads them: the rules, no vendor hints)
+const AI_TEXT = 'Abbuchung SEPA-Lastschrift OG/900002031|BKAUATWWXXX AT000000000000000021 Muster Verlag GmbH|Abo Juni'
+const SURE = { accounts: false, vat_rate: false, ba: false, receipt_needed: false, private: false }
+const BUSINESS = {
+  cost_account_id: 11, purchasetax_account_id: 21, tax_percent: 20, deductibility_amount_percent: 100, deductible_share: 1, country: '',
+  supplier_region: 'AT', vatin: '', foreign_vat: false, title: 'Muster Verlag – Juni 2026', category: 'Software', reasoning: 'Abo.',
+  requires_invoice: true, uncertain: SURE, skip: false,
+}
+const PRIVATE = { ...BUSINESS, cost_account_id: 13, purchasetax_account_id: 23, tax_percent: 0, title: 'Privatentnahme', category: 'Privatentnahme', requires_invoice: false, uncertain: { ...SURE, private: true } }
+function aiLine(id: string, answer: Record<string, unknown> | null, o: Partial<BankLine> = {}): BankLine {
+  const line = bankLine(id, AI_TEXT, -49.9, o)
+  const stored: BankLineAiAnswer | null = answer && {
+    kind: 'expense', model: 'claude-opus-5-5', at: '2026-11-20T08:00:00Z', answer, error: null,
+    inputs: aiInputsHash(lineAiInputs(line, 'expense', 2026, { rules: RULES, hints: [] })),
+  }
+  return { ...line, ai_answer: stored }
+}
+
+test('D15: a debit no Buchungsregel books, on a business Steuerkonto, is booked only with its Beleg or the owner’s „ohne Beleg“ — whatever the page showed', async () => {
+  assert.equal(LINE_TEXT.receiptRequired, BELEG_REQUIRED_TEXT)
+  // Claude's business suggestion, no Beleg: refused, a dry run too; no journal, nothing posted
+  let db = setup({ lines: [aiLine('l-ai', BUSINESS)] })
+  let [r] = await book(db, ['l-ai'])
+  assert.ok(isError(r, 'receipt_required'))
+  assert.equal(r.status === 'error' && r.error, BELEG_REQUIRED_TEXT)
+  assert.deepEqual(journalWrites(db), [])
+  db = setup({ lines: [aiLine('l-ai', BUSINESS)] })
+  ;[r] = await book(db, ['l-ai'], SETTINGS, { dryRun: true })
+  assert.ok(isError(r, 'receipt_required'))
+  assert.equal(posted.length, 0)
+  // „ohne Beleg“: booked on Claude's accounts
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, { review: { no_receipt: true } })] })
+  assert.equal((await book(db, ['l-ai']))[0].status, 'booked')
+  assert.deepEqual(posted.map(p => [p.title, p.amounts.map(a => [a.costaccount, a.purchasetaxaccount, a.bankaccount])]), [['Muster Verlag – Juni 2026', [[11, 21, 41]]]])
+  // A Beleg uploaded by hand: booked
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' })] })
+  assert.equal((await book(db, ['l-ai']))[0].status, 'booked')
+})
+
+test('D15: a private guess needs no Beleg; moved by the owner to a business Steuerkonto it does (an unreadable purpose guessed private); so does a row the owner filled in', async () => {
+  let db = setup({ lines: [aiLine('l-priv', PRIVATE)] })
+  assert.equal((await book(db, ['l-priv']))[0].status, 'booked')
+  assert.deepEqual(posted[0].amounts.map(a => [a.costaccount, a.purchasetaxaccount, a.deductibility_amount_percent]), [[13, 23, '0.00']])
+  posted = []
+  db = setup({ lines: [aiLine('l-priv', PRIVATE, { review: { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20' } } })] })
+  assert.ok(isError((await book(db, ['l-priv']))[0], 'receipt_required'))
+  // Never asked: the owner's own accounts on a business Steuerkonto, no Beleg
+  const hand = { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20', title: 'Muster Verlag Juni' } }
+  db = setup({ lines: [aiLine('l-hand', null, { review: hand })] })
+  assert.ok(isError((await book(db, ['l-hand']))[0], 'receipt_required'))
+  db = setup({ lines: [aiLine('l-hand', null, { review: { ...hand, no_receipt: true } })] })
+  assert.equal((await book(db, ['l-hand']))[0].status, 'booked')
+  assert.equal(posted.length, 1)
+})
+
+test('D20: a Buchungsregel’s row with a fact note is booked as the rule says — notes only, never a refusal', async () => {
+  const db = setup({ lines: [bankLine('l-buero', 'Abbuchung Lastschrift|MUSTER BUERO Miete Juni', -300)] })
+  const [r] = await book(db, ['l-buero'])
+  assert.equal(r.status, 'booked')
+  // The owner's own UID is never booked as the supplier's (lib/expenses/row-defaults.ts)
+  assert.deepEqual(posted.map(p => [p.amounts.map(a => [a.costaccount, a.purchasetaxaccount]), (p as { vatin?: string }).vatin]), [[[[12, 21]], '']])
 })
