@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { analyseCredit, analyseExpense, annotateDuplicates, duplicateWindow, OWN_BUSINESS_DEBIT_NOTE, OWN_TRANSFER_RULE_NOTE, PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
 import { transactionOfCells } from '../csv-parser'
+import { payerRuleQuestionNote, textRuleQuestionNote, SVS_CREDIT_NOTE } from '../refunds'
 import type { BookamatAccounts, EasybankTransaction, Vendor } from '../types'
 import type { BookingLite } from '../duplicates'
 
@@ -78,15 +79,26 @@ test('any other debit is the owner\'s to fill in; to his other business account 
 })
 
 test('a credit that pays no invoice: a refund of an expense is said and not booked; a Privateinlage by its fixed rule; any other is the owner\'s', () => {
-  const refund = analyseCredit(line('Gutschrift Überweisung|MUSTER SOFTWARE Rückerstattung', '29,99'), RULES, LISTS)
-  assert.ok(refund.refund, 'a refund')
-  assert.equal(refund.status, 'unknown')
+  // The Sozialversicherung paying back contributions: a refund by the paying account's holder,
+  // named by that holder, not by the purpose line after it (PR „Payer names“)
+  const refund = analyseCredit(line('Gutschrift Überweisung|BKAUATWWXXX AT000000000000000010 Sozialversicherungsansta|Beitragsgutschrift 2/2026', '412,00'), RULES, LISTS)
+  assert.deepEqual([refund.refund, refund.status, refund.title, refund.match_note], ['Sozialversicherung', 'unknown', 'Erstattung Sozialversicherungsansta', SVS_CREDIT_NOTE])
   const deposit = analyseCredit(line('Gutschrift Überweisung|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Einlage', '2.000,00'), RULES, LISTS)
   assert.deepEqual([deposit.status, deposit.match_note, deposit.ai_suggested?.revenue_account_id, deposit.ai_suggested?.vat_account_id, deposit.ai_suggested?.bank_account_id, deposit.ai_suggested?.vat_percent],
     ['needs_review', PRIVATE_DEPOSIT_RULE_NOTE, 31, 24, 41, 0])
   assert.match(deposit.title, /^Privateinlage 06\/2026$/)
   const other = analyseCredit(line('Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar', '840,00'), RULES, LISTS)
-  assert.deepEqual([other.status, other.refund ?? null, other.ai_suggested], ['unknown', null, undefined])
+  assert.deepEqual([other.status, other.refund ?? null, other.ai_suggested, other.title, other.match_note], ['unknown', null, undefined, 'Agentur Beispiel GmbH', null])
+})
+
+test('a credit a Buchungsregel names is no refund any more (PR „Payer names“, D2): the owner\'s, the question on the row', () => {
+  // The rule names who paid: refund or revenue?
+  const asked = analyseCredit(line('Gutschrift Überweisung|BKAUATWWXXX AT000000000000000004 Muster Software Ltd|Rückerstattung Abo', '29,99'), RULES, LISTS)
+  assert.deepEqual([asked.refund ?? null, asked.status, asked.title, asked.ai_suggested], [null, 'unknown', 'Muster Software Ltd', undefined])
+  assert.equal(asked.match_note, payerRuleQuestionNote('Muster Software Ltd', 'Software Abo', ['Rückerstattung Abo']))
+  // Its keyword only in a client's purpose: the vendor's refund or the client's payment?
+  const client = analyseCredit(line('Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Jingle Muster Software', '840,00'), RULES, LISTS)
+  assert.deepEqual([client.refund ?? null, client.match_note], [null, textRuleQuestionNote('MUSTER SOFTWARE', 'Software Abo', 'Agentur Beispiel GmbH')])
 })
 
 test('a booking Bookamat has of the payment: certain on its day with the rule\'s title, held until the owner books anyway', () => {

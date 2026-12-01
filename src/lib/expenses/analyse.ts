@@ -21,7 +21,7 @@ import {
   generateTitle, matchRules, otherRuleBookedNote, otherRuleBooking, ownRuleOverride, pickRule, receiptRuleIds, ruleChoiceStatus,
   ruleOutcome, ruleRowStatus, tiedRuleBookings,
 } from './rule-match'
-import { authorityMentionNoteOf, privateDepositKind, refundNote, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
+import { authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
 import { assignDuplicates, bankRows, nearBankDate, windowFor, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -277,7 +277,10 @@ export function analyseCredit(
       } : undefined,
     }
   }
-  return { ...base, title: tx.counterparty.slice(0, 50), status: 'unknown', match_note: authorityMentionNoteOf(tx) }
+  // A client's text naming the Finanzamt or the Sozialversicherung is asked about (Bookmatic
+  // lib/matcher.ts bareIncomeRow), and so is a credit whose payer and text point different ways
+  // as to a Buchungsregel (refundQuestion: a rule decides no credit since PR „Payer names“)
+  return { ...base, title: tx.counterparty.slice(0, 50), status: 'unknown', match_note: authorityMentionNoteOf(tx) ?? refundQuestion(tx, vendors) }
 }
 
 // ─── Bookings Bookamat already has ───────────────────────────────────────────

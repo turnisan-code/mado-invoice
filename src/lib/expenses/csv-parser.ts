@@ -1,11 +1,13 @@
-// Ported from Bookmatic lib/csv-parser.ts (475072f): the easybank rows as Bookmatic's
-// expense engine reads them (EasybankTransaction: the gross amount, the type, the
-// counterparty and the raw cells col0…col5). Papaparse is replaced by Mado's RFC 4180
-// splitter (lib/bank/parse.ts splitCsv); the logic per row is unchanged. Mado's own
-// parser (lib/bank/parse.ts) reads the same file for the „Einnahmen“ tab.
+// Ported from Bookmatic lib/csv-parser.ts (475072f, brought up to 07a0818: PR „Payer names“
+// and „SEPA-Zahlung“): the easybank rows as Bookmatic's expense engine reads them
+// (EasybankTransaction: the gross amount, the type, the counterparty and the raw cells
+// col0…col5). Papaparse is replaced by Mado's RFC 4180 splitter (lib/bank/parse.ts
+// splitCsv); the logic per row is unchanged. Mado's own parser (lib/bank/parse.ts) reads
+// the same file for the „Einnahmen“ tab.
 import { parse, isValid, format } from 'date-fns'
 import { splitCsv } from '@/lib/bank/parse'
 import type { EasybankTransaction } from '@/lib/expenses/types'
+import { BIC_IBAN_LINE, STAMP_START, bankLineKind, bicIbanLine, holderName, isReferenceLine, nonIbanCodeLine } from './own-transfer'
 
 // Papaparse's `skipEmptyLines: true`: a line with nothing in it is no row
 const rowsOf = (text: string, delimiter: string): string[][] =>
@@ -126,7 +128,7 @@ function easybankRows(rows: string[][]): {
     // Extract counterparty: last pipe-separated segment that looks like a company name
     // Format: "Abbuchung Dauerauftrag   BG/...|BAWAATWWXXX IBAN Name|Verwendungszweck"
     // Or:     "Magenta Festnetz Rechnung 912345678901 vom 07.04.2026 - D|etails...|OG/...|BKAUATWWXXX..."
-    // Income: "Gutschrift|NTSBDEB1XXX DE361... Konrad Testmann|RN-202605943" → need "Konrad Testmann"
+    // Income: "Gutschrift|NTSBDEB1XXX DE893... Konrad Testmann|RN-202605943" → need "Konrad Testmann"
     const parts = buchungstext.split('|')
 
     // The counterparty name is usually the last segment containing a company/person name
@@ -135,44 +137,24 @@ function easybankRows(rows: string[][]): {
     let bicIbanName = ''   // name extracted from "BIC IBAN Name" segments
     const reference = buchungstext  // store full text as reference for invoice number extraction
 
-    // Look for company name — typically last segment with letters after IBAN
-    const ibanPattern = /^[A-Z]{2}\d{2}/
+    // The walk from the last line back: the first line that names someone. easybank's
+    // account line („BIC IBAN Name“, letters in the IBAN allowed: GB29NWBK…) is passed over,
+    // its holder kept; so is every reference line (lib/own-transfer.ts isReferenceLine: a
+    // line starting like an IBAN, a bare BIC, a „BIC IBAN“ line — two letters and 10+
+    // digits, or a code of 15+ characters with letters —, SPESEN, easybank's stamps,
+    // RN-/RE-/RG- references, digits, a code starting with five digits, less than three
+    // characters). A bare BIC
+    // alone on its line is a real bank code occupying the line; an all-caps company name
+    // with more after it („MEDIAMARKT GMBH“) is no BIC.
     for (let i = parts.length - 1; i >= 0; i--) {
       const part = parts[i].trim()
-      // Skip IBAN-like segments (AT12...)
-      if (ibanPattern.test(part)) continue
-      // Skip BIC+IBAN segments — handles both pure-letter (BKAUATWWXXX) and alphanumeric
-      // (REVOLT21XXX, SPPBAT21034) BICs where location/branch codes include digits.
-      // Standard BIC: 4-letter bank + 2-letter country + 2-char location + optional 3-char branch
-      // IMPORTANT: only treat this as a BIC when it's immediately followed by a real IBAN
-      // (2-letter country + 10-30 digits) — the bare 8-11-char uppercase shape alone also
-      // matches ordinary all-caps company names (e.g. "MEDIAMARKT GMBH" — 10 uppercase
-      // letters), which would otherwise be silently discarded as if it were a bank code.
-      // A bare BIC with nothing else in the segment (no IBAN/name following) is a much
-      // narrower, safer match than the shape alone — a real bank code occupying an
-      // entire pipe segment by itself, vs. any 8-11 char uppercase prefix of a longer string.
-      const isBareBic = /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2,5}$/.test(part)
-      if (/^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2,5}\s+[A-Z]{2}\d{10,30}/.test(part) || isBareBic) {
-        if (!bicIbanName) {
-          const m = part.match(/^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2,5}\s+[A-Z]{2}\d{10,30}\s+(.+)/)
-          if (m) bicIbanName = m[1].trim()
-        }
+      const account = bicIbanLine(part)
+      if (account) {
+        if (!bicIbanName && account.holder) bicIbanName = account.holder
         continue
       }
-      // Skip SPESEN segments — colon is optional (see parseFee above)
-      if (/^SPESEN\s*:?/i.test(part)) continue
-      // Skip order/document refs: OG/, BG/, MC/, VD/, FE/
-      if (/^(OG|BG|MC|VD|FE)\/\d+/.test(part)) continue
-      // Skip invoice-reference-like segments (payment description, not a counterparty name)
-      // e.g. "RN-202605943", "RE-2026-001", "VD/900001006"
-      if (/^(RN|RE|RG)[_\-\/]/i.test(part)) continue
-      // Skip pure-digit segments — these are payment reference numbers (e.g. "202604939")
-      if (/^\d+$/.test(part)) continue
-      // Skip segments starting with a long digit sequence — ref codes mixed with text
-      // e.g. "202604939 FE/900002001", "0000900123/MIETE 03/26/02.06.2026/MIETE"
-      if (/^\d{5,}/.test(part)) continue
-      // Skip empty or very short
-      if (part.length < 3) continue
+      // a code with letters that is no IBAN is named, as before („BOOKINGCOM BC12AB…“)
+      if (isReferenceLine(part) && !nonIbanCodeLine(part)) continue
       // Found a meaningful segment
       counterparty = part
       break
@@ -182,12 +164,15 @@ function easybankRows(rows: string[][]): {
     // Require 3+ char segments to avoid clearing abbreviations like "Akad.f.Kunst"
     if (counterparty && /[a-zA-Z]{3,}\.[a-zA-Z]{3,}\.[a-zA-Z]{2,}/.test(counterparty)) counterparty = ''
 
-    // For income transactions: the payer's name is always in the BIC+IBAN segment.
-    // Prefer it unconditionally — "Gutschrift Echtzeitüberweisung FE/900001003" is just
-    // a generic payment descriptor, not the actual sender name.
-    // For expense transactions: use bicIbanName only as fallback if nothing else found.
-    if (txType === 'income' && bicIbanName) {
-      counterparty = bicIbanName
+    // Who the other side is, as the bank prints it: the holder after the paying account's
+    // IBAN (lib/own-transfer.ts holderName — the text after the IBAN, else the next line when
+    // only reference lines follow it; never a purpose line, never an IBAN inside a line).
+    // A credit's name is its payer: that holder, else the account line's text, then the
+    // walk. A debit keeps the walk — its purpose line stays its name, as before —, the
+    // account line's text only when the walk found nothing.
+    const holder = holderName(buchungstext, row[0])
+    if (txType === 'income' && (holder || bicIbanName)) {
+      counterparty = holder || bicIbanName
     } else if (!counterparty && bicIbanName) {
       counterparty = bicIbanName
     }
@@ -203,8 +188,8 @@ function easybankRows(rows: string[][]): {
         const seg = allParts[i].trim()
         if (seg.length > 5 &&
             !/^[A-Z]{2}\d{2}/.test(seg) &&
-            !/^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2,5}\s+[A-Z]{2}\d{10,30}/.test(seg) &&
-            !/^(OG|BG|MC|VD|FE)\//.test(seg) &&
+            !BIC_IBAN_LINE.test(seg) &&
+            !STAMP_START.test(seg) &&
             !/^SPESEN/i.test(seg) &&
             !/\.\w+\./.test(seg) &&
             !/^(RN|RE|RG)[_\-\/]/i.test(seg) &&
@@ -217,6 +202,14 @@ function easybankRows(rows: string[][]): {
       // Last resort: first 40 chars of buchungstext
       if (!counterparty) counterparty = cleaned.substring(0, 40)
     }
+
+    // easybank's own first line names no one („Abbuchung Onlinebanking …BG/900002099“): for
+    // a transfer the owner made (Onlinebanking, Dauerauftrag, Überweisung, SEPA-Zahlung) and
+    // for a credit, a printed holder replaces it. A direct debit keeps it: its creditor may collect for
+    // many shops (PayPal, Klarna, Amazon EU, Mollie, GoCardless), and „+ Buchungsregel“
+    // would offer that name as a keyword matching every one of them.
+    const lineKind = bankLineKind(counterparty)
+    if ((lineKind === 'transfer' || lineKind === 'credit') && holder) counterparty = holder
 
     const gross = Math.abs(amount)
     const fee = parseFee(buchungstext)

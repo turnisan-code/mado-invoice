@@ -22,6 +22,7 @@ import type { EasybankTransaction } from '@/lib/expenses/types'
 import { invoiceKey, invoiceIndexKey, madoInvoiceKey } from './invoice-parsing'
 import { payDay } from './booking-dates'
 import { cents } from './money'
+import { NEW_STAMP_CODES, STAMP_CODES, accountLine, holderNameOf } from './own-transfer'
 
 export const CARD_LAG_DAYS = 5
 
@@ -341,4 +342,132 @@ export function pastYearWindow(today: string): { from: string; until: string; ye
   d.setUTCFullYear(d.getUTCFullYear() - 1)
   const from = d.toISOString().slice(0, 10)
   return { from, until: today, years: yearsOf({ from, until: today }).reverse() }
+}
+
+// ─── The import's history of credits (lib/matcher.ts findIncomeBookedByCsv) ─────────────
+// Mado: ported with Bookmatic's PR „Payer names“ and „SEPA-Zahlung“; nothing calls it yet —
+// Mado keeps no processed_bookings history of the lines it booked.
+
+// A bank row as the history lookup reads it: its name, its bank text (column 1, else the
+// reference) and its bank date
+export type HistoryRow = Pick<EasybankTransaction, 'counterparty' | 'reference' | 'date'> & { raw?: Record<string, string> | null }
+// What the lookup reads of a history record (processed_bookings)
+export type HistoryRecord = { bookamat_booking_id?: number | string | null; vendor_name?: string | null }
+
+// A name as compared: spaces squashed, case ignored
+const squashName = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+// easybank's full stamp („FE/900002096“): it makes the first line one of a kind. One of its
+// codes (lib/own-transfer.ts STAMP_CODES), at the start or after a space, and exactly nine
+// digits. A closed list, never a shape, and guarded: a client's „… AB/123456789“ or
+// „P.IVA/01234567890“ must not count as easybank's number, or a second payment of the same day
+// and amount would read as booked (PR „SEPA-Zahlung“, D2). Not after easybank's line break „|“
+// inside a cut name: a client's reference alone on a line looks exactly like the stamp there.
+const FULL_STAMP = new RegExp(`(?:^|\\s)(?:${STAMP_CODES})\\/\\d{9}(?!\\d)`)
+// Every token on a line shaped like a stamp, whatever its letters and with nine or more digits,
+// wherever it stands: easybank's own (glued to a full 45-character line too, as in older
+// exports), a code the list does not know yet, and a client's look-alike alike
+const LINE_STAMP_SHAPES = /[A-Z]{2}\/\d{9,}/g
+const ROW_STAMP = new RegExp(`^(?:${STAMP_CODES})\\/\\d{9}$`)
+// The eight newer codes prove the row only where easybank prints them in your exports: ending a
+// line from column 46 of a line of at most 57 characters (easybank breaks its lines there, so a
+// whole stamp starts exactly at column 46), measured on the trimmed line before upper-casing,
+// in column 1 of a headerless CSV (raw.col1, as easybank's export is). A client's „Zahlung Ref
+// AT/123456789“, a line that holds only such a code, a longer line or the header path's text is
+// no proof: held as possible, as on main, which did not know these codes (docs check of PR
+// „SEPA-Zahlung“ and its rechecks). Where easybank's own stamp is missing, a client's newer code
+// ending a line at column 46 cannot be told apart from easybank's and proves the row; in your
+// exports every row carries easybank's own whole stamp.
+const NEW_ROW_STAMP = new RegExp(`^(?:${NEW_STAMP_CODES})\\/\\d{9}$`)
+const atStampColumn = (stamp: string, lines: readonly string[]): boolean =>
+  lines.some(l => {
+    const t = l.trim()
+    return t.slice(-stamp.length).toUpperCase() === stamp && t.length - stamp.length >= 45 && t.length <= 57
+  })
+// Two letters of either case (the line is upper-cased, „ß“ counts as „SS“), „/“ and up to eight
+// digits ending a line: easybank's stamp cut, short, glued to the text or without digits, under a
+// listed code or one the list does not know yet — or a client's „KW/45“, „RG/1234“, even ordinary
+// text at the end of a word or a web address („Honorar Okt/2026“, „www.muster.at/“). Beside a
+// newer code's stamp any such line withholds the proof, as easybank's own stamp may be the odd
+// one and the newer code a client's (recheck of PR „SEPA-Zahlung“). Main proved no newer code,
+// so this only takes back proofs the PR added; the five long-known codes keep main's rule.
+const SHORT_LINE_STAMP = /[A-Z]{2}\/\d{0,8}$/
+// easybank prints one stamp per row, its running number, at the end of a line. A name proves the
+// row only when the row holds exactly one stamp-shaped token, it is a listed stamp ending its
+// line, and the name holds it; a newer code's stamp also needs easybank's column
+// (atStampColumn) and no line ending like a short stamp (SHORT_LINE_STAMP). A client's
+// look-alike beside easybank's stamp („Zahlung Ref FE/123456789“, „Rif. VA/123456789 …“), even
+// under a code the list does not know yet, is no proof (review and rechecks of PR „SEPA-Zahlung“).
+function holdsRowsOwnStamp(name: string, lines: readonly string[], easybankText: boolean): boolean {
+  const upperLines = lines.map(l => l.trim().toUpperCase())
+  const stamps = upperLines.flatMap(l => (l.match(LINE_STAMP_SHAPES) ?? []).map(s => s.trim()))
+  if (stamps.length !== 1 || !ROW_STAMP.test(stamps[0]) || !upperLines.some(l => l.endsWith(stamps[0]))) return false
+  if (NEW_ROW_STAMP.test(stamps[0])
+    && (!easybankText || !atStampColumn(stamps[0], lines) || upperLines.some(l => SHORT_LINE_STAMP.test(l)))) return false
+  return name.toUpperCase().includes(stamps[0])
+}
+
+/**
+ * Whether the name the history kept for a booked bank row (processed_bookings.vendor_name)
+ * identifies this row, whichever reader of the bank text gave it. Without the „ (#id)“ of a
+ * retried insert (lib/processed-bookings.ts), spaces squashed and case ignored, it must be:
+ * - one of the row's account lines („BIC IBAN Name“, „AT… Name“), or the text after its IBAN
+ *   (lib/own-transfer.ts accountLine);
+ * - the row's holder (holderNameOf: also a name on its own line after the account line);
+ * - its first line, or a cut of it (the parser's 50- and 40-character fallbacks), only when
+ *   the stored name holds easybank's full stamp („FE/900002096“): a cut that kept only its first digits
+ *   is shared by every credit of that wording. One of the eight newer codes counts only ending
+ *   a line from column 46, in column 1 of a headerless CSV (holdsRowsOwnStamp).
+ * Anything else — a purpose line („Honorar“, „Projekt 12/2026“), a first line without its
+ * stamp („Private Einzahlung“), a name that only contains another („AKM“ in „Hakmann“) — is
+ * no proof: false, and a booking found by the bank date and amount is only possible.
+ */
+export function historyNameFits(stored: string | null | undefined, tx: HistoryRow): boolean {
+  const name = squashName((stored ?? '').replace(/ \(#\d+\)$/, ''))
+  if (!name) return false
+  const text = typeof tx.raw?.col1 === 'string' ? tx.raw.col1 : (tx.reference || '')
+  const lines = text.split('|')
+  for (const line of lines) {
+    const account = accountLine(line)
+    if (account && (squashName(line) === name || squashName(account.holder) === name)) return true
+  }
+  if (name === squashName(holderNameOf(tx))) return true
+  if (!FULL_STAMP.test(name.toUpperCase())) return false
+  if (!holdsRowsOwnStamp(name, lines, typeof tx.raw?.col1 === 'string')) return false
+  const first = squashName(lines[0])
+  return first.startsWith(name) || squashName(text).startsWith(name)
+}
+
+/**
+ * A credit this app booked before on an edited Buchungsdatum, from the history's records of
+ * its bank date and amount (lib/matcher.ts findIncomeBookedByCsv), whatever name a reader
+ * gave the row: the records whose name fits the row (historyNameFits) are tried first, then
+ * the others. An id in `excludeIds` is skipped. Each booking is read through `getBooking`
+ * (bookamat) in the bank date's year, else the year before or after; one that is gone is
+ * skipped, so is one on the bank date (the window check judged it), one that is no income,
+ * and one of this app's per-payment titles („RN_<Nr> - …“) naming another invoice than
+ * `key`. Certain only when the record's name fits the row, else „possible“.
+ */
+export async function pickHistoryMatch(
+  records: readonly HistoryRecord[],
+  tx: HistoryRow,
+  getBooking: (id: number, year: number) => Promise<BookingLike | null | undefined>,
+  excludeIds: readonly number[] = [],
+  key: string | null = null,
+): Promise<DuplicateMatch | null> {
+  const fits = records.filter(r => historyNameFits(r.vendor_name, tx))
+  const year = Number(tx.date.slice(0, 4))
+  for (const r of [...fits, ...records.filter(r => !fits.includes(r))]) {
+    const id = Number(r.bookamat_booking_id)
+    if (!id || excludeIds.includes(id)) continue
+    // The booking may be dated in the year before or after the bank date
+    const b = (await getBooking(id, year)) ?? (await getBooking(id, year - 1)) ?? (await getBooking(id, year + 1))
+    if (!b) continue
+    const lite = toBookingLite(b)
+    // A booking on the bank date was judged by the window check already (one booking per
+    // row); this lookup is only for an edited Buchungsdatum
+    if (lite.date === tx.date || !lite.income) continue
+    if (key && PER_PAYMENT_TITLE.test(lite.title) && invoiceKey(lite.title) !== key) continue
+    return { id, title: lite.title, date: lite.date, total: lite.total, certain: fits.includes(r) }
+  }
+  return null
 }

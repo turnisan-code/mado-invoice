@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, type LineResult, type LineSettings } from '../book'
 import { payloadFingerprint } from '../fingerprint'
+import { SVS_CREDIT_NOTE } from '../refunds'
 import type { BankLine, BankLinePending, BookingRule } from '@/types'
 
 const OWN = 'AT611904300234573201'
@@ -392,11 +393,16 @@ test('a booking recorded on the line whose line was not marked: marked, nothing 
 
 test('a credit recorded on an invoice, a refund, a booked or skipped line: not booked here', async () => {
   const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|RN-209906001', 840)
-  const refund = bankLine('l-ref', 'Gutschrift Überweisung|MUSTER SOFTWARE Rückerstattung', 29.99)
-  const db = setup({ lines: [credit, refund, { ...RENT, status: 'booked' }, { ...RENT, id: 'l-skip', status: 'skipped' }], invoicePaid: ['key-l-in'] })
-  const results = await book(db, ['l-in', 'l-ref', 'l-rent', 'l-skip'])
-  assert.deepEqual(results.map(r => r.status), ['skipped', 'skipped', 'skipped', 'skipped'])
+  // The Sozialversicherung paying back contributions: its refund, by the paying account's holder
+  const refund = bankLine('l-ref', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000010 Sozialversicherungsansta|Beitragsgutschrift 2/2026', 412)
+  // A credit a Buchungsregel names is no refund any more (PR „Payer names“): asked, the owner's to book
+  const ruled = bankLine('l-rule', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000004 Muster Software Ltd|Rückerstattung Abo', 29.99)
+  const db = setup({ lines: [credit, refund, { ...RENT, status: 'booked' }, { ...RENT, id: 'l-skip', status: 'skipped' }, ruled], invoicePaid: ['key-l-in'] })
+  const results = await book(db, ['l-in', 'l-ref', 'l-rent', 'l-skip', 'l-rule'])
+  assert.deepEqual(results.map(r => r.status), ['skipped', 'skipped', 'skipped', 'skipped', 'error'])
   assert.ok(results[0].status === 'skipped' && results[0].reason === INVOICE_PAYMENT_TEXT)
+  assert.ok(results[1].status === 'skipped' && results[1].reason === SVS_CREDIT_NOTE)
+  assert.ok(isError(results[4], 'no_revenue_account'))
   assert.equal(posted.length, 0)
 })
 

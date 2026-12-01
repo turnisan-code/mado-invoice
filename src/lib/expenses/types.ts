@@ -267,8 +267,10 @@ export interface MatchedIncomeTransaction {
   // The Mado invoice this credit pays (MADO_FIRST_INVOICE or later): Mado books it, so the
   // row cannot be booked here (lib/invoice-parsing.ts madoInvoiceKey)
   mado_invoice?: string | null
-  // A refund from an expense vendor (a Buchungsregel's, SVS, Finanzamt, a payment
-  // processor): not revenue, never booked here — the reason shown on the row
+  // A refund from an expense vendor (SVS, Finanzamt, a payment processor, a card issuer): not
+  // revenue, never booked here — the reason shown on the row. Since PR „Payer names“ no
+  // Buchungsregel makes a credit a refund: one a rule names is asked (lib/expenses/refunds.ts
+  // refundQuestion)
   refund?: string | null
   // How the Drive invoice came (P1-10): 'number' — attached by the bank text's invoice
   // number, confirmed in the PDF; 'none' — none attached. Missing on rows built before

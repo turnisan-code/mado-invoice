@@ -6,7 +6,7 @@ import {
   ownCreditNote, privateDepositKind, OWN_BUSINESS_CREDIT_NOTE, PRIVATE_DEPOSIT_GUESS_NOTE,
   SVS_TERMS, SVS_PATTERN, FINANZAMT_TERMS, FINANZAMT_PATTERN, FINANZAMT_HOLDER, FINANZAMT_CREDIT_NOTE, SVS_CREDIT_NOTE,
   CARD_TRANSACTION, PAYMENT_PROCESSORS, PROCESSOR_PURCHASE, processorPurchaseOf,
-  authorityCredit, authorityMention, authorityMentionNote, authorityMentionNoteOf, flagAuthorityMention,
+  authorityCredit, authorityMention, authorityMentionNote, authorityMentionNoteOf, flagAuthorityMention, refundQuestion,
 } from '../refunds'
 import { OWN_BUSINESS_IBANS, OWNER_NAME, ownTransfer } from '../own-transfer'
 import { parseEasybankCsv } from '../csv-parser'
@@ -29,27 +29,40 @@ const RULES = [
 ]
 
 describe('refundReason — a credit from an expense vendor', () => {
-  test('a Buchungsregel keyword in the counterparty, whatever the amount (partial refund)', () => {
-    // The rule only takes 900 € debits; its 120.50 € Betriebskosten credit is still its refund
+  // PR „Payer names“ (D2): a Buchungsregel decides no credit any more — a vendor the owner
+  // pays may pay him too. Such a credit is asked (refundQuestion), never a refund silently.
+  test('a Buchungsregel naming the payer, whatever the amount (partial refund): asked, the text after the payer quoted', () => {
+    // The rule only takes 900 € debits; its 120.50 € Betriebskosten credit is asked about all the same
     const tx = credit('Hausverwaltung Gruber GmbH',
       'Gutschrift|BKAUATWWXXX AT121100000123456789 Hausverwaltung Gruber GmbH|Guthaben BK-Abrechnung 2025', 120.5)
-    assert.equal(refundReason(tx, RULES), 'Buchungsregel „Miete Studio“')
+    assert.equal(refundReason(tx, RULES), null)
+    assert.equal(refundQuestion(tx, RULES), '⚠ Gezahlt hat „Hausverwaltung Gruber GmbH“ (Buchungsregel „Miete Studio“) — Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen) oder Einnahme? Bitte prüfen. Text: „Guthaben BK-Abrechnung 2025“')
   })
 
-  test('a Buchungsregel keyword in the payer’s name, as a whole word', () => {
+  test('a Buchungsregel keyword in the payer’s name, as a whole word: asked', () => {
     const tx = credit('MAGENTA Telekom', 'Gutschrift|BKAUATWWXXX AT121100000123456789 MAGENTA Telekom|Gutschrift 910000000126')
-    assert.equal(refundReason(tx, RULES), 'Buchungsregel „Magenta Internet Studio“')
+    assert.equal(refundReason(tx, RULES), null)
+    assert.equal(refundQuestion(tx, RULES), '⚠ Gezahlt hat „MAGENTA Telekom“ (Buchungsregel „Magenta Internet Studio“) — Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen) oder Einnahme? Bitte prüfen. Text: „Gutschrift 910000000126“')
   })
 
   test('a keyword in the free text of a client’s transfer is no refund (review: MIETE, Magenta)', () => {
     // a revenue credit with „MIETE“ in its text, as in July (made-up values)
-    const uni = credit('Akad.f.Kunst Wien Rechnungswesen', '0000900123/MIETE 03/26/02.06.2026/MIETE 04/26/|VD/900001006|BKAUATWWXXX AT000000000000000077|Akad.f.Kunst Wien Rechnungswesen', 1234.4)
-    assert.equal(refundReason(uni, [rule('Studio 1 Miete', ['Hausmann Peter|Miete', 'Aufnahmeraum'])]), null)
+    const uni = credit('Testakademie Wien Rechnungswesen', '0000900123/MIETE 06/26/01.07.2026/MIETE 07/26/|VD/900001006|BKAUATWWXXX AT483200000012345864|Testakademie Wien Rechnungswesen', 1980)
+    assert.equal(refundReason(uni, [rule('Studio 1 Miete', ['Testmann Anton|Miete', 'Aufnahmeraum'])]), null)
     assert.equal(refundReason(credit('Agentur X GmbH', 'Gutschrift|Honorar Jingle Magenta Kampagne'), RULES), null)
     // „romiete“ (a bank-text keyword) inside a word of the payer's name
     assert.equal(refundReason(credit('Büromiete Service GmbH', 'Gutschrift'), [rule('Büro Miete', ['romiete'])]), null)
-    // the landlord himself, named by a keyword's first part
-    assert.equal(refundReason(credit('Hausmann Peter', 'Gutschrift|Guthaben Betriebskosten'), [rule('Studio 1 Miete', ['Hausmann Peter|Miete'])]), 'Buchungsregel „Studio 1 Miete“')
+    for (const [tx, rules] of [
+      [uni, [rule('Studio 1 Miete', ['Testmann Anton|Miete', 'Aufnahmeraum'])]],
+      [credit('Agentur X GmbH', 'Gutschrift|Honorar Jingle Magenta Kampagne'), RULES],          // no account printed: nothing to ask
+      [credit('Büromiete Service GmbH', 'Gutschrift'), [rule('Büro Miete', ['romiete'])]],
+    ] as const) assert.equal(refundQuestion(tx, rules), null, tx.counterparty)
+    // the landlord himself, named by a keyword's first part (no account printed: the
+    // counterparty is the payer): asked
+    const landlord = credit('Testmann Anton', 'Gutschrift|Guthaben Betriebskosten')
+    assert.equal(refundReason(landlord, [rule('Studio 1 Miete', ['Testmann Anton|Miete'])]), null)
+    assert.equal(refundQuestion(landlord, [rule('Studio 1 Miete', ['Testmann Anton|Miete'])]),
+      '⚠ Gezahlt hat „Testmann Anton“ (Buchungsregel „Studio 1 Miete“) — Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen) oder Einnahme? Bitte prüfen.')
   })
 
   test('a card purchase given back without a processor prefix (MC/… E-COMM)', () => {
@@ -118,8 +131,8 @@ describe('refundReason — a card issuer’s credit (PR „Vorsteuer“, fixed r
 
   test('the issuer as the paying account’s holder: „Guthaben aus der Kreditkartenabrechnung PayLife“, and refundNote says to book it in bookamat', () => {
     const tx = bankCredit(PAYLIFE_CREDIT, '12,90')
-    // the parser's counterparty is the purpose line; the issuer is the account's holder
-    assert.equal(tx.counterparty, 'Guthaben Kartenkonto')
+    // the parser's counterparty is the account's holder, the issuer
+    assert.equal(tx.counterparty, 'PayLife')
     const reason = refundReason(tx, RULES)
     assert.equal(reason, 'Guthaben aus der Kreditkartenabrechnung PayLife')
     assert.equal(refundNote(reason!), '⚠ Erstattung — in bookamat als Aufwandsminderung buchen (Guthaben aus der Kreditkartenabrechnung PayLife)')
@@ -181,8 +194,8 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
 
   test('„Wien 3/6/7/11/15 Schwechat Gerasd“ paying, a purpose that names neither the Finanzamt nor the Abgabenkonto: „Finanzamt“, and refundNote says how to book it in bookamat', () => {
     const tx = bankCredit(FA_CREDIT, '1.250,00')
-    // the parser's counterparty is the purpose line: by name the Finanzamt was not seen
-    assert.equal(tx.counterparty, 'Rückzahlung Guthaben')
+    // the parser's counterparty is the account's holder, which names no Finanzamt either
+    assert.equal(tx.counterparty, FA_HOLDER)
     assert.ok(!FINANZAMT_PATTERN.test(tx.counterparty) && !/abgabenkonto/i.test(tx.reference))
     const reason = refundReason(tx, RULES)
     assert.equal(reason, 'Finanzamt')
@@ -202,7 +215,7 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
 
   test('the office’s name as the holder counts too („FINANZAMT OESTERREICH“), whatever the purpose says', () => {
     const tx = bankCredit(`Gutschrift Überweisung                       FE/900002041|BUNDATWWXXX ${FA_IBAN} FINANZAMT OESTERREICH|Rückzahlung ESt 2025`, '412,00')
-    assert.equal(tx.counterparty, 'Rückzahlung ESt 2025')
+    assert.equal(tx.counterparty, 'FINANZAMT OESTERREICH')
     assert.equal(refundReason(tx, []), 'Finanzamt')
   })
 
@@ -246,15 +259,15 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
 
   test('the SVS paying back contributions, with a purpose line: „Sozialversicherung“ by its account’s holder — with a BIC (the holder cut by the bank), without one, and a draft’s row without the CSV’s columns', () => {
     const withBic = bankCredit(SVS_WITH_BIC, '412,00')
-    // the parser's counterparty is the purpose line, which names no authority
-    assert.equal(withBic.counterparty, 'Beitragsgutschrift 2/2026')
-    assert.ok(!SVS_PATTERN.test(withBic.counterparty))
+    // the parser's counterparty is the account's holder (cut by the bank), which names the SVS
+    assert.equal(withBic.counterparty, 'Sozialversicherungsansta')
+    assert.ok(SVS_PATTERN.test(withBic.counterparty))
     assert.equal(authorityCredit(withBic), 'Sozialversicherung')
     const reason = refundReason(withBic, RULES)
     assert.equal(reason, 'Sozialversicherung')
     assert.equal(refundNote(reason!), SVS_CREDIT_NOTE)
     const noBic = bankCredit(SVS_NO_BIC, '412,00')
-    assert.equal(noBic.counterparty, 'Beitragsgutschrift 2/2026')
+    assert.equal(noBic.counterparty, 'Sozialvers.Anstalt d. Selbstaendige')
     assert.equal(refundReason(noBic, RULES), 'Sozialversicherung')
     // as the booking route gets a row from a draft: no raw columns, the bank text in the reference
     assert.equal(refundReason(credit('Beitragsgutschrift 2/2026', SVS_WITH_BIC, 412), []), 'Sozialversicherung')
@@ -265,7 +278,7 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
   test('a holder named by the SVS’s acronym is the SVS — a client called „SVS Consulting GmbH“ too, as without a purpose line', () => {
     assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/900002070|BKAUATWWXXX ${SVS_IBAN} SVS|Gutschrift Q1`, '50,00'), []), 'Sozialversicherung')
     const consulting = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002071|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH|Projekt Juli`, '900,00')
-    assert.equal(consulting.counterparty, 'Projekt Juli')
+    assert.equal(consulting.counterparty, 'SVS Consulting GmbH')
     assert.equal(refundReason(consulting, []), 'Sozialversicherung')
     const noPurpose = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002072|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH`, '900,00')
     assert.equal(noPurpose.counterparty, 'SVS Consulting GmbH')
@@ -274,21 +287,21 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
 
   test('a client’s text naming the Finanzamt or the Sozialversicherung is no refund: asked, naming who paid (authorityMention, its note)', () => {
     const fa = bankCredit(CLIENT_FA, '450,00')
-    assert.equal(fa.counterparty, 'Workshop Finanzamt Wien')
+    assert.equal(fa.counterparty, 'Muster GmbH')
     assert.equal(authorityCredit(fa), null)
     assert.equal(refundReason(fa, RULES), null)
     assert.deepEqual(authorityMention(fa), { authority: 'Finanzamt', holder: 'Muster GmbH' })
     assert.equal(authorityMentionNote({ authority: 'Finanzamt', holder: 'Muster GmbH' }), FA_NOTE)
     assert.equal(authorityMentionNoteOf(fa), FA_NOTE)
     const club = bankCredit(CLUB_SVS, '1.000,00')
-    assert.equal(club.counterparty, 'Honorar Juli abzgl. Sozialversicherung')
+    assert.equal(club.counterparty, 'Verein Muster')
     assert.equal(refundReason(club, RULES), null)
     assert.deepEqual(authorityMention(club), { authority: 'Sozialversicherung', holder: 'Verein Muster' })
     assert.equal(authorityMentionNote({ authority: 'Sozialversicherung', holder: 'Verein Muster' }), SVS_NOTE)
     assert.equal(authorityMentionNoteOf(club), SVS_NOTE)
-    // a purpose over two lines: the parser keeps the last as the counterparty, the mention reads them all
+    // a purpose over two lines: the parser keeps the holder as the counterparty, the mention reads them all
     const twoLines = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002073|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Finanzamt Wien|Juli 2026 Teil 2`, '450,00')
-    assert.equal(twoLines.counterparty, 'Juli 2026 Teil 2')
+    assert.equal(twoLines.counterparty, 'Muster GmbH')
     assert.equal(refundReason(twoLines, RULES), null)
     assert.equal(authorityMentionNoteOf(twoLines), FA_NOTE)
     // nothing to ask: a text naming neither, or the Finanzamt's place only in a client's purpose
@@ -302,7 +315,7 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
     assert.equal(refundReason(withWord, []), 'Finanzamt')
     assert.equal(authorityMention(withWord), null)
     const without = bankCredit(`Gutschrift Überweisung                       FE/900002077|BUNDATWWXXX ${STATE_IBAN} Republik Oesterreich|Rückzahlung Finanzamt 2025`, '412,00')
-    assert.equal(without.counterparty, 'Rückzahlung Finanzamt 2025')
+    assert.equal(without.counterparty, 'Republik Oesterreich')
     assert.equal(authorityCredit(without), null)
     assert.equal(refundReason(without, []), null)
     assert.deepEqual(authorityMention(without), { authority: 'Finanzamt', holder: 'Republik Oesterreich' })
@@ -315,11 +328,16 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
   test('the holder decides when the bank prints one; without one the counterparty, as before (a holder on a line of its own before the purpose, no IBAN in the text)', () => {
     // a client's purpose naming the SVS: the holder is no authority
     assert.equal(authorityCredit(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002079|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Rückzahlung Sozialversicherung`, '80,00')), null)
-    // the holder on a line of its own, then the purpose: none is read, the purpose line decides
+    // the holder on a line of its own, then the purpose: no payer can be read, and no purpose
+    // line decides (PR „Payer names“) — the row asks, with the SVS's two-way advice
     const ownLine = (purpose: string) => bankCredit(`Gutschrift Überweisung                       FE/900002080|BKAUATWWXXX ${SVS_IBAN}|Sozialversicherungsanstalt|${purpose}`, '80,00')
-    assert.equal(authorityCredit(ownLine('Rückzahlung Sozialversicherung')), 'Sozialversicherung')
+    const unclearSvs = '⚠ Der Text nennt die Sozialversicherung; wer gezahlt hat, ist nicht eindeutig — Kundenzahlung (dann Einnahme) oder Gutschrift der Sozialversicherung (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.'
+    assert.equal(authorityCredit(ownLine('Rückzahlung Sozialversicherung')), null)
+    assert.equal(refundReason(ownLine('Rückzahlung Sozialversicherung'), []), null)
+    assert.equal(refundQuestion(ownLine('Rückzahlung Sozialversicherung'), []), unclearSvs)
     assert.equal(refundReason(ownLine('Beitragsgutschrift 2/2026'), []), null)
     assert.equal(authorityMention(ownLine('Beitragsgutschrift 2/2026')), null)
+    assert.equal(refundQuestion(ownLine('Beitragsgutschrift 2/2026'), []), unclearSvs)
     // no IBAN in the text (a draft's row as the route gets it)
     assert.equal(authorityCredit(credit('Sozialvers.Anstalt d.Selbst.', 'Gutschrift|Rückzahlung')), 'Sozialversicherung')
     assert.equal(authorityCredit(credit('FINANZAMT OESTERREICH', 'Gutschrift|Rückzahlung')), 'Finanzamt')
@@ -375,7 +393,7 @@ describe('refundReason — a client payment stays income', () => {
   })
 
   test('a private deposit is booked by its own rule, never as a refund', () => {
-    const tx = credit('Konrad Testmann', 'Gutschrift|NTSBDEB1XXX DE36100110012345678901 Konrad Testmann|Privateinlage')
+    const tx = credit('Konrad Testmann', 'Gutschrift|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Privateinlage')
     assert.equal(isPrivateDeposit(tx), true)
     assert.equal(refundReason(tx, [rule('Privat', ['Testmann'])]), null)
   })

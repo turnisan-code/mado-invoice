@@ -14,6 +14,7 @@ import { LINE_TEXT, type LineSettings } from './book'
 import { transactionOfCells } from './csv-parser'
 import { bookingDateOf } from './booking-dates'
 import { normIban } from './own-transfer'
+import { withoutRefundQuestion } from './refunds'
 import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
 import { receiptSearchForPage } from './receipt-state'
@@ -171,11 +172,14 @@ export async function analyseStored(
       // whatever the owner said about it
       const docBooking = b.line.status === 'open' ? dup.documentMatches.get(b.line.id) : undefined
       const madoDocument = b.madoDocument ?? (docBooking ? LINE_TEXT.madoBooking(docBooking.title, docBooking.id) : null)
+      // A credit that is a Mado document's money asks no more whether it is a refund (Bookmatic
+      // lib/matcher.ts processIncomeTransaction: Mado rows never reach the refund question)
+      const shown = madoDocument && b.kind === 'bank_income' ? { ...row, match_note: withoutRefundQuestion(row.match_note) } : row
       return {
         line, kind: b.kind, year: b.year, invoicePayment: paid.has(b.line.line_key), madoDocument,
         gate: b.line.status === 'open' ? gateOf(b) : null, accountGate: accountGate(settings, b.tx, listsOf(b.year)),
         receiptDropped: b.kind === 'expense' && !!b.line.receipt_path && !receiptKept(b.line, b.built.row as MatchedTransaction),
-        row, booking: bookingOf.get(b.line.id) ?? null,
+        row: shown, booking: bookingOf.get(b.line.id) ?? null,
       }
     }),
     accounts,
