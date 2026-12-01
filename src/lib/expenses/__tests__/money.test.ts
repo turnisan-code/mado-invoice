@@ -90,7 +90,7 @@ describe('amountMatchesTransaction — gross or net of SPESEN, within 2 cents, c
     assert.deepEqual(wrong.slice(0, 5), [])
   })
   test('the net amount as the parser sets it from „SPESEN: 0,41“', () => {
-    const csv = 'AT000000000000000000;Bezahlung Karte                              MC/000000901|POS          27,60 0001 K002 03.07. 18:12|SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,41;04.07.2026;03.07.2026;-27,60;EUR'
+    const csv = 'AT000000000000000000;Bezahlung Karte                              MC/900002086|POS          27,60 0001 K002 03.07. 18:12|SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,41;04.07.2026;03.07.2026;-27,60;EUR'
     const [tx] = parseEasybankCsv(csv).transactions
     assert.deepEqual([tx.amount, tx.fee, tx.net_amount], [27.6, 0.41, 27.19])
     assert.deepEqual([27.19, 27.17, 27.16, 27.62, 27.63].map(c => amountMatchesTransaction(tx, c)), [true, true, false, true, false])

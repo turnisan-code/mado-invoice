@@ -30,9 +30,9 @@ function bankRow(col1: string, amount = '-28,30', date = '20.10.2026'): Easybank
   return transactions[0]
 }
 
-const PAYLIFE = `PAYLIFE ABRECHNUNG VOM 18.10.2026            OG/000000660|BAWAATWWXXX ${ISSUER_IBAN} PayLife`
-const CARD_PURCHASE = 'Bezahlung Karte                              MC/000000583|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'
-const AMEX_MERCHANT = 'Bezahlung Karte                              MC/000000640|POS          120,00 0001 K002 19.10. 12:05|AMEX TRAVEL\\WIEN'
+const PAYLIFE = `PAYLIFE ABRECHNUNG VOM 18.10.2026            OG/900001022|BAWAATWWXXX ${ISSUER_IBAN} PayLife`
+const CARD_PURCHASE = 'Bezahlung Karte                              MC/900001005|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'
+const AMEX_MERCHANT = 'Bezahlung Karte                              MC/900001019|POS          120,00 0001 K002 19.10. 12:05|AMEX TRAVEL\\WIEN'
 
 const PAYLIFE_SETTLEMENT: CardSettlement = { issuer: 'PayLife', where: 'im PayLife Serviceportal', statementDate: '2026-10-18', month: '10/2026' }
 
@@ -45,53 +45,53 @@ describe('cardSettlement — a card issuer’s settlement in the bank CSV', () =
   })
 
   test('an issuer as the debit’s holder, whatever the wording', () => {
-    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000664|BKAUATWWXXX ${BANK_IBAN} card complete Service Bank AG|Monatsrechnung 10/2026`)),
+    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900001026|BKAUATWWXXX ${BANK_IBAN} card complete Service Bank AG|Monatsrechnung 10/2026`)),
       { issuer: 'card complete', where: 'im Kundenportal von card complete', statementDate: null, month: '10/2026' })
-    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000665|GIBAATWWXXX ${BANK_IBAN} DC Bank AG|Kartenkonto 4711`)),
+    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900001027|GIBAATWWXXX ${BANK_IBAN} DC Bank AG|Kartenkonto 4711`)),
       { issuer: 'Diners Club', where: 'im Kundenportal von Diners Club', statementDate: null, month: '10/2026' })
-    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000666|BKAUATWWXXX ${BANK_IBAN} American Express Europe S.A.|Lastschrift`)),
+    assert.deepEqual(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900001028|BKAUATWWXXX ${BANK_IBAN} American Express Europe S.A.|Lastschrift`)),
       { issuer: 'American Express', where: 'im Kundenportal von American Express', statementDate: null, month: '10/2026' })
   })
 
   test('an issuer named in the text with „Abrechnung“', () => {
     // the holder is the card's bank, not an issuer of the table
-    assert.deepEqual(cardSettlement(bankRow(`DINERS CLUB ABRECHNUNG 10/2026               OG/000000667|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10', '05.11.2026')),
+    assert.deepEqual(cardSettlement(bankRow(`DINERS CLUB ABRECHNUNG 10/2026               OG/900001029|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10', '05.11.2026')),
       { issuer: 'Diners Club', where: 'im Kundenportal von Diners Club', statementDate: null, month: '10/2026' })
     // „Abrechnung“ right before the issuer; PayLife's wording without its account (IMPORT-5)
-    assert.deepEqual(cardSettlement(bankRow('Abrechnung Diners Club 10/2026 VD/000000703', '-41,10', '05.11.2026')),
+    assert.deepEqual(cardSettlement(bankRow('Abrechnung Diners Club 10/2026 VD/900002032', '-41,10', '05.11.2026')),
       { issuer: 'Diners Club', where: 'im Kundenportal von Diners Club', statementDate: null, month: '10/2026' })
-    assert.deepEqual(cardSettlement(bankRow('PAYLIFE ABRECHNUNG VOM 18.10.2026 VD/000000704')), PAYLIFE_SETTLEMENT)
+    assert.deepEqual(cardSettlement(bankRow('PAYLIFE ABRECHNUNG VOM 18.10.2026 VD/900002033')), PAYLIFE_SETTLEMENT)
   })
 
   test('the generic wordings: the debiting bank, the card network or „Kreditkarte“ as issuer', () => {
     const generic = (col1: string) => cardSettlement(bankRow(col1))
-    assert.deepEqual(generic(`Abbuchung SEPA-Lastschrift                   OG/000000668|BKAUATWWXXX ${BANK_IBAN} Beispielbank AG|Kreditkartenabrechnung 10/2026`),
+    assert.deepEqual(generic(`Abbuchung SEPA-Lastschrift                   OG/900001030|BKAUATWWXXX ${BANK_IBAN} Beispielbank AG|Kreditkartenabrechnung 10/2026`),
       { issuer: 'Beispielbank AG', where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '10/2026' })
-    assert.deepEqual(generic('KREDITKARTENABRECHNUNG 09/2026 VD/000000669'),
+    assert.deepEqual(generic('KREDITKARTENABRECHNUNG 09/2026 VD/900001031'),
       { issuer: GENERIC_ISSUER, where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '09/2026' })
-    for (const col1 of ['Kartenabrechnung VD/000000670', 'Kreditkarten-Abrechnung VD/000000671', 'Karten-Abrechnung VD/000000672',
-      'Abrechnung Kreditkarte VD/000000673', 'Kreditkarte Abrechnung VD/000000674']) {
+    for (const col1 of ['Kartenabrechnung VD/900001032', 'Kreditkarten-Abrechnung VD/900001033', 'Karten-Abrechnung VD/900001034',
+      'Abrechnung Kreditkarte VD/900002002', 'Kreditkarte Abrechnung VD/900002003']) {
       assert.deepEqual(generic(col1), { issuer: GENERIC_ISSUER, where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '10/2026' }, col1)
     }
-    assert.equal(generic('MASTERCARD ABRECHNUNG 10/2026 VD/000000675')?.issuer, 'Mastercard')
-    assert.equal(generic('Master Card Abrechnung VD/000000676')?.issuer, 'Mastercard')
-    assert.deepEqual(generic('VISA Abrechnung VD/000000677'), { issuer: 'Visa', where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '10/2026' })
+    assert.equal(generic('MASTERCARD ABRECHNUNG 10/2026 VD/900002004')?.issuer, 'Mastercard')
+    assert.equal(generic('Master Card Abrechnung VD/900002005')?.issuer, 'Mastercard')
+    assert.deepEqual(generic('VISA Abrechnung VD/900002006'), { issuer: 'Visa', where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '10/2026' })
     // the network right next to „Abrechnung“: a word or two apart, hyphenated, or after it
-    assert.equal(generic('MASTERCARD GOLD ABRECHNUNG 10/2026 VD/000000705')?.issuer, 'Mastercard')
-    assert.equal(generic('VISA-Abrechnung 10/2026 VD/000000706')?.issuer, 'Visa')
-    assert.equal(generic('Abrechnung VISA Card 10/2026 VD/000000707')?.issuer, 'Visa')
+    assert.equal(generic('MASTERCARD GOLD ABRECHNUNG 10/2026 VD/900002034')?.issuer, 'Mastercard')
+    assert.equal(generic('VISA-Abrechnung 10/2026 VD/900002035')?.issuer, 'Visa')
+    assert.equal(generic('Abrechnung VISA Card 10/2026 VD/900002036')?.issuer, 'Visa')
     // „v. 18.10.2026“ is a statement date too
-    assert.equal(generic('Kreditkartenabrechnung v. 18.10.2026 VD/000000678')?.statementDate, '2026-10-18')
+    assert.equal(generic('Kreditkartenabrechnung v. 18.10.2026 VD/900002007')?.statementDate, '2026-10-18')
   })
 
   test('a holder field that is the payment’s text is no bank name', () => {
     // nothing after the IBAN, and the purpose is the last line: findCounterpartyAccount
     // takes it as the holder
-    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000679|BKAUATWWXXX ${BANK_IBAN}|Kreditkartenabrechnung 10/2026`))?.issuer, GENERIC_ISSUER)
+    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900002008|BKAUATWWXXX ${BANK_IBAN}|Kreditkartenabrechnung 10/2026`))?.issuer, GENERIC_ISSUER)
   })
 
   test('a transfer paying the card’s balance to the issuer is one too', () => {
-    assert.deepEqual(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/000000680|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Ausgleich Kartenkonto`, '-512,40', '02.11.2026')),
+    assert.deepEqual(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/900002009|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Ausgleich Kartenkonto`, '-512,40', '02.11.2026')),
       { issuer: 'PayLife', where: 'im PayLife Serviceportal', statementDate: null, month: '11/2026' })
   })
 
@@ -100,34 +100,34 @@ describe('cardSettlement — a card issuer’s settlement in the bank CSV', () =
     assert.equal(cardSettlement(bankRow(AMEX_MERCHANT, '-120,00')), null)
     // the reason for that order: the merchant names an issuer
     assert.deepEqual(cardIssuerOf(bankRow(AMEX_MERCHANT, '-120,00')), { issuer: 'American Express', where: 'im Kundenportal von American Express', by: 'text' })
-    assert.equal(cardSettlement(bankRow('Bezahlung Karte MC/000000641 Kreditkartenabrechnung', '-10,00')), null)
+    assert.equal(cardSettlement(bankRow('Bezahlung Karte MC/900001020 Kreditkartenabrechnung', '-10,00')), null)
   })
 
   test('never a payment processor', () => {
-    assert.equal(cardSettlement(bankRow('Bezahlung Karte                              MC/000000611|E-COMM        12,00 276 K002 01.10. 10:00|KLARNA*THOMANN', '-12,00')), null)
-    assert.equal(cardSettlement(bankRow('PAYPAL *CARDSHOP Kreditkartenabrechnung      OG/000000681', '-12,00')), null)
+    assert.equal(cardSettlement(bankRow('Bezahlung Karte                              MC/900001015|E-COMM        12,00 276 K002 01.10. 10:00|KLARNA*THOMANN', '-12,00')), null)
+    assert.equal(cardSettlement(bankRow('PAYPAL *CARDSHOP Kreditkartenabrechnung      OG/900002010', '-12,00')), null)
     // PayPal's and Klarna's own SEPA debits
-    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000682|DEUTDEFFXXX ${SHOP_IBAN} PayPal Europe S.a r.l. et Cie S.C.A|1040123456789 PP.1234.PP . INTERNETBS, Ihr Einkauf bei INTERNETBS`, '-39,27')), null)
-    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000683|ESSESESSXXX ${SHOP_IBAN} Klarna Bank AB (publ)|Ihr Einkauf bei Thomann`, '-89,00')), null)
+    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900002011|DEUTDEFFXXX ${SHOP_IBAN} PayPal Europe S.a r.l. et Cie S.C.A|1040123456789 PP.1234.PP . INTERNETBS, Ihr Einkauf bei INTERNETBS`, '-39,27')), null)
+    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900002012|ESSESESSXXX ${SHOP_IBAN} Klarna Bank AB (publ)|Ihr Einkauf bei Thomann`, '-89,00')), null)
   })
 
   test('never the bank’s own fees', () => {
-    for (const col1 of ['Kontoführung 10/2026 VD/000000684', 'Abschluss per 30.09.2026 VD/000000685', 'Entgeltabrechnung 3. Quartal 2026 VD/000000686',
-      'Kartenentgelt Debitkarte 2026 VD/000000687', 'Kontoabschluss Kreditkarte Abrechnung VD/000000688']) {
+    for (const col1 of ['Kontoführung 10/2026 VD/900002013', 'Abschluss per 30.09.2026 VD/900002014', 'Entgeltabrechnung 3. Quartal 2026 VD/900002015',
+      'Kartenentgelt Debitkarte 2026 VD/900002016', 'Kontoabschluss Kreditkarte Abrechnung VD/900002017']) {
       assert.equal(cardSettlement(bankRow(col1, '-6,90')), null, col1)
     }
   })
 
   test('never another „Abrechnung“, nor a card inside another compound (decisions L7)', () => {
     for (const col1 of [
-      `Abbuchung SEPA-Lastschrift                   OG/000000689|BKAUATWWXXX ${SHOP_IBAN} Wien Energie GmbH|Jahresabrechnung 2026`,
-      `Abbuchung SEPA-Lastschrift                   OG/000000690|BKAUATWWXXX ${SHOP_IBAN} Hausverwaltung Muster|Betriebskostenabrechnung 2025`,
-      `Magenta Festnetz Rechnung 920191840126 vom 05.10.2026 - D|etails OG/000000691|BKAUATWWXXX ${SHOP_IBAN} Magenta Telekom`,
-      'Tankkartenabrechnung 10/2026 VD/000000692',
-      'Fahrkartenabrechnung 10/2026 VD/000000693',
-      `Abbuchung SEPA-Lastschrift                   OG/000000694|BKAUATWWXXX ${SHOP_IBAN} Druckerei Muster|Visitenkarten-Abrechnung 10/2026`,
-      'Visitenkarten Abrechnung VD/000000695',
-      'Eintrittskartenabrechnung Konzert VD/000000696',
+      `Abbuchung SEPA-Lastschrift                   OG/900002018|BKAUATWWXXX ${SHOP_IBAN} Wien Energie GmbH|Jahresabrechnung 2026`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002019|BKAUATWWXXX ${SHOP_IBAN} Hausverwaltung Muster|Betriebskostenabrechnung 2025`,
+      `Magenta Festnetz Rechnung 920191840126 vom 05.10.2026 - D|etails OG/900002020|BKAUATWWXXX ${SHOP_IBAN} Magenta Telekom`,
+      'Tankkartenabrechnung 10/2026 VD/900002021',
+      'Fahrkartenabrechnung 10/2026 VD/900002022',
+      `Abbuchung SEPA-Lastschrift                   OG/900002023|BKAUATWWXXX ${SHOP_IBAN} Druckerei Muster|Visitenkarten-Abrechnung 10/2026`,
+      'Visitenkarten Abrechnung VD/900002024',
+      'Eintrittskartenabrechnung Konzert VD/900002025',
     ]) {
       assert.equal(cardSettlement(bankRow(col1, '-55,00')), null, col1)
     }
@@ -136,22 +136,22 @@ describe('cardSettlement — a card issuer’s settlement in the bank CSV', () =
   test('a statement’s compound beside the name counts as „Abrechnung“, read by the parser with a bank as holder: „PAYLIFE MONATSABRECHNUNG“, „PayLife Kreditkartenabrechnung“, „Kartenabrechnung PayLife“, „Mastercard Monatsabrechnung“', () => {
     const paylife = { issuer: 'PayLife', where: 'im PayLife Serviceportal', statementDate: null, month: '10/2026' }
     for (const text of ['PAYLIFE MONATSABRECHNUNG 10/2026            ', 'PayLife Kreditkartenabrechnung 10/2026      ', 'Kartenabrechnung PayLife 10/2026            ', 'PayLife Karten-Abrechnung 10/2026           ']) {
-      assert.deepEqual(cardSettlement(bankRow(`${text} OG/000000801|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10')), paylife, text)
+      assert.deepEqual(cardSettlement(bankRow(`${text} OG/900002066|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10')), paylife, text)
     }
-    assert.deepEqual(cardSettlement(bankRow(`Mastercard Monatsabrechnung 10/2026          OG/000000811|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10')),
+    assert.deepEqual(cardSettlement(bankRow(`Mastercard Monatsabrechnung 10/2026          OG/900002076|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG`, '-41,10')),
       { issuer: 'Mastercard', where: GENERIC_STATEMENT_WHERE, statementDate: null, month: '10/2026' })
-    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000812|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG|DINERS CLUB MONATSABRECHNUNG 10/2026`, '-41,10'))?.issuer, 'Diners Club')
+    assert.equal(cardSettlement(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900002077|GIBAATWWXXX ${BANK_IBAN} Beispielbank AG|DINERS CLUB MONATSABRECHNUNG 10/2026`, '-41,10'))?.issuer, 'Diners Club')
   })
 
   test('never a merchant’s debit whose purpose names a card issuer or network beside another „Abrechnung“ (IMPORT-5)', () => {
     for (const col1 of [
-      `Hotel Muster Abrechnung Zimmer 12 bez. PayLife OG/000000708|BKAUATWWXXX ${SHOP_IBAN} Hotel Muster GmbH`,
-      `Abbuchung SEPA-Lastschrift                   OG/000000709|BKAUATWWXXX ${SHOP_IBAN} Hotel Muster GmbH|Abrechnung Zimmer 12 bezahlt mit PayLife`,
-      `Abbuchung SEPA-Lastschrift                   OG/000000710|BKAUATWWXXX ${SHOP_IBAN} OEBB Personenverkehr|Fahrkartenabrechnung bez. PayLife`,
-      `Abbuchung SEPA-Lastschrift                   OG/000000711|BKAUATWWXXX ${SHOP_IBAN} Visumservice GmbH|Visa-Gebuehr Abrechnung 4711`,
+      `Hotel Muster Abrechnung Zimmer 12 bez. PayLife OG/900002037|BKAUATWWXXX ${SHOP_IBAN} Hotel Muster GmbH`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002038|BKAUATWWXXX ${SHOP_IBAN} Hotel Muster GmbH|Abrechnung Zimmer 12 bezahlt mit PayLife`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002039|BKAUATWWXXX ${SHOP_IBAN} OEBB Personenverkehr|Fahrkartenabrechnung bez. PayLife`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002040|BKAUATWWXXX ${SHOP_IBAN} Visumservice GmbH|Visa-Gebuehr Abrechnung 4711`,
       // another compound right beside the name is none either
-      `Abbuchung SEPA-Lastschrift                   OG/000000712|BKAUATWWXXX ${SHOP_IBAN} OEBB Personenverkehr|Fahrkartenabrechnung PayLife 10/2026`,
-      `Abbuchung SEPA-Lastschrift                   OG/000000713|BKAUATWWXXX ${SHOP_IBAN} Muster Hausverwaltung|VISA Betriebskostenabrechnung 2026`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002041|BKAUATWWXXX ${SHOP_IBAN} OEBB Personenverkehr|Fahrkartenabrechnung PayLife 10/2026`,
+      `Abbuchung SEPA-Lastschrift                   OG/900002042|BKAUATWWXXX ${SHOP_IBAN} Muster Hausverwaltung|VISA Betriebskostenabrechnung 2026`,
     ]) {
       const tx = bankRow(col1, '-180,00')
       assert.equal(tx.type, 'expense', col1)
@@ -160,9 +160,9 @@ describe('cardSettlement — a card issuer’s settlement in the bank CSV', () =
   })
 
   test('never an own transfer or an account in the owner’s name, whatever the purpose says', () => {
-    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/000000697|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME}|Ausgleich Kreditkartenabrechnung`, '-300,00')), null)
-    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/000000698|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME} e.U.|Kreditkartenabrechnung 10/2026`, '-300,00')), null)
-    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/000000699|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME}|PayLife Ausgleich`, '-300,00')), null)
+    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/900002026|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME}|Ausgleich Kreditkartenabrechnung`, '-300,00')), null)
+    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/900002027|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME} e.U.|Kreditkartenabrechnung 10/2026`, '-300,00')), null)
+    assert.equal(cardSettlement(bankRow(`Abbuchung Echtzeitüberweisung                FE/900002028|NTSBDEB1XXX ${PRIVATE} ${OWNER_NAME}|PayLife Ausgleich`, '-300,00')), null)
   })
 
   test('only debits', () => {
@@ -183,14 +183,14 @@ describe('cardSettlement — a card issuer’s settlement in the bank CSV', () =
   })
 
   test('an impossible date („VOM 31.02.2026“) is no Rechnungsdatum; the month falls back to the bank date', () => {
-    assert.deepEqual(cardSettlement(bankRow(`PAYLIFE ABRECHNUNG VOM 31.02.2026            OG/000000660|BAWAATWWXXX ${ISSUER_IBAN} PayLife`, '-28,30', '03.03.2026')),
+    assert.deepEqual(cardSettlement(bankRow(`PAYLIFE ABRECHNUNG VOM 31.02.2026            OG/900001022|BAWAATWWXXX ${ISSUER_IBAN} PayLife`, '-28,30', '03.03.2026')),
       { issuer: 'PayLife', where: 'im PayLife Serviceportal', statementDate: null, month: '03/2026' })
   })
 })
 
 describe('cardIssuerOf and issuerCreditReason — the issuers, shared with the refunds of credits', () => {
   test('by holder before text', () => {
-    assert.deepEqual(cardIssuerOf(bankRow(`Abbuchung SEPA-Lastschrift                   OG/000000700|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Amex Umstellung`)),
+    assert.deepEqual(cardIssuerOf(bankRow(`Abbuchung SEPA-Lastschrift                   OG/900002029|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Amex Umstellung`)),
       { issuer: 'PayLife', where: 'im PayLife Serviceportal', by: 'holder' })
     assert.equal(cardIssuerOf(null), null)
     assert.equal(cardIssuerOf({ reference: 'Büromaterial Muster' }), null)
@@ -198,12 +198,12 @@ describe('cardIssuerOf and issuerCreditReason — the issuers, shared with the r
     assert.ok(CARD_ISSUERS.every(i => !i.pattern.global && !i.pattern.sticky))
   })
   test('the issuer as the payer of a credit: a refund of the settlement, and refundNote says to book it in bookamat', () => {
-    const reason = issuerCreditReason(bankRow(`Gutschrift Echtzeitüberweisung               FE/000000701|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Guthaben Kartenkonto`, '12,90'))
+    const reason = issuerCreditReason(bankRow(`Gutschrift Echtzeitüberweisung               FE/900002030|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Guthaben Kartenkonto`, '12,90'))
     assert.equal(reason, 'Guthaben aus der Kreditkartenabrechnung PayLife')
     assert.equal(refundNote(reason!), '⚠ Erstattung — in bookamat als Aufwandsminderung buchen (Guthaben aus der Kreditkartenabrechnung PayLife)')
   })
   test('an issuer only named in a client’s text is no refund', () => {
-    const tx = bankRow(`Gutschrift Echtzeitüberweisung               FE/000000702|BKAUATWWXXX ${SHOP_IBAN} Muster GmbH|Workshop bezahlt per Amex`, '450,00')
+    const tx = bankRow(`Gutschrift Echtzeitüberweisung               FE/900002031|BKAUATWWXXX ${SHOP_IBAN} Muster GmbH|Workshop bezahlt per Amex`, '450,00')
     assert.equal(cardIssuerOf(tx)?.by, 'text')
     assert.equal(issuerCreditReason(tx), null)
     assert.equal(issuerCreditReason(null), null)

@@ -357,7 +357,7 @@ export function parseCsv(text: string): ParsedStatement {
 // easybank exports a statement without a header: IBAN; Buchungstext; Buchungsdatum; Valutadatum;
 // Betrag; Währung. „|“ in the Buchungstext is a line break (at 57 characters, or before a new
 // field), and the payer of a credit stands after its BIC and IBAN („Gutschrift|NTSBDEB1XXX
-// DE36… Max Muster|RN-202605010“). Read by the rules of Bookmatic's parser (lib/csv-parser.ts,
+// DE36… Max Muster|RN-202605943“). Read by the rules of Bookmatic's parser (lib/csv-parser.ts,
 // lib/booking-dates.ts), so both apps date and name a line alike. Every line is a transaction; a
 // header line, should one appear, is skipped, and every other line not read is named.
 
@@ -369,7 +369,7 @@ const EB_TEXT_IBAN = '[A-Z]{2}\\d{2}[A-Z0-9]{10,30}'
 const EB_BIC_IBAN = new RegExp(`^${EB_BIC}\\s+${EB_TEXT_IBAN}`)
 const EB_BIC_IBAN_NAME = new RegExp(`^${EB_BIC}\\s+${EB_TEXT_IBAN}\\s+(.+)`)
 const EB_BARE_BIC = new RegExp(`^${EB_BIC}$`)
-// A card payment („MC/000000901“): its credit is a merchant's refund, dated by the bank.
+// A card payment („MC/900002086“): its credit is a merchant's refund, dated by the bank.
 const EB_CARD = /\bMC\/\d{6,}/
 // A Valutadatum this many days before the Buchungsdatum at most is the day the money moved.
 const EB_VALUTA_LAG = 7

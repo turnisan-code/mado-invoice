@@ -31,13 +31,13 @@ const row = (col1: string) => ({
   raw: { col0: OWN, col1, col2: '03.07.2026', col3: '03.07.2026', col4: '-3.500,00', col5: 'EUR' },
 })
 
-const SAME_LINE = `Abbuchung Echtzeitüberweisung FE/000000662|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|Private Auszahlung`
-const END_OF_TEXT = `Abbuchung SEPA-Zahlung (EU-Raum) VB/000000593|NTSBDEB1XXX ${PRIVATE} Konrad Testmann`
-const NEXT_LINE = 'Gutschrift Echtzeitüberweisung FE/000000600|BKAUATWWXXX LT121000011101001000|Beispiel GmbH'
-const RENT = `Abbuchung Dauerauftrag BG/000000650|BKAUATWWXXX ${OTHER} Mustermann Max|Büromiete Musterstraße 1Konrad Testmann`
-const POLICY = `Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/000000660|BKAUATWWXXX ${PRIVATE}|Muster Versicherung Speziale Krankenversich`
-const FINANZAMT = 'Abbuchung Echtzeitüberweisung FE/000000640|GB29NWBK60161331926819 Wien 3/6/7/11/15 Schwechat Gerasd|2607/09+88300E'
-const CARD = 'Bezahlung Karte MC/000000665|E-COMM 9,57 USD 0,00 01.11. 23:26|ADOBE SYSTEMS SOFTWARE\\SAGGAR'
+const SAME_LINE = `Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|Private Auszahlung`
+const END_OF_TEXT = `Abbuchung SEPA-Zahlung (EU-Raum) VB/900002044|NTSBDEB1XXX ${PRIVATE} Konrad Testmann`
+const NEXT_LINE = 'Gutschrift Echtzeitüberweisung FE/900001009|BKAUATWWXXX LT121000011101001000|Beispiel GmbH'
+const RENT = `Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX ${OTHER} Mustermann Max|Büromiete Musterstraße 1Konrad Testmann`
+const POLICY = `Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/900001022|BKAUATWWXXX ${PRIVATE}|Muster Versicherung Speziale Krankenversich`
+const FINANZAMT = 'Abbuchung Echtzeitüberweisung FE/900001019|GB29NWBK60161331926819 Wien 3/6/7/11/15 Schwechat Gerasd|2601/03+10000E'
+const CARD = 'Bezahlung Karte MC/900001027|E-COMM 9,57 USD 0,00 01.11. 23:26|ADOBE SYSTEMS SOFTWARE\\SAGGAR'
 
 describe('findCounterpartyAccount — the holder next to the IBAN', () => {
   test('on the same line, a reference line following', () => {
@@ -59,10 +59,10 @@ describe('findCounterpartyAccount — the holder next to the IBAN', () => {
   })
   test('a card row has no account: BIC-shaped words are none', () => {
     assert.equal(findCounterpartyAccount(CARD, OWN), null)
-    assert.equal(findCounterpartyAccount('Bezahlung Karte MC/000000640|POS 23,90 0001 K002 19.10. 12:05|BROTHERS COFFEE\\WIEN', OWN), null)
+    assert.equal(findCounterpartyAccount('Bezahlung Karte MC/900001019|POS 23,90 0001 K002 19.10. 12:05|BROTHERS COFFEE\\WIEN', OWN), null)
   })
   test('an IBAN with letters (IE) is read whole', () => {
-    assert.deepEqual(findCounterpartyAccount('X VB/000000594|AIBKIE2DXXX IE29AIBK93115212345678 Konrad Testmann', OWN),
+    assert.deepEqual(findCounterpartyAccount('X VB/900001007|AIBKIE2DXXX IE29AIBK93115212345678 Konrad Testmann', OWN),
       { iban: 'IE29AIBK93115212345678', holder: 'Konrad Testmann' })
   })
   test('no prefix of a longer token: a wrong length is no IBAN', () => {
@@ -144,7 +144,7 @@ describe('privateGuessOnBusiness — a private guess booked on a business Steuer
 describe('withInvoiceQuestion — an own transfer naming an invoice asks „Auslagenersatz?“ where no suggestion does', () => {
   const missing = '⚠ Überweisung auf dein eigenes Konto — Konten von bookamat nicht ladbar: Steuerkonto „Privatentnahmen (allgemein)“, „Keine Vorsteuer“, 0 % selbst wählen oder neu analysieren'
   test('appended with its number', () => {
-    const own = ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000671|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|Auslage Thomann RE-12345`))
+    const own = ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900001033|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|Auslage Thomann RE-12345`))
     assert.equal(withInvoiceQuestion(missing, own!),
       `${missing} · ⚠ Rechnungsnummer „RE-12345“ im Text — Auslagenersatz? Dann die Ausgabe selbst gesondert buchen.`)
   })
@@ -159,8 +159,8 @@ describe('ownTransfer — a transfer between this account and one of the owner�
     assert.deepEqual(ownTransfer(row(END_OF_TEXT)), { iban: PRIVATE, holder: 'Konrad Testmann', invoiceRef: null })
   })
   test('the name on the next (last) line, and in reversed order', () => {
-    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000601|RLNWATWWXXX ${OTHER}|Testmann, Konrad`))?.iban, OTHER)
-    assert.equal(ownTransfer(row(`Gutschrift Echtzeitüberweisung FE/000000602|RLNWATWW ${OTHER} TESTMANN KONRAD|Private Einzahlung`))?.holder, 'TESTMANN KONRAD')
+    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900001010|RLNWATWWXXX ${OTHER}|Testmann, Konrad`))?.iban, OTHER)
+    assert.equal(ownTransfer(row(`Gutschrift Echtzeitüberweisung FE/900001011|RLNWATWW ${OTHER} TESTMANN KONRAD|Private Einzahlung`))?.holder, 'TESTMANN KONRAD')
   })
   test('the owner’s name only in the reference (office rent) is none', () => {
     assert.equal(ownTransfer(row(RENT)), null)
@@ -172,18 +172,18 @@ describe('ownTransfer — a transfer between this account and one of the owner�
     assert.equal(ownTransfer(row(FINANZAMT)), null)
   })
   test('a company form or a title is another holder', () => {
-    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000672|NTSBDEB1XXX ${PRIVATE} Konrad Testmann e.U.|Umbuchung`)), null)
-    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000673|NTSBDEB1XXX ${PRIVATE} Mag. Konrad Testmann`)), null)
+    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900001034|NTSBDEB1XXX ${PRIVATE} Konrad Testmann e.U.|Umbuchung`)), null)
+    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900002002|NTSBDEB1XXX ${PRIVATE} Mag. Konrad Testmann`)), null)
   })
   test('his business account (Musterbank) comes first: no Privatentnahme, holder or not', () => {
-    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000670|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} Konrad Testmann|Umbuchung`)), null)
+    assert.equal(ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900001032|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} Konrad Testmann|Umbuchung`)), null)
   })
   test('an invoice number in the text is kept (Auslagenersatz?)', () => {
-    const ref = (purpose: string) => ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/000000671|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|${purpose}`))?.invoiceRef
+    const ref = (purpose: string) => ownTransfer(row(`Abbuchung Echtzeitüberweisung FE/900001033|NTSBDEB1XXX ${PRIVATE} Konrad Testmann|${purpose}`))?.invoiceRef
     assert.equal(ref('Auslage Thomann RE-12345'), 'RE-12345')
-    assert.equal(ref('RN-202605010'), 'RN-202605010')
+    assert.equal(ref('RN-202605943'), 'RN-202605943')
     assert.equal(ref('Rg 4711 Studio'), 'Rg 4711')
-    assert.equal(ref('Rechnung 921707510426'), 'Rechnung 921707510426')
+    assert.equal(ref('Rechnung 987654321098'), 'Rechnung 987654321098')
     assert.equal(ref('Rechnungsnr. 123'), 'Rechnungsnr. 123')
     assert.equal(ref('INV-260820-24'), 'INV-260820-24')
     assert.equal(ref('Private Auszahlung'), null)
@@ -208,7 +208,7 @@ describe('ownTransfer — a transfer between this account and one of the owner�
 describe('ownerNameInText — the owner’s name outside the holder field', () => {
   test('in a policy’s reference (Muster Versicherung): yes, across the line break too', () => {
     assert.equal(ownerNameInText(POLICY), true)
-    assert.equal(ownerNameInText('Praemie 2026, Vers.-Nr.1, Testm|ann Konrad|OG/000000660|BKAUATWWXXX DE89370400440532013000|Beispiel Versicherung'), true)
+    assert.equal(ownerNameInText('Praemie 2026, Vers.-Nr.1, Testm|ann Konrad|OG/900001022|BKAUATWWXXX DE89370400440532013000|Beispiel Versicherung'), true)
     assert.equal(ownerNameInText(RENT), true)
   })
   test('as the holder only: no', () => {
@@ -216,7 +216,7 @@ describe('ownerNameInText — the owner’s name outside the holder field', () =
     assert.equal(ownerNameInText(END_OF_TEXT, 'Konrad Testmann'), false)
   })
   test('the surname alone never counts', () => {
-    assert.equal(ownerNameInText('GOOGLE WORKSPACE_TESTM|OG/000000610|CITIIE2XXXX IE29AIBK93115212345678|Google Cloud EMEA Limited'), false)
+    assert.equal(ownerNameInText('GOOGLE WORKSPACE_TESTM|OG/900001014|CITIIE2XXXX IE29AIBK93115212345678|Google Cloud EMEA Limited'), false)
     assert.equal(ownerNameInText('Testmann Studio|Rechnung 12'), false)
     assert.equal(ownerNameInText(null), false)
   })

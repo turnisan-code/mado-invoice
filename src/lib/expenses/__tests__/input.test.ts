@@ -11,7 +11,7 @@ const OWN = 'AT611904300234573201'
 const LINE_ID = '0b9c8b1e-6c1f-4b8e-9d2a-1f2e3d4c5b6a'
 
 test('a stored line comes from its cells: the signed amount, the Buchungsdatum, SPESEN, the payee', () => {
-  const debit = lineRecord({ key: 'k1', cells: [OWN, 'Bezahlung Karte MC/000000901|POS 4711 D002 12.06. 09:15|SPESEN: 1,50|Musterladen', '15.06.2026', '15.06.2026', '-101,50', 'EUR'] })!
+  const debit = lineRecord({ key: 'k1', cells: [OWN, 'Bezahlung Karte MC/900002086|POS 4711 D002 12.06. 09:15|SPESEN: 1,50|Musterladen', '15.06.2026', '15.06.2026', '-101,50', 'EUR'] })!
   assert.deepEqual([debit.amount, debit.booked_on, debit.value_on, debit.fee, debit.currency, debit.statement_iban], [-101.5, '2026-06-15', '2026-06-15', 1.5, 'EUR', OWN])
   const credit = lineRecord({ key: 'k2', cells: [OWN, 'Gutschrift|TESTATWWXXX AT991234567890123456 Max Muster|RN-209906001', '15.06.2026', '14.06.2026', '840,00', 'EUR'] })!
   assert.deepEqual([credit.amount, credit.value_on, credit.counterparty], [840, '2026-06-14', 'Max Muster'])

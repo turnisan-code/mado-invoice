@@ -39,7 +39,7 @@ const bankLine = (id: string, text: string, amount: number, o: Partial<BankLine>
   status: 'open', review: {}, receipt_path: null, receipt_name: null, receipt_search: null, receipt_gmail: null, bookamat_claim: null, bookamat_pending: null,
   created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z', ...o,
 })
-const RENT_TEXT = 'Abbuchung Dauerauftrag BG/000000651|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni'
+const RENT_TEXT = 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni'
 const RENT = bankLine('l-rent', RENT_TEXT, -700)
 const booking = (id: number, title: string, amount: string, group = '2', date = '2026-06-15') => ({ id, title, date, amounts: [{ group, amount, tax_percent: '20.00' }] })
 const OLD = '2026-06-20T10:00:00Z' // long enough ago: an answer lost then is taken as never arrived
@@ -290,7 +290,7 @@ test('the journal keeps the amount posted: a split a cent or two off the bank\'s
 
 test('what the engine refuses is not posted: an open rule choice, a line without accounts, one split line', async () => {
   const tel = bankLine('l-tel', 'Abbuchung Lastschrift|MUSTER TELEKOM Rechnung 0626', -49.9)
-  const unknown = bankLine('l-shop', 'Bezahlung Karte MC/000000902|Musterladen Wien', -12.4)
+  const unknown = bankLine('l-shop', 'Bezahlung Karte MC/900002087|Musterladen Wien', -12.4)
   const split = { ...RENT, id: 'l-split', review: { lines: [{ label: 'Miete', amount_gross: 70, vat_percent: 20 }] } }
   const db = setup({ lines: [tel, unknown, split] })
   const [choice, empty, one] = await book(db, ['l-tel', 'l-shop', 'l-split'])

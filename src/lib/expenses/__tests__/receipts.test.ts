@@ -27,7 +27,7 @@ import type { BankLine, BankLineReceiptSearch, BookingRule } from '@/types'
 const LINE_ID = '11111111-1111-4111-8111-111111111111'
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'
 const IBAN = 'AT611904300234573201'
-const TEXT = 'Abbuchung SEPA-Lastschrift OG/000000701|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Rechnung 910000000123 vom 10.07.2026'
+const TEXT = 'Abbuchung SEPA-Lastschrift OG/900002030|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Rechnung 910000000123 vom 10.07.2026'
 const NOW = '2026-11-17T08:00:00Z'
 
 const bankLine = (o: Partial<BankLine> = {}, text = TEXT, amount = -23.45): BankLine => ({
@@ -151,17 +151,17 @@ describe('searchPaths — where a line’s receipt is searched (Bookmatic’s An
     assert.deepEqual(t.paths[0].kind === 'sender' && t.paths[0].rules.map(x => x.id).sort(), ['r-tel', 'r-tel-b'])
   })
   test('no rule: the vendor’s name; a payment processor first, then the name', () => {
-    const name = searchPaths(txOf('Bezahlung Karte MC/000000653|ACME SHOP\\\\WIEN', 'ACME SHOP\\\\WIEN'), VENDORS)
+    const name = searchPaths(txOf('Bezahlung Karte MC/900002046|ACME SHOP\\\\WIEN', 'ACME SHOP\\\\WIEN'), VENDORS)
     assert.ok('paths' in name)
     assert.deepEqual(name.paths.map(p => p.kind), ['keyword'])
-    const paddle = searchPaths(txOf('Bezahlung Karte MC/000000654|PADDLE.NET* ACME\\\\LISBOA', 'PADDLE.NET* ACME\\\\LISBOA'), VENDORS)
+    const paddle = searchPaths(txOf('Bezahlung Karte MC/900002047|PADDLE.NET* ACME\\\\LISBOA', 'PADDLE.NET* ACME\\\\LISBOA'), VENDORS)
     assert.ok('paths' in paddle)
     assert.deepEqual(paddle.paths.map(p => [p.kind, p.kind === 'processor' ? p.domain : null]), [['processor', 'paddle.com'], ['keyword', null]])
   })
   test('a transfer to the owner’s own account and a card issuer’s settlement: nothing to search', () => {
-    const own = searchPaths(txOf('Abbuchung Echtzeitüberweisung FE/000000662|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Private Auszahlung', 'Konrad Testmann'), VENDORS)
+    const own = searchPaths(txOf('Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Private Auszahlung', 'Konrad Testmann'), VENDORS)
     assert.deepEqual(own, { reason: RECEIPT_TEXT.ownTransfer })
-    const card = searchPaths(txOf('PAYLIFE ABRECHNUNG VOM 18.10.2026 OG/000000660|BAWAATWWXXX AT000000000000000099 PayLife', 'PayLife'), VENDORS)
+    const card = searchPaths(txOf('PAYLIFE ABRECHNUNG VOM 18.10.2026 OG/900001022|BAWAATWWXXX AT000000000000000099 PayLife', 'PayLife'), VENDORS)
     assert.deepEqual(card, { reason: RECEIPT_TEXT.cardSettlement })
   })
 })

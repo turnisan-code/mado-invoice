@@ -40,21 +40,21 @@ const TEL_A = rule({ id: 'r-tel-a', name: 'Telefon Büro', match_strings: ['MUST
 const TEL_B = rule({ id: 'r-tel-b', name: 'Telefon Studio', match_strings: ['MUSTER TELEKOM'] })
 const RULES = [RENT, SOFTWARE, TEL_A, TEL_B]
 
-const rentDebit = line('Abbuchung Dauerauftrag BG/000000651|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni', '-700,00')
+const rentDebit = line('Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni', '-700,00')
 
 test('a transfer to the owner\'s own account: Privatentnahme by the fixed rule, on the statement\'s own bank account', () => {
-  const row = analyseExpense(line('Abbuchung Dauerauftrag BG/000000650|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat', '-500,00'), RULES, LISTS)
+  const row = analyseExpense(line('Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat', '-500,00'), RULES, LISTS)
   assert.deepEqual([row.title, row.status, row.match_note], ['Privatentnahme', 'needs_review', OWN_TRANSFER_RULE_NOTE])
   assert.deepEqual([row.ai_suggested?.cost_account_id, row.ai_suggested?.purchasetax_account_id, row.ai_suggested?.bank_account_id], [13, 23, 41])
   // Without the year's accounts it is the owner's to set
-  assert.equal(analyseExpense(line('Abbuchung Dauerauftrag BG/000000650|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat', '-500,00'), RULES, null).status, 'unknown_vendor')
+  assert.equal(analyseExpense(line('Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat', '-500,00'), RULES, null).status, 'unknown_vendor')
 })
 
 test('a Buchungsregel\'s debit: ready when the rule needs no Beleg, else „Beleg fehlt“ until one is uploaded', () => {
   const rent = analyseExpense(rentDebit, RULES, LISTS)
   assert.deepEqual([rent.vendor?.id, rent.status], ['r-rent', 'ready'])
   assert.match(rent.title, /^Studio Miete /)
-  const soft = line('Bezahlung Karte MC/000000901|MUSTER SOFTWARE DUBLIN', '-29,99')
+  const soft = line('Bezahlung Karte MC/900002086|MUSTER SOFTWARE DUBLIN', '-29,99')
   assert.deepEqual([analyseExpense(soft, RULES, LISTS).status, analyseExpense(soft, RULES, LISTS, { receipt: true }).status], ['no_invoice', 'ready'])
 })
 
@@ -70,7 +70,7 @@ test('rules that fit equally: „Regel wählen“, until the owner picks one of 
 })
 
 test('any other debit is the owner\'s to fill in; to his other business account it says so', () => {
-  const other = analyseExpense(line('Bezahlung Karte MC/000000902|Musterladen Wien', '-12,40'), RULES, LISTS)
+  const other = analyseExpense(line('Bezahlung Karte MC/900002087|Musterladen Wien', '-12,40'), RULES, LISTS)
   assert.deepEqual([other.vendor, other.status, other.ai_suggested], [null, 'unknown_vendor', undefined])
   const toBusiness = analyseExpense(line('Abbuchung Überweisung|BAWAATWWXXX AT990000000000000777 Konrad Testmann e.U.|Übertrag', '-1.000,00'), RULES, LISTS)
   assert.equal(toBusiness.status, 'unknown_vendor')

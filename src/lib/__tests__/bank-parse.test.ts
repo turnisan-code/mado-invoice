@@ -9,7 +9,7 @@ const line = (text: string, posted: string, valuta: string, amount: string, curr
 const noXml = { xmlParser: () => { throw new Error('not XML') } }
 
 const credit = line('Gutschrift Überweisung|TESTATWWXXX AT991234567890123456 Max Muster|RN-209906001', '15.06.2026', '15.06.2026', '840,00')
-const debit = line('Bezahlung Karte MC/000000901|POS 4711 D002 12.06. 09:15|SPESEN: 1,50|Musterladen', '15.06.2026', '15.06.2026', '-101,50')
+const debit = line('Bezahlung Karte MC/900002086|POS 4711 D002 12.06. 09:15|SPESEN: 1,50|Musterladen', '15.06.2026', '15.06.2026', '-101,50')
 
 test('an easybank file has no header: its first line is a transaction', () => {
   const text = [credit, debit].join('\n')
@@ -63,7 +63,7 @@ test('a credit paid at the end of a month and posted in the next one keeps its d
   // More than seven days back is not the day of payment; a card credit keeps the bank's day.
   const old = line('Gutschrift|TESTATWWXXX AT991234567890123456 Max Muster|RN-209906003', '02.07.2026', '20.06.2026', '100,00')
   assert.equal(parseEasybank(old).transactions[0].date, '2026-07-02')
-  const card = line('Gutschrift Karte MC/000000902|Musterladen Rückerstattung', '01.07.2026', '30.06.2026', '20,00')
+  const card = line('Gutschrift Karte MC/900002087|Musterladen Rückerstattung', '01.07.2026', '30.06.2026', '20,00')
   assert.equal(parseEasybank(card).transactions[0].date, '2026-07-01')
 })
 
@@ -115,9 +115,9 @@ test('a payer whose IBAN has letters (GB, NL, IE) is read too', () => {
 
 test('SPESEN are read as an amount, whatever follows them or breaks the line', () => {
   const fee = (text: string) => parseEasybank(line(text, '15.06.2026', '15.06.2026', '-101,50')).transactions[0].fee
-  assert.equal(fee('Karte MC/000000901|SPESEN: 1,50.|Musterladen'), 1.5)
-  assert.equal(fee('Karte MC/000000901|SPESEN: 1,50, Kurs 1,08|Musterladen'), 1.5)
-  assert.equal(fee('Karte MC/000000901|SPESEN: 1|,50|Musterladen'), 1.5)
+  assert.equal(fee('Karte MC/900002086|SPESEN: 1,50.|Musterladen'), 1.5)
+  assert.equal(fee('Karte MC/900002086|SPESEN: 1,50, Kurs 1,08|Musterladen'), 1.5)
+  assert.equal(fee('Karte MC/900002086|SPESEN: 1|,50|Musterladen'), 1.5)
 })
 
 test('ids come from the line as the bank wrote it', () => {

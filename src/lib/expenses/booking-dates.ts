@@ -14,7 +14,7 @@ import { taxAccountSide, type TaxAccountLike } from './tax-accounts'
 type TxLike = { date: string; reference?: string | null; raw?: Record<string, string> | null }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
-// easybank's card reference („MC/000000901“): the row is a card payment
+// easybank's card reference („MC/900002086“): the row is a card payment
 const CARD_REF = /\bMC\/\d{6,}/
 // The card stamp after it: „dd.mm.“ and „hh:mm“ („POS 4711 D002 28.05. 09:15“). No check
 // after the time: a merchant can start with a digit („…18:05|1A SHOP“).

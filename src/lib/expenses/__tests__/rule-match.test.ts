@@ -50,8 +50,8 @@ const ACME = rule('a1', 'Acme', ['ACME'])
 const ACME_SPECIAL = rule('a2', 'Acme Special', ['ACME'], { amount_min: 30, amount_max: 35 })
 
 // The debit of either contract: the bank's display name as counterparty, the provider in the text
-const NETZ_TX = debit('NETZ AUSTRIA GMBH', 'Abbuchung SEPA-Lastschrift OG/000000701|BKAUATWWXXX AT000000000000000020 NETZCOM Austria GmbH|Kundennr 910000000101', 40.5)
-const ACME_TX = (amount: number) => debit('ACME CLOUD', 'Bezahlung Karte MC/000000702|E-COMM|ACME CLOUD\\DUBLIN', amount)
+const NETZ_TX = debit('NETZ AUSTRIA GMBH', 'Abbuchung SEPA-Lastschrift OG/900002030|BKAUATWWXXX AT000000000000000020 NETZCOM Austria GmbH|Kundennr 910000000101', 40.5)
+const ACME_TX = (amount: number) => debit('ACME CLOUD', 'Bezahlung Karte MC/900002031|E-COMM|ACME CLOUD\\DUBLIN', amount)
 
 describe('matchRules — keywords and amounts (P2-7)', () => {
   test('a keyword in the bank text alone: the counterparty is the bank’s display name', () => {
@@ -632,7 +632,7 @@ describe('ruleChoiceReason — what the booking route refuses for a row’s Buch
     assert.equal(ruleChoiceReason(oldAiRow({ ai_suggested: { ...AI_NETZ, source: 'rule' } }), {}, RULES), null)
     const settlement = debit('Muster Bank AG', 'Abbuchung SEPA-Lastschrift|KREDITKARTENABRECHNUNG VOM 18.10.2026 NETZCOM', 120)
     const own = debit('Private Auszahlung', 'NETZCOM Auslage', 300)
-    own.raw = { col0: 'AT000000000000000001', col1: `Abbuchung Echtzeitüberweisung FE/000000662|NTSBDEB1XXX AT000000000000000099 ${OWNER_NAME}|NETZCOM Auslage` }
+    own.raw = { col0: 'AT000000000000000001', col1: `Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX AT000000000000000099 ${OWNER_NAME}|NETZCOM Auslage` }
     assert.ok(cardSettlement(settlement) && ownTransfer(own), 'the fixed rules’ payments')
     for (const transaction of [settlement, own]) {
       assert.equal(matchRules(transaction, RULES).tie.length, 2, transaction.counterparty)

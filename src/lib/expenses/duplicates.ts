@@ -47,10 +47,10 @@ export type BookingLite = { id: number; title: string; date: string; total: numb
 // restaurant receipt's card debit with a tip on top (P2-3, forward rows only).
 export type DuplicateMatch = { id: number; title: string; date: string; total: number; certain: boolean; bank?: string; viaTip?: true }
 
-// This app's own income title, one booking per bank credit ("RN_202605010 - Beispiel
-// GmbH", earlier "RN_202601001 Rönngard"). It covers that one payment, so a second
+// This app's own income title, one booking per bank credit ("RN_202605943 - Beispiel
+// GmbH", earlier "RN_202604937 Testinger"). It covers that one payment, so a second
 // partial payment of the same invoice is not its duplicate. Any other title naming
-// the invoice — Mado's "RN-202605010 – Beispiel GmbH" — books all of that invoice's
+// the invoice — Mado's "RN-202605943 – Beispiel GmbH" — books all of that invoice's
 // money of the year in one booking.
 export const PER_PAYMENT_TITLE = /^\s*RN_\d{6,}(?!\d)/
 
@@ -98,8 +98,8 @@ export const toBookingLite = (b: BookingLike): BookingLite => {
 }
 
 // The booking among `bookings` that books invoice `key` (see invoiceKey) as a whole,
-// or null. bookamat's title_contains is a substring match, so "202605010" also
-// finds "RN-2026050101"; the key comparison keeps only the same invoice. Expense
+// or null. bookamat's title_contains is a substring match, so "202605943" also
+// finds "RN-2026059431"; the key comparison keeps only the same invoice. Expense
 // bookings never count.
 export function pickInvoiceBooking<T extends BookingLike>(bookings: T[], key: string): T | null {
   return bookings.find(b =>
@@ -109,7 +109,7 @@ export function pickInvoiceBooking<T extends BookingLike>(bookings: T[], key: st
   ) ?? null
 }
 
-// The Mado invoice a booking is Mado's booking of („RN-202606013 – Client“), or null
+// The Mado invoice a booking is Mado's booking of („RN-202606951 – Client“), or null
 // (this app's per-payment „RN_…“ titles and older invoice numbers are not Mado's).
 // A credit matched to such a booking pays that Mado invoice, even when its bank text
 // names no number: the payment is Mado's, never booked here.
@@ -230,8 +230,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; gapPay:
   }
   if (row.income && row.invoiceKey && PER_PAYMENT_TITLE.test(b.title) && invoiceKey(b.title) !== row.invoiceKey) return null
   // The same title (one of the tied rules' titles), or — for a credit — a booking naming
-  // the same own invoice (Mado's „RN-202605010 – Beispiel GmbH“ for this app's
-  // „RN_202605010 - …“)
+  // the same own invoice (Mado's „RN-202605943 – Beispiel GmbH“ for this app's
+  // „RN_202605943 - …“)
   const titleMatch = (!!row.title && normTitle(row.title) === normTitle(b.title)) ||
     (row.titles ?? []).some(t => normTitle(t) === normTitle(b.title)) ||
     (row.income && !!row.invoiceKey && invoiceKey(b.title) === row.invoiceKey)
