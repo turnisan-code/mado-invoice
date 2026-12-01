@@ -52,7 +52,7 @@ describe('buildExpenseBookingPayload', () => {
 
 describe('buildIncomeBookingPayload', () => {
   const incomeRow = (s: Partial<AiIncomeSuggestion> | null, patch: Partial<MatchedIncomeTransaction> = {}) => ({
-    transaction: { ...tx, type: 'income', amount: 1170 }, title: 'RN_202606013 - Geyrhalter',
+    transaction: { ...tx, type: 'income', amount: 1170 }, title: 'RN_202606951 - Testhalter',
     ai_suggested: s ? { revenue_account_id: 28180, vat_account_id: 6588, bank_account_id: 3219, vat_percent: 20, vatin: 'ATU12345675', country: '', ...s } : null,
     ...patch,
   }) as unknown as MatchedIncomeTransaction
@@ -72,9 +72,9 @@ describe('buildIncomeBookingPayload', () => {
 
 describe('the Buchungsdatum from the day of payment (PR 4b)', () => {
   // Synthetic rows (spec P4 S12, S10, S11): zero IBANs, made-up merchants and amounts
-  const s12 = 'Bezahlung Karte                              MC/000000912|POS          4711  D002 30.12. 19:20|1A SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00'
-  const s10 = 'Abbuchung Echtzeitueberweisung               FE/000000910|TESTATWWXXX AT000000000000000004 Example Supplier GmbH|Rechnung 2026-1231'
-  const s11 = 'Gutschrift Echtzeitueberweisung              FE/000000911|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
+  const s12 = 'Bezahlung Karte                              MC/900002097|POS          4711  D002 30.12. 19:20|1A SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00'
+  const s10 = 'Abbuchung Echtzeitueberweisung               FE/900002095|TESTATWWXXX AT000000000000000004 Example Supplier GmbH|Rechnung 2026-1231'
+  const s11 = 'Gutschrift Echtzeitueberweisung              FE/900002096|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
   const posted = (reference: string, type: 'expense' | 'income', amount: number, valuta: string) => ({
     date: '2027-01-04', counterparty: 'Example', amount, type, currency: 'EUR', reference,
     raw: { col0: 'AT000000000000000000', col1: reference, col2: '04.01.2027', col3: valuta },

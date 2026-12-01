@@ -264,7 +264,7 @@ export interface MatchedIncomeTransaction {
   own_status?: MatchedIncomeTransaction['status']
   duplicate_check_failed?: string
   ack_duplicate_ids?: number[]
-  // The Mado invoice this credit pays (RN-202605008 or later): Mado books it, so the
+  // The Mado invoice this credit pays (MADO_FIRST_INVOICE or later): Mado books it, so the
   // row cannot be booked here (lib/invoice-parsing.ts madoInvoiceKey)
   mado_invoice?: string | null
   // A refund from an expense vendor (a Buchungsregel's, SVS, Finanzamt, a payment

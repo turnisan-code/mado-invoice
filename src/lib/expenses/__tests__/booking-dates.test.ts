@@ -13,13 +13,13 @@ const row = (text: string, posted: string, valuta = de(posted)) =>
   ({ date: posted, reference: text, raw: { col0: 'AT000000000000000000', col1: text, col2: de(posted), col3: valuta } })
 // A card payment: the first segment padded to 57 characters with its MC/ reference, then
 // the card stamp line, then the merchant („|“ is easybank's line break)
-const cardText = (stampLine: string, merchant = 'SHOP EXAMPLE\\WIEN\\1010', ref = 'MC/000000901') =>
+const cardText = (stampLine: string, merchant = 'SHOP EXAMPLE\\WIEN\\1010', ref = 'MC/900002086') =>
   `Bezahlung Karte                              ${ref}|${stampLine}|${merchant}|SPESEN: 0,00`
 const cardRow = (stampLine: string, posted: string, valuta?: string, merchant?: string) =>
   row(cardText(stampLine, merchant), posted, valuta)
-const transferText = 'Abbuchung Echtzeitueberweisung               FE/000000910|TESTATWWXXX AT000000000000000004 Example Supplier GmbH|Rechnung 2026-1231'
-const creditText = 'Gutschrift Echtzeitueberweisung              FE/000000911|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
-const cardCreditText = 'Gutschrift Karte                             MC/000000903|E-COMM        13,37 276 D002 30.12. 18:05|SHOP EXAMPLE\\WIEN\\1010'
+const transferText = 'Abbuchung Echtzeitueberweisung               FE/900002095|TESTATWWXXX AT000000000000000004 Example Supplier GmbH|Rechnung 2026-1231'
+const creditText = 'Gutschrift Echtzeitueberweisung              FE/900002096|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
+const cardCreditText = 'Gutschrift Karte                             MC/900002088|E-COMM        13,37 276 D002 30.12. 18:05|SHOP EXAMPLE\\WIEN\\1010'
 
 const card = (payDate: string, bankDate: string): PayDay => ({ bankDate, payDate, source: 'card', card: true, stampUnreadable: false })
 const payDateOf = (stampLine: string, posted: string) => payDay(cardRow(stampLine, posted)).payDate
@@ -128,15 +128,15 @@ describe('defaultBookingDate and bookingDateOf', () => {
   })
   test('the synthetic year-boundary CSV (spec P4) through the real parser', () => {
     const csv = [
-      'AT000000000000000000;Bezahlung Karte                              MC/000000901|POS          1234  D002 30.12. 18:05|CAFE EXAMPLE\\WIEN\\1010|SPESEN: 0,00;04.01.2027;30.12.2026;-13,37;EUR',
-      'AT000000000000000000;Bezahlung Karte                              MC/000000902|E-COMM        21,11 276 K002 29.12. 21:10|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00;04.01.2027;29.12.2026;-21,11;EUR',
-      'AT000000000000000000;Bezahlung Karte                              MC/000000903|E-COMM        11,11 372 D002 01.01. 13:46|SOFTWARE EXAMPLE\\DUBLIN\\D02|SPESEN: 0,00;04.01.2027;01.01.2027;-11,11;EUR',
-      'AT000000000000000000;Abbuchung SEPA-Zahlung                       OG/000000907|TESTATWWXXX AT000000000000000003 Example Supplies KG|Rechnung 2026-1207;30.12.2026;30.12.2026;-15,15;EUR',
-      'AT000000000000000000;Bezahlung Karte                              MC/000000908|E-COMM        18,18 276 D002 13.12. 22:56|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00;15.12.2026;14.12.2026;-18,18;EUR',
-      'AT000000000000000000;Bezahlung Karte                              MC/000000909|E-COMM        19,19 040 D002|SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00;28.12.2026;28.12.2026;-19,19;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002086|POS          1234  D002 30.12. 18:05|CAFE EXAMPLE\\WIEN\\1010|SPESEN: 0,00;04.01.2027;30.12.2026;-13,37;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002087|E-COMM        21,11 276 K002 29.12. 21:10|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00;04.01.2027;29.12.2026;-21,11;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002088|E-COMM        11,11 372 D002 01.01. 13:46|SOFTWARE EXAMPLE\\DUBLIN\\D02|SPESEN: 0,00;04.01.2027;01.01.2027;-11,11;EUR',
+      'AT000000000000000000;Abbuchung SEPA-Zahlung                       OG/900002092|TESTATWWXXX AT000000000000000003 Example Supplies KG|Rechnung 2026-1207;30.12.2026;30.12.2026;-15,15;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002093|E-COMM        18,18 276 D002 13.12. 22:56|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00;15.12.2026;14.12.2026;-18,18;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002094|E-COMM        19,19 040 D002|SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00;28.12.2026;28.12.2026;-19,19;EUR',
       `AT000000000000000000;${transferText};04.01.2027;31.12.2026;-55,55;EUR`,
       `AT000000000000000000;${creditText};04.01.2027;31.12.2026;77,77;EUR`,
-      'AT000000000000000000;Bezahlung Karte                              MC/000000912|POS          4711  D002 30.12. 19:20|1A SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00;04.01.2027;30.12.2026;-12,12;EUR',
+      'AT000000000000000000;Bezahlung Karte                              MC/900002097|POS          4711  D002 30.12. 19:20|1A SHOP EXAMPLE\\WIEN\\1010|SPESEN: 0,00;04.01.2027;30.12.2026;-12,12;EUR',
     ].join('\r\n')
     const { transactions, errors } = parseEasybankCsv(csv)
     assert.deepEqual(errors, [])
@@ -190,7 +190,7 @@ describe('cardForeignAmount — the card stamp’s amount when the card paid in 
     assert.deepEqual(foreign('POS        1.23|4,50 CHF K002 12.08. 14:02'), chf)
     assert.deepEqual(foreign('POS          123,40 G|BP K002 05.07. 10:51'), gbp)
     assert.deepEqual(foreign('E-CO|MM 6,78 USD 0,00 01.11. 23:26'), usd)
-    assert.deepEqual(cardForeignAmount(row(cardText('E-COMM 6,78 USD 0,00 01.11. 23:26', undefined, 'MC/0000|00665'), '2026-11-03')), usd)
+    assert.deepEqual(cardForeignAmount(row(cardText('E-COMM 6,78 USD 0,00 01.11. 23:26', undefined, 'MC/9000|01027'), '2026-11-03')), usd)
   })
   test('EUR is no other currency, a longer word no code, and 0,00 no amount', () => {
     assert.equal(foreign('POS          12,00 EUR K002 05.07. 10:51'), null)
@@ -198,7 +198,7 @@ describe('cardForeignAmount — the card stamp’s amount when the card paid in 
     assert.equal(foreign('POS          0,00 USD K002 05.07. 10:51'), null)
   })
   test('only a card payment’s stamp: a row without the card reference has none', () => {
-    assert.equal(cardForeignAmount(row('Abbuchung Echtzeitueberweisung               FE/000000910|POS 12,00 USD K002|Example Supplier GmbH', '2026-07-15')), null)
+    assert.equal(cardForeignAmount(row('Abbuchung Echtzeitueberweisung               FE/900002095|POS 12,00 USD K002|Example Supplier GmbH', '2026-07-15')), null)
     assert.equal(cardForeignAmount(row(transferText, '2026-07-15')), null)
   })
   test('col1 first, the text of `reference` when the row has no col1; no text: none', () => {
@@ -207,7 +207,7 @@ describe('cardForeignAmount — the card stamp’s amount when the card paid in 
     assert.equal(cardForeignAmount({ reference: null, raw: null }), null)
   })
   test('through the real parser: the debit stays the euro amount, with its SPESEN', () => {
-    const csv = 'AT000000000000000000;Bezahlung Karte                              MC/000000905|POS          123,40 GBP K002 05.07. 10:51|CAR RENTAL EXAMPLE\\LONDON|SPESEN: 2,10;07.07.2026;05.07.2026;-145,67;EUR'
+    const csv = 'AT000000000000000000;Bezahlung Karte                              MC/900002090|POS          123,40 GBP K002 05.07. 10:51|CAR RENTAL EXAMPLE\\LONDON|SPESEN: 2,10;07.07.2026;05.07.2026;-145,67;EUR'
     const [tx] = parseEasybankCsv(csv).transactions
     assert.deepEqual(cardForeignAmount(tx), gbp)
     assert.deepEqual([tx.amount, tx.fee, tx.net_amount], [145.67, 2.1, 143.57])

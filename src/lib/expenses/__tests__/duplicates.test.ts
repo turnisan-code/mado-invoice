@@ -39,12 +39,12 @@ describe('assignDuplicates — the 5-day card window (P0-4)', () => {
   })
   test('a receipt looks forward to the card debit, not back', () => {
     const r: PaymentRow = { date: '2026-09-27', amount: 46.8, income: false, direction: 'forward' }
-    assert.equal(assignDuplicates([r], [exp(1, 'Tony Zhang', '2026-09-29', '46.80')])[0]?.id, 1)
-    assert.equal(assignDuplicates([r], [exp(2, 'Tony Zhang', '2026-09-25', '46.80')])[0], null)
+    assert.equal(assignDuplicates([r], [exp(1, 'Toni Probe', '2026-09-29', '46.80')])[0]?.id, 1)
+    assert.equal(assignDuplicates([r], [exp(2, 'Toni Probe', '2026-09-25', '46.80')])[0], null)
   })
   test('credits match only their own day', () => {
     const r: PaymentRow = { date: '2026-07-03', amount: 1170, income: true, direction: 'back' }
-    assert.equal(assignDuplicates([r], [inc(1, 'RN-202606013 – Geyrhalter', '2026-07-02', '1170.00')])[0], null)
+    assert.equal(assignDuplicates([r], [inc(1, 'RN-202606951 – Testhalter', '2026-07-02', '1170.00')])[0], null)
   })
 })
 
@@ -293,8 +293,8 @@ describe('the day of payment: card date and Valutadatum (PR 4b)', () => {
 
 describe('bankRows — the one row builder (CD-F3)', () => {
   // Synthetic rows (spec P4 S2 and S11): zero IBANs, made-up merchants and amounts
-  const s2 = 'Bezahlung Karte                              MC/000000902|E-COMM        21,11 276 K002 29.12. 21:10|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00'
-  const s11 = 'Gutschrift Echtzeitueberweisung              FE/000000911|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
+  const s2 = 'Bezahlung Karte                              MC/900002087|E-COMM        21,11 276 K002 29.12. 21:10|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00'
+  const s11 = 'Gutschrift Echtzeitueberweisung              FE/900002096|TESTDEFFXXX DE00000000000000000000 Example Client GmbH|Projekt 12/2026'
   const tx = (reference: string, type: 'expense' | 'income', amount: number, valuta: string): EasybankTransaction => ({
     date: '2027-01-04', counterparty: 'Example', amount, type, currency: 'EUR', reference,
     raw: { col0: 'AT000000000000000000', col1: reference, col2: '04.01.2027', col3: valuta },
@@ -308,8 +308,8 @@ describe('bankRows — the one row builder (CD-F3)', () => {
     assert.equal(windowFor(windowRows)!.from, '2026-12-29')
   })
   test('a credit valued 31.12.: from 31.12.', () => {
-    const { row, windowRows } = bankRows(tx(s11, 'income', 77.77, '31.12.2026'), { kind: 'income', bookedDate: '2026-12-31', invoiceKey: '202612001' })
-    assert.deepEqual([row.payDate, row.income, row.netAmount, row.invoiceKey], ['2026-12-31', true, undefined, '202612001'])
+    const { row, windowRows } = bankRows(tx(s11, 'income', 77.77, '31.12.2026'), { kind: 'income', bookedDate: '2026-12-31', invoiceKey: '202612960' })
+    assert.deepEqual([row.payDate, row.income, row.netAmount, row.invoiceKey], ['2026-12-31', true, undefined, '202612960'])
     assert.equal(windowFor(windowRows)!.from, '2026-12-31')
   })
   test('a Buchungsdatum moved to another day adds that day to the window', () => {
@@ -326,14 +326,15 @@ describe('bankRows — the one row builder (CD-F3)', () => {
 
 describe('madoInvoiceKey — which credits Mado books', () => {
   test(`RN-${MADO_FIRST_INVOICE} and later, however written`, () => {
-    for (const t of ['RN-202605008', 'RN_202605010', 'RN: 202606013', 'RN 202607018', '202605009', 'RN-202701001']) {
+    for (const t of ['RN-202605008', 'RN_202605943', 'RN: 202606951', 'RN 202607947', '202605942', 'RN-202701960']) {
       assert.ok(madoInvoiceKey(t), t)
     }
   })
   test('older invoices stay bookable here', () => {
-    assert.equal(madoInvoiceKey('RN-202605006'), null)
-    assert.equal(madoInvoiceKey('RN-202605007'), null)
-    assert.equal(madoInvoiceKey('RN_202603005 - Rott'), null)
+    assert.equal(madoInvoiceKey(`RN-${MADO_FIRST_INVOICE - 1}`), null)
+    assert.equal(madoInvoiceKey('RN-202604941'), null)
+    assert.equal(madoInvoiceKey('RN-202604907'), null)
+    assert.equal(madoInvoiceKey('RN_202604939 - Probst'), null)
   })
   test('other numbers never count: a 12-digit refund reference, a 7-digit „2026/042“, an implausible month', () => {
     assert.equal(madoInvoiceKey('920191840126'), null)
@@ -343,34 +344,34 @@ describe('madoInvoiceKey — which credits Mado books', () => {
     assert.equal(madoInvoiceKey(null, undefined, ''), null)
   })
   test('the first text that names one wins', () => {
-    assert.equal(madoInvoiceKey(null, 'Gutschrift RN-202605010 FE/000000595'), '202605010')
+    assert.equal(madoInvoiceKey(null, 'Gutschrift RN-202605943 FE/900001008'), '202605943')
   })
 })
 
 describe('madoInvoiceInText — the number as clients write it in a transfer', () => {
   test('after the usual words, or as the whole purpose', () => {
-    for (const t of ['Rechnung Nr. 202606014', 'Rechnungsnr. 202606014', 'Rechnungsnummer: 202606014', 'Re-Nr. 202606014',
-      'Rg.-Nr. 202606014', 'Invoice #202606014', 'Inv. 202606014', 'RE 202606014', 'RN - 202606014', 'Gutschrift|202606014|Client GmbH']) {
-      assert.equal(madoInvoiceInText(t), '202606014', t)
+    for (const t of ['Rechnung Nr. 202606952', 'Rechnungsnr. 202606952', 'Rechnungsnummer: 202606952', 'Re-Nr. 202606952',
+      'Rg.-Nr. 202606952', 'Invoice #202606952', 'Inv. 202606952', 'RE 202606952', 'RN - 202606952', 'Gutschrift|202606952|Client GmbH']) {
+      assert.equal(madoInvoiceInText(t), '202606952', t)
     }
   })
   test('not after another word, not inside a word, not an older or impossible number', () => {
-    for (const t of ['Auftrag 202607123', 'Kundennr. 202606014', 'Bestellnr. 202606014', 'Ihre 202606014', 'RN-202605006', 'RN-202613001', 'Rechnung 920191840126']) {
+    for (const t of ['Auftrag 202607960', 'Kundennr. 202606952', 'Bestellnr. 202606952', 'Ihre 202606952', 'RN-202604941', 'RN-202613001', 'Rechnung 920191840126']) {
       assert.equal(madoInvoiceInText(t), null, t)
     }
   })
   test('a credit’s reference and counterparty are both read', () => {
-    assert.equal(madoInvoiceOfCredit({ reference: 'VD/000000606|OBKLAT2LXXX AT36…', counterparty: 'Re-Nr. 202606013 Geyrhalter' }), '202606013')
+    assert.equal(madoInvoiceOfCredit({ reference: 'VD/900001013|BKAUATWWXXX AT48…', counterparty: 'Re-Nr. 202606951 Testhalter' }), '202606951')
   })
 })
 
 describe('madoBookingOf — a match that reveals a Mado invoice', () => {
   test('Mado’s booking of a Mado invoice', () => {
-    assert.equal(madoBookingOf({ title: 'RN-202606013 – Nikolaus Geyrhalter Filmproduk' }), '202606013')
+    assert.equal(madoBookingOf({ title: 'RN-202606951 – Benedikt Testhalter Filmproduk' }), '202606951')
   })
   test('not this app’s per-payment booking, not an older invoice, not an ordinary title', () => {
-    assert.equal(madoBookingOf({ title: 'RN_202606013 - Geyrhalter' }), null)
-    assert.equal(madoBookingOf({ title: 'RN-202605006 – Rott' }), null)
+    assert.equal(madoBookingOf({ title: 'RN_202606951 - Testhalter' }), null)
+    assert.equal(madoBookingOf({ title: 'RN-202604941 – Probst' }), null)
     assert.equal(madoBookingOf({ title: 'Internet Studio 07/2026' }), null)
   })
 })

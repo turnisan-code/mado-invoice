@@ -181,7 +181,7 @@ function ruleOf(tx: CreditText, vendors: readonly RuleKeywords[]): RuleKeywords 
 
 // A card transaction: easybank writes them as „MC/…|E-COMM …“ or „MC/…|POS …“, debit or
 // credit. Clients pay by transfer, so a credit in that form gives a purchase back (July's
-// „MC/000000610|E-COMM 0,83 … PADDLE.NET* KLANGIO“).
+// „MC/900001014|E-COMM 0,83 … PADDLE.NET* KLANGIO“).
 export const CARD_TRANSACTION = /(?:^|[\s|])MC\/\d+[^|]*\|\s*(?:E-COMM|POS)\b/i
 
 // ─── The Sozialversicherung and the Finanzamt: who pays decides ───────────────────────

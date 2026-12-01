@@ -101,7 +101,7 @@ describe('findGmailReceipt — a Buchungsregel’s sender', () => {
   test('the window: from the day of payment less 10 days — a card payment of 29.12. posted on 04.01. too —, to the bank date plus 3', () => {
     const plain = searchWindow(debit('Muster Telekom'))
     assert.deepEqual([ymd(plain.dateFrom), ymd(plain.dateTo)], ['2026-07-06', '2026-07-19'])
-    const card = searchWindow({ date: '2027-01-04', reference: '', raw: { col1: 'Bezahlung Karte                              MC/000000901|POS          45,00 0001 K002 29.12. 18:05|MUSTER SHOP' } })
+    const card = searchWindow({ date: '2027-01-04', reference: '', raw: { col1: 'Bezahlung Karte                              MC/900002086|POS          45,00 0001 K002 29.12. 18:05|MUSTER SHOP' } })
     assert.deepEqual([ymd(card.dateFrom), ymd(card.dateTo)], ['2026-12-19', '2027-01-07'])
   })
   test('a rule that searches none, or has no sender: nothing searched, nothing said', async () => {

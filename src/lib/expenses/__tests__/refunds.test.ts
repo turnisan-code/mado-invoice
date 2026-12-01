@@ -42,8 +42,8 @@ describe('refundReason — a credit from an expense vendor', () => {
   })
 
   test('a keyword in the free text of a client’s transfer is no refund (review: MIETE, Magenta)', () => {
-    // July's real revenue credit carries „MIETE“ in its text
-    const uni = credit('Akad.f.Kunst Wien Rechnungswesen', '0000302755/MIETE 03/26/02.06.2026/MIETE 04/26/|VD/000000585|BKAUATWWXXX AT000000000000000077|Akad.f.Kunst Wien Rechnungswesen', 1234.4)
+    // a revenue credit with „MIETE“ in its text, as in July (made-up values)
+    const uni = credit('Akad.f.Kunst Wien Rechnungswesen', '0000900123/MIETE 03/26/02.06.2026/MIETE 04/26/|VD/900001006|BKAUATWWXXX AT000000000000000077|Akad.f.Kunst Wien Rechnungswesen', 1234.4)
     assert.equal(refundReason(uni, [rule('Studio 1 Miete', ['Hausmann Peter|Miete', 'Aufnahmeraum'])]), null)
     assert.equal(refundReason(credit('Agentur X GmbH', 'Gutschrift|Honorar Jingle Magenta Kampagne'), RULES), null)
     // „romiete“ (a bank-text keyword) inside a word of the payer's name
@@ -53,7 +53,7 @@ describe('refundReason — a credit from an expense vendor', () => {
   })
 
   test('a card purchase given back without a processor prefix (MC/… E-COMM)', () => {
-    const tx = credit('HERTZ UK\\LONDON\\GB', 'Gutschrift Überweisung MC/000000612|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00', 12.4)
+    const tx = credit('HERTZ UK\\LONDON\\GB', 'Gutschrift Überweisung MC/900001016|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00', 12.4)
     assert.equal(refundReason(tx, []), 'Kartenzahlung bei HERTZ UK zurück')
   })
 
@@ -82,7 +82,7 @@ describe('refundReason — a credit from an expense vendor', () => {
 
   test('the Finanzamt (Abgabenkonto)', () => {
     assert.equal(refundReason(credit('FINANZAMT OESTERREICH',
-      'Gutschrift|BUNDATWWXXX AT780100000005504133 FINANZAMT OESTERREICH|Rückzahlung Abgabenkonto 03 123/4567'), []),
+      'Gutschrift|BUNDATWWXXX AT151234512345678901 FINANZAMT OESTERREICH|Rückzahlung Abgabenkonto 03 123/4567'), []),
       'Finanzamt')
     assert.equal(refundReason(credit('Republik Österreich', 'Gutschrift|Guthaben Abgabenkonto 03 123/4567'), []), 'Finanzamt')
   })
@@ -114,7 +114,7 @@ describe('refundReason — a card issuer’s credit (PR „Vorsteuer“, fixed r
     assert.equal(transactions[0].type, 'income')
     return transactions[0]
   }
-  const PAYLIFE_CREDIT = `Gutschrift Echtzeitüberweisung               FE/000000701|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Guthaben Kartenkonto`
+  const PAYLIFE_CREDIT = `Gutschrift Echtzeitüberweisung               FE/900002030|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Guthaben Kartenkonto`
 
   test('the issuer as the paying account’s holder: „Guthaben aus der Kreditkartenabrechnung PayLife“, and refundNote says to book it in bookamat', () => {
     const tx = bankCredit(PAYLIFE_CREDIT, '12,90')
@@ -126,39 +126,39 @@ describe('refundReason — a card issuer’s credit (PR „Vorsteuer“, fixed r
   })
 
   test('every issuer of the table by its account’s holder; a draft’s row without the CSV’s columns by its reference', () => {
-    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/000000703|BKAUATWWXXX ${BANK_IBAN} card complete Service Bank AG|Gutschrift Bonus`, '5,00'), []),
+    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/900002032|BKAUATWWXXX ${BANK_IBAN} card complete Service Bank AG|Gutschrift Bonus`, '5,00'), []),
       'Guthaben aus der Kreditkartenabrechnung card complete')
-    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/000000704|BKAUATWWXXX ${BANK_IBAN} American Express Europe S.A.|Rückerstattung`, '19,99'), []),
+    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/900002033|BKAUATWWXXX ${BANK_IBAN} American Express Europe S.A.|Rückerstattung`, '19,99'), []),
       'Guthaben aus der Kreditkartenabrechnung American Express')
-    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/000000705|GIBAATWWXXX ${BANK_IBAN} DC Bank AG|Kartenkonto 4711`, '7,50'), []),
+    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/900002034|GIBAATWWXXX ${BANK_IBAN} DC Bank AG|Kartenkonto 4711`, '7,50'), []),
       'Guthaben aus der Kreditkartenabrechnung Diners Club')
     // as the booking route gets a row from a draft: no raw columns, the bank text in the reference
     assert.equal(refundReason(credit('Guthaben Kartenkonto', PAYLIFE_CREDIT, 12.9), []), 'Guthaben aus der Kreditkartenabrechnung PayLife')
   })
 
   test('by the account’s holder before the text: a PayLife credit naming Amex is PayLife’s', () => {
-    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000706|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Amex Umstellung`, '3,00'), []),
+    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002035|BAWAATWWXXX ${ISSUER_IBAN} PayLife|Amex Umstellung`, '3,00'), []),
       'Guthaben aus der Kreditkartenabrechnung PayLife')
   })
 
   test('an issuer only named in a client’s text is no refund: the client’s payment stays income', () => {
-    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000702|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop bezahlt per Amex`, '450,00'), RULES), null)
+    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002031|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop bezahlt per Amex`, '450,00'), RULES), null)
     assert.equal(refundReason(credit('Muster GmbH', 'Gutschrift|Honorar, Zahlung per PayLife-Karte'), RULES), null)
   })
 
   test('a card purchase given back at an issuer’s merchant („AMEX TRAVEL“) stays the card payment’s refund', () => {
-    assert.equal(refundReason(bankCredit('Gutschrift Überweisung MC/000000612|E-COMM 12,40 620 K002 20.07. 00:00|AMEX TRAVEL\\WIEN|SPESEN: 0,00', '12,40'), []),
+    assert.equal(refundReason(bankCredit('Gutschrift Überweisung MC/900001016|E-COMM 12,40 620 K002 20.07. 00:00|AMEX TRAVEL\\WIEN|SPESEN: 0,00', '12,40'), []),
       'Kartenzahlung bei AMEX TRAVEL zurück')
   })
 
   test('never from the owner’s own account, whatever its purpose names: a Privateinlage', () => {
-    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000707|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|PayLife Rückzahlung`, '50,00')
+    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002036|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|PayLife Rückzahlung`, '50,00')
     assert.equal(isPrivateDeposit(tx), true)
     assert.equal(refundReason(tx, []), null)
   })
 
   test('a credit naming one of the owner’s invoices pays it, even from an issuer', () => {
-    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000708|BAWAATWWXXX ${ISSUER_IBAN} PayLife|RN-202604003`, '120,00'), []), null)
+    assert.equal(refundReason(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002037|BAWAATWWXXX ${ISSUER_IBAN} PayLife|RN-202604960`, '120,00'), []), null)
   })
 })
 
@@ -177,7 +177,7 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
     assert.equal(transactions[0].type, 'income')
     return transactions[0]
   }
-  const FA_CREDIT = `Gutschrift Überweisung                       FE/000000709|${FA_IBAN} ${FA_HOLDER}|Rückzahlung Guthaben`
+  const FA_CREDIT = `Gutschrift Überweisung                       FE/900002038|${FA_IBAN} ${FA_HOLDER}|Rückzahlung Guthaben`
 
   test('„Wien 3/6/7/11/15 Schwechat Gerasd“ paying, a purpose that names neither the Finanzamt nor the Abgabenkonto: „Finanzamt“, and refundNote says how to book it in bookamat', () => {
     const tx = bankCredit(FA_CREDIT, '1.250,00')
@@ -191,9 +191,9 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
   })
 
   test('with a BIC, without a purpose line (the holder is then the counterparty), and a draft’s row without the CSV’s columns', () => {
-    const withBic = bankCredit(`Gutschrift Überweisung                       FE/000000710|BUNDATWWXXX ${FA_IBAN} ${FA_HOLDER}|UVA 09/2026`, '86,40')
+    const withBic = bankCredit(`Gutschrift Überweisung                       FE/900002039|BUNDATWWXXX ${FA_IBAN} ${FA_HOLDER}|UVA 09/2026`, '86,40')
     assert.equal(refundReason(withBic, []), 'Finanzamt')
-    const noPurpose = bankCredit(`Gutschrift Überweisung                       FE/000000711|BUNDATWWXXX ${FA_IBAN} ${FA_HOLDER}`, '86,40')
+    const noPurpose = bankCredit(`Gutschrift Überweisung                       FE/900002040|BUNDATWWXXX ${FA_IBAN} ${FA_HOLDER}`, '86,40')
     assert.equal(noPurpose.counterparty, FA_HOLDER)
     assert.equal(refundReason(noPurpose, []), 'Finanzamt')
     // as the booking route gets a row from a draft: no raw columns, the bank text in the reference
@@ -201,13 +201,13 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
   })
 
   test('the office’s name as the holder counts too („FINANZAMT OESTERREICH“), whatever the purpose says', () => {
-    const tx = bankCredit(`Gutschrift Überweisung                       FE/000000712|BUNDATWWXXX ${FA_IBAN} FINANZAMT OESTERREICH|Rückzahlung ESt 2025`, '412,00')
+    const tx = bankCredit(`Gutschrift Überweisung                       FE/900002041|BUNDATWWXXX ${FA_IBAN} FINANZAMT OESTERREICH|Rückzahlung ESt 2025`, '412,00')
     assert.equal(tx.counterparty, 'Rückzahlung ESt 2025')
     assert.equal(refundReason(tx, []), 'Finanzamt')
   })
 
   test('only as the paying account’s holder: a client’s purpose naming the place stays a client’s payment', () => {
-    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000713|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Schwechat Gerasdorf`, '450,00')
+    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002042|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Schwechat Gerasdorf`, '450,00')
     assert.equal(refundReason(tx, RULES), null)
     assert.ok(FINANZAMT_HOLDER.test(FA_HOLDER))
     assert.ok(!FINANZAMT_HOLDER.test('Schwechat') && !FINANZAMT_HOLDER.test('Tischlerei Schwechat GmbH'))
@@ -215,7 +215,7 @@ describe('refundReason — the Finanzamt by its account’s holder (PR „Vorste
   })
 
   test('never from the owner’s own account, whatever its purpose names: a Privateinlage', () => {
-    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000714|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
+    const tx = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002043|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
     assert.equal(isPrivateDeposit(tx), true)
     assert.equal(refundReason(tx, []), null)
   })
@@ -237,10 +237,10 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
     assert.equal(transactions[0].type, 'income')
     return transactions[0]
   }
-  const SVS_WITH_BIC = `Gutschrift Überweisung                       FE/000000801|BKAUATWWXXX ${SVS_IBAN} Sozialversicherungsansta|Beitragsgutschrift 2/2026`
-  const SVS_NO_BIC = `Gutschrift Überweisung                       FE/000000802|${SVS_IBAN} Sozialvers.Anstalt d. Selbstaendige|Beitragsgutschrift 2/2026`
-  const CLIENT_FA = `Gutschrift Echtzeitüberweisung               FE/000000803|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Finanzamt Wien`
-  const CLUB_SVS = `Gutschrift Echtzeitüberweisung               FE/000000804|BKAUATWWXXX ${CLUB_IBAN} Verein Muster|Honorar Juli abzgl. Sozialversicherung`
+  const SVS_WITH_BIC = `Gutschrift Überweisung                       FE/900002066|BKAUATWWXXX ${SVS_IBAN} Sozialversicherungsansta|Beitragsgutschrift 2/2026`
+  const SVS_NO_BIC = `Gutschrift Überweisung                       FE/900002067|${SVS_IBAN} Sozialvers.Anstalt d. Selbstaendige|Beitragsgutschrift 2/2026`
+  const CLIENT_FA = `Gutschrift Echtzeitüberweisung               FE/900002068|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Finanzamt Wien`
+  const CLUB_SVS = `Gutschrift Echtzeitüberweisung               FE/900002069|BKAUATWWXXX ${CLUB_IBAN} Verein Muster|Honorar Juli abzgl. Sozialversicherung`
   const FA_NOTE = '⚠ Der Text nennt das Finanzamt, gezahlt hat aber „Muster GmbH“ — Kundenzahlung (dann Einnahme) oder Erstattung vom Finanzamt (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.'
   const SVS_NOTE = '⚠ Der Text nennt die Sozialversicherung, gezahlt hat aber „Verein Muster“ — Kundenzahlung (dann Einnahme) oder Gutschrift der Sozialversicherung (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.'
 
@@ -263,11 +263,11 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
   })
 
   test('a holder named by the SVS’s acronym is the SVS — a client called „SVS Consulting GmbH“ too, as without a purpose line', () => {
-    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/000000805|BKAUATWWXXX ${SVS_IBAN} SVS|Gutschrift Q1`, '50,00'), []), 'Sozialversicherung')
-    const consulting = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000806|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH|Projekt Juli`, '900,00')
+    assert.equal(refundReason(bankCredit(`Gutschrift Überweisung                       FE/900002070|BKAUATWWXXX ${SVS_IBAN} SVS|Gutschrift Q1`, '50,00'), []), 'Sozialversicherung')
+    const consulting = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002071|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH|Projekt Juli`, '900,00')
     assert.equal(consulting.counterparty, 'Projekt Juli')
     assert.equal(refundReason(consulting, []), 'Sozialversicherung')
-    const noPurpose = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000807|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH`, '900,00')
+    const noPurpose = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002072|BKAUATWWXXX ${CLIENT_IBAN} SVS Consulting GmbH`, '900,00')
     assert.equal(noPurpose.counterparty, 'SVS Consulting GmbH')
     assert.equal(refundReason(noPurpose, []), 'Sozialversicherung')
   })
@@ -287,36 +287,36 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
     assert.equal(authorityMentionNote({ authority: 'Sozialversicherung', holder: 'Verein Muster' }), SVS_NOTE)
     assert.equal(authorityMentionNoteOf(club), SVS_NOTE)
     // a purpose over two lines: the parser keeps the last as the counterparty, the mention reads them all
-    const twoLines = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000808|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Finanzamt Wien|Juli 2026 Teil 2`, '450,00')
+    const twoLines = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002073|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Finanzamt Wien|Juli 2026 Teil 2`, '450,00')
     assert.equal(twoLines.counterparty, 'Juli 2026 Teil 2')
     assert.equal(refundReason(twoLines, RULES), null)
     assert.equal(authorityMentionNoteOf(twoLines), FA_NOTE)
     // nothing to ask: a text naming neither, or the Finanzamt's place only in a client's purpose
-    assert.equal(authorityMention(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000809|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Honorar Juli`, '450,00')), null)
-    assert.equal(authorityMention(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000810|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Schwechat Gerasdorf`, '450,00')), null)
+    assert.equal(authorityMention(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002074|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Honorar Juli`, '450,00')), null)
+    assert.equal(authorityMention(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002075|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Workshop Schwechat Gerasdorf`, '450,00')), null)
   })
 
   test('the Finanzamt’s own word: „Abgabenkonto“ makes a credit the Finanzamt’s, whoever pays; from an account the app does not know without it, asked', () => {
-    const withWord = bankCredit(`Gutschrift Überweisung                       FE/000000811|BUNDATWWXXX ${STATE_IBAN} Republik Oesterreich|Rückzahlung Abgabenkonto 03 123/4567`, '412,00')
+    const withWord = bankCredit(`Gutschrift Überweisung                       FE/900002076|BUNDATWWXXX ${STATE_IBAN} Republik Oesterreich|Rückzahlung Abgabenkonto 03 123/4567`, '412,00')
     assert.equal(authorityCredit(withWord), 'Finanzamt')
     assert.equal(refundReason(withWord, []), 'Finanzamt')
     assert.equal(authorityMention(withWord), null)
-    const without = bankCredit(`Gutschrift Überweisung                       FE/000000812|BUNDATWWXXX ${STATE_IBAN} Republik Oesterreich|Rückzahlung Finanzamt 2025`, '412,00')
+    const without = bankCredit(`Gutschrift Überweisung                       FE/900002077|BUNDATWWXXX ${STATE_IBAN} Republik Oesterreich|Rückzahlung Finanzamt 2025`, '412,00')
     assert.equal(without.counterparty, 'Rückzahlung Finanzamt 2025')
     assert.equal(authorityCredit(without), null)
     assert.equal(refundReason(without, []), null)
     assert.deepEqual(authorityMention(without), { authority: 'Finanzamt', holder: 'Republik Oesterreich' })
     // „Abgabenkonto“ in a client's purpose still counts as the Finanzamt's (kept on purpose)
-    const client = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000813|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Beratung Abgabenkonto`, '300,00')
+    const client = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002078|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Beratung Abgabenkonto`, '300,00')
     assert.equal(refundReason(client, []), 'Finanzamt')
     assert.equal(authorityMention(client), null)
   })
 
   test('the holder decides when the bank prints one; without one the counterparty, as before (a holder on a line of its own before the purpose, no IBAN in the text)', () => {
     // a client's purpose naming the SVS: the holder is no authority
-    assert.equal(authorityCredit(bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000814|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Rückzahlung Sozialversicherung`, '80,00')), null)
+    assert.equal(authorityCredit(bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002079|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Rückzahlung Sozialversicherung`, '80,00')), null)
     // the holder on a line of its own, then the purpose: none is read, the purpose line decides
-    const ownLine = (purpose: string) => bankCredit(`Gutschrift Überweisung                       FE/000000815|BKAUATWWXXX ${SVS_IBAN}|Sozialversicherungsanstalt|${purpose}`, '80,00')
+    const ownLine = (purpose: string) => bankCredit(`Gutschrift Überweisung                       FE/900002080|BKAUATWWXXX ${SVS_IBAN}|Sozialversicherungsanstalt|${purpose}`, '80,00')
     assert.equal(authorityCredit(ownLine('Rückzahlung Sozialversicherung')), 'Sozialversicherung')
     assert.equal(refundReason(ownLine('Beitragsgutschrift 2/2026'), []), null)
     assert.equal(authorityMention(ownLine('Beitragsgutschrift 2/2026')), null)
@@ -327,21 +327,21 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
   })
 
   test('the owner’s own accounts naming the Finanzamt: their own rules — a Privateinlage from his private account, the business account’s question — no refund, nothing asked', () => {
-    const own = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000816|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
+    const own = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002081|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
     assert.equal(isPrivateDeposit(own), true)
     assert.equal(refundReason(own, []), null)
     assert.equal(authorityMention(own), null)
-    const business = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000817|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
+    const business = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002082|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} ${OWNER_NAME}|Rückzahlung Finanzamt`, '412,00')
     assert.equal(isPrivateDeposit(business), false)
     assert.equal(refundReason(business, []), null)
     assert.equal(ownCreditNote(business), OWN_BUSINESS_CREDIT_NOTE)
     assert.equal(authorityMention(business), null)
     // with an invoice number from his private account: the own-account question, not this one
-    const withInvoice = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000818|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|RN-202501901 Finanzamt`, '412,00')
+    const withInvoice = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002083|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}|RN-202501901 Finanzamt`, '412,00')
     assert.equal(ownCreditNote(withInvoice), ownCreditInvoiceNote('RN-202501901'))
     assert.equal(authorityMention(withInvoice), null)
     // a Privateinlage by its wording, whoever's account: the fixed rule's, nothing asked
-    const wording = bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000820|BKAUATWWXXX ${CLUB_IBAN} Erika Musterfrau|Privateinlage Rückzahlung Finanzamt`, '412,00')
+    const wording = bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002085|BKAUATWWXXX ${CLUB_IBAN} Erika Musterfrau|Privateinlage Rückzahlung Finanzamt`, '412,00')
     assert.equal(privateDepositKind(wording), 'wording')
     assert.equal(ownCreditNote(wording), null)
     assert.equal(authorityMention(wording), null)
@@ -356,13 +356,13 @@ describe('who pays decides: the Sozialversicherung and the Finanzamt by the payi
     assert.equal(flagAuthorityMention(guess, bankCredit(CLUB_SVS, '1.000,00')).reasoning, `${SVS_NOTE} Kundenzahlung.`)
     // the SVS's own credit, a client's text naming neither: the same object back
     assert.equal(flagAuthorityMention(guess, bankCredit(SVS_WITH_BIC, '412,00')), guess)
-    assert.equal(flagAuthorityMention(guess, bankCredit(`Gutschrift Echtzeitüberweisung               FE/000000819|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Honorar Juli`, '450,00')), guess)
+    assert.equal(flagAuthorityMention(guess, bankCredit(`Gutschrift Echtzeitüberweisung               FE/900002084|BKAUATWWXXX ${CLIENT_IBAN} Muster GmbH|Honorar Juli`, '450,00')), guess)
   })
 })
 
 describe('refundReason — a client payment stays income', () => {
   test('„Gutschrift“ alone is no marker: every credit starts with it', () => {
-    const tx = credit('Client GmbH', 'Gutschrift Echtzeitüberweisung|BKAUATWWXXX AT123456789012345678 Client GmbH|Projekt Juli FE/000000572')
+    const tx = credit('Client GmbH', 'Gutschrift Echtzeitüberweisung|BKAUATWWXXX AT123456789012345678 Client GmbH|Projekt Juli FE/900001003')
     assert.equal(refundReason(tx, RULES), null)
     assert.equal(refundReason(credit('Gutschrift', 'Gutschrift'), RULES), null)
   })
@@ -381,7 +381,7 @@ describe('refundReason — a client payment stays income', () => {
   })
 
   test('a credit naming one of the owner\'s invoices pays it, even from a supplier with a rule', () => {
-    const tx = credit('Studio X GmbH', 'Gutschrift|BKAUATWWXXX AT123456789012345678 Studio X GmbH|RN-202604003')
+    const tx = credit('Studio X GmbH', 'Gutschrift|BKAUATWWXXX AT123456789012345678 Studio X GmbH|RN-202604960')
     assert.equal(refundReason(tx, [rule('Studio X', ['Studio X'])]), null)
   })
 })
@@ -389,7 +389,7 @@ describe('refundReason — a client payment stays income', () => {
 describe('isPrivateDeposit — a transfer from the owner’s own account (P1-12)', () => {
   // A credit as the CSV gives it (public example IBANs): column 0 is this account's own
   const fromOwnAccount = (purpose: string, iban = 'DE89370400440532013000') => {
-    const col1 = `Gutschrift Echtzeitüberweisung FE/000000580|NTSBDEB1XXX ${iban} Konrad Testmann${purpose ? `|${purpose}` : ''}`
+    const col1 = `Gutschrift Echtzeitüberweisung FE/900001004|NTSBDEB1XXX ${iban} Konrad Testmann${purpose ? `|${purpose}` : ''}`
     return { ...credit('Konrad Testmann', col1, 3500), raw: { col0: 'AT611904300234573201', col1, col2: '26.06.2026', col3: '26.06.2026', col4: '3.500,00', col5: 'EUR' } }
   }
   test('the owner as the paying account’s holder, without any wording', () => {
@@ -399,7 +399,7 @@ describe('isPrivateDeposit — a transfer from the owner’s own account (P1-12)
     assert.equal(refundReason(fromOwnAccount(''), [rule('Privat', ['Testmann'])]), null)
   })
   test('with an invoice number: maybe a client paying through his account — not by the rule', () => {
-    assert.equal(isPrivateDeposit(fromOwnAccount('RN-202604003')), false)
+    assert.equal(isPrivateDeposit(fromOwnAccount('RN-202604960')), false)
     assert.equal(isPrivateDeposit(fromOwnAccount('Rg 4711')), false)
   })
   test('from his business account (Musterbank): no Privateinlage — its wording neither, the account comes first', () => {
@@ -418,7 +418,7 @@ describe('isPrivateDeposit — a transfer from the owner’s own account (P1-12)
     assert.equal(privateDepositKind(credit('Konrad Testmann', 'Gutschrift|Eigeneinlage')), 'wording')
     assert.equal(privateDepositKind(fromOwnAccount('')), 'own')
     assert.equal(privateDepositKind(fromOwnAccount('Umbuchung')), 'own')
-    assert.equal(privateDepositKind(fromOwnAccount('RN-202604003')), null)
+    assert.equal(privateDepositKind(fromOwnAccount('RN-202604960')), null)
     assert.equal(privateDepositKind(fromOwnAccount('Eigeneinlage', OWN_BUSINESS_IBANS[0])), null)
     assert.equal(privateDepositKind(credit('Client GmbH', 'Gutschrift|BKAUATWWXXX DE89370400440532013000 Client GmbH|Projekt Juli')), null)
   })
@@ -475,15 +475,15 @@ describe('flagOwnAccountCredit — the AI’s answer on a credit from the owner�
   const guess = { revenue_account_id: 28235, reasoning: 'Eigene Einzahlung.', certainty: 'hoch' as const }
   const income = { ...guess, revenue_account_id: 1 }
   test('from his private account with an invoice number: unsure, whatever the AI chose — client payment or Privateinlage?', () => {
-    const tx = credit('Konrad Testmann', 'Gutschrift Echtzeitüberweisung FE/000000674|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|RN-202603005')
+    const tx = credit('Konrad Testmann', 'Gutschrift Echtzeitüberweisung FE/900002003|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|RN-202604939')
     for (const [s, name] of [[guess, 'Privateinlagen (allgemein)'], [income, 'Einnahmen']] as const) {
       const r = flagOwnAccountCredit(s, tx, name)
       assert.equal(r.certainty, 'niedrig')
-      assert.equal(r.reasoning, `${ownCreditInvoiceNote('RN-202603005')} Eigene Einzahlung.`)
+      assert.equal(r.reasoning, `${ownCreditInvoiceNote('RN-202604939')} Eigene Einzahlung.`)
     }
   })
   test('from his business account: unsure, never a Privateinlage', () => {
-    const tx = credit('Konrad Testmann', `Gutschrift Echtzeitüberweisung FE/000000675|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} Konrad Testmann|Umbuchung`)
+    const tx = credit('Konrad Testmann', `Gutschrift Echtzeitüberweisung FE/900002004|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} Konrad Testmann|Umbuchung`)
     for (const [s, name] of [[guess, 'Privateinlagen (allgemein)'], [income, 'Einnahmen']] as const) {
       const r = flagOwnAccountCredit(s, tx, name)
       assert.equal(r.certainty, 'niedrig')
@@ -491,13 +491,13 @@ describe('flagOwnAccountCredit — the AI’s answer on a credit from the owner�
     }
   })
   test('anyone else: only a Privateinlage guess is flagged, as before', () => {
-    const tx = credit('Client GmbH', 'Gutschrift Echtzeitüberweisung|BKAUATWWXXX DE89370400440532013000 Client GmbH|RN-202605010')
+    const tx = credit('Client GmbH', 'Gutschrift Echtzeitüberweisung|BKAUATWWXXX DE89370400440532013000 Client GmbH|RN-202605943')
     assert.equal(flagOwnAccountCredit(income, tx, 'Einnahmen'), income)
     assert.ok(flagOwnAccountCredit(guess, tx, 'Privateinlagen (allgemein)').reasoning.startsWith(PRIVATE_DEPOSIT_GUESS_NOTE))
   })
   test('from an account in his name with a title or „e.U.“: unsure, whatever the AI chose — Übertrag, Privateinlage or client payment?', () => {
     for (const holder of ['Konrad Testmann e.U.', 'Mag. Konrad Testmann']) {
-      const tx = credit(holder, `Gutschrift Echtzeitüberweisung FE/000000691|NTSBDEB1XXX DE89370400440532013000 ${holder}|Umbuchung`)
+      const tx = credit(holder, `Gutschrift Echtzeitüberweisung FE/900002020|NTSBDEB1XXX DE89370400440532013000 ${holder}|Umbuchung`)
       assert.equal(isPrivateDeposit(tx), false)
       for (const [s, name] of [[guess, 'Privateinlagen (allgemein)'], [income, 'Einnahmen']] as const) {
         const r = flagOwnAccountCredit(s, tx, name)
@@ -509,12 +509,12 @@ describe('flagOwnAccountCredit — the AI’s answer on a credit from the owner�
       '⚠ Von einem Konto auf deinen Namen („Konrad Testmann e.U.“) — Übertrag zwischen deinen Konten (dann hier nicht buchen), Privateinlage oder Kundenzahlung? Bitte prüfen.')
   })
   test('a firm in his name is a client like any other', () => {
-    const tx = credit('Konrad Testmann GmbH', 'Gutschrift Echtzeitüberweisung FE/000000692|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann GmbH|RN-202605011')
+    const tx = credit('Konrad Testmann GmbH', 'Gutschrift Echtzeitüberweisung FE/900002021|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann GmbH|RN-202605944')
     assert.equal(flagOwnAccountCredit(income, tx, 'Einnahmen'), income)
     assert.equal(ownCreditNote(tx), null)
   })
   test('from his own account without a number: the fixed rule’s — no question about a Drive invoice of its amount any more (P1-10)', () => {
-    const col1 = `Gutschrift Echtzeitüberweisung FE/000000680|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}`
+    const col1 = `Gutschrift Echtzeitüberweisung FE/900002009|NTSBDEB1XXX DE89370400440532013000 ${OWNER_NAME}`
     const tx = { ...credit(OWNER_NAME, col1, 1200), raw: { col0: 'AT611904300234573201', col1 } }
     // Analyse books it by the fixed rule (privateDepositKind 'own'); asked without it, it names no invoice
     assert.equal(privateDepositKind(tx), 'own')
@@ -525,10 +525,10 @@ describe('flagOwnAccountCredit — the AI’s answer on a credit from the owner�
   })
   test('ownCreditNote — the note a row without the AI’s answer gets: business account, invoice number, name with a title', () => {
     assert.equal(ownCreditNote(credit('Konrad Testmann', `Gutschrift|BAWAATWWXXX ${OWN_BUSINESS_IBANS[0]} Konrad Testmann|Umbuchung`)), OWN_BUSINESS_CREDIT_NOTE)
-    assert.equal(ownCreditNote(credit('Konrad Testmann', 'Gutschrift|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|RN-202603005')), ownCreditInvoiceNote('RN-202603005'))
+    assert.equal(ownCreditNote(credit('Konrad Testmann', 'Gutschrift|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|RN-202604939')), ownCreditInvoiceNote('RN-202604939'))
     assert.equal(ownCreditNote(credit('Mag. Konrad Testmann', 'Gutschrift|NTSBDEB1XXX DE89370400440532013000 Mag. Konrad Testmann')), ownAccountCreditNote('Mag. Konrad Testmann'))
     assert.equal(ownCreditNote(credit('Client GmbH', 'Gutschrift|BKAUATWWXXX DE89370400440532013000 Client GmbH|Projekt Juli')), null)
-    assert.equal(ownCreditNote(credit('Client GmbH', 'Gutschrift Echtzeitüberweisung FE/000000600|Projekt Juli')), null)
+    assert.equal(ownCreditNote(credit('Client GmbH', 'Gutschrift Echtzeitüberweisung FE/900001009|Projekt Juli')), null)
   })
 })
 
@@ -547,7 +547,7 @@ describe('refundNote', () => {
 describe('processorPurchaseOf — a purchase through a payment processor (shared with the import’s debit checks)', () => {
   test('card debits in easybank’s shape: the processor and the vendor behind it', () => {
     // Synthetic, in the bank's layout (column 1: „|“ is a line break)
-    assert.deepEqual(processorPurchaseOf('Bezahlung Karte                              MC/000000583|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'),
+    assert.deepEqual(processorPurchaseOf('Bezahlung Karte                              MC/900001005|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'),
       { processor: 'PAYPAL', vendor: 'INTERNETBS' })
     assert.deepEqual(processorPurchaseOf('PADDLE.NET* KLANGIO\\LISBOA\\10'), { processor: 'PADDLE.NET', vendor: 'KLANGIO' })
     assert.deepEqual(processorPurchaseOf('MOL*NUKI HOME SOLUTION\\433162'), { processor: 'MOL', vendor: 'NUKI HOME SOLUTION' })
@@ -586,17 +586,17 @@ describe('processorPurchaseOf — a purchase through a payment processor (shared
 
 describe('CARD_TRANSACTION — easybank’s card rows (MC/…|E-COMM, MC/…|POS)', () => {
   test('a card debit or credit, online or at a till', () => {
-    assert.ok(CARD_TRANSACTION.test('Bezahlung Karte                              MC/000000583|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'))
-    assert.ok(CARD_TRANSACTION.test('Bezahlung Karte MC/000000612|POS          252,00 GBP K002 05.07. 10:51|HERTZ UK\\LONDON'))
-    assert.ok(CARD_TRANSACTION.test('Gutschrift Überweisung MC/000000612|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00'))
+    assert.ok(CARD_TRANSACTION.test('Bezahlung Karte                              MC/900001005|E-COMM        39,27 826 K002 02.06. 08:08|PAYPAL *INTERNETBS'))
+    assert.ok(CARD_TRANSACTION.test('Bezahlung Karte MC/900001016|POS          252,00 GBP K002 05.07. 10:51|HERTZ UK\\LONDON'))
+    assert.ok(CARD_TRANSACTION.test('Gutschrift Überweisung MC/900001016|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00'))
   })
   test('a transfer or a SEPA debit (a card issuer’s settlement too) is none', () => {
-    assert.ok(!CARD_TRANSACTION.test('Gutschrift Echtzeitüberweisung|BKAUATWWXXX AT123456789012345678 Client GmbH|Projekt Juli FE/000000572'))
-    assert.ok(!CARD_TRANSACTION.test('PAYLIFE ABRECHNUNG VOM 18.10.2026            OG/000000660|BAWAATWWXXX AT611904300234573201 PayLife'))
+    assert.ok(!CARD_TRANSACTION.test('Gutschrift Echtzeitüberweisung|BKAUATWWXXX AT123456789012345678 Client GmbH|Projekt Juli FE/900001003'))
+    assert.ok(!CARD_TRANSACTION.test('PAYLIFE ABRECHNUNG VOM 18.10.2026            OG/900001022|BAWAATWWXXX AT611904300234573201 PayLife'))
     assert.ok(!CARD_TRANSACTION.test(''))
   })
   test('refundReason gives a card purchase back through it, as before', () => {
-    const tx = credit('HERTZ UK\\LONDON\\GB', 'Gutschrift Überweisung MC/000000612|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00', 12.4)
+    const tx = credit('HERTZ UK\\LONDON\\GB', 'Gutschrift Überweisung MC/900001016|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00', 12.4)
     assert.equal(refundReason(tx, []), 'Kartenzahlung bei HERTZ UK zurück')
   })
 })

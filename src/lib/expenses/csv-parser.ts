@@ -125,8 +125,8 @@ function easybankRows(rows: string[][]): {
 
     // Extract counterparty: last pipe-separated segment that looks like a company name
     // Format: "Abbuchung Dauerauftrag   BG/...|BAWAATWWXXX IBAN Name|Verwendungszweck"
-    // Or:     "Magenta Festnetz Rechnung 916600040426 vom 07.04.2026 - D|etails...|OG/...|BKAUATWWXXX..."
-    // Income: "Gutschrift|NTSBDEB1XXX DE361... Konrad Testmann|RN-202605010" → need "Konrad Testmann"
+    // Or:     "Magenta Festnetz Rechnung 912345678901 vom 07.04.2026 - D|etails...|OG/...|BKAUATWWXXX..."
+    // Income: "Gutschrift|NTSBDEB1XXX DE361... Konrad Testmann|RN-202605943" → need "Konrad Testmann"
     const parts = buchungstext.split('|')
 
     // The counterparty name is usually the last segment containing a company/person name
@@ -164,12 +164,12 @@ function easybankRows(rows: string[][]): {
       // Skip order/document refs: OG/, BG/, MC/, VD/, FE/
       if (/^(OG|BG|MC|VD|FE)\/\d+/.test(part)) continue
       // Skip invoice-reference-like segments (payment description, not a counterparty name)
-      // e.g. "RN-202605010", "RE-2026-001", "VD/000000585"
+      // e.g. "RN-202605943", "RE-2026-001", "VD/900001006"
       if (/^(RN|RE|RG)[_\-\/]/i.test(part)) continue
-      // Skip pure-digit segments — these are payment reference numbers (e.g. "202603005")
+      // Skip pure-digit segments — these are payment reference numbers (e.g. "202604939")
       if (/^\d+$/.test(part)) continue
       // Skip segments starting with a long digit sequence — ref codes mixed with text
-      // e.g. "202603005 FE/000000553", "0000302755/MIETE 03/26/02.06.2026/MIETE"
+      // e.g. "202604939 FE/900002001", "0000900123/MIETE 03/26/02.06.2026/MIETE"
       if (/^\d{5,}/.test(part)) continue
       // Skip empty or very short
       if (part.length < 3) continue
@@ -183,7 +183,7 @@ function easybankRows(rows: string[][]): {
     if (counterparty && /[a-zA-Z]{3,}\.[a-zA-Z]{3,}\.[a-zA-Z]{2,}/.test(counterparty)) counterparty = ''
 
     // For income transactions: the payer's name is always in the BIC+IBAN segment.
-    // Prefer it unconditionally — "Gutschrift Echtzeitüberweisung FE/000000572" is just
+    // Prefer it unconditionally — "Gutschrift Echtzeitüberweisung FE/900001003" is just
     // a generic payment descriptor, not the actual sender name.
     // For expense transactions: use bicIbanName only as fallback if nothing else found.
     if (txType === 'income' && bicIbanName) {

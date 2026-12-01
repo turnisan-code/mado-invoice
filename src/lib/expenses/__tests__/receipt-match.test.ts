@@ -17,15 +17,15 @@ import type { EasybankTransaction, GmailCandidate, MatchedTransaction, Vendor } 
 
 // The Gmail receipt pick of P2-11 (PR „Job 1 fixes“ § 2.1 D, lib/receipt-match.ts). Synthetic
 // debits and PDFs: made-up senders (muster.example, netzcom.example, acme.example), message
-// ids msg-…, invoice numbers 910000000xxx, example IBANs AT00 0000 ….
+// ids msg-…, invoice numbers 910…, example IBANs AT00 0000 ….
 
 const debit = (over: Partial<EasybankTransaction> = {}): EasybankTransaction => ({
   date: '2026-07-16', counterparty: 'MUSTER TELEKOM', amount: 23.45, type: 'expense', currency: 'EUR',
-  reference: 'Abbuchung SEPA-Lastschrift OG/000000701|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Kundennr 4711', raw: {}, ...over,
+  reference: 'Abbuchung SEPA-Lastschrift OG/900002030|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Kundennr 4711', raw: {}, ...over,
 })
 // The same debit, its bank text naming its invoice
 const NUMBERED = (over: Partial<EasybankTransaction> = {}) =>
-  debit({ reference: 'Abbuchung SEPA-Lastschrift OG/000000702|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Rechnung 910000000123 vom 10.07.2026', ...over })
+  debit({ reference: 'Abbuchung SEPA-Lastschrift OG/900002031|BKAUATWWXXX AT000000000000000020 Muster Telekom GmbH|Rechnung 910000000123 vom 10.07.2026', ...over })
 
 const SENDER: ReceiptVia = { kind: 'sender', sender: '@muster.example', ruleIds: ['mu'] }
 const KEYWORD: ReceiptVia = { kind: 'keyword', name: 'MUSTER TELEKOM' }
@@ -52,7 +52,7 @@ describe('the bank text’s invoice number: read, normalised, ≥ 6 characters',
     assert.equal(bankInvoiceKey(debit({ reference: 'Muster Festnetz Rechnung 910000000777 vom 05.01.2026' })), '910000000777')
     assert.equal(bankInvoiceKey(debit()), null)
     // column 1 is read, not the reference
-    assert.equal(bankInvoiceKey(debit({ reference: 'irrelevant', raw: { col1: 'Netzcom|Rechnungsnr: 910000000555' } })), '910000000555')
+    assert.equal(bankInvoiceKey(debit({ reference: 'irrelevant', raw: { col1: 'Netzcom|Rechnungsnr: 910900001002' } })), '910900001002')
   })
   test('a number cut at easybank’s line break („|“) is joined; a short or zero-padded one normalised', () => {
     assert.deepEqual(bankInvoice(debit({ raw: { col1: 'Muster Telekom Rechnung 9100|00000777 vom 05.01.2026' } })), { number: '910000000777', key: '910000000777' })
@@ -141,7 +141,7 @@ describe('pickGmailReceipt — attached only with proof (§ 2.1 D)', () => {
     assert.equal(none.note, '⚠ 1 Beleg in Gmail gefunden, Betrag in USD (25,00 USD) — mit der Abbuchung 23,45 € nicht vergleichbar, nicht angehängt: Beleg prüfen und anhängen')
     assert.deepEqual(whys(none.candidates), [['msg-f1', '1', 'foreign']])
     assert.equal(gmailCandidateLabel(none.candidates[0], debit()), '25,00 USD — nicht mit € vergleichbar')
-    const card = debit({ counterparty: 'ACME CLOUD', reference: 'x', raw: { col1: 'Bezahlung Karte                              MC/000000702|E-COMM        25,00 USD K002 15.07. 10:51|ACME CLOUD\\DUBLIN' } })
+    const card = debit({ counterparty: 'ACME CLOUD', reference: 'x', raw: { col1: 'Bezahlung Karte                              MC/900002031|E-COMM        25,00 USD K002 15.07. 10:51|ACME CLOUD\\DUBLIN' } })
     const stamp = pickGmailReceipt([cand('msg-f2', { via: { kind: 'keyword', name: 'ACME CLOUD' }, read: usd })], [], ctx(card))
     assert.deepEqual([stamp.check, stamp.matchedOn], ['amount', 'foreign'])
     assert.equal(stamp.note, 'Gmail-Suche nach „ACME CLOUD“ · Betrag 25,00 USD stimmt (Kartenumsatz)')
@@ -153,7 +153,7 @@ describe('pickGmailReceipt — attached only with proof (§ 2.1 D)', () => {
     assert.equal(numbered.note, '⚠ Beleg über Rechnungsnr. 910000000123 gefunden, Betrag 25,00 USD — mit 23,45 € nicht vergleichbar, Beleg prüfen · Gmail: @muster.example · Rechnungsnr. 910000000123')
   })
   test('a foreign total compared with the card stamp’s own amount: listed with it — „… — anderer Betrag“ when it is not the stamp’s, never „nicht geprüft“', () => {
-    const card = debit({ counterparty: 'ACME CLOUD', amount: 8.9, reference: 'x', raw: { col1: 'Bezahlung Karte MC/000000702|E-COMM        9,57 USD K002 15.07. 10:51|ACME CLOUD' } })
+    const card = debit({ counterparty: 'ACME CLOUD', amount: 8.9, reference: 'x', raw: { col1: 'Bezahlung Karte MC/900002031|E-COMM        9,57 USD K002 15.07. 10:51|ACME CLOUD' } })
     const other = pickGmailReceipt([cand('msg-f6', { via: KEYWORD, read: read({ currency: 'USD', foreign_total: 12 }) })], [], ctx(card))
     assert.deepEqual([other.chosen, whys(other.candidates)], [null, [['msg-f6', '1', 'amount']]])
     assert.equal(gmailCandidateLabel(other.candidates[0], card), '12,00 USD — anderer Betrag')
@@ -319,16 +319,16 @@ describe('pickGmailReceipt — attached only with proof (§ 2.1 D)', () => {
   })
   test('a PDF read with this row’s own number is its own, though its text names another row’s number; one read with the other’s stays off it (review GMAIL-03)', () => {
     const july = debit({ reference: 'Muster Telekom Rechnung 910000000777 vom 05.07.2026' })
-    const others = [{ key: '910000000666', label: '16.06.2026 MUSTER TELEKOM 23,45 € · Rechnungsnr. 910000000666' }]
+    const others = [{ key: '910900001028', label: '16.06.2026 MUSTER TELEKOM 23,45 € · Rechnungsnr. 910900001028' }]
     // (a) the July invoice prints the June one's number („Ihre letzte Rechnung …“)
     const own = cand('msg-aa1', {
-      fileName: 'Rechnung_910000000777.pdf', text: 'Rechnung 910000000777 Summe 23,45 € Ihre letzte Rechnung 910000000666 wurde abgebucht',
+      fileName: 'Rechnung_910000000777.pdf', text: 'Rechnung 910000000777 Summe 23,45 € Ihre letzte Rechnung 910900001028 wurde abgebucht',
       read: read({ amount: 23.45, invoice_number: '910000000777' }),
     })
     const a = pickGmailReceipt([own], [], ctx(july, { otherNumbers: others }))
     assert.deepEqual([a.check, a.chosen?.messageId, a.note], ['amount', 'msg-aa1', 'Gmail: @muster.example · Betrag 23,45 € stimmt · Rechnungsnr. 910000000777'])
     // (b) the June invoice, read with June's number, whose text names July's: the June row's
-    const theirs = cand('msg-aa2', { text: 'Rechnung 910000000666 … nächste Rechnung 910000000777', read: read({ amount: 23.45, invoice_number: '910000000666' }) })
+    const theirs = cand('msg-aa2', { text: 'Rechnung 910900001028 … nächste Rechnung 910000000777', read: read({ amount: 23.45, invoice_number: '910900001028' }) })
     const b = pickGmailReceipt([theirs], [], ctx(july, { otherNumbers: others }))
     assert.deepEqual([b.chosen, b.candidates.map(c => [c.why, c.claimed_by])], [null, [['claimed', others[0].label]]])
     // (c) one e-mail holding both rows' invoices, its subject naming both numbers: each row its own part
@@ -494,7 +494,7 @@ describe('rankCandidates — the order Analyse reads in', () => {
     const parsedScan = cand('msg-t2', { text: '\n\n\n\n', date: DATE(16) })
     assert.deepEqual(rankCandidates([plain, near, parsedScan], { tx, bank: bankInvoice(tx) }).map(c => c.messageId), ['msg-t2', 'msg-t1', 'msg-t5'])
     // the card stamp's own amount in the text counts as the debit
-    const card = debit({ raw: { col1: 'Bezahlung Karte MC/000000702|E-COMM        25,00 USD K002 15.07. 10:51|ACME' } })
+    const card = debit({ raw: { col1: 'Bezahlung Karte MC/900002031|E-COMM        25,00 USD K002 15.07. 10:51|ACME' } })
     assert.deepEqual(rankCandidates([plain, cand('msg-t7', { text: 'Total USD 25.00' })], { tx: card, bank: null }).map(c => c.messageId), ['msg-t7', 'msg-t1'])
   })
 })

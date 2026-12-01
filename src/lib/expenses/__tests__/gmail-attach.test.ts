@@ -18,7 +18,7 @@ import type { EasybankTransaction, GmailCandidate, MatchedTransaction, Vendor } 
 
 const debit = (over: Partial<EasybankTransaction> = {}): EasybankTransaction => ({
   date: '2026-07-16', counterparty: 'NETZCOM AUSTRIA GMBH', amount: 40.5, type: 'expense', currency: 'EUR',
-  reference: 'Abbuchung SEPA-Lastschrift OG/000000701|BKAUATWWXXX AT000000000000000020 Netzcom|Rechnung 910000000123 vom 10.07.2026',
+  reference: 'Abbuchung SEPA-Lastschrift OG/900002030|BKAUATWWXXX AT000000000000000020 Netzcom|Rechnung 910000000123 vom 10.07.2026',
   raw: {}, ...over,
 })
 const rule = (id: string, name: string, over: Partial<Vendor> = {}): Vendor => ({

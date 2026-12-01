@@ -53,7 +53,7 @@ export type CounterpartyAccount = { iban: string; holder: string }
  * CSV's own (column 0), and its holder. The „|“ in the text is a line break at 57
  * characters, not a field separator: the holder is the text after the IBAN on the same
  * line („…|BIC IBAN Konrad Testmann|Private Auszahlung“, „…|IBAN Wien 3/6/7/11/15
- * Schwechat Gerasd|2607/09+88300E“). Only when nothing follows it there and the next line
+ * Schwechat Gerasd|2601/03+10000E“). Only when nothing follows it there and the next line
  * is the last one, that line is the holder („…|BIC IBAN|Beispiel GmbH“). Otherwise there
  * is none (''). A card row has no IBAN; „SOFTWARE“ or „BROTHERS“ are no account.
  */

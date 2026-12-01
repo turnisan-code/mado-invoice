@@ -61,8 +61,8 @@ const OWN_NUMBER_FORM = /^20\d{2}(?:0[1-9]|1[0-2])\d{3}$/
 // A bank row's texts as the readers here take them (an EasybankTransaction, or a draft's)
 type BankText = { reference?: string | null; counterparty?: string | null }
 
-// A further number listed right after one read („RN 202605006, 202606014“, „Rechnung
-// 202605006 und 202606014“): after „,“ „/“ „+“ „&“ or „und“, nine digits in the owner's form
+// A further number listed right after one read („RN 202604941, 202606952“, „Rechnung
+// 202604941 und 202606952“): after „,“ „/“ „+“ „&“ or „und“, nine digits in the owner's form
 // with a year from 2020 — a client paying several invoices at once names the word once
 const FURTHER_NUMBER = /^\s*(?:,|\/|\+|&|und)\s*(\d{9})(?!\d)/i
 const FURTHER_FORM = /^20[2-9]\d(?:0[1-9]|1[0-2])\d{3}$/
@@ -98,10 +98,10 @@ function numbersIn(text: string, parts: boolean): { read: string[]; further: str
  * year or a four- or five-digit token; never a number after another word („Auftrag …“,
  * „Kundennr. …“). `${reference}|${counterparty}` is read as it is and with each „|“
  * removed: easybank breaks its text into lines of 57 characters, and a number can be cut
- * there („RN: 2026060|14“ → „202606014“). A number read both ways is one number: the
+ * there („RN: 2026069|52“ → „202606952“). A number read both ways is one number: the
  * reading in the owner's form wins, else the longer one. Numbers in his form come first,
  * each group in the order the text names them. Last, the further numbers listed after one
- * read (FURTHER_NUMBER: „RN 202605006, 202606014“), never before the first.
+ * read (FURTHER_NUMBER: „RN 202604941, 202606952“), never before the first.
  */
 export function incomeInvoiceNumbers(tx: BankText): string[] {
   const text = `${tx.reference || ''}|${tx.counterparty || ''}`
@@ -109,7 +109,7 @@ export function incomeInvoiceNumbers(tx: BankText): string[] {
   const out = asIs.read.filter((n, k) => asIs.read.indexOf(n) === k)
   const further = [...asIs.further]
   // The same text with one line break removed, each in turn: the other breaks still end a
-  // word („X|RN 2026060|14“, „Gutschrift|Rechnungs|nr. …“)
+  // word („X|RN 2026069|52“, „Gutschrift|Rechnungs|nr. …“)
   for (let k = text.indexOf('|'); k >= 0; k = text.indexOf('|', k + 1)) {
     const joined = numbersIn(text.slice(0, k) + text.slice(k + 1), false)
     further.push(...joined.further)
@@ -168,9 +168,9 @@ export function incomeTitle(
 /**
  * The own invoice a booking title names, as its bare number, so one invoice is
  * recognised however its title was written. Mado books a paid invoice as
- * "RN-202605010 – Beispiel GmbH" (or "RN-202605010 (2026) – …" when the money
+ * "RN-202605943 – Beispiel GmbH" (or "RN-202605943 (2026) – …" when the money
  * arrived over two years); Bookmatic books the same bank credit as
- * "RN_202605010 - Beispiel GmbH". Both → "202605010". Null when the text names no
+ * "RN_202605943 - Beispiel GmbH". Both → "202605943". Null when the text names no
  * RN number, so ordinary expense titles never take part.
  */
 export function invoiceKey(text: string | null | undefined): string | null {
@@ -181,7 +181,7 @@ export function invoiceKey(text: string | null | undefined): string | null {
 /**
  * The invoice number of an incoming payment as invoiceKey compares it: digits
  * only, at least six, or null. Accepts what extractIncomeInvoiceNumber returns
- * ("202605010", already without its RN- prefix) as well as a full "RN-202605010".
+ * ("202605943", already without its RN- prefix) as well as a full "RN-202605943".
  */
 export function incomeInvoiceKey(invoiceNumber: string | null | undefined): string | null {
   if (!invoiceNumber) return null
@@ -195,17 +195,17 @@ export function incomeInvoiceKey(invoiceNumber: string | null | undefined): stri
 export const invoiceIndexKey = (key: string) => `rn|${key}`
 
 /**
- * Mado Invoice writes the owner's invoices from RN-202605008 on (numbers
+ * Mado Invoice writes the owner's invoices from MADO_FIRST_INVOICE on (numbers
  * YYYYMMNNN). A payment of one of them is booked by Mado once it is recorded there
  * as paid; Bookmatic must not book it as well, because it cannot stop Mado from
- * booking it again (audit P0-2). Older numbers (RN-202605006 and before) were
+ * booking it again (audit P0-2). Older numbers (below MADO_FIRST_INVOICE) were
  * written before Mado and stay bookable here.
  */
 export const MADO_FIRST_INVOICE = 202605008
 
 /**
- * The Mado invoice the first of `texts` names ("RN-202605010", "RN_202605010",
- * "RN: 202605010", or the bare "202605010" that extractIncomeInvoiceNumber returns),
+ * The Mado invoice the first of `texts` names ("RN-202605943", "RN_202605943",
+ * "RN: 202605943", or the bare "202605943" that extractIncomeInvoiceNumber returns),
  * or null. Only a nine-digit YYYYMMNNN number with a plausible year and month, at or
  * after MADO_FIRST_INVOICE: a 12-digit vendor reference or a 7-digit "2026/042"
  * never counts.
@@ -224,14 +224,14 @@ export function madoInvoiceKey(...texts: (string | null | undefined)[]): string 
 // A Mado invoice number as clients write it in a transfer: nine digits after an invoice
 // word (INVOICE_WORD: RN/RE/RG, „Rechnung“, „Rechnung Nr.“, „Rechnungsnr.“,
 // „Rechnungsnummer“, „Re-Nr.“, „Rg.-Nr.“, „Invoice (No.|#)“, „Inv.“). The prefix must start
-// a word, so „Ihre 202606014“ doesn't count.
+// a word, so „Ihre 202606952“ doesn't count.
 const MADO_PREFIXED = new RegExp(`${WORD_START.source}${INVOICE_WORD.source}${BEFORE_NUMBER.source}(\\d{9})(?!\\d)`, 'gi')
 
 /**
  * The Mado invoice a credit's bank text names, written however the client wrote it
- * (see MADO_PREFIXED), or as the whole purpose of the transfer („202606014“; easybank
+ * (see MADO_PREFIXED), or as the whole purpose of the transfer („202606952“; easybank
  * separates the parts of a bank text with „|“). A number after another word
- * („Auftrag 202607123“, „Kundennr. …“) is not taken: such a credit could not be
+ * („Auftrag 202607960“, „Kundennr. …“) is not taken: such a credit could not be
  * booked here at all.
  */
 export function madoInvoiceInText(text: string | null | undefined): string | null {
@@ -255,8 +255,8 @@ export function madoInvoiceInText(text: string | null | undefined): string | nul
 /**
  * The Mado invoice a bank credit pays, from everything its bank text says: as clients write
  * it (madoInvoiceInText), else any number the strict reader reads (incomeInvoiceNumbers) —
- * also one in second place cut at easybank's line break („RN 202605006 und RN 2026060|14“)
- * or listed after another („RN 202605006, 202606014“). A credit paying an older invoice and a
+ * also one in second place cut at easybank's line break („RN 202604941 und RN 2026069|52“)
+ * or listed after another („RN 202604941, 202606952“). A credit paying an older invoice and a
  * Mado one is Mado's: never booked here (the older part by hand).
  */
 export function madoInvoiceOfCredit(tx: BankText): string | null {

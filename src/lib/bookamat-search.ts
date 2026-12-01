@@ -109,8 +109,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // The document number as a booking may write it. One long digit run (Mado's YYYYMMNNN, 7 digits
 // or more) is found by its digits alone, however the prefix is written or left out:
-// "RN-202605010" in "RN-202605010 – Talentir", "RN_202605010 - Talentir", "Rechnung 202605010",
-// never in "2026050101". A number of several shorter parts is found only whole, letters
+// "RN-202605943" in "RN-202605943 – Testkunde Nord", "RN_202605943 - Testkunde Nord", "Rechnung 202605943",
+// never in "2026059431". A number of several shorter parts is found only whole, letters
 // included, with any separators: "R-2026-001" in "R 2026/001", never in "G-2026-001". Fewer than
 // five digits would match too much: such a number is compared by amount only.
 export function numberPattern(documentNumber: string): RegExp | null {
@@ -258,7 +258,7 @@ export async function readYear(get: GetPage, year: number, opts: { missingIsEmpt
   }
 }
 
-// "#71099 · 19.01.2026 · 1.400,00 € · RN_202601001 Rönngard": a candidate in a stored error text.
+// "190001 · 19.01.2026 · 1.234,00 € · RN_202604937 Testinger": a candidate in a stored error text.
 export function describeCandidate(c: Pick<BookingCandidate, 'bookingId' | 'date' | 'total' | 'title'>): string {
   const date = ISO.test(c.date) ? `${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.${c.date.slice(0, 4)}` : c.date
   return [`#${c.bookingId}`, date, euro(c.total), c.title.trim()].filter(Boolean).join(' · ')
