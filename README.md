@@ -378,6 +378,51 @@ Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`)
 - **Limits:** a line's search has the route's 60 s (later PDFs are left unread, and the line says
   so); PDFs over 10 MB or with more than 10 pages are not read.
 
+**KI-Vorschläge.** A line that no Buchungsregel and no fixed rule books gets a suggestion from
+Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts`,
+`income-classifier.ts`, ported from Bookmatic main with its tests):
+
+- **What goes to Anthropic's API:**
+  - for every line: its booking date, amount, payee's or payer's name and bank text (without the
+    statement's own IBAN); the owner's name and UID; the year's Bookamat accounts; past bookings as
+    examples;
+  - for a debit, also: its receipt's text, the IBANs of the owner's other business accounts, up to
+    12 Buchungsregeln as examples, and the vendor hints.
+
+  The upload's privacy note says so.
+- **When:**
+  - on „KI fragen“ for a line;
+  - by itself, after a statement upload, for the open debits without a rule, from the
+    switch-over date on, once the line's Gmail search has ended, two at a time. A line the owner
+    has decided (ticked, filled in, „ohne Beleg“) is left alone. A failed ask is tried again at
+    most twice;
+  - credits only on „KI fragen“.
+
+  One ask per line runs at a time (`bank_lines.ai_claim`).
+- **Kept:** Claude's answer as it came (`bank_lines.ai_answer`, `20261202_ai_suggestions.sql`).
+  Bookmatic's 14 guards, in its order, run every time the row is built, so a new rule, vendor hint
+  or account list applies without asking again. An answer whose line changed (its cells, its year
+  or the receipt text Claude read) shows no suggestion, only „KI-Vorschlag veraltet — erneut
+  fragen“.
+- **Never „Bereit“:** a row with Claude's suggestion shows:
+  - „Unsicher“ on each field Claude was unsure of;
+  - its reasoning;
+  - the guards' notes.
+
+  It is booked only once the owner ticks it. „Als Buchungsregel speichern“ makes a rule from the
+  row (its accounts, rate, BA, country, UID and the receipt's sender), editable before saving.
+- **„Ohne Beleg“ safety net (D15):** a debit without a Buchungsregel that books a business
+  Steuerkonto needs a Beleg, or the owner's „Ohne Beleg buchen“. Otherwise the booking refuses it,
+  and it is posted only together with its Beleg. The fact guards check Buchungsregel rows too, as
+  notes (D20).
+- **Credits:** Claude is offered only income accounts and their VAT accounts.
+- **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
+  prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7
+  built-in hints apply.
+- **Without `ANTHROPIC_API_KEY`:** the ask buttons are hidden and the page says why.
+- **„Probelauf“:** `POST /api/bank-lines/[id]/classify` with `{ "dryRun": true }` asks Claude and
+  keeps nothing.
+
 Mado books a statement line only when:
 
 - it lies on or after the switch-over date (Buchungsregeln, `settings.expenses_from`). Until the
@@ -453,8 +498,8 @@ npm run lint
 ```
 
 `npm test` runs the tests in `src/**/__tests__/` with Node's own test runner (no extra dependency;
-`scripts/test-hooks.mjs` resolves `@/`). They use synthetic data only and a stand-in for the
-database and for Bookamat, so they never reach either.
+`scripts/test-hooks.mjs` resolves `@/`). They use synthetic data only and stand-ins for the
+database, Bookamat, Gmail and Claude, so they never reach any of them.
 
 ## Deploy
 

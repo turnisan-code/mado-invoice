@@ -38,6 +38,8 @@ create table settings (
   -- The switch-over (20261117_expenses.sql, decision D2): Mado books statement lines from this
   -- bank date on; before it, and while it is null, Bookmatic books them.
   expenses_from               date,
+  -- The owner's vendor hints for Claude (20261202_ai_suggestions.sql, decision D17)
+  vendor_hints                jsonb not null default '[]'::jsonb,
   bank_name                   text,
   -- Name the account is held in (EPC QR beneficiary, PDF payment block); empty = company_name.
   bank_account_holder         text,
@@ -496,6 +498,10 @@ create table bank_lines (
   -- 20261118_receipts.sql: the line's last Gmail search, a PDF of its list the owner attached
   receipt_search    jsonb,
   receipt_gmail     jsonb,
+  -- Claude's last answer for a line no Buchungsregel covers, as it came, and the claim of an ask
+  -- running for it (one at a time; older than 90 seconds: gone) (20261202_ai_suggestions.sql)
+  ai_answer         jsonb,
+  ai_claim          timestamptz,
   bookamat_claim    timestamptz,
   bookamat_pending  jsonb,
   created_at        timestamptz not null default now(),

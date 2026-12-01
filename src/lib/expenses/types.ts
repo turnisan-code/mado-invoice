@@ -79,6 +79,12 @@ export interface EasybankTransaction {
   net_amount?: number    // goods amount before the fee (amount − fee), for receipt matching
 }
 
+// The parts of a suggestion Claude was not sure of, as a row carries them („Unsicher“, PR 9c): the
+// Steuer- and Vorsteuerkonto, or the Ertrags- and Umsatzsteuerkonto ('accounts'), the USt rate
+// ('vat_rate'), BA Betrag ('ba'), whether a Beleg is needed ('receipt_needed'), whether the
+// payment is private ('private'). One shape for expense and income rows.
+export type UncertainPart = 'accounts' | 'vat_rate' | 'ba' | 'receipt_needed' | 'private'
+
 export interface AiIncomeSuggestion {
   revenue_account_id: number
   vat_account_id: number
@@ -99,6 +105,12 @@ export interface AiIncomeSuggestion {
   revenue_checked?: boolean
 }
 
+// An income suggestion as a row carries it (PR 9c): where the income classifier said it is unsure,
+// in the expense rows' shape — its Ertragskonto ('accounts'), its Umsatzsteuerkonto or rate
+// ('vat_rate'). The classifier's own reading keeps its object form (lib/expenses/income-guards.ts
+// FieldUncertainty); a fixed rule's suggestion has none.
+export type AiIncomeRowSuggestion = AiIncomeSuggestion & { uncertain?: Extract<UncertainPart, 'accounts' | 'vat_rate'>[] }
+
 export interface AiSuggestion {
   cost_account_id: number
   purchasetax_account_id: number
@@ -114,13 +126,22 @@ export interface AiSuggestion {
   reasoning: string
   requires_invoice: boolean   // false for private/SVS/Finanzamt/Miete; true for vendor expenses
   certainty?: 'hoch' | 'niedrig'  // 'niedrig' = evidence was thin/ambiguous — never auto-approve, show a visible marker
+  // The parts of the suggestion Claude itself was not sure of (PR 9c, Bookmatic audit P0-5: one
+  // flag per part instead of one „certainty“): the Steuer- and Vorsteuerkonto ('accounts'), the
+  // USt rate ('vat_rate'), BA Betrag ('ba'), whether a Beleg is needed ('receipt_needed'), and
+  // whether the payment is private ('private'). [] = sure of every part; certainty is then 'hoch'
+  // as the model gave it, any part makes it 'niedrig' (lib/expenses/classifier.ts
+  // parseExpenseSuggestion). The guards never add to it: a guard's own doubt lowers certainty
+  // and puts its ⚠ note first (lib/expenses/expense-guards.ts flagWith). None on a fixed
+  // rule's suggestion.
+  uncertain?: UncertainPart[]
   // 'rule': set by a fixed rule (a transfer to the owner's own account, lib/own-transfer.ts),
   // not by the AI; 'ai': the classifier's. A row analysed before PR 4a has none.
   source?: 'ai' | 'rule'
   // Set on every suggestion the classifier's Vorsteuer guards (PR „Vorsteuer“) checked,
   // changed or not. A suggestion without it was made before that update (a draft, or a tab
   // open since then): guarded when the draft is loaded, refused by the booking route
-  // unless the owner set its accounts and VAT himself.
+  // unless the owner set its accounts and VAT.
   vorsteuer_checked?: boolean
 }
 
@@ -258,7 +279,7 @@ export interface MatchedIncomeTransaction {
   match_note?: string | null        // one-line rationale for the auto-matched invoice
   drive_error?: string              // Drive search error message (OAuth failure, folder not accessible, etc.)
   ai_error?: string                 // set when classification failed (API/parse error) — vs. intentional skip
-  ai_suggested?: AiIncomeSuggestion
+  ai_suggested?: AiIncomeRowSuggestion
   override?: Record<string, string>
   duplicate_of?: DuplicateInfo | null
   own_status?: MatchedIncomeTransaction['status']
@@ -267,8 +288,10 @@ export interface MatchedIncomeTransaction {
   // The Mado invoice this credit pays (MADO_FIRST_INVOICE or later): Mado books it, so the
   // row cannot be booked here (lib/invoice-parsing.ts madoInvoiceKey)
   mado_invoice?: string | null
-  // A refund from an expense vendor (a Buchungsregel's, SVS, Finanzamt, a payment
-  // processor): not revenue, never booked here — the reason shown on the row
+  // A refund from an expense vendor (SVS, Finanzamt, a payment processor, a card issuer): not
+  // revenue, never booked here — the reason shown on the row. Since PR „Payer names“ no
+  // Buchungsregel makes a credit a refund: one a rule names is asked (lib/expenses/refunds.ts
+  // refundQuestion)
   refund?: string | null
   // How the Drive invoice came (P1-10): 'number' — attached by the bank text's invoice
   // number, confirmed in the PDF; 'none' — none attached. Missing on rows built before

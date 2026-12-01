@@ -7,9 +7,11 @@ import './owner'
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, type LineResult, type LineSettings } from '../book'
+import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, type LineResult, type LineSettings } from '../book'
 import { payloadFingerprint } from '../fingerprint'
-import type { BankLine, BankLinePending, BookingRule } from '@/types'
+import { SVS_CREDIT_NOTE } from '../refunds'
+import { aiInputsHash, lineAiInputs, BELEG_REQUIRED_TEXT } from '../ai-answer'
+import type { BankLine, BankLineAiAnswer, BankLinePending, BookingRule } from '@/types'
 
 const OWN = 'AT611904300234573201'
 const SETTINGS = {
@@ -27,10 +29,12 @@ const rule = (o: Partial<BookingRule> & Pick<BookingRule, 'id' | 'name' | 'match
   created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z', ...o,
 })
 const RULES = [
-  rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['HAUSMANN PETER'] }),
+  rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['TESTVERMIETER MAX'] }),
   rule({ id: 'r-tel-a', name: 'Telefon Büro', match_strings: ['MUSTER TELEKOM'], cost_account: 'Internet' }),
   rule({ id: 'r-tel-b', name: 'Telefon Studio', match_strings: ['MUSTER TELEKOM'], cost_account: 'Internet' }),
   rule({ id: 'r-soft', name: 'Software Abo', match_strings: ['MUSTER SOFTWARE'], cost_account: 'Lizenzgebühren', skip_receipt: false }),
+  // A rule that stores the owner's own UID (D20 says so on its row)
+  rule({ id: 'r-buero', name: 'Büro Wien', match_strings: ['MUSTER BUERO'], vatin: 'ATU12345675' }),
 ]
 
 const bankLine = (id: string, text: string, amount: number, o: Partial<BankLine> = {}, iban = OWN, currency = 'EUR'): BankLine => ({
@@ -39,7 +43,7 @@ const bankLine = (id: string, text: string, amount: number, o: Partial<BankLine>
   status: 'open', review: {}, receipt_path: null, receipt_name: null, receipt_search: null, receipt_gmail: null, bookamat_claim: null, bookamat_pending: null,
   created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z', ...o,
 })
-const RENT_TEXT = 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni'
+const RENT_TEXT = 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juni'
 const RENT = bankLine('l-rent', RENT_TEXT, -700)
 const booking = (id: number, title: string, amount: string, group = '2', date = '2026-06-15') => ({ id, title, date, amounts: [{ group, amount, tax_percent: '20.00' }] })
 const OLD = '2026-06-20T10:00:00Z' // long enough ago: an answer lost then is taken as never arrived
@@ -60,7 +64,7 @@ type World = {
   now?: Partial<BankLine>
   pending?: BankLinePending | null
   // The ledger: bookings Mado recorded, on documents or lines
-  recorded?: { year: number; booking_id: string; bank_line_id: string | null; document_id?: string | null; payment_id?: string | null }[]
+  recorded?: { year: number; booking_id: string; bank_line_id: string | null; document_id?: string | null; payment_id?: string | null; pdf_attached_at?: string | null }[]
   // Invoice payments by id, with the statement line the import recorded them from
   payments?: { id: string; import_ref: string | null }[]
   live?: 'deleted' | 'missing' | 'live'
@@ -84,6 +88,7 @@ const ACCOUNTS: Record<string, unknown[]> = {
     { id: 11, name: 'Lizenzgebühren', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }, { id: 22, name: 'IG Erwerb von Leistungen' }] },
     { id: 12, name: 'Miete und Pacht', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 14, name: 'Internet', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
+    { id: 13, name: 'Privatentnahmen (allgemein)', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }], deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
   ],
   'preferences/costaccounts/?group=1': [
     { id: 31, name: 'Privateinlagen (allgemein)', group: '1', deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
@@ -125,7 +130,7 @@ function setup(world: World) {
       const recorded = world.recorded ?? []
       if (hasFilter(op, 'eq', 'bank_line_id')) {
         const id = op.filters.find(f => f[0] === 'eq' && f[1] === 'bank_line_id')![2]
-        return { data: recorded.filter(r => r.bank_line_id === id).map(r => ({ year: r.year, booking_id: r.booking_id, booked_on: '2026-06-15', amount: -700 })) }
+        return { data: recorded.filter(r => r.bank_line_id === id).map(r => ({ year: r.year, booking_id: r.booking_id, booked_on: '2026-06-15', amount: -700, pdf_attached_at: r.pdf_attached_at ?? null })) }
       }
       if (hasFilter(op, 'in', 'year')) {
         // Page by page, as Supabase answers a range
@@ -359,6 +364,13 @@ test('a lost answer keeps the journal — a 502 too; the next attempt records wh
   let db = setup({ lines: [{ ...RENT, bookamat_pending: pending }], pending, titled: [booking(9101, pending.title, '700.00')] })
   const [recovered] = await book(db, ['l-rent'])
   assert.deepEqual([recovered.status, recovered.status === 'booked' && recovered.bookingId, recovered.status === 'booked' && recovered.recovered], ['booked', '9101', true])
+  assert.equal(recovered.status === 'booked' && recovered.receiptError, null)
+  assert.equal(posted.length, 0)
+  // … with a Beleg on the line: the attempt that posted it never attached it, and the result says so
+  db = setup({ lines: [{ ...RENT, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf', bookamat_pending: pending }], pending, titled: [booking(9101, pending.title, '700.00')] })
+  const [withBeleg] = await book(db, ['l-rent'])
+  assert.ok(withBeleg.status === 'booked' && withBeleg.recovered)
+  assert.equal(withBeleg.status === 'booked' && withBeleg.receiptError, LINE_TEXT.receiptNotAttached)
   assert.equal(posted.length, 0)
   // A booking of another amount under the same title and date is another payment's
   db = setup({ lines: [{ ...RENT, bookamat_pending: pending }], pending, titled: [booking(9102, pending.title, '6.00')] })
@@ -383,20 +395,34 @@ test('nothing is claimed or posted in a run\'s last seconds; a line sent twice i
   assert.deepEqual([results.length, posted.length], [1, 1])
 })
 
-test('a booking recorded on the line whose line was not marked: marked, nothing posted', async () => {
+test('a booking recorded on the line whose line was not marked: marked, nothing posted; a Beleg on the line not attached then is said', async () => {
   const db = setup({ lines: [RENT], recorded: [{ year: 2026, booking_id: '7001', bank_line_id: 'l-rent' }] })
   const [r] = await book(db, ['l-rent'])
   assert.ok(r.status === 'booked' && r.recovered && r.bookingId === '7001')
+  assert.equal(r.status === 'booked' && r.receiptError, null)
+  assert.equal(posted.length, 0)
+  const withBeleg = { ...RENT, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf' }
+  for (const [pdf, said] of [[null, LINE_TEXT.receiptNotAttached], ['2026-11-20T10:00:00Z', null]] as const) {
+    const db2 = setup({ lines: [withBeleg], recorded: [{ year: 2026, booking_id: '7001', bank_line_id: 'l-rent', pdf_attached_at: pdf }] })
+    const [again] = await book(db2, ['l-rent'])
+    assert.ok(again.status === 'booked' && again.recovered)
+    assert.equal(again.status === 'booked' && again.receiptError, said)
+  }
   assert.equal(posted.length, 0)
 })
 
 test('a credit recorded on an invoice, a refund, a booked or skipped line: not booked here', async () => {
   const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|RN-209906001', 840)
-  const refund = bankLine('l-ref', 'Gutschrift Überweisung|MUSTER SOFTWARE Rückerstattung', 29.99)
-  const db = setup({ lines: [credit, refund, { ...RENT, status: 'booked' }, { ...RENT, id: 'l-skip', status: 'skipped' }], invoicePaid: ['key-l-in'] })
-  const results = await book(db, ['l-in', 'l-ref', 'l-rent', 'l-skip'])
-  assert.deepEqual(results.map(r => r.status), ['skipped', 'skipped', 'skipped', 'skipped'])
+  // The Sozialversicherung paying back contributions: its refund, by the paying account's holder
+  const refund = bankLine('l-ref', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000010 Sozialversicherungsansta|Beitragsgutschrift 2/2026', 412)
+  // A credit a Buchungsregel names is no refund any more (PR „Payer names“): asked, the owner's to book
+  const ruled = bankLine('l-rule', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000004 Muster Software Ltd|Rückerstattung Abo', 29.99)
+  const db = setup({ lines: [credit, refund, { ...RENT, status: 'booked' }, { ...RENT, id: 'l-skip', status: 'skipped' }, ruled], invoicePaid: ['key-l-in'] })
+  const results = await book(db, ['l-in', 'l-ref', 'l-rent', 'l-skip', 'l-rule'])
+  assert.deepEqual(results.map(r => r.status), ['skipped', 'skipped', 'skipped', 'skipped', 'error'])
   assert.ok(results[0].status === 'skipped' && results[0].reason === INVOICE_PAYMENT_TEXT)
+  assert.ok(results[1].status === 'skipped' && results[1].reason === SVS_CREDIT_NOTE)
+  assert.ok(isError(results[4], 'no_revenue_account'))
   assert.equal(posted.length, 0)
 })
 
@@ -489,4 +515,167 @@ test('an open attempt is discarded under the line\'s claim: never within two min
   // Another tab holds the line
   db = setup({ lines: [], pending, claimTaken: true })
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /gerade gebucht/)
+})
+
+// PR 9c, decision D15 (1): Claude's stored answer on a debit no Buchungsregel books (its inputs as
+// the booking reads them)
+const AI_TEXT = 'Abbuchung SEPA-Lastschrift OG/900002031|BKAUATWWXXX AT000000000000000021 Muster Verlag GmbH|Abo Juni'
+const SURE = { accounts: false, vat_rate: false, ba: false, receipt_needed: false, private: false }
+const BUSINESS = {
+  cost_account_id: 11, purchasetax_account_id: 21, tax_percent: 20, deductibility_amount_percent: 100, deductible_share: 1, country: '',
+  supplier_region: 'AT', vatin: '', foreign_vat: false, title: 'Muster Verlag – Juni 2026', category: 'Software', reasoning: 'Abo.',
+  requires_invoice: true, uncertain: SURE, skip: false,
+}
+const PRIVATE = { ...BUSINESS, cost_account_id: 13, purchasetax_account_id: 23, tax_percent: 0, title: 'Privatentnahme', category: 'Privatentnahme', requires_invoice: false, uncertain: { ...SURE, private: true } }
+function aiLine(id: string, answer: Record<string, unknown> | null, o: Partial<BankLine> = {}): BankLine {
+  const line = bankLine(id, AI_TEXT, -49.9, o)
+  const stored: BankLineAiAnswer | null = answer && {
+    kind: 'expense', model: 'claude-opus-5-5', at: '2026-11-20T08:00:00Z', answer, error: null,
+    inputs: aiInputsHash(lineAiInputs(line, 'expense', 2026)),
+  }
+  return { ...line, ai_answer: stored }
+}
+
+test('D15: a debit no Buchungsregel books, on a business Steuerkonto, is booked only with its Beleg or the owner’s „ohne Beleg“ — whatever the page showed', async () => {
+  assert.equal(LINE_TEXT.receiptRequired, BELEG_REQUIRED_TEXT)
+  // Claude's business suggestion, no Beleg: refused, a dry run too; no journal, nothing posted
+  let db = setup({ lines: [aiLine('l-ai', BUSINESS)] })
+  let [r] = await book(db, ['l-ai'])
+  assert.ok(isError(r, 'receipt_required'))
+  assert.equal(r.status === 'error' && r.error, BELEG_REQUIRED_TEXT)
+  assert.deepEqual(journalWrites(db), [])
+  db = setup({ lines: [aiLine('l-ai', BUSINESS)] })
+  ;[r] = await book(db, ['l-ai'], SETTINGS, { dryRun: true })
+  assert.ok(isError(r, 'receipt_required'))
+  assert.equal(posted.length, 0)
+  // „ohne Beleg“: booked on Claude's accounts
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, { review: { no_receipt: true } })] })
+  assert.equal((await book(db, ['l-ai']))[0].status, 'booked')
+  assert.deepEqual(posted.map(p => [p.title, p.amounts.map(a => [a.costaccount, a.purchasetaxaccount, a.bankaccount])]), [['Muster Verlag – Juni 2026', [[11, 21, 41]]]])
+  // A Beleg uploaded by hand: booked, and attached — loaded before the post, once
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' })] })
+  const loads: string[] = []
+  ;[r] = await book(db, ['l-ai'], SETTINGS, { loadReceipt: async l => { loads.push(String(l.receipt_path)); return PDF } })
+  assert.ok(r.status === 'booked' && r.receiptError === null)
+  assert.deepEqual(loads, ['l-ai/beleg.pdf'])
+  assert.ok(log.indexOf('http POST bookings/attachments/') > log.indexOf('http POST bookings/'))
+})
+
+// A Beleg as the store gives it: a PDF's first bytes
+const PDF = { bytes: new TextEncoder().encode('%PDF-1.7\n% synthetic'), name: 'beleg.pdf' }
+const attachments = () => log.filter(l => l === 'http POST bookings/attachments/').length
+
+test('a line that needs its Beleg is posted only once the Beleg is loaded: not found, not loadable or a file bookamat cannot keep — nothing posted, its own code', async () => {
+  const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
+  for (const [loadReceipt, why] of [
+    [async () => null, /nicht gefunden/],
+    [async () => { throw new Error('storage down') }, /storage down/],
+    [async () => ({ bytes: new TextEncoder().encode('ftypheic synthetic'), name: 'foto.heic' }), /HEIC-Datei kann bookamat nicht speichern/],
+    [undefined, /nicht ladbar/],
+  ] as const) {
+    const db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+    const [r] = await book(db, ['l-ai'], SETTINGS, loadReceipt ? { loadReceipt } : {})
+    assert.ok(isError(r, 'receipt_unavailable'), String(why))
+    assert.match(r.status === 'error' ? r.error : '', why)
+    assert.ok(r.status === 'error' && r.error.startsWith('Der Beleg lässt sich nicht anhängen ('))
+    // The reason on its own, for the page to word the rest
+    assert.match(r.status === 'error' ? r.reason ?? '' : '', why)
+    assert.deepEqual([posted.length, attachments(), journalWrites(db)], [0, 0, []])
+  }
+  // A Buchungsregel that asks for a Beleg, with one uploaded by hand: as in 9b — posted, its
+  // receipt attached after the post as far as it can be, said in the result
+  const soft = bankLine('l-soft', 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo Juni', -49.9, withBeleg)
+  const db = setup({ lines: [soft] })
+  const [r] = await book(db, ['l-soft'], SETTINGS, { loadReceipt: async () => null })
+  assert.ok(r.status === 'booked')
+  assert.equal(r.status === 'booked' && r.receiptError, 'Beleg nicht gefunden — nicht angehängt')
+  assert.equal(posted.length, 1)
+})
+
+test('a line that needs its Beleg is posted only with time left for the post and the attach; a line that needs none as before', async () => {
+  const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
+  // 12 s left: enough to post (8 s), not to post and attach (18 s)
+  let db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+  let loaded = 0
+  let [r] = await book(db, ['l-ai'], SETTINGS, { deadline: Date.now() + 12_000, loadReceipt: async () => { loaded++; return PDF } })
+  assert.ok(isError(r, 'receipt_no_time'))
+  assert.equal(r.status === 'error' && r.error, LINE_TEXT.receiptNoTime)
+  assert.deepEqual([posted.length, attachments(), journalWrites(db), loaded], [0, 0, [], 0])
+  // With the time for both: posted, then attached
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+  ;[r] = await book(db, ['l-ai'], SETTINGS, { deadline: Date.now() + 40_000, loadReceipt: async () => { loaded++; return PDF } })
+  assert.ok(r.status === 'booked' && r.receiptError === null)
+  assert.deepEqual([posted.length, attachments(), loaded], [1, 1, 1])
+  // The rent needs no Beleg: posted with 12 s left, its hand upload attached as time allows, not
+  // found said after the booking
+  posted = []
+  const rent = { ...RENT, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf' }
+  db = setup({ lines: [rent] })
+  ;[r] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 12_000, loadReceipt: async () => null })
+  assert.ok(r.status === 'booked')
+  assert.equal(r.status === 'booked' && r.receiptError, 'Beleg nicht gefunden — nicht angehängt')
+  assert.equal(posted.length, 1)
+})
+
+test('D15: a private guess needs no Beleg; moved by the owner to a business Steuerkonto it does (an unreadable purpose guessed private); so does a row the owner filled in', async () => {
+  let db = setup({ lines: [aiLine('l-priv', PRIVATE)] })
+  assert.equal((await book(db, ['l-priv']))[0].status, 'booked')
+  assert.deepEqual(posted[0].amounts.map(a => [a.costaccount, a.purchasetaxaccount, a.deductibility_amount_percent]), [[13, 23, '0.00']])
+  posted = []
+  db = setup({ lines: [aiLine('l-priv', PRIVATE, { review: { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20' } } })] })
+  assert.ok(isError((await book(db, ['l-priv']))[0], 'receipt_required'))
+  // Never asked: the owner's own accounts on a business Steuerkonto, no Beleg
+  const hand = { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20', title: 'Muster Verlag Juni' } }
+  db = setup({ lines: [aiLine('l-hand', null, { review: hand })] })
+  assert.ok(isError((await book(db, ['l-hand']))[0], 'receipt_required'))
+  db = setup({ lines: [aiLine('l-hand', null, { review: { ...hand, no_receipt: true } })] })
+  assert.equal((await book(db, ['l-hand']))[0].status, 'booked')
+  assert.equal(posted.length, 1)
+})
+
+test('D15: a fixed rule’s row is exempt only on the Steuerkonto the rule set — an own transfer moved onto a business Steuerkonto needs its Beleg', async () => {
+  const OWN_TEXT = 'Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat'
+  let db = setup({ lines: [bankLine('l-own', OWN_TEXT, -500)] })
+  let [r] = await book(db, ['l-own'])
+  assert.equal(r.status, 'booked')
+  assert.deepEqual(posted.map(p => p.amounts.map(a => a.costaccount)), [[13]])
+  posted = []
+  const moved = { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20', title: 'Muster Verlag Juni' }
+  db = setup({ lines: [bankLine('l-own', OWN_TEXT, -500, { review: { override: moved } })] })
+  ;[r] = await book(db, ['l-own'])
+  assert.ok(isError(r, 'receipt_required'), JSON.stringify(r))
+  assert.equal(posted.length, 0)
+  // „ohne Beleg“ books it
+  db = setup({ lines: [bankLine('l-own', OWN_TEXT, -500, { review: { override: moved, no_receipt: true } })] })
+  assert.equal((await book(db, ['l-own']))[0].status, 'booked')
+  assert.deepEqual(posted.map(p => p.amounts.map(a => a.costaccount)), [[11]])
+})
+
+test('a stored answer that cannot be read: the line is booked as one never asked, and the safety net still holds it', async () => {
+  const unreadable = Object.defineProperty({ ...BUSINESS }, 'skip', { enumerable: true, get() { throw new Error('unreadable answer') } })
+  const errors: unknown[] = []
+  const realError = console.error
+  console.error = (...args: unknown[]) => { errors.push(args) }
+  try {
+    // The owner's business Steuerkonto, no Beleg: refused by the net, not by the answer
+    let db = setup({ lines: [aiLine('l-bad', unreadable, { review: { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20', title: 'Muster Verlag Juni' } } })] })
+    let [r] = await book(db, ['l-bad'])
+    assert.ok(isError(r, 'receipt_required'))
+    // With „ohne Beleg“: booked on the owner's accounts, never on the answer's
+    db = setup({ lines: [aiLine('l-bad', unreadable, { review: { override: { cost_account_id: '14', purchasetax_account_id: '21', tax_percent: '20', title: 'Muster Verlag Juni' }, no_receipt: true } })] })
+    ;[r] = await book(db, ['l-bad'])
+    assert.equal(r.status, 'booked')
+    assert.deepEqual(posted.map(p => [p.title, p.amounts.map(a => a.costaccount)]), [['Muster Verlag Juni', [14]]])
+    assert.ok(errors.length > 0)
+  } finally {
+    console.error = realError
+  }
+})
+
+test('D20: a Buchungsregel’s row with a fact note is booked as the rule says — notes only, never a refusal', async () => {
+  const db = setup({ lines: [bankLine('l-buero', 'Abbuchung Lastschrift|MUSTER BUERO Miete Juni', -300)] })
+  const [r] = await book(db, ['l-buero'])
+  assert.equal(r.status, 'booked')
+  // The owner's own UID is never booked as the supplier's (lib/expenses/row-defaults.ts)
+  assert.deepEqual(posted.map(p => [p.amounts.map(a => [a.costaccount, a.purchasetaxaccount]), (p as { vatin?: string }).vatin]), [[[[12, 21]], '']])
 })
