@@ -114,6 +114,15 @@ export interface AiSuggestion {
   reasoning: string
   requires_invoice: boolean   // false for private/SVS/Finanzamt/Miete; true for vendor expenses
   certainty?: 'hoch' | 'niedrig'  // 'niedrig' = evidence was thin/ambiguous — never auto-approve, show a visible marker
+  // The parts of the suggestion Claude itself was not sure of (PR 9c, Bookmatic audit P0-5: one
+  // flag per part instead of one „certainty“): the Steuer- and Vorsteuerkonto ('accounts'), the
+  // USt rate ('vat_rate'), BA Betrag ('ba'), whether a Beleg is needed ('receipt_needed'), and
+  // whether the payment is private ('private'). [] = sure of every part; certainty is then 'hoch'
+  // as the model gave it, any part makes it 'niedrig' (lib/expenses/classifier.ts
+  // parseExpenseSuggestion). The guards never add to it: a guard's own doubt lowers certainty
+  // and puts its ⚠ note first (lib/expenses/expense-guards.ts flagWith). None on a fixed
+  // rule's suggestion.
+  uncertain?: ('accounts' | 'vat_rate' | 'ba' | 'receipt_needed' | 'private')[]
   // 'rule': set by a fixed rule (a transfer to the owner's own account, lib/own-transfer.ts),
   // not by the AI; 'ai': the classifier's. A row analysed before PR 4a has none.
   source?: 'ai' | 'rule'
