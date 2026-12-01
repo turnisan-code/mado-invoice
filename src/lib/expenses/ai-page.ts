@@ -10,7 +10,8 @@ import type { BankLineReview } from '@/types'
 import type { LineView } from './statement'
 import type { AiIncomeRowSuggestion, AiSuggestion, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from './types'
 import {
-  belegRequired, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
+  belegRequired, noRuleDebit, AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE,
+  HAND_RECEIPT_AI_NOTE, type AiView,
 } from './ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from './receipt-match'
 import { privateDepositKind } from './refunds'
@@ -35,13 +36,34 @@ export function aiAskable(v: AiLine, row: Row): boolean {
 
 /**
  * D14: whether the page asks Claude about the line by itself — a debit Claude can be asked about,
- * from the switch-over date on, never asked or whose last attempt failed (the route's `auto` takes
- * no other). A credit only on a click. None without a switch-over date.
+ * from the switch-over date on, never asked or whose last attempt failed, and not failed so often
+ * that only „Erneut fragen“ asks again (the server's `ai.autoAsk`, lib/expenses/ai-answer.ts
+ * autoAskAllowed: the route's `auto` takes no other). A credit only on a click. None without a
+ * switch-over date.
  */
 export function autoAskDue(v: AiLine, row: Row, switchFrom: string | null | undefined): boolean {
   return v.kind === 'expense' && !!switchFrom && String(v.line.booked_on) >= switchFrom
-    && (!v.ai || !!v.ai.error) && aiAskable(v, row)
+    && (!v.ai || (!!v.ai.error && v.ai.autoAsk !== false)) && aiAskable(v, row)
 }
+
+/**
+ * D14 asks Claude by itself only where the owner has not decided yet: not on a line they ticked,
+ * set a field of by hand (any of the review's fields, a split) or said „ohne Beleg“ for. „KI
+ * fragen“ asks about it all the same.
+ */
+export function ownerDecided(
+  review: Pick<BankLineReview, 'override' | 'lines' | 'no_receipt'> | null | undefined,
+  ticked: boolean,
+): boolean {
+  return ticked || !!review?.no_receipt || Object.keys(review?.override ?? {}).length > 0 || (review?.lines?.length ?? 0) > 0
+}
+
+/**
+ * Whether the automatic run asks the line no more because its asks failed too often in a row
+ * (lib/expenses/ai-answer.ts autoAskAllowed: more than AI_AUTO_RETRIES) — not an answer that could
+ * not be read, nor one that is no failure: those are asked again only on a click anyway.
+ */
+export const askCapped = (ai: Pick<AiView, 'attempts'> | null | undefined): boolean => (ai?.attempts ?? 0) > AI_AUTO_RETRIES
 
 // Whether the booking attaches the line's Beleg (lib/expenses/lines.ts receiptKept, as the server
 // read the line): one it has and the row did not drop
@@ -50,10 +72,11 @@ export const receiptAttached = (v: Pick<LineView, 'line' | 'receiptDropped'>): b
 
 /**
  * D15 (1) for the line's editor: whether the safety net applies to the debit as the owner set it —
- * no Buchungsregel, a business Steuerkonto, no Beleg attached — whatever the owner said about a
- * Beleg (`applies`: the „ohne Beleg“ box is shown), and whether it keeps the line from being booked
- * (`required`: neither a Beleg nor „ohne Beleg“). The booking route asks the same
- * (lib/expenses/ai-answer.ts belegRequired).
+ * no Buchungsregel, a business Steuerkonto (on a fixed rule's row: one other than the Steuerkonto
+ * the rule set), no Beleg attached — whatever the owner said about a Beleg (`applies`: the „ohne
+ * Beleg“ box is shown), and whether it keeps the line from being booked (`required`: neither a
+ * Beleg nor „ohne Beleg“). The booking route asks the same (lib/expenses/ai-answer.ts
+ * belegRequired).
  */
 export function receiptNet(
   row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices' | 'ai_suggested'>,
@@ -79,13 +102,14 @@ export function aiSuggestionOf(row: Row): AiSuggestion | AiIncomeRowSuggestion |
 export const noteParts = (note: string | null | undefined): string[] =>
   (note ?? '').split(' · ').map(p => p.trim()).filter(Boolean)
 
-// The notes the page words itself (each a constant of lib/expenses/ai-answer.ts or receipt-match.ts),
-// a Buchungsregel's fact check (decision D20: „⚠ Buchungsregel „…““), any other warning (⚠), and
-// the rest
-export type NoteKind = 'outdated' | 'belegNet' | 'skipped' | 'handReceipt' | 'noText' | 'listsMissing' | 'ruleFact' | 'warn' | 'info'
+// The notes the page words itself (each a constant of lib/expenses/ai-answer.ts or receipt-match.ts;
+// a row's ai_error may be one too), a Buchungsregel's fact check (decision D20: „⚠ Buchungsregel
+// „…““), any other warning (⚠), and the rest
+export type NoteKind = 'outdated' | 'unreadable' | 'belegNet' | 'skipped' | 'handReceipt' | 'noText' | 'listsMissing' | 'ruleFact' | 'warn' | 'info'
 
 const KNOWN: ReadonlyMap<string, NoteKind> = new Map<string, NoteKind>([
   [AI_OUTDATED_NOTE, 'outdated'],
+  [AI_UNREADABLE_NOTE, 'unreadable'],
   [BELEG_NET_NOTE, 'belegNet'],
   [AI_SKIPPED_NOTE, 'skipped'],
   [HAND_RECEIPT_AI_NOTE, 'handReceipt'],

@@ -782,7 +782,7 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     assert.equal(supplierVerdict(seller({ country: '', supplier_region: 'AT', vatin: 'DE123456789' }), lists, {}).verdict, null)
     assert.equal(supplierVerdict(seller({ country: 'AT', supplier_region: 'AT', vatin: 'DE123456789' }), lists, {}).verdict, null)
     assert.equal(supplierVerdict(seller({ vatin: 'XI123456789' }), lists, {}).verdict, null)
-    assert.equal(supplierVerdict(seller({ vatin: 'EU372000041' }), lists, {}).verdict, null)
+    assert.equal(supplierVerdict(seller({ vatin: 'EU123456789' }), lists, {}).verdict, null)
     assert.equal(supplierVerdict(seller({ country: 'US', supplier_region: 'third_country', vatin: '' }), lists, {}).verdict, null)
     assert.equal(supplierVerdict(seller({ vatin: 'DE123456789' }), lists, {}).verdict, null)
     // A car row or a private row: left to their verdicts

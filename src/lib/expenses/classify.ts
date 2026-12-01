@@ -12,12 +12,18 @@
 // search, or the PDF attached from its list). Nothing is ever written to Bookamat.
 //
 // Claude's answer is kept on the line as it came (bank_lines.ai_answer) with the hash of what it
-// was given (lib/expenses/ai-answer.ts aiInputsHash); the guards run on it each time the row is
-// built. The answer is written only to an open line with no booking attempt; a dry run
-// („Probelauf“) writes nothing. A failed attempt never replaces an answer that can be used.
+// rests on (lib/expenses/ai-answer.ts aiInputsHash); the guards run on it each time the row is
+// built. One ask at a time per line: the ask claims the line (bank_lines.ai_claim, on an open line
+// with no booking attempt; a claim older than 90 s is taken as gone) and releases it when it ends,
+// whatever the outcome; a second ask meanwhile is refused (ai_in_progress). The answer is written
+// only to an open line with no booking attempt, under the ask's own claim, and only over the answer
+// the ask loaded: a late ask never overwrites a newer answer (line_changed). A failed attempt
+// never replaces an answer that can be used; a failure counts the asks that failed in a row. A dry
+// run („Probelauf“) writes nothing, not even a claim. Without the owner's UID (Einstellungen)
+// nothing is asked: the guards that keep the owner's own UID off a supplier need it (uid_missing).
 // `auto` (the page's run after an upload, decision D14): only from the switch-over date on, and
-// only for a line not asked yet or whose last attempt failed — never again by itself for an
-// answer the line has outgrown (one rule edit would re-ask every open line): „Erneut fragen“ does.
+// only for a line not asked yet or whose last asks failed — at most twice again (AI_AUTO_RETRIES),
+// then only „Erneut fragen“ asks it; never again by itself for an answer the line has outgrown.
 //
 // Server only: it loads the Anthropic SDK (the route passes the classifiers, tests stand-ins).
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -36,8 +42,8 @@ import { cardSettlement } from './card-settlement'
 import { privateDepositKind, refundNote, refundReason } from './refunds'
 import { isOpenRuleChoice } from './rule-match'
 import { pastYearWindow } from './duplicates'
-import { vendorHintsOf } from './vendor-hints'
-import { aiInputsHash, lineAiInputs, lineReceiptOf, type AiContext, type AiView } from './ai-answer'
+import { vendorHintsInEffect } from './vendor-hints'
+import { aiInputsHash, autoAskAllowed, failedAttempts, lineAiInputs, lineReceiptOf, type AiContext, type AiView } from './ai-answer'
 import { classifierOptions } from './analyse-run'
 import type { AiCallOptions } from './ai-call'
 import {
@@ -55,6 +61,8 @@ export const CLASSIFY_BUDGET_MS = 50_000
 // Past bookings read as examples: a debit's (its expense bookings taught), a credit's (10 taught)
 export const EXPENSE_EXAMPLES = 50
 export const INCOME_EXAMPLES = 100
+// An ask's claim on its line (bank_lines.ai_claim) this old is taken as gone: the route ends at 60 s
+export const AI_CLAIM_TTL_MS = 90_000
 
 export const CLASSIFY_TEXT = {
   booked: 'Diese Zeile ist schon gebucht — nichts gefragt',
@@ -71,15 +79,18 @@ export const CLASSIFY_TEXT = {
   notSwitched: 'Noch kein Umstellungsdatum (Einstellungen → Buchungsregeln) — die KI wird nur auf „KI fragen“ gefragt',
   beforeSwitch: 'Vor dem Umstellungsdatum wird die KI nur auf „KI fragen“ gefragt',
   askedBefore: 'Schon von der KI eingeschätzt — „Erneut fragen“ fragt nochmals',
+  failedTooOften: 'Die KI-Anfrage ist mehrmals nacheinander fehlgeschlagen — nur „Erneut fragen“ fragt nochmals',
+  inProgress: 'Die KI wird zu dieser Zeile gerade gefragt — die Antwort abwarten, dann die Seite neu laden',
+  uidMissing: 'Deine UID-Nummer fehlt in den Einstellungen (Firmendaten) — die KI braucht sie, damit deine eigene UID nie als die eines Lieferanten oder Kunden gilt: nichts gefragt',
   accounts: (year: number, detail: string) => `Konten von Bookamat ${year} nicht ladbar — nichts gefragt (${detail.slice(0, 200)})`,
   noTime: 'Keine Zeit mehr für die KI in dieser Anfrage — nichts gefragt, erneut fragen',
   timeout: 'Zeit aufgebraucht — kein KI-Vorschlag erhalten: erneut fragen oder Konten selbst wählen',
-  changed: 'Die Zeile hat sich inzwischen geändert (gebucht, übersprungen oder ein Buchungsversuch läuft) — nichts gespeichert, Seite neu laden',
+  changed: 'Die Zeile hat sich inzwischen geändert (gebucht, übersprungen, ein Buchungsversuch läuft oder eine neuere KI-Antwort ist da) — nichts gespeichert, Seite neu laden',
 } as const
 
 export type ClassifyCode =
   | 'line_booked' | 'line_skipped' | 'line_pending' | 'mado_document' | 'invoice_payment' | 'fixed_rule' | 'anonymous_card'
-  | 'not_bookable' | 'rule_row' | 'line_changed' | 'ai_not_configured' | 'accounts' | 'no_time'
+  | 'not_bookable' | 'rule_row' | 'line_changed' | 'ai_not_configured' | 'accounts' | 'no_time' | 'ai_in_progress' | 'uid_missing'
 
 // Why a line is not classified, as the route answers it (lib/expenses/api.ts expenseError): its
 // own code, the German reason the page shows as it is, and the HTTP status
@@ -173,13 +184,55 @@ async function loadLine(supabase: SupabaseClient, lineId: string): Promise<Store
 
 const refuse = (code: ClassifyCode, message: string, status = 409) => new ClassifyError(code, message, status)
 
+// The answer an ask loaded, as the claim and the write find it: none, or the one asked at that time
+const loadedAnswerAt = (loaded: BankLineAiAnswer | null | undefined): string | null | undefined =>
+  !loaded ? undefined : typeof loaded.at === 'string' && loaded.at ? loaded.at : null
+const sameAnswer = (stored: BankLineAiAnswer | null | undefined, loaded: BankLineAiAnswer | null | undefined): boolean =>
+  loadedAnswerAt(stored) === loadedAnswerAt(loaded)
+
+/**
+ * The ask's claim on its line: set only on an open line with no booking attempt whose claim is
+ * none or older than AI_CLAIM_TTL_MS — one ask at a time — and that still has the answer the ask
+ * loaded (an ask that another one has answered meanwhile asks Claude for nothing). Not taken:
+ * another ask holds it (ai_in_progress), or the line changed meanwhile (line_changed). The
+ * claim's value, to release it and to write under it.
+ */
+async function claimLine(supabase: SupabaseClient, line: Pick<StoredLine, 'id' | 'ai_answer'>, now: () => number): Promise<string> {
+  const claimedAt = new Date(now()).toISOString()
+  const cutoff = new Date(now() - AI_CLAIM_TTL_MS).toISOString()
+  let claim = supabase.from('bank_lines').update({ ai_claim: claimedAt })
+    .eq('id', line.id).eq('status', 'open').is('bookamat_pending', null)
+    .or(`ai_claim.is.null,ai_claim.lt."${cutoff}"`)
+  const loadedAt = loadedAnswerAt(line.ai_answer)
+  claim = loadedAt === undefined ? claim.is('ai_answer', null) : loadedAt ? claim.eq('ai_answer->>at', loadedAt) : claim.is('ai_answer->>at', null)
+  const { data, error } = await claim.select('id')
+  if (error) throw new BookamatError('database', error.message)
+  if (data?.length) return claimedAt
+  const { data: held, error: heldErr } = await supabase.from('bank_lines').select('status, bookamat_pending, ai_answer').eq('id', line.id).maybeSingle()
+  if (heldErr) throw new BookamatError('database', heldErr.message)
+  const state = held as { status: string; bookamat_pending: unknown; ai_answer: BankLineAiAnswer | null } | null
+  if (state?.status === 'open' && !state.bookamat_pending && sameAnswer(state.ai_answer, line.ai_answer)) throw refuse('ai_in_progress', CLASSIFY_TEXT.inProgress)
+  throw refuse('line_changed', CLASSIFY_TEXT.changed)
+}
+
+// The claim released, only while it is still this ask's; a failure is logged (it lapses anyway)
+async function releaseClaim(supabase: SupabaseClient, lineId: string, claimedAt: string): Promise<void> {
+  try {
+    const { error } = await supabase.from('bank_lines').update({ ai_claim: null }).eq('id', lineId).eq('ai_claim', claimedAt)
+    if (error) console.error('[expenses] AI claim not released:', error.message)
+  } catch (err) {
+    console.error('[expenses] AI claim not released:', err instanceof Error ? err.message : String(err))
+  }
+}
+
 /**
  * Asks Claude for line `lineId` and keeps the answer (a dry run keeps nothing). Refused (409, its
  * own code): a line booked, skipped or held by a booking attempt; one Mado never books here (a
  * Mado document's money, an invoice's payment, an account that is no business account or another
  * currency); one a fixed rule books (an own transfer, a card settlement, a refund, a
  * Privateinlage); an anonymous card payment; one a Buchungsregel books or whose rules tie (as its
- * row is built: the receipt's address, the owner's pick). `auto`: see the module's comment.
+ * row is built: the receipt's address, the owner's pick); the owner's UID not set (uid_missing);
+ * another ask of the line running (ai_in_progress). `auto`: see the module's comment.
  */
 export async function classifyLine(
   supabase: SupabaseClient,
@@ -192,7 +245,7 @@ export async function classifyLine(
   const started = opts.startedAt ?? now()
   setExpenseOwner(expenseOwnerOf(settings))
   const creds = credentialsOf(settings)
-  const hints = vendorHintsOf(settings.vendor_hints)
+  const hints = vendorHintsInEffect(settings.vendor_hints)
 
   // The line and its state
   const line = await loadLine(supabase, lineId)
@@ -235,8 +288,11 @@ export async function classifyLine(
     if (!settings.expenses_from) return { status: 'not_classified', reason: CLASSIFY_TEXT.notSwitched }
     if (String(line.booked_on) < settings.expenses_from) return { status: 'not_classified', reason: CLASSIFY_TEXT.beforeSwitch }
     if (line.ai_answer && !line.ai_answer.error) return { status: 'not_classified', reason: CLASSIFY_TEXT.askedBefore }
+    if (!autoAskAllowed(line.ai_answer)) return { status: 'not_classified', reason: CLASSIFY_TEXT.failedTooOften }
   }
   if (!deps.configured()) throw refuse('ai_not_configured', CLASSIFY_TEXT.notConfigured, 503)
+  // The guards keep the owner's own UID off a supplier and a client: without it nothing is asked
+  if (!(settings.uid_number ?? '').trim()) throw refuse('uid_missing', CLASSIFY_TEXT.uidMissing)
 
   // The year the line is booked in (the Buchungsdatum as the owner set it), its lists
   const answerKind = debit ? 'expense' : 'income'
@@ -253,63 +309,82 @@ export async function classifyLine(
   if (gate) throw refuse('not_bookable', gate)
 
   // A Buchungsregel's row, or rules to choose among, as the row is built
-  const ctx: AiContext = { rules, hints }
+  const ctx: AiContext = { hints }
   const vendors = vendorsOf(rules, lists)
   const built = lineRow(line, vendors, lists, ctx)
   if (built.kind === 'expense' && built.row.vendor) throw refuse('rule_row', CLASSIFY_TEXT.ruleRow)
   if (built.kind === 'expense' && isOpenRuleChoice(built.row)) throw refuse('rule_row', CLASSIFY_TEXT.ruleChoice)
 
-  // The examples, once; unreadable: none („Buchungshistorie nicht abrufbar“)
-  const today = new Date(now()).toISOString().slice(0, 10)
-  const examples = await readRecentBookings(creds, debit ? EXPENSE_EXAMPLES : INCOME_EXAMPLES, today, readsUntil).catch(() => null)
-
-  // Claude, within the request's time
-  const deadline = started + CLASSIFY_BUDGET_MS
-  const signal = AbortSignal.timeout(Math.max(1, deadline - now()))
-  const call = classifierOptions({ deadline, now, signal })
-  if (!call) throw refuse('no_time', CLASSIFY_TEXT.noTime, 504)
-  const receipt = lineReceiptOf(line)
-  const at = new Date(now()).toISOString()
-  const inputs = aiInputsHash(lineAiInputs(line, answerKind, year, ctx))
-  let answer: BankLineAiAnswer
-  if (debit) {
-    const r = await deps.expense({
-      transaction: tx, accounts: lists, vendors, pastBookings: examples as PastBooking[] | null, vendorHints: hints,
-      invoiceText: receipt.text, receipt: receipt.facts,
-    }, call)
-    if (!r) throw refuse('ai_not_configured', CLASSIFY_TEXT.notConfigured, 503)
-    answer = 'error' in r
-      ? { kind: 'expense', model: CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
-      : { kind: 'expense', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
-  } else {
-    const r = await deps.income({ tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }, call)
-    answer = 'error' in r
-      ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
-      : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
-  }
-  answer = jsonSafe(answer)
-
-  // Kept on an open line with no booking attempt; a failure never replaces an answer that can be used
-  const saved = !opts.dryRun && (!answer.error || !line.ai_answer?.answer)
-  if (saved) {
-    const { data, error } = await supabase.from('bank_lines').update({ ai_answer: answer })
-      .eq('id', line.id).eq('status', 'open').is('bookamat_pending', null).select('id')
-    if (error) throw new BookamatError('database', error.message)
-    if (!data?.length) throw refuse('line_changed', CLASSIFY_TEXT.changed)
+  // One ask at a time: claimed once nothing refuses the line any more (a dry run writes nothing,
+  // not even the claim), released however the ask ends
+  const claimedAt = opts.dryRun ? null : await claimLine(supabase, line, now)
+  try {
+    return await askClaude(claimedAt)
+  } finally {
+    if (claimedAt) await releaseClaim(supabase, line.id, claimedAt)
   }
 
-  // The row with the answer the line now has
-  const shown = saved || opts.dryRun ? answer : line.ai_answer ?? null
-  const row = lineRow({ ...line, ai_answer: shown }, vendors, lists, ctx)
-  return {
-    status: answer.error ? 'failed' : 'classified',
-    kind,
-    dryRun: !!opts.dryRun,
-    saved,
-    answer,
-    ...(answer.error ? { error: answer.error } : {}),
-    row: row.row,
-    ai: row.ai ?? null,
-    ms: now() - started,
+  // The ask itself: the examples, Claude, the answer kept
+  async function askClaude(claimedAt: string | null): Promise<ClassifyLineResult> {
+    // The examples, once; unreadable: none („Buchungshistorie nicht abrufbar“)
+    const today = new Date(now()).toISOString().slice(0, 10)
+    const examples = await readRecentBookings(creds, debit ? EXPENSE_EXAMPLES : INCOME_EXAMPLES, today, readsUntil).catch(() => null)
+
+    // Claude, within the request's time
+    const deadline = started + CLASSIFY_BUDGET_MS
+    const signal = AbortSignal.timeout(Math.max(1, deadline - now()))
+    const call = classifierOptions({ deadline, now, signal })
+    if (!call) throw refuse('no_time', CLASSIFY_TEXT.noTime, 504)
+    const receipt = lineReceiptOf(line)
+    const at = new Date(now()).toISOString()
+    const inputs = aiInputsHash(lineAiInputs(line, answerKind, year))
+    let answer: BankLineAiAnswer
+    if (debit) {
+      const r = await deps.expense({
+        transaction: tx, accounts: lists, vendors, pastBookings: examples as PastBooking[] | null, vendorHints: hints,
+        invoiceText: receipt.text, receipt: receipt.facts,
+      }, call)
+      if (!r) throw refuse('ai_not_configured', CLASSIFY_TEXT.notConfigured, 503)
+      answer = 'error' in r
+        ? { kind: 'expense', model: CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
+        : { kind: 'expense', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
+    } else {
+      const r = await deps.income({ tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }, call)
+      answer = 'error' in r
+        ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
+        : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
+    }
+    // A failure counts the asks of the line that failed in a row (`auto` stops after three)
+    if (answer.error) answer.attempts = failedAttempts(line.ai_answer?.kind === answer.kind ? line.ai_answer : null) + 1
+    answer = jsonSafe(answer)
+
+    // Kept on an open line with no booking attempt, under this ask's claim, over the answer the ask
+    // loaded (none, or the one of that time) — a late ask never overwrites a newer one; a failure
+    // never replaces an answer that can be used
+    const saved = !!claimedAt && (!answer.error || !line.ai_answer?.answer)
+    if (saved) {
+      let write = supabase.from('bank_lines').update({ ai_answer: answer })
+        .eq('id', line.id).eq('status', 'open').is('bookamat_pending', null).eq('ai_claim', claimedAt)
+      const loadedAt = loadedAnswerAt(line.ai_answer)
+      write = loadedAt === undefined ? write.is('ai_answer', null) : loadedAt ? write.eq('ai_answer->>at', loadedAt) : write.is('ai_answer->>at', null)
+      const { data, error } = await write.select('id')
+      if (error) throw new BookamatError('database', error.message)
+      if (!data?.length) throw refuse('line_changed', CLASSIFY_TEXT.changed)
+    }
+
+    // The row with the answer the line now has
+    const shown = saved || opts.dryRun ? answer : line.ai_answer ?? null
+    const row = lineRow({ ...line, ai_answer: shown }, vendors, lists, ctx)
+    return {
+      status: answer.error ? 'failed' : 'classified',
+      kind,
+      dryRun: !!opts.dryRun,
+      saved,
+      answer,
+      ...(answer.error ? { error: answer.error } : {}),
+      row: row.row,
+      ai: row.ai ?? null,
+      ms: now() - started,
+    }
   }
 }

@@ -2,14 +2,16 @@ import './owner'
 // „KI fragen“ for one statement line (PR 9c, lib/expenses/classify.ts classifyLine) against a
 // stand-in Supabase, a stand-in Bookamat (GET only) and a stand-in classifier: what is read once
 // and given to Claude, what is kept and where, the refusals, `auto` before the switch-over and
-// once only, a dry run that writes nothing, a failure that never replaces a usable answer, a
-// credit, and Bookmatic's getRecentBookings. Made-up accounts, names, IBANs, stamps and
-// credentials only.
+// once only (a failure at most twice again), a dry run that writes nothing, a failure that never
+// replaces a usable answer, one ask at a time (the claim), a late ask that never overwrites a newer
+// answer, no ask without the owner's UID, a credit, and Bookmatic's getRecentBookings. Made-up
+// accounts, names, IBANs, stamps and credentials only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { classifyLine, readRecentBookings, ClassifyError, CLASSIFY_TEXT, type ClassifyDeps, type ClassifyLineResult, type ClassifySettings } from '../classify'
 import { aiInputsHash, lineAiInputs } from '../ai-answer'
+import { DEFAULT_VENDOR_HINTS } from '../vendor-hints'
 import { pastYearWindow } from '../duplicates'
 import { credentialsOf } from '@/lib/bookamat'
 import type { ExpenseClassifierInput } from '../classifier'
@@ -34,7 +36,7 @@ const rule = (o: Partial<BookingRule> & Pick<BookingRule, 'id' | 'name' | 'match
   notes_template: '', amount_min: null, amount_max: null, invoice_address_match: '', skip_receipt: true, created_at: NOW, updated_at: NOW, ...o,
 })
 const RULES = [
-  rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['HAUSMANN PETER'] }),
+  rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['TESTVERMIETER MAX'] }),
   rule({ id: 'r-tel-a', name: 'Telefon Büro', match_strings: ['MUSTER TELEKOM'] }),
   rule({ id: 'r-tel-b', name: 'Telefon Studio', match_strings: ['MUSTER TELEKOM'] }),
 ]
@@ -87,8 +89,10 @@ type World = {
   line: BankLine
   documents?: { type: string; number: string }[]
   payments?: { import_ref: string }[]
-  // the update finds the line no longer open, or with a booking attempt
+  // the answer's write finds the line no longer open, with a booking attempt, or a newer answer
   changed?: boolean
+  // another ask holds the line's claim
+  claimHeld?: boolean
   // Bookamat: its lists fail; its bookings fail; how many bookings each year has
   accountsFail?: boolean
   bookingsFail?: boolean
@@ -106,7 +110,12 @@ function setup(world: World) {
     if (op.table === 'booking_rules') return { data: RULES }
     if (op.table === 'documents') return { data: world.documents ?? [] }
     if (op.table === 'payments') return { data: (world.payments ?? []).filter(p => hasFilter(op, 'eq', 'import_ref', p.import_ref)) }
-    if (op.table === 'bank_lines' && op.action === 'update') return { data: world.changed ? [] : [{ id: world.line.id }] }
+    if (op.table === 'bank_lines' && op.action === 'update') {
+      const values = op.values as Record<string, unknown>
+      // the claim, its release, the answer's write
+      if ('ai_claim' in values) return values.ai_claim ? { data: world.claimHeld ? [] : [{ id: world.line.id }] } : {}
+      return { data: world.changed ? [] : [{ id: world.line.id }] }
+    }
     return {}
   })
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -150,6 +159,9 @@ function claude(o: { expense?: Awaited<ReturnType<ClassifyDeps['expense']>>; inc
 const run = (db: ReturnType<typeof setup>, deps: ClassifyDeps, opts: Parameters<typeof classifyLine>[4] = {}, settings = SETTINGS) =>
   classifyLine(db.client, LINE_ID, settings, deps, opts)
 const writes = (db: ReturnType<typeof setup>) => db.ops.filter(o => o.action !== 'select')
+// The writes of the answer (not of the claim)
+const answerWrites = (db: ReturnType<typeof setup>) => writes(db).filter(o => 'ai_answer' in (o.values as object))
+const keptOf = (db: ReturnType<typeof setup>) => (answerWrites(db)[0].values as { ai_answer: BankLineAiAnswer }).ai_answer
 type Classified = Extract<ClassifyLineResult, { status: 'classified' | 'failed' }>
 const classified = (r: ClassifyLineResult): Classified => {
   assert.notEqual(r.status, 'not_classified')
@@ -157,7 +169,7 @@ const classified = (r: ClassifyLineResult): Classified => {
 }
 const stored = (line: BankLine, answer: Record<string, unknown> | null, o: Partial<BankLineAiAnswer> = {}): BankLineAiAnswer => ({
   kind: line.amount < 0 ? 'expense' : 'income', model: 'claude-opus-5-5', at: NOW, answer, error: null,
-  inputs: aiInputsHash(lineAiInputs(line, line.amount < 0 ? 'expense' : 'income', 2026, { rules: RULES, hints: HINTS })), ...o,
+  inputs: aiInputsHash(lineAiInputs(line, line.amount < 0 ? 'expense' : 'income', 2026)), ...o,
 })
 
 describe('classifyLine — one line asked of Claude, its answer kept', () => {
@@ -188,12 +200,20 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     assert.deepEqual(examples.map(h => [h.year, h.path]), [[w.years[0], `bookings/?date_from=${w.from > `${w.years[0]}-01-01` ? w.from : `${w.years[0]}-01-01`}&date_until=${w.until}&limit=50&format=json`]])
     assert.equal(http.filter(h => h.path.startsWith('preferences/')).length, 4)
     assert.ok(http.filter(h => h.path.startsWith('preferences/')).every(h => h.year === 2026))
-    // Kept: the answer as it came, with the hash of what it was given, only on an open line with no attempt
+    // Kept: the answer as it came, with the hash of what it was given, only on an open line with no
+    // attempt, under the ask's claim, over no answer (the line had none) — claimed first, released last
     const updates = writes(db)
-    assert.equal(updates.length, 1)
-    const u = updates[0]
+    assert.deepEqual(updates.map(o => Object.keys(o.values as object)), [['ai_claim'], ['ai_answer'], ['ai_claim']])
+    const [claim, u, release] = updates
+    const claimedAt = (claim.values as { ai_claim: string }).ai_claim
+    assert.ok(hasFilter(claim, 'eq', 'id', LINE_ID) && hasFilter(claim, 'eq', 'status', 'open') && hasFilter(claim, 'is', 'bookamat_pending', null))
+    assert.ok(claim.filters.some(f => f[0] === 'or' && /^ai_claim\.is\.null,ai_claim\.lt\."/.test(String(f[1]))))
+    // … only while the line still has the answer the ask loaded (none): a second tab asks Claude for nothing
+    assert.ok(hasFilter(claim, 'is', 'ai_answer', null))
     assert.deepEqual([u.table, u.action, Object.keys(u.values as object)], ['bank_lines', 'update', ['ai_answer']])
     assert.ok(hasFilter(u, 'eq', 'id', LINE_ID) && hasFilter(u, 'eq', 'status', 'open') && hasFilter(u, 'is', 'bookamat_pending', null))
+    assert.ok(hasFilter(u, 'eq', 'ai_claim', claimedAt) && hasFilter(u, 'is', 'ai_answer', null))
+    assert.deepEqual([(release.values as { ai_claim: unknown }).ai_claim, hasFilter(release, 'eq', 'ai_claim', claimedAt)], [null, true])
     const kept = (u.values as { ai_answer: BankLineAiAnswer }).ai_answer
     assert.deepEqual(kept, r.answer)
     assert.deepEqual([kept.kind, kept.model, kept.answer, kept.error], ['expense', 'claude-opus-5-5', ANSWER, null])
@@ -222,13 +242,14 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     let db = setup({ line: withUsable })
     let r = classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps))
     assert.deepEqual([r.status, r.saved, r.error], ['failed', false, 'KI-Vorschlag fehlgeschlagen — 529 overloaded'])
-    assert.deepEqual(writes(db), [])
+    assert.deepEqual(answerWrites(db), [])
     assert.equal((r.row as MatchedTransaction).ai_suggested?.cost_account_id, 11)
     db = setup({ line: bankLine() })
     r = classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps))
     assert.deepEqual([r.status, r.saved], ['failed', true])
-    const kept = (writes(db)[0].values as { ai_answer: BankLineAiAnswer }).ai_answer
-    assert.deepEqual([kept.answer, kept.error], [null, 'KI-Vorschlag fehlgeschlagen — 529 overloaded'])
+    const kept = keptOf(db)
+    // the first failure of the line
+    assert.deepEqual([kept.answer, kept.error, kept.attempts], [null, 'KI-Vorschlag fehlgeschlagen — 529 overloaded', 1])
     assert.equal((r.row as MatchedTransaction).ai_error, 'KI-Vorschlag fehlgeschlagen — 529 overloaded')
   })
 
@@ -246,9 +267,9 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     const input = calls[0].input as IncomeClassifierInput
     assert.deepEqual([input.tx.reference, input.lists?.revenue_accounts?.map(a => a.id), input.examples?.length], [CREDIT_TEXT, [32], 100])
     assert.ok(http.some(h => /limit=100/.test(h.path)))
-    const kept = (writes(db)[0].values as { ai_answer: BankLineAiAnswer }).ai_answer
+    const kept = keptOf(db)
     assert.deepEqual([kept.kind, kept.answer], ['income', INCOME])
-    assert.equal(kept.inputs, aiInputsHash(lineAiInputs(line, 'income', 2026, { rules: [], hints: [] })))
+    assert.equal(kept.inputs, aiInputsHash(lineAiInputs(line, 'income', 2026)))
     const row = r.row as MatchedIncomeTransaction
     assert.deepEqual([row.status, row.ai_suggested?.revenue_account_id, row.ai_suggested?.uncertain], ['needs_review', 32, []])
   })
@@ -289,7 +310,7 @@ describe('classifyLine — refused, nothing asked and nothing written', () => {
     await refused({ line: bankLine({}, 'Bezahlung Karte MC/900002088|POS 123 K001 12.06. 10:00', -12.4) }, 'anonymous_card')
   })
   test('a Buchungsregel’s line, or rules to choose among, as the row is built', async () => {
-    await refused({ line: bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni', -700) }, 'rule_row')
+    await refused({ line: bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juni', -700) }, 'rule_row')
     await refused({ line: bankLine({}, 'Abbuchung Lastschrift|MUSTER TELEKOM Rechnung 0626', -49.9) }, 'rule_row')
   })
   test('what Mado never books here: a Mado document’s money, an invoice’s payment, another account, another currency; Claude not set up', async () => {
@@ -323,6 +344,116 @@ describe('classifyLine — `auto`: from the switch-over date on, once', () => {
     // Asked by the owner, the same lines are asked
     const asked = setup({ line: bankLine() })
     classified(await run(asked, claude().deps, {}, { ...SETTINGS, expenses_from: null }))
+  })
+})
+
+describe('classifyLine — one ask at a time, never over a newer answer (review)', () => {
+  test('another ask holds the line: 409 ai_in_progress, nothing asked, nothing kept', async () => {
+    const db = setup({ line: bankLine(), claimHeld: true })
+    const { deps, calls } = claude()
+    await assert.rejects(run(db, deps), (e: unknown) => e instanceof ClassifyError && e.code === 'ai_in_progress' && e.status === 409 && e.message === CLASSIFY_TEXT.inProgress)
+    assert.equal(calls.length, 0)
+    assert.deepEqual(answerWrites(db), [])
+    // the claim was tried on an open line with no booking attempt, nothing released
+    assert.deepEqual(writes(db).map(o => (o.values as { ai_claim?: unknown }).ai_claim !== null), [true])
+    assert.ok(!http.some(h => h.path.startsWith('bookings/')))
+  })
+  test('the claim not taken because the line changed meanwhile (booked, or another ask answered it): line_changed, Claude not asked', async () => {
+    const line = bankLine()
+    const answered = { kind: 'expense', model: 'claude-opus-5-5', at: NOW, inputs: 'v3-0', answer: {}, error: null }
+    for (const meanwhile of [{ status: 'booked', bookamat_pending: null, ai_answer: null }, { status: 'open', bookamat_pending: null, ai_answer: answered }]) {
+      const db = fakeSupabase((op: Op) => {
+        if (op.table === 'bank_lines' && op.action === 'select') return { data: op.columns === 'status, bookamat_pending, ai_answer' ? meanwhile : line }
+        if (op.table === 'booking_rules') return { data: RULES }
+        if (op.table === 'bank_lines' && op.action === 'update') return { data: [] }
+        return {}
+      })
+      setup({ line })
+      const c = claude()
+      await assert.rejects(classifyLine(db.client, LINE_ID, SETTINGS, c.deps), (e: unknown) => e instanceof ClassifyError && e.code === 'line_changed', meanwhile.status)
+      assert.equal(c.calls.length, 0)
+      // The claim asked for the answer the ask loaded (none)
+      const claim = db.ops.find(o => o.table === 'bank_lines' && o.action === 'update' && (o.values as { ai_claim?: unknown }).ai_claim)
+      assert.ok(claim && hasFilter(claim, 'is', 'ai_answer', null))
+    }
+  })
+  test('the claim is released however the ask ends: an answer, a failure, Claude throwing', async () => {
+    const released = (db: ReturnType<typeof setup>) => writes(db).filter(o => (o.values as { ai_claim?: unknown }).ai_claim === null)
+    let db = setup({ line: bankLine() })
+    classified(await run(db, claude().deps))
+    assert.equal(released(db).length, 1)
+    db = setup({ line: bankLine() })
+    classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps))
+    assert.equal(released(db).length, 1)
+    db = setup({ line: bankLine() })
+    const throwing: ClassifyDeps = { ...claude().deps, expense: async () => { throw new Error('stand-in failed') } }
+    await assert.rejects(run(db, throwing), /stand-in failed/)
+    assert.deepEqual([answerWrites(db).length, released(db).length], [0, 1])
+    const claimedAt = (writes(db)[0].values as { ai_claim: string }).ai_claim
+    assert.ok(hasFilter(released(db)[0], 'eq', 'ai_claim', claimedAt))
+  })
+  test('the answer is written only over the answer the ask loaded: a newer one meanwhile — line_changed, nothing overwritten', async () => {
+    const failedLine = { ...bankLine(), ai_answer: stored(bankLine(), null, { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', at: '2026-11-19T07:00:00Z' }) }
+    let db = setup({ line: failedLine })
+    classified(await run(db, claude().deps))
+    const [write] = answerWrites(db)
+    assert.ok(hasFilter(write, 'eq', 'ai_answer->>at', '2026-11-19T07:00:00Z'))
+    assert.ok(!hasFilter(write, 'is', 'ai_answer'))
+    db = setup({ line: failedLine, changed: true })
+    await assert.rejects(run(db, claude().deps), (e: unknown) => e instanceof ClassifyError && e.code === 'line_changed' && e.status === 409)
+  })
+})
+
+describe('classifyLine — failures in a row, and `auto` at most twice again (review)', () => {
+  const failed = (attempts?: number) => ({ ...bankLine(), ai_answer: stored(bankLine(), null, { error: 'KI-Vorschlag fehlgeschlagen — Zeitüberschreitung', ...(attempts ? { attempts } : {}) }) })
+  test('a failure counts the failures before it: none — 1, a failure kept without a count — 2, two — 3', async () => {
+    for (const [line, attempts] of [[bankLine(), 1], [failed(), 2], [failed(2), 3]] as const) {
+      const db = setup({ line })
+      classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps))
+      assert.equal(keptOf(db).attempts, attempts)
+    }
+    // an answer that can be used carries no count
+    const db = setup({ line: failed(2) })
+    classified(await run(db, claude().deps))
+    assert.equal(keptOf(db).attempts, undefined)
+  })
+  test('`auto` asks a line whose asks failed once or twice; after three only „Erneut fragen“ asks it', async () => {
+    for (const line of [failed(), failed(2)]) {
+      const db = setup({ line })
+      const { deps, calls } = claude()
+      classified(await run(db, deps, { auto: true }))
+      assert.equal(calls.length, 1)
+    }
+    http = []
+    let db = setup({ line: failed(3) })
+    let c = claude()
+    assert.deepEqual(await run(db, c.deps, { auto: true }), { status: 'not_classified', reason: CLASSIFY_TEXT.failedTooOften })
+    assert.deepEqual([c.calls.length, writes(db), http], [0, [], []])
+    db = setup({ line: failed(3) })
+    c = claude()
+    classified(await run(db, c.deps))
+    assert.equal(c.calls.length, 1)
+  })
+})
+
+describe('classifyLine — the owner’s UID, the vendor hints in effect (review)', () => {
+  test('without the owner’s UID nothing is asked, by a click or by `auto`: 409 uid_missing, pointing to Einstellungen', async () => {
+    for (const uid_number of ['', '  ', null]) {
+      for (const auto of [false, true]) {
+        const db = setup({ line: bankLine() })
+        const { deps, calls } = claude()
+        await assert.rejects(run(db, deps, { auto }, { ...SETTINGS, uid_number } as ClassifySettings),
+          (e: unknown) => e instanceof ClassifyError && e.code === 'uid_missing' && e.status === 409 && e.message === CLASSIFY_TEXT.uidMissing)
+        assert.deepEqual([calls.length, writes(db), http], [0, [], []])
+      }
+    }
+    assert.match(CLASSIFY_TEXT.uidMissing, /UID-Nummer fehlt in den Einstellungen/)
+  })
+  test('without hints of the owner’s, Claude and the guards get Bookmatic’s built-in list', async () => {
+    const db = setup({ line: bankLine() })
+    const { deps, calls } = claude()
+    classified(await run(db, deps, {}, { ...SETTINGS, vendor_hints: [] } as ClassifySettings))
+    assert.equal((calls[0].input as ExpenseClassifierInput).vendorHints, DEFAULT_VENDOR_HINTS)
   })
 })
 

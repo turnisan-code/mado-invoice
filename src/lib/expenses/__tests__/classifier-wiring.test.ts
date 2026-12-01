@@ -89,7 +89,7 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     else process.env.ANTHROPIC_API_KEY = saved
   })
 
-  test('the request: Opus 5.5 at low effort, the answer held to the schema, the refusal fallback opted in; the stable system blocks cached, the row as the one user message', async () => {
+  test('the request: Opus 5.5 at low effort, the answer held to the schema, the refusal fallback opted in; the stable system blocks cached in two steps, the row as the one user message', async () => {
     const { messages, calls } = standIn(ok())
     await classifyExpense(INPUT, {}, messages)
     assert.equal(calls.length, 1)
@@ -104,10 +104,11 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     assert.equal(body.output_config.effort, 'low')
     assert.equal(body.output_config.format.type, 'json_schema')
     const prompt = expensePromptOf(INPUT)
+    // A breakpoint after the Buchungsregeln's examples, and one after the past bookings
     assert.deepEqual(body.system, [
       { type: 'text', text: prompt.system[0] },
       { type: 'text', text: prompt.system[1] },
-      { type: 'text', text: prompt.system[2] },
+      { type: 'text', text: prompt.system[2], cache_control: { type: 'ephemeral' } },
       { type: 'text', text: prompt.system[3], cache_control: { type: 'ephemeral' } },
     ])
     assert.deepEqual(body.messages, [{ role: 'user', content: prompt.user }])
@@ -228,6 +229,28 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     await classifyExpense({ ...INPUT, owner: { name: 'Erika Beispiel', businessIbans: [], vatin: '' } }, {}, other.messages)
     assert.match(other.calls[0].body.system[0].text, /Inhaber des Gegenkontos: Erika Beispiel/)
     assert.doesNotMatch(other.calls[0].body.system[0].text, new RegExp(TEST_OWNER.name))
+  })
+  test('the statement’s own IBAN never reaches Claude: Einstellungen’ IBAN (the statement’s account) is left out of the business accounts the prompt names, the other one is named', async () => {
+    // The real setup: the business accounts are Einstellungen' IBAN — the statement's own — and the others
+    const OTHER = 'AT990000000000000777'
+    const owner = { name: TEST_OWNER.name, businessIbans: [OWN_IBAN.replace(/(.{4})/g, '$1 ').toLowerCase().trim(), OTHER], vatin: TEST_OWNER.vatin }
+    const { messages, calls } = standIn(ok(), ok())
+    await classifyExpense({ ...INPUT, owner }, {}, messages)
+    const sent = JSON.stringify(calls[0].body)
+    assert.ok(!sent.includes(OWN_IBAN), 'the statement’s IBAN was sent')
+    assert.ok(!sent.replace(/\s/g, '').toUpperCase().includes(OWN_IBAN), 'the statement’s IBAN was sent, spaced')
+    assert.ok(sent.includes(`Geschäftskonto des Nutzers (IBAN ${OTHER}) ist eine Umbuchung`))
+    // Another line of the same statement: byte for byte the same system blocks (the cache serves it)
+    const other = { ...TX, date: '2026-07-20', reference: col1.replace('14.07.', '20.07.'), raw: { ...TX.raw, col1: col1.replace('14.07.', '20.07.') } }
+    await classifyExpense({ ...INPUT, transaction: other, owner }, {}, messages)
+    assert.deepEqual(calls[1].body.system, calls[0].body.system)
+    assert.notDeepEqual(calls[1].body.messages, calls[0].body.messages)
+    // Only the statement's own account among them: the Umbuchung clause is left out
+    const alone = standIn(ok())
+    await classifyExpense({ ...INPUT, owner: { ...owner, businessIbans: [OWN_IBAN] } }, {}, alone.messages)
+    const aloneSent = JSON.stringify(alone.calls[0].body)
+    assert.ok(!aloneSent.includes(OWN_IBAN))
+    assert.ok(!aloneSent.includes('Geschäftskonto des Nutzers (IBAN'))
   })
   test('what the caller fetched reaches the prompt: the Buchungsregeln, the past bookings (null: not readable), the vendor hints', () => {
     const vendor = { id: 'r1', name: 'Muster Hosting', match_strings: ['MUSTER HOSTING'], active: true, cost_account_id: 701, purchasetax_account_id: 6589, tax_percent: 20, deductibility_amount_percent: 100, country: '', vatin: '' }

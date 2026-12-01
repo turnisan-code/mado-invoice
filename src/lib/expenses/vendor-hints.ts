@@ -2,6 +2,7 @@
 // saved and read: Claude reads every hint (lib/expenses/classifier.ts), and the first whose prefix
 // the counterparty holds gives the guards its country (lib/expenses/classifier-guards.ts
 // matchVendorHint). lib/expenses/input.ts re-exports the parser with what the routes accept.
+// Without a list of the owner's, Bookmatic's built-in one applies (vendorHintsInEffect).
 //
 // Pure and client-safe: the settings page can check a list as the server will.
 import type { VendorHint } from './classifier-guards'
@@ -46,6 +47,29 @@ export function parseVendorHints(value: unknown): VendorHint[] | null {
   return out
 }
 
-// The hints of the settings as read (settings.vendor_hints): a list this parser does not take is
-// none — only a list it gave is ever saved
+// The hints of the settings as saved (settings.vendor_hints): a list this parser does not take is
+// none — only a list it gave is ever saved. The settings page edits this list; what Claude and the
+// guards read is vendorHintsInEffect.
 export const vendorHintsOf = (stored: unknown): VendorHint[] => parseVendorHints(stored) ?? []
+
+// Bookmatic's built-in hints (lib/settings-actions.ts DEFAULT_VENDOR_HINTS, origin/main), word for
+// word: they apply while the owner has saved none
+export const DEFAULT_VENDOR_HINTS: readonly VendorHint[] = Object.freeze([
+  { prefix: 'KLARNA*THOMANN', name: 'Thomann', country: 'DE', note: 'Musikinstrumente' },
+  { prefix: 'PADDLE.NET* KLANGIO', name: 'Klangio', country: 'PT', note: 'Software' },
+  { prefix: 'PADDLE.NET* IZOTOPE', name: 'iZotope', country: 'US', note: 'Audio-Software' },
+  { prefix: 'MOL*ASP GALERIEBEDARF', name: 'ASP-Galeriebedarf GmbH', country: 'DE', note: 'Künstlerbedarf, Sitz Hamburg' },
+  { prefix: 'MOL*NUKI', name: 'Nuki', country: 'AT', note: 'Smart Home' },
+  { prefix: 'SP IZOTOPE', name: 'iZotope', country: 'US', note: 'Audio-Software' },
+  { prefix: 'HOFA GMBH', name: 'HOFA-Plugins', country: 'DE', note: 'Audio-Plugins' },
+].map(h => Object.freeze(h)))
+
+/**
+ * The hints Claude and the guards read (the statement, the booking, „KI fragen“), as Bookmatic's
+ * getVendorHints: the owner's list as saved; none saved, an empty list or one the parser does not
+ * take — the built-in list (DEFAULT_VENDOR_HINTS).
+ */
+export function vendorHintsInEffect(stored: unknown): readonly VendorHint[] {
+  const own = parseVendorHints(stored)
+  return own && own.length ? own : DEFAULT_VENDOR_HINTS
+}

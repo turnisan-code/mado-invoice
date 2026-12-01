@@ -16,12 +16,15 @@ import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
 import { refundReason, privateDepositKind } from './refunds'
-import { aiInputsHash, lineAiInputs, lineReceiptOf, noRuleDebit, NO_AI_CONTEXT, NO_RECEIPT, type AiContext, type AiView } from './ai-answer'
+import {
+  aiInputsHash, autoAskAllowed, failedAttempts, lineAiInputs, lineReceiptOf, noRuleDebit, AI_UNREADABLE_NOTE, NO_AI_CONTEXT, NO_RECEIPT,
+  type AiContext, type AiView,
+} from './ai-answer'
 import type { BookamatAccounts, DuplicateInfo, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction, Vendor } from './types'
 
-export const LINE_COLUMNS = 'id, line_key, cells, booked_on, amount, currency, statement_iban, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, bookamat_claim, bookamat_pending'
+export const LINE_COLUMNS = 'id, line_key, cells, booked_on, amount, currency, statement_iban, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, ai_claim, bookamat_claim, bookamat_pending'
 
-export type StoredLine = Pick<BankLine, 'id' | 'line_key' | 'cells' | 'booked_on' | 'amount' | 'currency' | 'statement_iban' | 'status' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'bookamat_claim' | 'bookamat_pending'>
+export type StoredLine = Pick<BankLine, 'id' | 'line_key' | 'cells' | 'booked_on' | 'amount' | 'currency' | 'statement_iban' | 'status' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'ai_claim' | 'bookamat_claim' | 'bookamat_pending'>
 
 export const lineKind = (line: Pick<BankLine, 'amount'>): BankBookingKind => (Number(line.amount) < 0 ? 'expense' : 'bank_income')
 export const engineKind = (kind: BankBookingKind): 'expense' | 'income' => (kind === 'expense' ? 'expense' : 'income')
@@ -40,8 +43,10 @@ export type LineRow =
 
 // A line as the engine books it: the Analyse (lib/expenses/analyse.ts) with what the owner set
 // on it — the rule picked, the fields, the split lines, the bookings said not to be it — and
-// Claude's stored answer (PR 9c), checked with `ai` (the rules as read, the owner's vendor
-// hints): every caller that builds rows for the page or the booking passes the same.
+// Claude's stored answer (PR 9c), checked with `ai` (the owner's vendor hints in effect): every
+// caller that builds rows for the page or the booking passes the same. A stored answer that cannot
+// be read never takes the row down, nor the statement or the booking it is part of: the row is
+// built without it, with ai_error AI_UNREADABLE_NOTE, and the failure is logged.
 export function lineRow(
   line: Pick<BankLine, 'cells' | 'amount' | 'review' | 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail' | 'ai_answer'>>,
   vendors: readonly Vendor[], lists: BookamatAccounts | null, ai: AiContext = NO_AI_CONTEXT,
@@ -52,13 +57,30 @@ export function lineRow(
   const ack = review.ack_duplicate_ids ?? []
   const kind = lineKind(line)
   // Claude's last answer, and whether the line has outgrown it: its cells, its year (the
-  // Buchungsdatum as the owner set it), its receipt, the rules, the hints (ai-answer.ts)
+  // Buchungsdatum as the owner set it), its receipt (ai-answer.ts)
   const answerKind = kind === 'expense' ? 'expense' : 'income'
   const stored = line.ai_answer && line.ai_answer.kind === answerKind ? line.ai_answer : null
   const year = Number(bookingDateOf(tx, override, answerKind).slice(0, 4))
-  const outdated = !!stored && stored.inputs !== aiInputsHash(lineAiInputs(line, answerKind, year, ai))
+  let unreadable = false
+  // The step with the stored answer, or the row without it when that step throws
+  const withAnswer = <T>(step: () => T, without: () => T): T => {
+    if (!stored) return step()
+    try {
+      return step()
+    } catch (err) {
+      unreadable = true
+      console.error('[expenses] stored AI answer not readable:', err instanceof Error ? err.message : String(err))
+      return without()
+    }
+  }
+  const outdated = withAnswer(() => !!stored && stored.inputs !== aiInputsHash(lineAiInputs(line, answerKind, year)), () => false)
   const view = (takes: boolean): AiView | null =>
-    stored && takes ? { kind: stored.kind, model: stored.model, at: stored.at, error: stored.error, outdated } : null
+    stored && takes
+      ? {
+        kind: stored.kind, model: stored.model, at: stored.at, error: unreadable ? AI_UNREADABLE_NOTE : stored.error, outdated,
+        ...(stored.error ? { attempts: failedAttempts(stored) } : {}), autoAsk: autoAskAllowed(stored),
+      }
+      : null
   if (kind === 'expense') {
     // The receipt the line's Gmail search attached, with what it found (PR 9b); a PDF of its list
     // the owner attached („Anhängen“) as Bookmatic's page made it the row's (lib/expenses/gmail-attach.ts),
@@ -77,7 +99,18 @@ export function lineRow(
     // Buchungsregel's row with the receipt it keeps (lib/expenses/analyse.ts) — last, so no later
     // step makes such a row „Bereit“ again
     const receipt = lineReceiptOf(line)
-    row = withStoredAnswer(row, lists, { stored, outdated, receipt, hints: ai.hints, review })
+    const before = row
+    row = withAnswer(
+      () => withStoredAnswer(before, lists, { stored, outdated, receipt, hints: ai.hints, review }),
+      // As a row never asked (the safety net still says what it needs), else as it was
+      () => {
+        try {
+          return { ...withStoredAnswer(before, lists, { stored: null, outdated: false, receipt, hints: ai.hints, review }), ai_error: AI_UNREADABLE_NOTE }
+        } catch {
+          return { ...before, ai_error: AI_UNREADABLE_NOTE }
+        }
+      },
+    )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
     return {
       kind: 'expense',
@@ -85,9 +118,13 @@ export function lineRow(
       ai: view(noRuleDebit(row)),
     }
   }
+  const credit = withAnswer(
+    () => analyseCredit(tx, vendors, lists, { ai: { stored, outdated } }),
+    () => ({ ...analyseCredit(tx, vendors, lists), ai_error: AI_UNREADABLE_NOTE }),
+  )
   return {
     kind: 'bank_income',
-    row: { ...analyseCredit(tx, vendors, lists, { ai: { stored, outdated } }), override, ack_duplicate_ids: ack },
+    row: { ...credit, override, ack_duplicate_ids: ack },
     // A refund and a Privateinlage follow their fixed rules: no answer of Claude's is theirs
     ai: view(!refundReason(tx, [...vendors]) && !privateDepositKind(tx)),
   }
@@ -215,7 +252,7 @@ export async function checkDuplicates(
   accounts: (year: number) => BookamatAccounts | null,
   deadline?: number,
   // The rows' AI context (lineRow): the other open lines' rows are built as the page's are
-  ai: AiContext = { rules, hints: [] },
+  ai: AiContext = NO_AI_CONTEXT,
 ): Promise<DuplicateCheck> {
   const rows = new Map<string, MatchedTransaction | MatchedIncomeTransaction>()
   const toAnalysed = (l: StoredLine, b: LineRow): AnalysedLine => (b.kind === 'expense'

@@ -4,11 +4,14 @@
 // lib/ai-classifier.ts (buildExpensePrompt, parseExpenseSuggestion, classifyTransaction and the
 // few-shot examples), the prompt's rules word for word but for what changed on the way:
 // - the owner's name, business IBANs and UID come in as a parameter (Einstellungen), never as
-//   constants; a part the owner left empty is left out;
+//   constants; a part the owner left empty is left out. The statement's own account (the line's
+//   column 0) is never among the IBANs named: it is not „the other“ business account, and like
+//   the CSV's column 0 it stays out of the prompt;
 // - the prompt is split: the stable part (the rules and the vendor hints, the year's accounts,
-//   the Buchungsregeln's and past bookings' examples) is the system prompt, cached
-//   (cache_control on its last block); the row itself (TRANSAKTION, the CSV fields, the
-//   RECHNUNGSTEXT) is the user message;
+//   the Buchungsregeln's and past bookings' examples) is the system prompt, cached in two steps
+//   (cache_control after the Buchungsregeln's examples, and after the past bookings, which change
+//   with every new booking); the row itself (TRANSAKTION, the CSV fields, the RECHNUNGSTEXT) is
+//   the user message;
 // - TRANSAKTION names the payee (decision D15: „Empfänger (Name)“), and a payment whose purpose
 //   cannot be read is a business expense to that payee, never guessed private;
 // - one „certainty“ became one flag per part of the answer (Bookmatic audit P0-5): `uncertain`;
@@ -32,6 +35,7 @@ import { FINANZAMT_TERMS, SVS_TERMS } from './refunds'
 import { cleanCounterparty } from './invoice-parsing'
 import { resolveExampleAccount } from './rule-accounts'
 import { holderNameOf, promptCsvFields, OWN_BUSINESS_IBANS, OWNER_NAME } from './own-transfer'
+import { otherBusinessIbans } from './owner'
 import { OWN_VATIN } from './vatin'
 import { guardedExpenseSuggestion, UNCERTAIN_PARTS, type UncertainPart } from './classifier-answer'
 
@@ -212,7 +216,7 @@ export const ANSWER_FIELD_NOTES = {
 // When the model says it is not sure of each part of a suggestion (Bookmatic's „certainty":
 // niedrig cases, each on the part it is about; the parts: lib/expenses/classifier-answer.ts)
 export const UNCERTAIN_NOTES: Record<UncertainPart, string> = {
-  accounts: 'true, wenn Steuerkonto oder Vorsteuerkonto unsicher sind: der Lieferant oder sein Land ist unklar, mehrere Konten wären gleichermaßen plausibel, es gibt kein passendes Vorsteuerkonto, ein Anlagenkonto (Regel 8), eine Umbuchung auf das andere Geschäftskonto (Regel 1), der Zweck ist nicht lesbar (Regel 1) oder der SONDERFALL (Software/Online-Dienst eines Drittland-Lieferanten mit ausgewiesener Steuer); sonst false',
+  accounts: 'true, wenn Steuerkonto oder Vorsteuerkonto unsicher sind: der Lieferant oder sein Land ist unklar, mehrere Konten wären gleichermaßen plausibel, es gibt kein passendes Vorsteuerkonto, ein Anlagenkonto (Regel 8), eine Umbuchung auf das andere Geschäftskonto (Regel 1), der Zweck ist nicht lesbar (Regel 1), der SONDERFALL (Software/Online-Dienst eines Drittland-Lieferanten mit ausgewiesener Steuer), sonst jeder andere Zweifel an einem der beiden Konten; sonst false',
   vat_rate: 'true, wenn tax_percent unsicher ist: kein RECHNUNGSTEXT, obwohl ein Beleg angehängt war, ein Restaurant ohne RECHNUNGSTEXT (Regel 7), ein Mietwagen oder Carsharing (REGEL 0d b: Elektroauto?) oder der SONDERFALL; sonst false',
   ba: 'true, wenn deductibility_amount_percent unsicher ist: ein geschätzter privater Anteil (z.B. Telefon, Internet, ein anteilig privates Abo) oder ob eine Bewirtung ein Geschäftsessen war (50 %); sonst false',
   receipt_needed: 'true, wenn unsicher ist, ob ein Beleg nötig ist (requires_invoice): z.B. ob eine laufende Zahlung Miete, Sozialversicherung oder Steuer ist (kein Beleg) oder ein Einkauf (Beleg); sonst false',
@@ -259,7 +263,8 @@ const EXPENSE_FORMAT = betaZodOutputFormat(EXPENSE_ANSWER)
 // ── The prompt ───────────────────────────────────────────────────────────────────
 
 // The owner as the prompt names them (Einstellungen): the name the bank prints as an account
-// holder, the other business accounts, the UID. '' and [] are left out.
+// holder, the business accounts, the UID. '' and [] are left out; so is the statement's own
+// account among the business accounts (buildExpensePrompt).
 export type PromptOwner = { name: string; businessIbans: readonly string[]; vatin: string }
 // The owner as lib/expenses/owner.ts setExpenseOwner set them for this request
 export const currentPromptOwner = (): PromptOwner => ({ name: OWNER_NAME, businessIbans: OWN_BUSINESS_IBANS, vatin: OWN_VATIN })
@@ -278,8 +283,9 @@ export type ExpensePromptInput = {
 
 // The system prompt's blocks, the most stable first — the rules (with the owner and the vendor
 // hints), the year's accounts, the Buchungsregeln's examples, the past bookings — and the row.
-// Nothing of the row, no date or time, is in the system blocks: every row of the year shares
-// them, and the cache with them.
+// Nothing of the row, no date or time, is in the system blocks: every row of the statement shares
+// them, and the cache with them (the statement's own account, left out of the business accounts,
+// is the same on each of its rows).
 export type ExpensePrompt = { system: string[]; user: string }
 
 // The ANTWORT section: every field of the answer with what it means
@@ -320,7 +326,7 @@ KLASSIFIZIERUNGSREGELN:
    - tax_percent: 0, requires_invoice: false
    - Bist du nicht sicher, ob der Zweck privat ist: uncertain.private = true.
    - Ein Firmenname oder eine Rechnungs-, Bestell-, Polizzen- oder Vertragsnummer zeigt nur, dass es keine Überweisung auf ein eigenes Konto ist; ob die Zahlung privat oder betrieblich ist, entscheidet allein ihr Zweck.
-   - Ist der Zweck nicht lesbar (im Verwendungszweck steht nur ein Code oder eine Referenz, keine Wörter) und sagt auch sonst nichts, was gekauft wurde (keine Regel hier, kein Beispiel, kein RECHNUNGSTEXT): NICHT "privat" raten. Dann ist es eine Betriebsausgabe an den Empfänger der Zahlung (TRANSAKTION "Empfänger (Name)", ist das leer, die Gegenseite): requires_invoice = true, uncertain.accounts = true. Nur ein Verwendungszweck, der es deutlich sagt, macht eine Zahlung privat.
+   - Ist der Zweck nicht lesbar (im Verwendungszweck steht nur ein Code oder eine Referenz, keine Wörter) und sagt auch sonst nichts, was gekauft wurde (keine Regel hier, kein Beispiel, kein RECHNUNGSTEXT): NICHT "privat" raten. Dann ist es eine Betriebsausgabe an den Empfänger der Zahlung (TRANSAKTION "Empfänger (Name)", ist das leer, die Gegenseite): requires_invoice = true, uncertain.accounts = true. In diesem Fall macht nur ein Verwendungszweck, der es deutlich sagt, eine Zahlung privat; private Versicherungen (Regel 1) und REGEL 0d gelten weiter.
 
 2. SOZIALVERSICHERUNG (requires_invoice: false):
    - ${SVS_TERMS.map(t => `"${t}"`).join(', ')}
@@ -538,11 +544,13 @@ ${invoiceText ? `\nRECHNUNGSTEXT (aus Beleg — für die Steuer maßgeblich, sor
 }
 
 // The classification prompt, built from what was already fetched. Pure, so its rules
-// can be tested.
+// can be tested. The business accounts named are those other than the statement's own (the
+// line's column 0): a transfer can only go to another one, and the statement's IBAN is not sent.
 export function buildExpensePrompt(p: ExpensePromptInput): ExpensePrompt {
+  const owner = { ...p.owner, businessIbans: otherBusinessIbans(p.owner.businessIbans, p.transaction.raw?.col0) }
   return {
     system: [
-      rulesBlock(p.owner, p.vendorHintsBlock),
+      rulesBlock(owner, p.vendorHintsBlock),
       accountsBlock(p),
       `BEISPIELE AUS BESTEHENDEN BUCHUNGSREGELN:\n${p.vendorExamples || '(keine vorhanden)'}`,
       `MEINE VERGANGENEN BUCHUNGEN IN BOOKAMAT (lerne daraus welche Konten ich verwende):\n${p.pastExamples}`,
@@ -589,10 +597,16 @@ export function expensePromptOf(input: ExpenseClassifierInput): ExpensePrompt {
   })
 }
 
-// The request one classification sends: the stable system blocks, the last one marked for the
-// prompt cache, then the row
+// The system blocks marked for the prompt cache (at most 4 per request): the end of the
+// Buchungsregeln's examples — the rules, the vendor hints, the accounts and those examples change
+// only when the owner edits them — and the end of the past bookings, the last block, which every
+// new booking changes. A new booking rewrites the last block's cache only.
+export const CACHED_SYSTEM_BLOCKS = [2, 3] as const
+
+// The request one classification sends: the stable system blocks, two of them marked for the
+// prompt cache (CACHED_SYSTEM_BLOCKS), then the row
 export function classifierRequest(prompt: ExpensePrompt) {
-  const last = prompt.system.length - 1
+  const cached = new Set<number>(CACHED_SYSTEM_BLOCKS)
   return {
     model: CLASSIFIER_MODEL,
     max_tokens: CLASSIFIER_MAX_TOKENS,
@@ -602,7 +616,7 @@ export function classifierRequest(prompt: ExpensePrompt) {
     system: prompt.system.map((text, i) => ({
       type: 'text' as const,
       text,
-      ...(i === last ? { cache_control: { type: 'ephemeral' as const } } : {}),
+      ...(cached.has(i) ? { cache_control: { type: 'ephemeral' as const } } : {}),
     })),
     messages: [{ role: 'user' as const, content: prompt.user }],
   }

@@ -4,7 +4,9 @@
 // (StatementFile); „Einnahmen“ records the invoices' payments (BankImport, as before) and books
 // the credits that pay no invoice („Andere Gutschriften“); „Ausgaben“ books the debits. The lines
 // of an easybank statement are stored in Mado (decision D6), so a debit not booked today is still
-// here tomorrow, without the file.
+// here tomorrow, without the file. Only after a file was uploaded on this visit are the debits'
+// receipts searched in Gmail and Claude asked about them by themselves (D11, D14); a plain visit
+// only shows the lines.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Loader2 } from 'lucide-react'
@@ -208,7 +210,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           {state() ?? (view && (
             <>
               {banner}
-              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} />
+              {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
+              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement} />
             </>
           ))}
         </section>

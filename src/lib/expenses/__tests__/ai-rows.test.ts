@@ -5,7 +5,10 @@ import './owner'
 // without a Buchungsregel needs a Beleg or „ohne Beleg“), an answer the line has outgrown, a
 // failure, a skip, a credit's answer, the fact guards' notes on a Buchungsregel's row (D20); the
 // inputs hash, the line's receipt facts, „ohne Beleg“ in the review, the vendor hints' parser, and
-// the row engine's modules staying SDK-free. Made-up accounts, names, IBANs, UIDs and stamps only.
+// the row engine's modules staying SDK-free. PR 9c review: the net on a fixed rule's row moved off
+// its Steuerkonto and private accounts by name only, a stored answer that cannot be read, how often
+// a failure is asked again by itself, the built-in vendor hints, a credit's invoice number and
+// questions, a Mado document's credit. Made-up accounts, names, IBANs, UIDs and stamps only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
@@ -14,11 +17,17 @@ import { fileURLToPath } from 'node:url'
 import { lineRow } from '../lines'
 import { vendorsOf } from '../rules'
 import {
-  aiInputsHash, belegRequired, bookedOnBusinessAccount, lineAiInputs, lineReceiptOf, receiptIdentity,
-  AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE, type AiContext,
+  aiInputsHash, autoAskAllowed, belegNetCovers, belegRequired, bookedOnBusinessAccount, failedAttempts, fixedRuleAccountOf, isPrivateAccountName,
+  lineAiInputs, lineReceiptOf, receiptIdentity,
+  AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE, type AiContext,
 } from '../ai-answer'
 import { ruleFactNotes } from '../rule-facts'
-import { incomeOutcomeOf } from '../income-guards'
+import { incomeOutcomeOf, unsuggestedIncomeNote, withoutMadoQuestion, NO_NUMBER_MADO_NOTE } from '../income-guards'
+import { incomeInvoiceNumbers } from '../invoice-parsing'
+import { ownCreditNote, refundQuestion } from '../refunds'
+import { buildIncomeBookingPayload } from '../booking-payload'
+import { madoCreditRow } from '../statement'
+import { DEFAULT_VENDOR_HINTS, vendorHintsInEffect } from '../vendor-hints'
 import { OWN_TRANSFER_RULE_NOTE } from '../analyse'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { parseReview } from '../review'
@@ -61,9 +70,9 @@ const rule = (o: Partial<BookingRule> & Pick<BookingRule, 'id' | 'name' | 'match
   notes_template: '', amount_min: null, amount_max: null, invoice_address_match: '', skip_receipt: true,
   created_at: NOW, updated_at: NOW, ...o,
 })
-const RENT = rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['HAUSMANN PETER'] })
+const RENT = rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['TESTVERMIETER MAX'] })
 const RULES = [RENT]
-const CTX: AiContext = { rules: RULES, hints: [] }
+const CTX: AiContext = { hints: [] }
 
 const SOFT_TEXT = 'Abbuchung SEPA-Lastschrift OG/900002031|BKAUATWWXXX AT000000000000000021 Muster Software GmbH|Abo Juli 2026'
 const bankLine = (o: Partial<BankLine> = {}, text = SOFT_TEXT, amount = -49.9, date = '15.07.2026'): BankLine => ({
@@ -86,11 +95,11 @@ const PRIVATE = {
   reasoning: 'Zweck nicht lesbar.', requires_invoice: false, uncertain: { ...SURE, private: true },
 }
 
-// The answer as the classify route keeps it: the hash of the line as it is now, unless `stale`
+// The answer as the classify route keeps it: the hash of the line as it is now
 const yearOf = (line: BankLine) => Number((line.review?.override?.date || line.booked_on).slice(0, 4))
-function stored(answer: Record<string, unknown> | null, line: BankLine, o: Partial<BankLineAiAnswer> = {}, ctx: AiContext = CTX): BankLineAiAnswer {
+function stored(answer: Record<string, unknown> | null, line: BankLine, o: Partial<BankLineAiAnswer> = {}): BankLineAiAnswer {
   const kind = line.amount < 0 ? 'expense' : 'income'
-  return { kind, model: 'claude-opus-5-5', at: NOW, inputs: aiInputsHash(lineAiInputs(line, kind, yearOf(line), ctx)), answer, error: null, ...o }
+  return { kind, model: 'claude-opus-5-5', at: NOW, inputs: aiInputsHash(lineAiInputs(line, kind, yearOf(line))), answer, error: null, ...o }
 }
 const withAnswer = (line: BankLine, answer: Record<string, unknown> | null = ANSWER, o: Partial<BankLineAiAnswer> = {}) =>
   ({ ...line, ai_answer: stored(answer, line, o) })
@@ -164,27 +173,55 @@ describe('a debit Claude classified: its stored answer on the row, through the g
     assert.equal(build(bankLine()).ai, null)
   })
 
-  test('an answer the line has outgrown is still shown, said to be outdated: the rules, its receipt, its year changed — not the same rules read in another order', () => {
+  test('an answer the line has outgrown — the receipt text Claude read or its year changed — is not used: no suggestion, no title of Claude’s, the outdated note; the row is the owner’s', () => {
     const line = withAnswer(bankLine())
     const fresh = build(line)
-    assert.deepEqual(fresh.ai, { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false })
+    assert.deepEqual(fresh.ai, { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false, autoAsk: false })
     assert.ok(!notes(fresh.row).includes(AI_OUTDATED_NOTE))
+    // A receipt from Gmail with its text attached since: not used, said; the row needs no Beleg now (it has one)
+    const receipt = build({ ...line, ...withSearch() })
+    const r = receipt.row as MatchedTransaction
+    assert.equal(receipt.ai?.outdated, true)
+    assert.deepEqual([r.ai_suggested, r.title, r.status, notes(r)], [undefined, expenseRow(bankLine(withSearch())).title, 'unknown_vendor', [AI_OUTDATED_NOTE]])
+    // The Beleg the safety net asks for, uploaded by hand since (Claude reads no hand upload), or a
+    // scan from Gmail without text: the answer stands — „Prüfen“, the receipt's note, no outdated note
+    for (const [since, note] of [
+      [{ receipt_path: `${LINE_ID}/beleg.pdf`, receipt_name: 'beleg.pdf' }, HAND_RECEIPT_AI_NOTE],
+      [withSearch({ text: null }), RECEIPT_NO_TEXT_NOTE],
+    ] as const) {
+      const kept = build({ ...line, ...since })
+      const k = kept.row as MatchedTransaction
+      assert.equal(kept.ai?.outdated, false)
+      assert.deepEqual([k.ai_suggested?.cost_account_id, k.title, k.status, notes(k)], [11, 'Muster Software – Juli 2026', 'needs_review', [note]])
+    }
+    // Booked in another year (the owner moved the Buchungsdatum): another year's accounts — not used;
+    // the safety net as for a row never asked (no Steuerkonto set: none)
+    const moved = build({ ...line, review: { override: { date: '2027-01-04' } } })
+    const m = moved.row as MatchedTransaction
+    assert.equal(moved.ai?.outdated, true)
+    assert.deepEqual([m.ai_suggested, m.title, m.status, notes(m)], [undefined, expenseRow(bankLine()).title, 'unknown_vendor', [AI_OUTDATED_NOTE]])
+    // … the owner then sets a business Steuerkonto, no Beleg: the net applies after the note
+    const set = expenseRow({ ...line, review: { override: { date: '2027-01-04', cost_account_id: '14' } } })
+    assert.deepEqual([set.status, notes(set)], ['missing_invoice', [AI_OUTDATED_NOTE, BELEG_NET_NOTE]])
+    // An outgrown failure: the note only, not its error
+    const failedLine = { ...bankLine(), ai_answer: stored(null, bankLine(), { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' }) }
+    const failed = build({ ...failedLine, ...withSearch() })
+    assert.deepEqual([(failed.row as MatchedTransaction).ai_error, notes(failed.row), failed.ai?.outdated, failed.ai?.error], [undefined, [AI_OUTDATED_NOTE], true, 'KI-Vorschlag fehlgeschlagen — 529 overloaded'])
+  })
+
+  test('the rules and the vendor hints never outdate an answer: a rule changed or added, a hint added — the answer is used as it is', () => {
+    const line = withAnswer(bankLine())
     const second = rule({ id: 'r-other', name: 'Anderes', match_strings: ['NICHTS PASST'] })
-    // Read in another order: the same
-    const reordered = { rules: [second, ...RULES], hints: [] }
-    const before = { ...bankLine(), ai_answer: stored(ANSWER, bankLine(), {}, { rules: [...RULES, second], hints: [] }) }
-    assert.equal(build(before, LISTS, reordered).ai?.outdated, false)
-    // A rule changed since: outdated, first note, the suggestion still there
-    const changed = build(line, LISTS, { rules: [{ ...RENT, updated_at: '2026-11-21T09:00:00Z' }], hints: [] })
-    assert.equal(changed.ai?.outdated, true)
-    assert.equal(notes(changed.row)[0], AI_OUTDATED_NOTE)
-    assert.equal((changed.row as MatchedTransaction).ai_suggested?.cost_account_id, 11)
-    // A vendor hint added since
-    assert.equal(build(line, LISTS, { rules: RULES, hints: [{ prefix: 'MUSTER', name: 'Muster Software GmbH', country: '' }] }).ai?.outdated, true)
-    // A receipt attached since
-    assert.equal(build({ ...line, ...withSearch() }).ai?.outdated, true)
-    // Booked in another year (the owner moved the Buchungsdatum): that year's accounts
-    assert.equal(build({ ...line, review: { override: { date: '2027-01-04' } } }).ai?.outdated, true)
+    for (const [rules, hints] of [
+      [[{ ...RENT, updated_at: '2026-11-21T09:00:00Z' }], []],
+      [[...RULES, second], []],
+      [RULES, [{ prefix: 'MUSTER', name: 'Muster Software GmbH', country: '' }]],
+    ] as const) {
+      const built = lineRow(line, vendorsOf([...rules], LISTS), LISTS, { hints: [...hints] })
+      assert.equal(built.ai?.outdated, false)
+      assert.equal((built.row as MatchedTransaction).ai_suggested?.cost_account_id, 11)
+      assert.ok(!notes(built.row).includes(AI_OUTDATED_NOTE))
+    }
   })
 
   test('a failed answer is the row’s ai_error; a skip leaves it the owner’s, with a note; without the year’s lists nothing unchecked is shown; an income answer is not a debit’s', () => {
@@ -219,7 +256,7 @@ describe('a debit Claude classified: its stored answer on the row, through the g
     const own = bankLine({}, `Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 ${TEST_OWNER.name}|Privat`, -500)
     const ownRow = build(withAnswer(own, ANSWER))
     assert.deepEqual([ownRow.row.title, ownRow.row.match_note, (ownRow.row as MatchedTransaction).ai_suggested?.source, ownRow.ai], ['Privatentnahme', OWN_TRANSFER_RULE_NOTE, 'rule', null])
-    const rent = bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juli', -700)
+    const rent = bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juli', -700)
     const rentRow = build(withAnswer(rent, ANSWER))
     assert.deepEqual([(rentRow.row as MatchedTransaction).vendor?.id, rentRow.row.status, (rentRow.row as MatchedTransaction).ai_suggested, rentRow.ai], ['r-rent', 'ready', undefined, null])
   })
@@ -243,9 +280,9 @@ describe('a credit Claude classified: its stored answer, always „Prüfen“', 
     assert.deepEqual([row.ai_suggested?.revenue_account_id, row.ai_suggested?.vat_account_id, row.ai_suggested?.certainty, row.ai_suggested?.source], [32, 25, 'niedrig', 'ai'])
     assert.equal(row.title, 'Muster Studio – Projekt Juli')
     assert.equal(row.match_note, expected.note)
-    assert.deepEqual(built.ai, { kind: 'income', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false })
-    // Its hash: the cells and the year only — a rule changed since does not outdate it
-    assert.equal(build(line, LISTS, { rules: [{ ...RENT, updated_at: '2026-12-01T00:00:00Z' }], hints: [{ prefix: 'X', name: 'Y', country: 'DE' }] }).ai?.outdated, false)
+    assert.deepEqual(built.ai, { kind: 'income', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false, autoAsk: false })
+    // Its hash: the cells and the year only — a hint added since does not outdate it
+    assert.equal(build(line, LISTS, { hints: [{ prefix: 'X', name: 'Y', country: 'DE' }] }).ai?.outdated, false)
   })
   test('with an invoice number in the bank text the title is „RN_<Nr> - <payer>“, as Bookmatic titled such a credit', () => {
     const numbered = credit({}, 'Gutschrift Überweisung FE/900002045|BKAUATWWXXX AT000000000000000045 Muster Studio GmbH|RN 202501901', 480)
@@ -266,7 +303,7 @@ describe('a credit Claude classified: its stored answer, always „Prüfen“', 
 
 describe('D20: a Buchungsregel’s row checked by the fact guards, as notes only', () => {
   const debit = (text: string, o: Partial<BankLine> = {}, amount = -59.38) => bankLine(o, text, amount)
-  const rowOf = (rules: BookingRule[], line: BankLine) => lineRow(line, vendorsOf(rules, LISTS), LISTS, { rules, hints: [] }).row as MatchedTransaction
+  const rowOf = (rules: BookingRule[], line: BankLine) => lineRow(line, vendorsOf(rules, LISTS), LISTS, { hints: [] }).row as MatchedTransaction
   const changes = /→|eingesetzt|gesetzt|entfernt/
 
   test('an IG Erwerb on a rule without a country and without a UID: region and UID said, the row „Prüfen“, the rule’s accounts as they are', () => {
@@ -289,7 +326,7 @@ describe('D20: a Buchungsregel’s row checked by the fact guards, as notes only
     const own = rowOf([ownUid], debit('Abbuchung SEPA-Lastschrift OG/900002035|BKAUATWWXXX AT000000000000000035 Muster Buero GmbH|Juli'))
     assert.deepEqual([own.status, notes(own).length], ['needs_review', 1])
     assert.match(notes(own)[0], new RegExp(`UID „${TEST_OWNER.vatin}“ ist deine eigene UID`))
-    const rent = rowOf(RULES, debit('Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juli', {}, -700))
+    const rent = rowOf(RULES, debit('Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juli', {}, -700))
     assert.deepEqual([rent.status, rent.match_note], ['ready', null])
   })
 
@@ -320,22 +357,27 @@ describe('D20: a Buchungsregel’s row checked by the fact guards, as notes only
 
 describe('the inputs hash, the line’s receipt, the safety net', () => {
   const line = bankLine()
-  test('the same inputs give the same hash; each input changes it; a re-search of the same PDF under a new copy does not', () => {
-    const base = lineAiInputs(line, 'expense', 2026, CTX)
+  test('the same inputs give the same hash; the kind, the cells, the year and the receipt text a debit’s Claude reads change it; a hand upload and a re-search of the same PDF under a new copy do not', () => {
+    const base = lineAiInputs(line, 'expense', 2026)
     const h = aiInputsHash(base)
-    assert.match(h, /^v1-[0-9a-f]{28}$/)
-    assert.equal(aiInputsHash(lineAiInputs(line, 'expense', 2026, { rules: [...RULES], hints: [] })), h)
+    assert.match(h, /^v3-[0-9a-f]{28}$/)
+    assert.equal(aiInputsHash(lineAiInputs({ ...line }, 'expense', 2026)), h)
+    // Only what the answer rests on: no rule, no hint among the inputs
+    assert.deepEqual(Object.keys(base), ['kind', 'cells', 'year', 'receipt'])
+    assert.deepEqual(Object.keys(lineAiInputs(line, 'income', 2026)), ['kind', 'cells', 'year'])
     for (const other of [
-      lineAiInputs({ ...line, cells: [...line.cells.slice(0, 4), '-49,91', 'EUR'] }, 'expense', 2026, CTX),
-      lineAiInputs(line, 'expense', 2027, CTX),
-      lineAiInputs(line, 'expense', 2026, { rules: [], hints: [] }),
-      lineAiInputs(line, 'expense', 2026, { rules: RULES, hints: [{ prefix: 'PAYPAL *', name: 'Muster', country: 'DE' }] }),
-      lineAiInputs({ ...line, receipt_path: `${LINE_ID}/beleg.pdf` }, 'expense', 2026, CTX),
+      lineAiInputs({ ...line, cells: [...line.cells.slice(0, 4), '-49,91', 'EUR'] }, 'expense', 2026),
+      lineAiInputs(line, 'expense', 2027),
+      lineAiInputs(line, 'income', 2026),
+      lineAiInputs({ ...line, ...withSearch() }, 'expense', 2026),
     ]) assert.notEqual(aiInputsHash(other), h)
+    // Receipts Claude reads no text of: the inputs of no receipt
+    assert.equal(aiInputsHash(lineAiInputs({ ...line, receipt_path: `${LINE_ID}/beleg.pdf` }, 'expense', 2026)), h)
+    assert.equal(aiInputsHash(lineAiInputs({ ...line, ...withSearch({ text: null }) }, 'expense', 2026)), h)
     const a = { ...line, ...withSearch({}, `${LINE_ID}/gmail-0000aaaa-sha-a1-Rechnung.pdf`) }
     const b = { ...line, ...withSearch({}, `${LINE_ID}/gmail-1111bbbb-sha-a1-Rechnung.pdf`) }
     assert.equal(receiptIdentity(a), receiptIdentity(b))
-    assert.equal(aiInputsHash(lineAiInputs(a, 'expense', 2026, CTX)), aiInputsHash(lineAiInputs(b, 'expense', 2026, CTX)))
+    assert.equal(aiInputsHash(lineAiInputs(a, 'expense', 2026)), aiInputsHash(lineAiInputs(b, 'expense', 2026)))
   })
 
   test('the line’s receipt as the guards read it: the search’s text and UID, a list PDF’s text, a hand upload unread, none', () => {
@@ -356,7 +398,7 @@ describe('the inputs hash, the line’s receipt, the safety net', () => {
     // An id no list knows counts as business; none at all books nothing (the validation refuses it)
     assert.equal(bookedOnBusinessAccount({ vendor: null, ai_suggested: undefined }, { override: { cost_account_id: '999' } }, LISTS), true)
     assert.equal(bookedOnBusinessAccount({ vendor: null, ai_suggested: undefined }, {}, LISTS), false)
-    const rent = build(bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juli', -700)).row as MatchedTransaction
+    const rent = build(bankLine({}, 'Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juli', -700)).row as MatchedTransaction
     assert.equal(belegRequired(rent, {}, LISTS, false), false)
   })
 })
@@ -380,6 +422,192 @@ describe('what the routes accept: „ohne Beleg“, the vendor hints', () => {
       [{ prefix: 1, name: 'y', country: '' }], Array.from({ length: MAX_VENDOR_HINTS + 1 }, (_, i) => ({ prefix: `P${i}`, name: 'y', country: '' })),
     ]) assert.equal(parseVendorHints(bad), null, JSON.stringify(bad).slice(0, 60))
     assert.deepEqual(vendorHintsOf([{ prefix: '' }]), [])
+  })
+})
+
+describe('D15 (review): a fixed rule’s row is exempt only on the rule’s Steuerkonto; private only a „Privatentnahmen …“ account', () => {
+  const GELDVERKEHR = { id: 15, name: 'Geschäftskonto & Geldverkehr', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] }
+  const UNI = { id: 16, name: 'Weiterbildung Privatuniversität', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] }
+  const SACH = { id: 17, name: 'Privatentnahmen (Sachentnahmen)', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] }
+  const FIXED: BookamatAccounts = { ...LISTS, cost_accounts: [...LISTS.cost_accounts, GELDVERKEHR, UNI, SACH] }
+  const OWN_TEXT = `Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 ${TEST_OWNER.name}|Privat`
+  const CARD_TEXT = 'Abbuchung SEPA-Lastschrift OG/900001026|BKAUATWWXXX AT000000000000000003 card complete Service Bank AG|Monatsrechnung 10/2026'
+  const fixedBuilt = (text: string, o: Partial<BankLine> = {}, lists: BookamatAccounts | null = FIXED) =>
+    lineRow(bankLine(o, text, -500), vendorsOf(RULES, lists), lists, CTX)
+  const fixedRow = (text: string, o: Partial<BankLine> = {}, lists: BookamatAccounts | null = FIXED) => fixedBuilt(text, o, lists).row as MatchedTransaction
+  const split = (...accounts: (number | undefined)[]) => accounts.map((id, k) => ({ label: `Zeile ${k + 1}`, amount_gross: 250, vat_percent: 0, ...(id ? { cost_account_id: id } : {}) }))
+
+  test('an own transfer on the rule’s „Privatentnahmen (allgemein)“: exempt; moved onto a business Steuerkonto: „Beleg fehlt“ with the net’s note, until a Beleg or „ohne Beleg“', () => {
+    const asRuled = fixedRow(OWN_TEXT)
+    assert.deepEqual([asRuled.status, asRuled.match_note, fixedRuleAccountOf(asRuled)], ['needs_review', OWN_TRANSFER_RULE_NOTE, 13])
+    assert.equal(belegRequired(asRuled, {}, FIXED, false), false)
+    const review = { override: { cost_account_id: '11' } }
+    const moved = fixedRow(OWN_TEXT, { review })
+    assert.deepEqual([moved.status, notes(moved)], ['missing_invoice', [BELEG_NET_NOTE, OWN_TRANSFER_RULE_NOTE]])
+    assert.equal(belegRequired(moved, review, FIXED, false), true)
+    assert.equal(belegNetCovers(moved, review, FIXED), true)
+    // Its Beleg, or „ohne Beleg“: as the rule's row again
+    assert.equal(fixedRow(OWN_TEXT, { review, receipt_path: `${LINE_ID}/beleg.pdf` }).status, 'needs_review')
+    assert.equal(fixedRow(OWN_TEXT, { review: { ...review, no_receipt: true } }).status, 'needs_review')
+    // Another „Privatentnahmen …“ account: private, exempt
+    assert.equal(fixedRow(OWN_TEXT, { review: { override: { cost_account_id: '17' } } }).status, 'needs_review')
+    // Without the year's lists there is no rule's account: any business Steuerkonto the owner sets needs its Beleg
+    const noLists = fixedRow(OWN_TEXT, { review }, null)
+    assert.equal(fixedRuleAccountOf(noLists), null)
+    assert.equal(noLists.status, 'missing_invoice')
+    // Never an AI row
+    assert.equal(fixedBuilt(OWN_TEXT, { review }).ai, null)
+  })
+
+  test('a card settlement on its „Geschäftskonto & Geldverkehr“: exempt (the rule’s own „Beleg fehlt“); purchases split onto a business Steuerkonto need the Beleg', () => {
+    const asRuled = fixedRow(CARD_TEXT)
+    assert.equal(fixedRuleAccountOf(asRuled), 15)
+    assert.equal(belegRequired(asRuled, {}, FIXED, false), false)
+    assert.ok(!notes(asRuled).includes(BELEG_NET_NOTE))
+    // The fee on its account and a private purchase: still exempt
+    const feeAndPrivate = { lines: split(undefined, 13) }
+    assert.equal(belegRequired(asRuled, feeAndPrivate, FIXED, false), false)
+    assert.ok(!notes(fixedRow(CARD_TEXT, { review: feeAndPrivate })).includes(BELEG_NET_NOTE))
+    // A purchase on „Lizenzgebühren“: the net applies, its note first
+    const withPurchase = { lines: split(undefined, 11) }
+    assert.equal(belegRequired(asRuled, withPurchase, FIXED, false), true)
+    const row = fixedRow(CARD_TEXT, { review: withPurchase })
+    assert.deepEqual([row.status, notes(row)[0]], ['missing_invoice', BELEG_NET_NOTE])
+    // The whole settlement moved onto another business Steuerkonto: the same
+    assert.equal(belegRequired(asRuled, { override: { cost_account_id: '11' } }, FIXED, false), true)
+  })
+
+  test('private only by a „Privatentnahmen …“ title: a business Steuerkonto that merely holds „privat“ needs its Beleg', () => {
+    assert.deepEqual(['Privatentnahmen (allgemein)', ' privatentnahmen (Sachentnahmen)', 'Privatentnahme'].map(isPrivateAccountName), [true, true, true])
+    assert.deepEqual(['Weiterbildung Privatuniversität', 'Versicherung (privat)', 'Privat', 'Privateinlagen (allgemein)', '', null].map(isPrivateAccountName), [false, false, false, false, false, false])
+    assert.equal(bookedOnBusinessAccount({ vendor: null, ai_suggested: undefined }, { override: { cost_account_id: '16' } }, FIXED), true)
+    const row = expenseRow(bankLine({ review: { override: { cost_account_id: '16' } } }), FIXED)
+    assert.deepEqual([row.status, notes(row)], ['missing_invoice', [BELEG_NET_NOTE]])
+    assert.equal(expenseRow(bankLine({ review: { override: { cost_account_id: '17' } } }), FIXED).status, 'unknown_vendor')
+  })
+})
+
+describe('a stored answer that cannot be read never takes the row down', () => {
+  const throwing = <T extends object>(o: T): T => Object.defineProperty({ ...o }, 'skip', { enumerable: true, get() { throw new Error('unreadable answer') } })
+  const quiet = <T>(f: () => T): { out: T; logged: unknown[][] } => {
+    const logged: unknown[][] = []
+    const real = console.error
+    console.error = (...args: unknown[]) => { logged.push(args) }
+    try { return { out: f(), logged } } finally { console.error = real }
+  }
+  test('a debit: the row as never asked, with ai_error „KI-Vorschlag nicht lesbar — erneut fragen“, logged; the safety net still applies', () => {
+    const line = { ...bankLine(), ai_answer: stored(throwing(ANSWER), bankLine()) }
+    const { out: built, logged } = quiet(() => build(line))
+    const row = built.row as MatchedTransaction
+    assert.deepEqual([row.status, row.ai_suggested, row.ai_error, row.title], ['unknown_vendor', undefined, AI_UNREADABLE_NOTE, expenseRow(bankLine()).title])
+    assert.equal(built.ai?.error, AI_UNREADABLE_NOTE)
+    assert.equal(logged.length, 1)
+    assert.match(String(logged[0][0]), /stored AI answer not readable/)
+    const set = quiet(() => expenseRow({ ...line, review: { override: { cost_account_id: '14' } } })).out
+    assert.deepEqual([set.status, notes(set), set.ai_error], ['missing_invoice', [BELEG_NET_NOTE], AI_UNREADABLE_NOTE])
+  })
+  test('a credit: the row as never asked, with the same ai_error', () => {
+    const CREDIT = 'Gutschrift Überweisung FE/900002044|BKAUATWWXXX AT000000000000000044 Muster Studio GmbH|Projekt Juli'
+    const credit = bankLine({}, CREDIT, 480)
+    const income = { revenue_account_id: 32, vat_account_id: 25, vat_percent: 20, country: '', vatin: '', title: 'X', category: 'Dienstleistung', reasoning: 'r', certainty: 'hoch', uncertain: { account: false, vat: false } }
+    const { out, logged } = quiet(() => build({ ...credit, ai_answer: stored(throwing(income), credit) }))
+    const row = out.row as MatchedIncomeTransaction
+    assert.deepEqual([row.status, row.ai_suggested, row.ai_error], ['unknown', undefined, AI_UNREADABLE_NOTE])
+    assert.equal(logged.length, 1)
+  })
+})
+
+describe('asked again by itself: a failure at most twice more, then only „Erneut fragen“', () => {
+  test('failures in a row, a failure stored without its count as one; the page sees the count and whether its run may ask', () => {
+    assert.equal(AI_AUTO_RETRIES, 2)
+    const fail = (attempts?: unknown) => ({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', ...(attempts !== undefined ? { attempts: attempts as number } : {}) })
+    assert.deepEqual([null, { error: null }, fail(), fail(2), fail(3), fail('drei'), fail(0)].map(failedAttempts), [0, 0, 1, 2, 3, 1, 1])
+    assert.deepEqual([null, fail(), fail(2), fail(3), fail(4), { error: null }].map(autoAskAllowed), [true, true, true, false, false, false])
+    const view = (o: Partial<BankLineAiAnswer>) => build({ ...bankLine(), ai_answer: stored(null, bankLine(), o) }).ai
+    assert.deepEqual([view({ error: 'x' })?.attempts, view({ error: 'x' })?.autoAsk], [1, true])
+    assert.deepEqual([view({ error: 'x', attempts: 3 })?.attempts, view({ error: 'x', attempts: 3 })?.autoAsk], [3, false])
+    const usable = build(withAnswer(bankLine())).ai
+    assert.deepEqual([usable?.attempts, usable?.autoAsk], [undefined, false])
+  })
+})
+
+describe('the vendor hints in effect: the owner’s, else Bookmatic’s built-in list', () => {
+  test('none saved, an empty list or one the parser does not take: the built-in list, word for word; the owner’s list as saved otherwise; the editor’s list stays the saved one', () => {
+    assert.deepEqual(DEFAULT_VENDOR_HINTS.map(h => [h.prefix, h.name, h.country, h.note]), [
+      ['KLARNA*THOMANN', 'Thomann', 'DE', 'Musikinstrumente'],
+      ['PADDLE.NET* KLANGIO', 'Klangio', 'PT', 'Software'],
+      ['PADDLE.NET* IZOTOPE', 'iZotope', 'US', 'Audio-Software'],
+      ['MOL*ASP GALERIEBEDARF', 'ASP-Galeriebedarf GmbH', 'DE', 'Künstlerbedarf, Sitz Hamburg'],
+      ['MOL*NUKI', 'Nuki', 'AT', 'Smart Home'],
+      ['SP IZOTOPE', 'iZotope', 'US', 'Audio-Software'],
+      ['HOFA GMBH', 'HOFA-Plugins', 'DE', 'Audio-Plugins'],
+    ])
+    for (const none of [undefined, null, [], 'NUKI', [{ prefix: '' }]]) assert.equal(vendorHintsInEffect(none), DEFAULT_VENDOR_HINTS, JSON.stringify(none))
+    const own = [{ prefix: 'PAYPAL *MUSTER', name: 'Muster Verlag', country: 'DE' }]
+    assert.deepEqual(vendorHintsInEffect(own), own)
+    assert.deepEqual(vendorHintsOf([]), [])
+    assert.deepEqual(vendorHintsOf(undefined), [])
+    // The built-in list passes the parser as it is: the settings page can save it unchanged
+    assert.deepEqual(parseVendorHints(DEFAULT_VENDOR_HINTS.map(h => ({ ...h }))), DEFAULT_VENDOR_HINTS.map(h => ({ ...h })))
+    assert.ok(Object.isFrozen(DEFAULT_VENDOR_HINTS) && DEFAULT_VENDOR_HINTS.every(h => Object.isFrozen(h)))
+  })
+})
+
+describe('a credit Claude answered (review): its invoice number, its questions, a Mado document’s credit', () => {
+  const INCOME = {
+    revenue_account_id: 32, vat_account_id: 25, vat_percent: 20, country: '', vatin: '', title: 'Muster Studio – Projekt',
+    category: 'Dienstleistung', reasoning: 'Kundenzahlung.', certainty: 'hoch', uncertain: { account: false, vat: false }, skip: false,
+  }
+  const credit = (text: string) => bankLine({}, text, 480)
+  const NUMBERED = 'Gutschrift Überweisung FE/900002045|BKAUATWWXXX AT000000000000000045 Muster Studio GmbH|RN 202501901'
+  const UNNUMBERED = 'Gutschrift Überweisung FE/900002044|BKAUATWWXXX AT000000000000000044 Muster Studio GmbH|Projekt Juli'
+  const rowOf = (line: BankLine, lists: BookamatAccounts | null = LISTS) => build(line, lists).row as MatchedIncomeTransaction
+
+  test('a row Claude answered names the bank text’s first invoice number — a suggestion, a skip, a failure — and the booking says it; never asked or no lists: none', () => {
+    const line = credit(NUMBERED)
+    const number = incomeInvoiceNumbers(rowOf(line).transaction)[0]
+    assert.ok(number)
+    const suggested = rowOf(withAnswer(line, INCOME))
+    assert.equal(suggested.extracted_invoice_number, number)
+    assert.match(buildIncomeBookingPayload(suggested, {}).description, new RegExp(`^Rechnung ${number} \\| `))
+    assert.equal(rowOf(withAnswer(line, { ...INCOME, skip: true })).extracted_invoice_number, number)
+    assert.equal(rowOf({ ...line, ai_answer: stored(null, line, { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' }) }).extracted_invoice_number, number)
+    assert.equal(rowOf(line).extracted_invoice_number, null)
+    assert.equal(rowOf(withAnswer(line, INCOME), null).extracted_invoice_number, null)
+    // No number in the bank text: none
+    assert.equal(rowOf(withAnswer(credit(UNNUMBERED), INCOME)).extracted_invoice_number, null)
+  })
+
+  test('without a suggestion — a failure, the lists missing — the row asks what Bookmatic’s row asks: the invoice-number question, a credit from an account of the owner’s', () => {
+    const line = credit(UNNUMBERED)
+    const failed = rowOf({ ...line, ai_answer: stored(null, line, { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' }) })
+    assert.deepEqual([failed.ai_error, notes(failed)], ['KI-Vorschlag fehlgeschlagen — 529 overloaded', [NO_NUMBER_MADO_NOTE]])
+    const noLists = rowOf(withAnswer(line, INCOME), null)
+    assert.deepEqual([noLists.ai_error, notes(noLists)], [AI_LISTS_MISSING_NOTE, [NO_NUMBER_MADO_NOTE]])
+    // From the owner's other business account, with an invoice number: the own-account note
+    const own = credit(`Gutschrift Überweisung FE/900002046|BKAUATWWXXX ${TEST_OWNER.businessIbans[0]} ${TEST_OWNER.name}|RN 202501902`)
+    const ownFailed = rowOf({ ...own, ai_answer: stored(null, own, { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' }) })
+    const tx = ownFailed.transaction
+    assert.ok(ownCreditNote(tx))
+    assert.equal(ownFailed.match_note, unsuggestedIncomeNote(tx, vendorsOf(RULES, LISTS)))
+    assert.ok(notes(ownFailed).includes(ownCreditNote(tx)!))
+  })
+
+  test('a Mado document’s credit asks neither whether it is a Mado invoice nor whether it is a refund — not in its note, not in front of Claude’s reasoning', () => {
+    // Paid by the rent's payee (a Buchungsregel's), no invoice number: both questions
+    const line = credit('Gutschrift Überweisung FE/900002047|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Guthaben Betriebskosten')
+    const row = rowOf(withAnswer(line, INCOME))
+    const vendors = vendorsOf(RULES, LISTS)
+    const question = refundQuestion(row.transaction, vendors)
+    assert.ok(question)
+    assert.ok(notes(row).includes(NO_NUMBER_MADO_NOTE) && notes(row).includes(question!))
+    assert.ok(row.ai_suggested?.reasoning.startsWith(question!))
+    const shown = madoCreditRow(row, vendors)
+    assert.ok(!notes(shown).includes(NO_NUMBER_MADO_NOTE) && !notes(shown).includes(question!))
+    assert.ok(!shown.ai_suggested?.reasoning.includes(question!))
+    assert.equal(shown.ai_suggested?.reasoning.trim().endsWith('Kundenzahlung.'), true)
+    assert.equal(withoutMadoQuestion(`a · ${NO_NUMBER_MADO_NOTE} · b`), 'a · b')
+    assert.equal(withoutMadoQuestion(NO_NUMBER_MADO_NOTE), null)
   })
 })
 

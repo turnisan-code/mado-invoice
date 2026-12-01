@@ -13,7 +13,7 @@ import type { EasybankTransaction } from '@/lib/expenses/types'
 const OWN = 'AT000000000000000001'
 const DE = 'DE89370400440532013000'
 const GB = 'GB29NWBK60161331926819'
-const AT = 'AT483200000012345864'
+const AT = 'AT380000000000000028'
 const firstLine = (words: string, stamp: string) => words.padEnd(57 - stamp.length) + stamp
 const CREDIT = firstLine('Gutschrift Überweisung', 'FE/900002096')
 

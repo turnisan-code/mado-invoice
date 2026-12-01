@@ -164,6 +164,10 @@ export function formatPastIncomeExamples(
 
 // The Mado question: most client credits without a number were Mado invoices' payments
 export const NO_NUMBER_MADO_NOTE = '⚠ Keine Rechnungsnummer im Buchungstext — eine Mado-Rechnung? Dann in Mado als bezahlt erfassen und hier nicht buchen.'
+// A credit that is a Mado document's money asks no more whether it is one: the Mado question out
+// of its note (Bookmatic lib/drive-invoices.ts withoutMadoQuestion)
+export const withoutMadoQuestion = (note: string | null | undefined): string | null =>
+  (note || '').split(' · ').filter(p => p && p !== NO_NUMBER_MADO_NOTE).join(' · ') || null
 // Several numbers: one booking for the whole credit. Bookmatic said that only the first was
 // searched in Drive and attached; Mado searches no invoice for such a credit, so the note says
 // only what to check.

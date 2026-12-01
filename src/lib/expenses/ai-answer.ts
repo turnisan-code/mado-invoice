@@ -1,18 +1,22 @@
 // What Mado keeps of Claude's answer for a statement line, and what the row engine reads beside it
 // (PR 9c „KI-Vorschläge“):
 // - which inputs the answer was given, as one hash (aiInputsHash): stored with the answer
-//   (bank_lines.ai_answer.inputs) and compared each time the row is built, so an answer the line
-//   has outgrown is shown as outdated;
+//   (bank_lines.ai_answer.inputs) and compared each time the row is built. Only what the answer
+//   rests on counts — the line, the year it is booked in, a debit's receipt; an answer the line
+//   has outgrown is not used (the row says so). The Buchungsregeln decide whether a row takes an
+//   answer at all, and the vendor hints feed the guards that run on it anyway: neither outdates it;
 // - the line's receipt as the classifier and the guards read it (lineReceiptOf): its text and
 //   what the PDF reader found;
-// - the safety net of decision D15 (1): a debit no Buchungsregel and no fixed rule books, on a
-//   business Steuerkonto, needs its Beleg or the owner's explicit „ohne Beleg“ (belegRequired).
-//   The row engine marks such a row „Beleg fehlt“, and the booking route refuses it with the same
-//   function: the page's state is never trusted.
+// - the safety net of decision D15 (1): a debit no Buchungsregel books, on a business
+//   Steuerkonto, needs its Beleg or the owner's explicit „ohne Beleg“ (belegRequired) — a fixed
+//   rule's row too, once the owner moved it off the Steuerkonto the rule set. The row engine marks
+//   such a row „Beleg fehlt“, and the booking route refuses it with the same function: the page's
+//   state is never trusted;
+// - how often the page's automatic run asks a line whose asks failed (autoAskAllowed).
 //
 // Pure and client-safe: no Anthropic SDK, no Supabase, no node module. The page and the server
 // compute the same.
-import type { BankLine, BankLineAiAnswer, BankLineReview, BookingRule } from '@/types'
+import type { BankLine, BankLineAiAnswer, BankLineReview } from '@/types'
 import type { BookamatAccounts, MatchedTransaction } from './types'
 import type { VendorHint } from './classifier-guards'
 import type { ReceiptFacts } from './receipt-facts'
@@ -23,24 +27,30 @@ import { cardSettlement } from './card-settlement'
 
 // ─── What the row engine is given besides the line ───────────────────────────────
 
-// The Buchungsregeln as read (their ids and when each was changed: the hash) and the owner's
-// vendor hints (the guards' hint country, the hash). Every caller that builds rows the page
-// shows or the booking books passes the same.
+// The vendor hints in effect (the guards' hint country: lib/expenses/vendor-hints.ts
+// vendorHintsInEffect). Every caller that builds rows the page shows or the booking books passes
+// the same.
 export type AiContext = {
-  rules: readonly Pick<BookingRule, 'id' | 'updated_at'>[]
   hints: readonly VendorHint[]
 }
-export const NO_AI_CONTEXT: AiContext = { rules: [], hints: [] }
+export const NO_AI_CONTEXT: AiContext = { hints: [] }
 
 // The stored answer as the page gets it (LineView.ai): never the answer itself — the row shows its
 // checked suggestion — but which kind, which model, when, its failure and whether the line has
-// outgrown it
-export type AiView = { kind: BankLineAiAnswer['kind']; model: string; at: string; error: string | null; outdated: boolean }
+// outgrown it. `attempts`: a failure's asks that failed in a row; `autoAsk`: whether the page's
+// automatic run may ask the line again by itself (autoAskAllowed) — „Erneut fragen“ always may.
+export type AiView = {
+  kind: BankLineAiAnswer['kind']; model: string; at: string; error: string | null; outdated: boolean
+  attempts?: number; autoAsk?: boolean
+}
 
 // ─── The notes ───────────────────────────────────────────────────────────────────
 
-// The answer's inputs are no longer the line's: still shown
+// The answer's inputs are no longer the line's (its receipt or its year changed): not used, the
+// row is the owner's to fill in or to ask again
 export const AI_OUTDATED_NOTE = 'KI-Vorschlag veraltet — erneut fragen'
+// The stored answer could not be read when the row was built: the row without it
+export const AI_UNREADABLE_NOTE = 'KI-Vorschlag nicht lesbar — erneut fragen'
 // Claude found no account for it (skip)
 export const AI_SKIPPED_NOTE = 'KI: kein passendes Konto gefunden — Konten selbst wählen'
 // An answer the year's lists could not check: never shown unchecked
@@ -109,24 +119,25 @@ export function receiptIdentity(line: ReceiptLine): string | null {
 
 // ─── The answer's inputs ─────────────────────────────────────────────────────────
 
-// What Claude was given, as far as the line decides it: the line's cells, the year it is booked
-// in (that year's lists); for a debit also its receipt, the Buchungsregeln (taught as examples)
-// and the vendor hints. A credit's prompt has no receipt, rule or hint: they don't count for it.
+// What the answer rests on, as far as the line decides it: the answer's kind, the line's cells,
+// the year it is booked in (that year's lists); for a debit also which receipt Claude read. Not
+// the Buchungsregeln (a rule that now takes the line makes it no AI row at all; the ones taught as
+// examples only steer) and not the vendor hints (the guards read them again on every build).
 export type AiInputs = {
   kind: BankLineAiAnswer['kind']
   cells: readonly string[]
   year: number
   receipt?: string | null
-  rules?: readonly Pick<BookingRule, 'id' | 'updated_at'>[]
-  hints?: readonly VendorHint[]
 }
 
 export function lineAiInputs(
-  line: Pick<BankLine, 'cells'> & ReceiptLine, kind: BankLineAiAnswer['kind'], year: number, ctx: AiContext,
+  line: Pick<BankLine, 'cells'> & ReceiptLine, kind: BankLineAiAnswer['kind'], year: number,
 ): AiInputs {
-  return kind === 'expense'
-    ? { kind, cells: line.cells, year, receipt: receiptIdentity(line), rules: ctx.rules, hints: ctx.hints }
-    : { kind, cells: line.cells, year }
+  if (kind !== 'expense') return { kind, cells: line.cells, year }
+  // Only a receipt whose text Claude reads: a hand upload or a PDF without text tells Claude no
+  // more than that one is attached, so attaching the Beleg the safety net asks for keeps the
+  // answer (the guards read the receipt again on every build)
+  return { kind, cells: line.cells, year, receipt: lineReceiptOf(line).text != null ? receiptIdentity(line) : null }
 }
 
 // cyrb53 (a 53-bit string hash): the same in every runtime, no node module
@@ -145,14 +156,32 @@ function cyrb53(s: string, seed: number): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0')
 }
 
-// The inputs as one hash („v1-…“): the rules by id (their order as read does not count), each
-// with when it was changed; the hints in the owner's order (the first that fits counts)
+// The inputs as one hash („v3-…“; v2 also counted a receipt Claude did not read, v1 also hashed
+// the rules and the hints)
 export function aiInputsHash(i: AiInputs): string {
-  const rules = (i.rules ?? []).map(r => `${r.id}@${r.updated_at ?? ''}`).sort()
-  const hints = (i.hints ?? []).map(h => [h.prefix, h.name, h.country, h.note ?? ''])
-  const s = JSON.stringify([i.kind, [...i.cells], i.year, i.receipt ?? null, rules, hints])
-  return `v1-${cyrb53(s, 0)}${cyrb53(s, 1)}`
+  const s = JSON.stringify([i.kind, [...i.cells], i.year, i.receipt ?? null])
+  return `v3-${cyrb53(s, 0)}${cyrb53(s, 1)}`
 }
+
+// ─── Asked again by itself ───────────────────────────────────────────────────────
+
+// The page's automatic run (decision D14) asks a line whose asks failed again by itself at most
+// this many times; after that only „Erneut fragen“ does
+export const AI_AUTO_RETRIES = 2
+
+// How many asks of the line failed in a row: none for an answer that is no failure; a failure
+// stored without its count is one
+export function failedAttempts(a: Pick<BankLineAiAnswer, 'error' | 'attempts'> | null | undefined): number {
+  if (!a?.error) return 0
+  const n = Number(a.attempts)
+  return Number.isInteger(n) && n > 1 ? n : 1
+}
+
+// Whether the page's automatic run may ask the line (lib/expenses/classify.ts `auto`): never asked,
+// or its last asks failed — at most AI_AUTO_RETRIES times again. An answer that is no failure is
+// never asked again by itself, outdated or not.
+export const autoAskAllowed = (a: Pick<BankLineAiAnswer, 'error' | 'attempts'> | null | undefined): boolean =>
+  !a || (!!a.error && failedAttempts(a) <= AI_AUTO_RETRIES)
 
 // ─── D15 (1): the safety net ─────────────────────────────────────────────────────
 
@@ -166,31 +195,67 @@ export const fixedRuleDebit = (row: Pick<MatchedTransaction, 'transaction'>): bo
 export const noRuleDebit = (row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices'>): boolean =>
   !row.vendor && !isOpenRuleChoice(row) && !fixedRuleDebit(row)
 
-// A Steuerkonto that books a private payment („Privatentnahmen (allgemein)“ and the like): never
-// a Betriebsausgabe, needs no Beleg
+// A Steuerkonto that books a private payment: Bookamat's „Privatentnahmen …“ accounts —
+// „Privatentnahmen (allgemein)“, the one the own-transfer rule books, and the like — by the start
+// of the title. Never any title that merely holds „privat“ (a business account the owner named
+// „Versicherung privat/betrieblich“ needs its Beleg).
+export const isPrivateAccountName = (name: string | null | undefined): boolean => /^privatentnahme/i.test((name ?? '').trim())
 const privateAccount = (lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined, id: number): boolean =>
-  /privat/i.test((lists?.cost_accounts ?? []).find(a => Number(a.id) === id)?.name ?? '')
+  isPrivateAccountName((lists?.cost_accounts ?? []).find(a => Number(a.id) === id)?.name)
+
+// The Steuerkonten a debit books, as the payload resolves them: the owner's (review.override)
+// before the rule's or Claude's — or, split, each line's own (else that). None set (0) is left out.
+export function bookedCostAccountIds(
+  row: Pick<MatchedTransaction, 'vendor' | 'ai_suggested'>,
+  review: Pick<BankLineReview, 'override' | 'lines'> | null | undefined,
+): number[] {
+  const d = resolveExpenseDefaults({ vendor: row.vendor, ai_suggested: row.ai_suggested }, review?.override)
+  const split = review?.lines ?? []
+  return (split.length ? split.map(l => l.cost_account_id ?? d.costAccountId) : [d.costAccountId]).map(Number).filter(id => id > 0)
+}
 
 /**
- * Whether a debit books a business Steuerkonto: the Steuerkonto it books as the payload resolves
- * it — the owner's (review.override) before Claude's — or, split, any line's own. One no list
- * knows counts as business; none at all (0) books nothing and is the validation's to refuse.
+ * Whether a debit books a business Steuerkonto (bookedCostAccountIds): any that is no
+ * „Privatentnahmen …“ account (isPrivateAccountName). One no list knows counts as business; none
+ * at all (0) books nothing and is the validation's to refuse.
  */
 export function bookedOnBusinessAccount(
   row: Pick<MatchedTransaction, 'vendor' | 'ai_suggested'>,
   review: Pick<BankLineReview, 'override' | 'lines'> | null | undefined,
   lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
 ): boolean {
-  const d = resolveExpenseDefaults({ vendor: row.vendor, ai_suggested: row.ai_suggested }, review?.override)
-  const split = review?.lines ?? []
-  const ids = (split.length ? split.map(l => l.cost_account_id ?? d.costAccountId) : [d.costAccountId]).map(Number).filter(id => id > 0)
-  return ids.some(id => !privateAccount(lists, id))
+  return bookedCostAccountIds(row, review).some(id => !privateAccount(lists, id))
+}
+
+// The Steuerkonto a fixed rule set on its row (an own transfer's „Privatentnahmen (allgemein)“, a
+// card settlement's „Geschäftskonto & Geldverkehr“), or null: no fixed rule's row, or one whose
+// year lacks the account (the owner picks the accounts then)
+export function fixedRuleAccountOf(row: Pick<MatchedTransaction, 'transaction' | 'ai_suggested'>): number | null {
+  if (row.ai_suggested?.source !== 'rule' || !fixedRuleDebit(row)) return null
+  return Number(row.ai_suggested.cost_account_id) || null
 }
 
 /**
- * D15 (1): a debit no Buchungsregel and no fixed rule books, on a business Steuerkonto
- * (bookedOnBusinessAccount), without a Beleg the booking attaches (`attached`) and without the
- * owner's „ohne Beleg“ (review.no_receipt): the row is „Beleg fehlt“ and the booking refuses it.
+ * Whether the safety net of D15 (1) covers a debit as it is booked: no Buchungsregel (none applied,
+ * none to choose among), and a business Steuerkonto among those booked (bookedCostAccountIds) —
+ * for a fixed rule's row (an own transfer, a card settlement) one other than the Steuerkonto the
+ * rule set (fixedRuleAccountOf): the rule's own exempts it only while it is the one booked. Then
+ * the booking needs the Beleg it attaches, or the owner's „ohne Beleg“ (belegRequired).
+ */
+export function belegNetCovers(
+  row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices' | 'ai_suggested'>,
+  review: Pick<BankLineReview, 'override' | 'lines'> | null | undefined,
+  lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
+): boolean {
+  if (row.vendor || isOpenRuleChoice(row)) return false
+  const fixed = fixedRuleAccountOf(row)
+  return bookedCostAccountIds(row, review).some(id => id !== fixed && !privateAccount(lists, id))
+}
+
+/**
+ * D15 (1): a debit the safety net covers (belegNetCovers), without a Beleg the booking attaches
+ * (`attached`) and without the owner's „ohne Beleg“ (review.no_receipt): the row is „Beleg fehlt“
+ * and the booking refuses it.
  */
 export function belegRequired(
   row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices' | 'ai_suggested'>,
@@ -198,5 +263,5 @@ export function belegRequired(
   lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
   attached: boolean,
 ): boolean {
-  return !attached && !review?.no_receipt && noRuleDebit(row) && bookedOnBusinessAccount(row, review, lists)
+  return !attached && !review?.no_receipt && belegNetCovers(row, review, lists)
 }

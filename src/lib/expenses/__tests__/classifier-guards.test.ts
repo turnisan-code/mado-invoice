@@ -86,7 +86,7 @@ const accounts = { cost_accounts: costAccounts, purchasetax_accounts: ptAccounts
 const base = {
   cost_account_id: 701, purchasetax_account_id: 0, bank_account_id: 1,
   tax_percent: 20, deductibility_amount_percent: 100, deductible_share: 1.0,
-  country: '', supplier_region: 'AT', vatin: 'ATU75396000',
+  country: '', supplier_region: 'AT', vatin: 'ATU11111116',
   title: 'X', category: 'Hardware', reasoning: 'Original reasoning.',
   requires_invoice: true, certainty: 'hoch',
 } as unknown as AiSuggestion
@@ -94,7 +94,7 @@ const base = {
 const s = (over: Partial<AiSuggestion>) => ({ ...base, ...over }) as AiSuggestion
 const flagged = (r: AiSuggestion) => r.certainty === 'niedrig' && r.reasoning.startsWith('⚠')
 const us = (over: Partial<AiSuggestion>) => s({ supplier_region: 'third_country', country: 'US', vatin: '', ...over })
-const gb = (over: Partial<AiSuggestion>) => s({ supplier_region: 'third_country', country: 'GB', vatin: 'GB219334568', ...over })
+const gb = (over: Partial<AiSuggestion>) => s({ supplier_region: 'third_country', country: 'GB', vatin: 'GB123456789', ...over })
 const de = (over: Partial<AiSuggestion>) => s({ supplier_region: 'EU', country: 'DE', vatin: 'DE123456789', ...over })
 
 describe('accountTaxRegion', () => {
@@ -504,16 +504,16 @@ describe('review fixes — region and reclaim accounts', () => {
     // an Austrian supplier on the Drittland reclaim: flagged
     assert.ok(flagged(applyGuards(reise({ purchasetax_account_id: 6604 }), accounts)))
     // UK VAT on a UK rental, reclaimed from the UK: left alone
-    const ok = applyGuards(reise({ supplier_region: 'third_country', country: 'GB', vatin: 'GB219334568', purchasetax_account_id: 6604 }), accounts, { foreignVat: true })
+    const ok = applyGuards(reise({ supplier_region: 'third_country', country: 'GB', vatin: 'GB123456789', purchasetax_account_id: 6604 }), accounts, { foreignVat: true })
     assert.equal(ok.certainty, 'hoch')
   })
 })
 
 // The bank texts the private checks read: synthetic, in the bank's real layouts (public
 // example IBANs only)
-const POLICY = 'Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/900001022|BKAUATWWXXX DE89370400440532013000|Muster Versicherung Speziale Krankenversich'
+const POLICY = 'Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/900001022|BKAUATWWXXX DE89370400440532013000|Muster Versicherung AG Krankenversich'
 const TRANSFER = 'Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Private Auszahlung'
-const SUPPLIER = 'Abbuchung Echtzeitüberweisung FE/900001018|BKAUATWWXXX CH9300762011623852957 Max Mustermann|INV-260820-24'
+const SUPPLIER = 'Abbuchung Echtzeitüberweisung FE/900001018|BKAUATWWXXX CH9300762011623852957 Max Mustermann|INV-123456-78'
 const notes = (r: AiSuggestion) => (r.reasoning.match(/⚠/g) || []).length
 const privat = (over: Partial<AiSuggestion> = {}) => s({ title: 'Privatentnahme', category: 'Privatentnahme', ...over })
 
@@ -902,16 +902,16 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
   // Hertz UK (PR 3, audit P1-3): a GBP card payment, UK VAT on the receipt
   const HERTZ = 'HERTZ UK\\LONDON'
   const hertzTx = debit(HERTZ, 'Bezahlung Karte                              MC/900001012|POS          252,00 GBP K002 05.07. 10:51|HERTZ UK\\LONDON', 296.94)
-  const hertzInvoice = 'Hertz UK Ltd\nVAT Reg No: GB 219 3345 68\nRental charges £244.71\nVAT @ 20% £48.94\nTotal £293.65'
+  const hertzInvoice = 'Hertz UK Ltd\nVAT Reg No: GB 123 4567 89\nRental charges £244.71\nVAT @ 20% £48.94\nTotal £293.65'
   const hertz = (over: Partial<AiSuggestion> = {}) =>
-    ai({ cost_account_id: REISE.id, country: 'GB', supplier_region: 'third_country', vatin: 'GB219334568', title: 'Hertz UK Mietwagen', category: 'Reise', ...over })
+    ai({ cost_account_id: REISE.id, country: 'GB', supplier_region: 'third_country', vatin: 'GB123456789', title: 'Hertz UK Mietwagen', category: 'Reise', ...over })
 
   test('Hertz UK as proposed in July, with its receipt and bank text: still „Keine Vorsteuer“ 0 %, niedrig, as in PR 3 — one note, the rental abroad (KR2)', () => {
-    const r = guard(hertz({ purchasetax_account_id: DL_LEISTUNGEN.id }), hertzTx, hertzInvoice, { vatin: 'GB219334568', state: 'read' })
+    const r = guard(hertz({ purchasetax_account_id: DL_LEISTUNGEN.id }), hertzTx, hertzInvoice, { vatin: 'GB123456789', state: 'read' })
     assert.deepEqual([r.cost_account_id, r.purchasetax_account_id, r.tax_percent, r.country, r.certainty], [REISE.id, KEINE_VST.id, 0, 'GB', 'niedrig'])
     assert.equal(r.reasoning, `${KR2} ${MODEL}`)
     // Booked by REGEL 0c already: the note only
-    const ok = guard(hertz({ purchasetax_account_id: KEINE_VST.id, tax_percent: 0 }), hertzTx, hertzInvoice, { vatin: 'GB219334568', state: 'read' })
+    const ok = guard(hertz({ purchasetax_account_id: KEINE_VST.id, tax_percent: 0 }), hertzTx, hertzInvoice, { vatin: 'GB123456789', state: 'read' })
     assert.deepEqual([ok.purchasetax_account_id, ok.tax_percent], [KEINE_VST.id, 0])
     assert.equal(ok.reasoning, `${KR2} ${MODEL}`)
   })

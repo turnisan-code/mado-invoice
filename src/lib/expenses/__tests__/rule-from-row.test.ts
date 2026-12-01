@@ -6,7 +6,10 @@ import './owner'
 // from, and it books what the row booked. Made-up accounts, names, IBANs and UIDs only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ruleFromRow, ruleFromRowFits, senderAddress, RULE_TITLE_TEMPLATE } from '../rule-from-row'
+import {
+  keywordMatches, ruleDraftProblems, ruleFromRow, ruleFromRowFits, senderAddress, shortKeywords, MAX_KEYWORDS, RULE_TITLE_TEMPLATE, SHORT_KEYWORD, TEXT_MAX,
+  type RuleDraft,
+} from '../rule-from-row'
 import { transactionOfCells } from '../csv-parser'
 import { parseRule } from '../input'
 import { vendorOf } from '../rules'
@@ -124,7 +127,7 @@ describe('a Buchungsregel from Claude’s suggestion: what the row books, never 
     const card = ruleFromRow({ row: row(CARD, suggestion()), lists: LISTS })
     assert.deepEqual([card.name, card.match_strings, card.email_sender], ['MUSTERSHOP', ['MUSTERSHOP'], ''])
     // A transfer the owner made: its payee
-    const paid = tx(`${'Abbuchung Onlinebanking'.padEnd(45)}BG/900002099|BKAUATWWXXX AT483200000012345864 Muster Druckerei OG|Rechnung 2026-0815`, -120)
+    const paid = tx(`${'Abbuchung Onlinebanking'.padEnd(45)}BG/900002099|BKAUATWWXXX AT264829100076203519 Muster Druckerei OG|Rechnung 2026-0815`, -120)
     assert.equal(ruleFromRow({ row: row(paid), lists: LISTS }).name, 'Muster Druckerei OG')
     // Nothing else is set: no amount range, no address, no e-mail terms, no description
     assert.deepEqual([card.amount_min, card.amount_max, card.invoice_address_match, card.email_body_keywords, card.notes_template], [null, null, '', [], ''])
@@ -179,5 +182,65 @@ describe('senderAddress: a From header as a rule’s „E-Mail-Absender“', () 
     assert.equal(senderAddress('Muster Software billing@muster.example (Rechnungen)'), 'billing@muster.example')
     for (const none of ['Muster Software', '', null, undefined, '<>']) assert.equal(senderAddress(none), '', String(none))
     assert.equal(senderAddress(`${'x'.repeat(200)}@muster.example`), '')
+  })
+})
+
+describe('the panel’s checks as the owner changes the draft', () => {
+  const draft = ruleFromRow({ row: row(SOFT, suggestion()), lists: LISTS, sender: 'Muster Software <rechnung@muster.example>' })
+  const long = 'x'.repeat(TEXT_MAX + 1)
+  const variants: { name: string; d: RuleDraft; problems: string[] }[] = [
+    { name: 'as drafted', d: draft, problems: [] },
+    { name: 'no name', d: { ...draft, name: '  ' }, problems: ['name:missing'] },
+    { name: 'a name too long', d: { ...draft, name: long }, problems: ['name:tooLong'] },
+    { name: 'a category too long', d: { ...draft, category: long }, problems: ['category:tooLong'] },
+    { name: 'no keyword', d: { ...draft, match_strings: [] }, problems: ['match_strings:missing'] },
+    { name: 'too many keywords', d: { ...draft, match_strings: Array.from({ length: MAX_KEYWORDS + 1 }, (_, i) => `Muster ${i}`) }, problems: ['match_strings:tooMany'] },
+    { name: 'as many keywords as taken', d: { ...draft, match_strings: Array.from({ length: MAX_KEYWORDS }, (_, i) => `Muster ${i}`) }, problems: [] },
+    { name: 'a keyword too long', d: { ...draft, match_strings: ['Muster', long] }, problems: ['match_strings:tooLong'] },
+    { name: 'no Steuerkonto', d: { ...draft, cost_account: '' }, problems: ['cost_account:missing'] },
+    { name: 'BA Betrag empty', d: { ...draft, ba_amount: NaN }, problems: ['ba_amount:range'] },
+    { name: 'BA Betrag over 100', d: { ...draft, ba_amount: 150 }, problems: ['ba_amount:range'] },
+    { name: 'BA USt below 0', d: { ...draft, ba_tax: -1 }, problems: ['ba_tax:range'] },
+    { name: 'BA USt 0 and 100 taken', d: { ...draft, ba_amount: 0, ba_tax: 100 }, problems: [] },
+    { name: 'a rate over 100', d: { ...draft, tax_percent: 101 }, problems: ['tax_percent:range'] },
+    { name: 'a UID too long', d: { ...draft, vatin: long }, problems: ['vatin:tooLong'] },
+    { name: 'a sender too long', d: { ...draft, email_sender: long }, problems: ['email_sender:tooLong'] },
+    { name: 'several at once, in the panel’s order', d: { ...draft, name: '', ba_tax: 200, ba_amount: NaN, cost_account: '' }, problems: ['name:missing', 'cost_account:missing', 'ba_amount:range', 'ba_tax:range'] },
+  ]
+
+  test('what keeps a draft from being saved, field by field', () => {
+    for (const v of variants) assert.deepEqual(ruleDraftProblems(v.d).map(p => `${p.field}:${p.problem}`), v.problems, v.name)
+  })
+
+  test('none exactly when the route takes the draft and it has a keyword and a Steuerkonto', () => {
+    for (const v of variants) {
+      const taken = parseRule(v.d) !== null && v.d.match_strings.some(k => k.trim()) && !!v.d.cost_account.trim()
+      assert.equal(ruleDraftProblems(v.d).length === 0, taken, v.name)
+    }
+  })
+
+  test('keywords shorter than four characters, trimmed, each once', () => {
+    assert.equal(SHORT_KEYWORD, 4)
+    assert.deepEqual(shortKeywords(['AWS', ' aws ', 'AWS', 'Muster Software', 'ÖBB', 'Post', '  ', '']), ['AWS', 'aws', 'ÖBB'])
+    assert.deepEqual(shortKeywords(['Muster Software GmbH']), [])
+  })
+
+  test('the other lines the keywords fit, exactly as a Buchungsregel’s keywords fit them', () => {
+    const others = [
+      tx('Abbuchung SEPA-Lastschrift OG/900002032|BKAUATWWXXX AT000000000000000021 Muster Software GmbH|Abo August 2026', -49.9, '15.08.2026'),
+      CARD,
+      tx('Abbuchung Onlinebanking BG/900002099|BKAUATWWXXX AT264829100076203519 Muster Druckerei OG|Rechnung 2026-0815', -120),
+      tx('Abbuchung Einzugsermächtigung OG/900002050|BKAUATWWXXX AT000000000000000050 Beispiel Telekom AG|Rechnung muster-software-123', -30),
+    ]
+    const asRule = (keywords: string[]) => vendorOf(saved({ ...ruleFromRow({ row: row(SOFT), lists: LISTS }), match_strings: keywords }), LISTS)
+    for (const keywords of [['Muster Software GmbH'], ['muster software'], ['MUSTER'], ['Druckerei', 'mustershop'], ['software-123'], ['Nirgendwo'], [], ['  ']]) {
+      const fits = others.filter(o => matchRules(o, [asRule(keywords)]).rule !== null).length
+      assert.equal(keywordMatches(keywords, others), fits, keywords.join(' | '))
+    }
+    assert.equal(keywordMatches(['Muster Software GmbH'], others), 1)
+    // Any case, anywhere in the counterparty or the bank text
+    assert.equal(keywordMatches(['MUSTER'], others), 4)
+    assert.equal(keywordMatches(['software-123'], others), 1)
+    assert.equal(keywordMatches([], others), 0)
   })
 })

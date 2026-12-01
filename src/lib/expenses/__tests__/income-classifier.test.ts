@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import {
-  classifyIncome, incomeAccountList, incomeAnswer, incomeClassifierRequest, incomeCreditPrompt, incomeSystemPrompt,
+  classifyIncome, incomeAccountList, incomeAnswer, incomeClassifierRequest, incomeCreditPrompt, incomeSystemBlocks, incomeSystemPrompt,
   IncomeClassifierError, INCOME_CLASSIFIER_MAX_TOKENS, INCOME_CLASSIFIER_MISSING, INCOME_CLASSIFIER_MODEL, INCOME_LISTS_MISSING,
   type IncomeClassification, type IncomeClassifierInput, type IncomeClassifierMessages, type IncomeRequest,
 } from '../income-classifier'
@@ -60,7 +60,7 @@ const LISTS: BookamatAccounts = { cost_accounts: [LIZENZ], revenue_accounts: REV
 // ─── Credits through the real parser („|“ a line break at 57 characters) ─────
 
 const OWN = 'AT611904300234573201'                 // the statement's own account (column 0)
-const AT = 'AT483200000012345864'
+const AT = 'AT380000000000000028'
 const DE = 'DE89370400440532013000'
 const firstLine = (words: string, stamp: string) => words.padEnd(57 - stamp.length) + stamp
 const CREDIT = firstLine('Gutschrift Überweisung', 'FE/900003001')
@@ -127,17 +127,21 @@ const G7_FREIE_DV = revenueCorrectedNote(FREIE_DV.name)
 
 describe('incomeSystemPrompt — Bookmatic’s rules, the year’s lists, the owner from Einstellungen', () => {
   const p = incomeSystemPrompt({ lists: LISTS })
-  test('its sections in Bookmatic’s order; the credit is not in it', () => {
+  test('its sections in Bookmatic’s order, the past bookings last (their own cached block); the credit is not in it', () => {
     const sections = [
       'Du bist ein österreichischer Steuerberater-Assistent. Lies die vollständigen Bankdaten der Transaktion sorgfältig durch und leite daraus ab, was diese Einnahme ist — bevor du klassifizierst.',
       'SCHRITT 1 — LIES DEN BUCHUNGSTEXT UND LEITE AB:', 'SCHRITT 2 — KLASSIFIZIERE:', 'VERFÜGBARE ERTRAGSKONTEN',
-      'VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):', 'ÖSTERREICHISCHES STEUERRECHT:', 'ERTRAGSKONTO-WAHL (WICHTIG):', 'Antworte mit einem JSON-Objekt:',
+      'ÖSTERREICHISCHES STEUERRECHT:', 'ERTRAGSKONTO-WAHL (WICHTIG):', 'Antworte mit einem JSON-Objekt:', 'VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):',
     ]
     const at = sections.map(s => p.indexOf(s))
     for (const [k, s] of sections.entries()) assert.ok(at[k] >= 0, s)
     assert.deepEqual(at, [...at].sort((a, b) => a - b))
     assert.ok(p.startsWith(sections[0]))
     assert.doesNotMatch(p, /TRANSAKTION:|Muster Studio|ALLE CSV-FELDER/)
+    // the examples are said to be the last section, not „above“
+    assert.ok(p.includes('Die VERGANGENEN EINNAHMEN-BUCHUNGEN (letzter Abschnitt) sind nur für USt-Satz und Kundenland\nals Muster gedacht, NICHT für die Wahl des Ertragskontos.'))
+    assert.doesNotMatch(p, /VERGANGENEN BUCHUNGEN oben/)
+    assert.deepEqual(incomeSystemBlocks({ lists: LISTS }).join('\n\n'), p)
   })
   test('the owner’s name from Einstellungen, or the one passed in — never written in the code', () => {
     assert.ok(p.includes(`ODER Auftraggeber = Kontoinhaber (${TEST_OWNER.name} überweist an sich selbst) → FIXE BUCHUNGSREGEL:`))
@@ -176,8 +180,8 @@ describe('incomeSystemPrompt — Bookmatic’s rules, the year’s lists, the ow
   })
   test('the past bookings as examples, by the year’s ids; none, or none readable, said so', () => {
     const past: IncomeExampleBooking[] = [{ title: 'RN_202504901 - Muster Studio GmbH', country: 'DE', amounts: [{ group: '1', costaccount: link(EINNAHMEN), purchasetaxaccount: link(UST_INLAND), tax_percent: '20.00' }] }]
-    assert.ok(incomeSystemPrompt({ lists: LISTS, examples: past }).includes('VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):\n- "RN_202504901 - Muster Studio GmbH" → Ertragskonto: 38180 (Einnahmen), USt: 8101 (Umsatzsteuer Inland), 20.00% Steuer, Land: DE\n'))
-    assert.ok(p.includes('VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):\n(keine Vergangenheitsbuchungen verfügbar)\n'))
+    assert.equal(incomeSystemBlocks({ lists: LISTS, examples: past })[1], 'VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):\n- "RN_202504901 - Muster Studio GmbH" → Ertragskonto: 38180 (Einnahmen), USt: 8101 (Umsatzsteuer Inland), 20.00% Steuer, Land: DE')
+    assert.ok(p.endsWith('\n\nVERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):\n(keine Vergangenheitsbuchungen verfügbar)'))
     assert.ok(incomeSystemPrompt({ lists: LISTS, examples: null }).includes('(Buchungshistorie nicht abrufbar)'))
   })
 })
@@ -296,18 +300,28 @@ describe('the request — Opus 5.5, structured output, the refusal fallback, the
     assert.deepEqual(body.messages, [{ role: 'user', content: incomeCreditPrompt(CLIENT) }])
     assert.ok(!('temperature' in body) && !('top_p' in body) && !('top_k' in body) && !('thinking' in body))
   })
-  test('the system part: one block, cached, the same for every credit — the owner, the year’s lists and the examples in it', async () => {
+  test('the system part: two blocks, each cached, the same for every credit — the owner and the year’s lists in the first, the past bookings last', async () => {
     const { messages, calls } = standIn(ok(), ok())
     await classifyIncome(input(CLIENT), {}, messages)
     await classifyIncome(input(NO_NUMBER), {}, messages)
     const [a, b] = calls.map(c => c.body)
-    assert.deepEqual(a.system, [{ type: 'text', text: incomeSystemPrompt({ lists: LISTS }), cache_control: { type: 'ephemeral' } }])
+    const [rules, examples] = incomeSystemBlocks({ lists: LISTS })
+    assert.deepEqual(a.system, [
+      { type: 'text', text: rules, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: examples, cache_control: { type: 'ephemeral' } },
+    ])
+    assert.ok(examples.startsWith('VERGANGENE EINNAHMEN-BUCHUNGEN') && !rules.includes('VERGANGENE EINNAHMEN-BUCHUNGEN (Muster'))
     assert.deepEqual(b.system, a.system)
+    // A new booking among the examples changes the last block only
+    const past: IncomeExampleBooking[] = [{ title: 'RN_202504901 - Muster Studio GmbH', amounts: [{ group: '1', costaccount: link(EINNAHMEN), purchasetaxaccount: link(UST_INLAND), tax_percent: '20.00' }] }]
+    const withPast = incomeClassifierRequest({ ...input(CLIENT), examples: past })
+    assert.deepEqual(withPast.system[0], a.system[0])
+    assert.notDeepEqual(withPast.system[1], a.system[1])
     // as sent (the SDK's format carries a parse function of its own per request)
     assert.equal(JSON.stringify(b.output_config), JSON.stringify(a.output_config))
     assert.notDeepEqual(b.messages, a.messages)
     // the owner passed in goes into it
-    const named = incomeClassifierRequest(input(), { ownerName: 'Erika Beispiel', ownVatin: 'ATU00000000' }).system[0].text
+    const named = incomeClassifierRequest(input(), { ownerName: 'Erika Beispiel', ownVatin: 'ATU00000000' }).system.map(b => b.text).join('\n\n')
     assert.equal(named, incomeSystemPrompt({ lists: LISTS, ownerName: 'Erika Beispiel', ownVatin: 'ATU00000000' }))
   })
   test('the schema: every field required, nothing else; words as strings, never enums; the uncertainty per field described for the model', () => {

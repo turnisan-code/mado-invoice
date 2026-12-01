@@ -35,10 +35,10 @@ import { receiptDoubt, RECEIPT_NO_TEXT_NOTE, type ReceiptPick, type ReceiptRead,
 import { ruleAddressDroppedNote } from './rule-match'
 import { guardedExpenseSuggestion, parseExpenseSuggestion } from './classifier-answer'
 import { classifierFacts, type VendorHint } from './classifier-guards'
-import { incomeOutcomeOf, incomeUncertainParts } from './income-guards'
+import { incomeOutcomeOf, incomeUncertainParts, unsuggestedIncomeNote } from './income-guards'
 import { ruleFactNotes } from './rule-facts'
 import {
-  belegRequired, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
+  belegRequired, fixedRuleDebit, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
   type LineReceipt,
 } from './ai-answer'
 
@@ -267,22 +267,30 @@ const noteParts = (note: string | null | undefined) => (note || '').split(' · '
  *   guardedExpenseSuggestion) with the receipt's text and facts, the vendor hints, the owner and
  *   the statement's own Zahlungsmittelkonto; then „niedrig“ for a Gmail receipt attached without
  *   amount proof, or when the one rule that fit lost by its invoice address;
- * - its title the AI's; its notes: outdated („KI-Vorschlag veraltet — erneut fragen“), the safety
- *   net's, the receipt's (said plainly when it needs no Beleg), a scan or a hand upload Claude did
- *   not read; a note of an account of the owner's goes (the guards say it in the reasoning);
+ * - its title the AI's; its notes: the safety net's, the receipt's (said plainly when it needs no
+ *   Beleg), a scan or a hand upload Claude did not read; a note of an account of the owner's goes
+ *   (the guards say it in the reasoning);
  * - never „Bereit“ — only the owner ticks it: „Beleg fehlt“ without a Beleg when it needs one
  *   (requires_invoice) or books a business Steuerkonto (D15 (1), lib/expenses/ai-answer.ts
  *   belegRequired) and the owner did not say „ohne Beleg“; else „Prüfen“.
  * A failed answer is the row's ai_error; a skip leaves it the owner's, with a note. Without the
  * year's lists nothing unchecked is shown — but its title, Claude's, which no guard reads: the
  * duplicate check reads a row's title (a „Privatentnahme“), and builds other years' lines without
- * their lists (lib/expenses/lines.ts checkDuplicates). A row without an answer is the owner's:
- * „Beleg fehlt“ only once the owner set a business Steuerkonto for it, without a Beleg (D15 (1)).
+ * their lists (lib/expenses/lines.ts checkDuplicates). An answer the line has outgrown (its cells,
+ * the receipt text Claude read or its year changed: `outdated`; a hand upload since does not, as
+ * Claude reads none) is not used at all — no suggestion, no title, no
+ * failure —, the row says so („KI-Vorschlag veraltet — erneut fragen“) and is the owner's. A row
+ * without an answer is the owner's: „Beleg fehlt“ only once the owner set a business Steuerkonto
+ * for it, without a Beleg (D15 (1)). A fixed rule's row takes no answer; the safety net applies to
+ * it once the owner moved it off the rule's Steuerkonto (withFixedRuleNet).
  */
 export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccounts | null | undefined, state: ExpenseAnswerState): MatchedTransaction {
-  if (!noRuleDebit(row)) return row
+  if (!noRuleDebit(row)) return fixedRuleDebit(row) ? withFixedRuleNet(row, lists, state) : row
   const tx = row.transaction
-  const stored = state.stored?.kind === 'expense' && (state.stored.error || state.stored.answer) ? state.stored : null
+  const kept = state.stored?.kind === 'expense' && (state.stored.error || state.stored.answer) ? state.stored : null
+  // Outgrown: not used, only said
+  const outdated = !!kept && state.outdated
+  const stored = outdated ? null : kept
   const { receipt, review } = state
 
   let suggestion: AiSuggestion | null = null
@@ -303,7 +311,7 @@ export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccount
     || (stored?.answer && !lists && !skip ? parseExpenseSuggestion(stored.answer, cleanCounterparty(tx.counterparty), 0).title : row.title)
   const withAi = suggestion ? { ...row, ai_suggested: suggestion } : row
   const net = belegRequired(withAi, review, lists, receipt.attached)
-  if (!stored && !net) return row
+  if (!stored && !net && !outdated) return row
 
   // The receipt's notes: said plainly on a row that needs no Beleg; an account of the owner's
   // is in the suggestion's reasoning
@@ -320,10 +328,23 @@ export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccount
     ...withAi,
     title,
     status: needsBeleg ? 'missing_invoice' : suggestion ? 'needs_review' : row.status,
-    match_note: join(stored && state.outdated ? AI_OUTDATED_NOTE : null, net ? BELEG_NET_NOTE : null, ...parts, skipped ? AI_SKIPPED_NOTE : null, unread),
+    match_note: join(outdated ? AI_OUTDATED_NOTE : null, net ? BELEG_NET_NOTE : null, ...parts, skipped ? AI_SKIPPED_NOTE : null, unread),
   }
   if (aiError) out.ai_error = aiError
   return out
+}
+
+/**
+ * D15 (1) on a fixed rule's row (an own transfer, a card settlement): exempt while it books the
+ * Steuerkonto the rule set; moved by the owner's fields or split lines onto another business
+ * Steuerkonto, without a Beleg and without „ohne Beleg“, it is „Beleg fehlt“ with the safety net's
+ * note first, as the booking refuses it (lib/expenses/ai-answer.ts belegRequired).
+ */
+export function withFixedRuleNet(
+  row: MatchedTransaction, lists: BookamatAccounts | null | undefined, state: Pick<ExpenseAnswerState, 'receipt' | 'review'>,
+): MatchedTransaction {
+  if (!belegRequired(row, state.review, lists, state.receipt.attached)) return row
+  return { ...row, status: 'missing_invoice', match_note: join(BELEG_NET_NOTE, ...noteParts(row.match_note)) }
 }
 
 /**
@@ -407,22 +428,29 @@ export function analyseCredit(
   // PR 9c: Claude's stored answer, checked again (lib/expenses/income-guards.ts incomeOutcomeOf):
   // its suggestion always „Prüfen“ (a guess of the AI is never ready); none when it said the credit
   // is not bookable; its failure as the row's ai_error. Without the year's lists nothing unchecked
-  // is shown.
+  // is shown. As Bookmatic's enrichIncome, a row Claude answered names the bank text's first
+  // invoice number (the booking's description), and a row without a suggestion asks what such a
+  // row asks there (unsuggestedIncomeNote: the authority or refund question, a credit from one of
+  // the owner's own accounts, the invoice-number question).
   const stored = state.ai?.stored?.kind === 'income' ? state.ai.stored : null
   if (!stored || (!stored.error && !stored.answer)) return plain
-  const outdated = state.ai?.outdated ? AI_OUTDATED_NOTE : null
-  if (stored.error) return { ...plain, match_note: join(outdated, question), ai_error: stored.error }
-  if (!lists) return { ...plain, match_note: join(outdated, question), ai_error: AI_LISTS_MISSING_NOTE }
+  // An answer the line has outgrown (its year changed: another year's accounts) is not used
+  if (state.ai?.outdated) return { ...plain, match_note: join(AI_OUTDATED_NOTE, question) }
+  const unsuggested = unsuggestedIncomeNote(tx, vendors)
+  const invoiceNumber = incomeInvoiceNumbers(tx)[0] ?? null
+  if (stored.error) return { ...plain, extracted_invoice_number: invoiceNumber, match_note: unsuggested, ai_error: stored.error }
+  if (!lists) return { ...plain, match_note: unsuggested, ai_error: AI_LISTS_MISSING_NOTE }
   const outcome = incomeOutcomeOf(stored.answer!, { tx, lists, vendors })
-  if (!outcome.suggestion) return { ...plain, match_note: join(outdated, AI_SKIPPED_NOTE, outcome.note) }
+  if (!outcome.suggestion) return { ...plain, extracted_invoice_number: invoiceNumber, match_note: join(AI_SKIPPED_NOTE, outcome.note) }
   const { uncertain, ...suggestion } = outcome.suggestion
   return {
     ...base,
+    extracted_invoice_number: invoiceNumber,
     // „RN_<Nr> - <payer>“ with an invoice number in the bank text, else the AI's title (Bookmatic
     // lib/matcher.ts incomeTitle)
-    title: incomeTitle(tx, incomeInvoiceNumbers(tx)[0] ?? null, suggestion.title),
+    title: incomeTitle(tx, invoiceNumber, suggestion.title),
     status: 'needs_review',
-    match_note: join(outdated, outcome.note),
+    match_note: outcome.note,
     // „Unsicher“ in the one shape every row's suggestion carries
     ai_suggested: { ...suggestion, uncertain: incomeUncertainParts(uncertain) },
   }

@@ -14,13 +14,14 @@ import { LINE_TEXT, type LineSettings } from './book'
 import { transactionOfCells } from './csv-parser'
 import { bookingDateOf } from './booking-dates'
 import { normIban } from './own-transfer'
-import { withoutRefundQuestion } from './refunds'
+import { withoutRefundQuestion, withoutRefundQuestionGuess } from './refunds'
+import { withoutMadoQuestion } from './income-guards'
 import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
 import { receiptSearchForPage } from './receipt-state'
-import { vendorHintsOf } from './vendor-hints'
+import { vendorHintsInEffect } from './vendor-hints'
 import type { AiContext, AiView } from './ai-answer'
-import type { BookamatAccounts, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction } from './types'
+import type { BookamatAccounts, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction, Vendor } from './types'
 
 export { MAX_LINES } from './limits'
 const CHUNK = 200
@@ -33,7 +34,7 @@ const dayOf = (raw: string | undefined): string | null => {
 }
 
 // The stored row of a line, from its cells; null when they are no transaction
-export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'bookamat_claim' | 'bookamat_pending' | 'status' | 'created_at' | 'updated_at'> | null {
+export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | 'receipt_path' | 'receipt_name' | 'receipt_search' | 'receipt_gmail' | 'ai_answer' | 'ai_claim' | 'bookamat_claim' | 'bookamat_pending' | 'status' | 'created_at' | 'updated_at'> | null {
   const tx = transactionOfCells(input.cells)
   if (!tx) return null
   return {
@@ -50,7 +51,7 @@ export function lineRecord(input: LineInput): Omit<BankLine, 'id' | 'review' | '
   }
 }
 
-export const LINE_SELECT = 'id, line_key, cells, statement_iban, booked_on, value_on, amount, currency, counterparty, bank_text, fee, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, bookamat_claim, bookamat_pending, created_at, updated_at'
+export const LINE_SELECT = 'id, line_key, cells, statement_iban, booked_on, value_on, amount, currency, counterparty, bank_text, fee, status, review, receipt_path, receipt_name, receipt_search, receipt_gmail, ai_answer, ai_claim, bookamat_claim, bookamat_pending, created_at, updated_at'
 
 // Stores the lines it has not seen (a line's review and status stay as they are) and returns
 // every line of these keys, in the order given. Lines whose cells are no transaction are left
@@ -120,8 +121,8 @@ export async function analyseStored(
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
   const rules = (ruleData ?? []) as BookingRule[]
-  // Claude's stored answers are checked with the rules as read and the owner's vendor hints
-  const ai: AiContext = { rules, hints: vendorHintsOf(settings.vendor_hints) }
+  // Claude's stored answers are checked with the vendor hints in effect
+  const ai: AiContext = { hints: vendorHintsInEffect(settings.vendor_hints) }
 
   const ids = lines.map(l => l.id)
   const keys = lines.map(l => l.line_key)
@@ -182,9 +183,10 @@ export async function analyseStored(
       // whatever the owner said about it
       const docBooking = b.line.status === 'open' ? dup.documentMatches.get(b.line.id) : undefined
       const madoDocument = b.madoDocument ?? (docBooking ? LINE_TEXT.madoBooking(docBooking.title, docBooking.id) : null)
-      // A credit that is a Mado document's money asks no more whether it is a refund (Bookmatic
-      // lib/matcher.ts processIncomeTransaction: Mado rows never reach the refund question)
-      const shown = madoDocument && b.kind === 'bank_income' ? { ...row, match_note: withoutRefundQuestion(row.match_note) } : row
+      // A credit that is a Mado document's money asks no more whether it is one, nor whether it is
+      // a refund — in its note or in front of Claude's reasoning (Bookmatic lib/matcher.ts
+      // processIncomeTransaction: Mado rows never reach the refund question)
+      const shown = madoDocument && b.kind === 'bank_income' ? madoCreditRow(row as MatchedIncomeTransaction, vendorsOf(rules, listsOf(b.year))) : row
       return {
         line, kind: b.kind, year: b.year, invoicePayment: paid.has(b.line.line_key), madoDocument,
         gate: b.line.status === 'open' ? gateOf(b) : null, accountGate: accountGate(settings, b.tx, listsOf(b.year)),
@@ -196,6 +198,16 @@ export async function analyseStored(
     accountsErrors,
     unreadable: opts.unreadable ?? 0,
     switchFrom: settings.expenses_from ?? null,
+  }
+}
+
+// A credit that is a Mado document's money, as the page shows it: without the Mado question and the
+// refund question (Bookmatic lib/matcher.ts processIncomeTransaction)
+export function madoCreditRow(row: MatchedIncomeTransaction, vendors: readonly Vendor[]): MatchedIncomeTransaction {
+  return {
+    ...row,
+    match_note: withoutRefundQuestion(withoutMadoQuestion(row.match_note)),
+    ai_suggested: withoutRefundQuestionGuess(row.ai_suggested, row.transaction, vendors),
   }
 }
 

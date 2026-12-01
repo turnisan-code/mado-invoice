@@ -105,10 +105,10 @@ describe('incomeTitle on rows the real parser reads (easybank’s layout: „|�
       'RN_202612960')
   })
   test('a name that starts like a card stamp stays a name; one that reads as an invoice word is no name and is never cut down to a wrong one', () => {
-    assert.equal(titleOf(`Gutschrift Überweisung                       FE/900002105|BKAUATWWXXX AT483200000012345864 POS Media GmbH|RN-202612960`),
+    assert.equal(titleOf(`Gutschrift Überweisung                       FE/900002105|BKAUATWWXXX AT380000000000000028 POS Media GmbH|RN-202612960`),
       'RN_202612960 - POS Media GmbH')
     // „RE 2“ reads as an invoice reference: „RN_<Nr>“ alone, never „RN_<Nr> - 2 Media GmbH“
-    assert.equal(titleOf(`Gutschrift Überweisung                       FE/900002106|BKAUATWWXXX AT483200000012345864 RE 2 Media GmbH|RN-202612960`),
+    assert.equal(titleOf(`Gutschrift Überweisung                       FE/900002106|BKAUATWWXXX AT380000000000000028 RE 2 Media GmbH|RN-202612960`),
       'RN_202612960')
   })
   test('a name that starts like an invoice word stays a name; a printed payer as before', () => {

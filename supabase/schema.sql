@@ -498,8 +498,10 @@ create table bank_lines (
   -- 20261118_receipts.sql: the line's last Gmail search, a PDF of its list the owner attached
   receipt_search    jsonb,
   receipt_gmail     jsonb,
-  -- Claude's last answer for a line no Buchungsregel covers, as it came (20261202_ai_suggestions.sql)
+  -- Claude's last answer for a line no Buchungsregel covers, as it came, and the claim of an ask
+  -- running for it (one at a time; older than 90 seconds: gone) (20261202_ai_suggestions.sql)
   ai_answer         jsonb,
+  ai_claim          timestamptz,
   bookamat_claim    timestamptz,
   bookamat_pending  jsonb,
   created_at        timestamptz not null default now(),

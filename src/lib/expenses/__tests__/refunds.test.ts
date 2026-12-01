@@ -24,7 +24,7 @@ const rule = (name: string, match_strings: string[], extra: Partial<Vendor> = {}
 }) as Vendor
 
 const RULES = [
-  rule('Miete Studio', ['Hausverwaltung Gruber'], { amount_min: 900, amount_max: 900 }),
+  rule('Miete Studio', ['Hausverwaltung Beispiel'], { amount_min: 900, amount_max: 900 }),
   rule('Magenta Internet Studio', ['MAGENTA']),
 ]
 
@@ -33,10 +33,10 @@ describe('refundReason — a credit from an expense vendor', () => {
   // pays may pay him too. Such a credit is asked (refundQuestion), never a refund silently.
   test('a Buchungsregel naming the payer, whatever the amount (partial refund): asked, the text after the payer quoted', () => {
     // The rule only takes 900 € debits; its 120.50 € Betriebskosten credit is asked about all the same
-    const tx = credit('Hausverwaltung Gruber GmbH',
-      'Gutschrift|BKAUATWWXXX AT121100000123456789 Hausverwaltung Gruber GmbH|Guthaben BK-Abrechnung 2025', 120.5)
+    const tx = credit('Hausverwaltung Beispiel GmbH',
+      'Gutschrift|BKAUATWWXXX AT121100000123456789 Hausverwaltung Beispiel GmbH|Guthaben BK-Abrechnung 2025', 120.5)
     assert.equal(refundReason(tx, RULES), null)
-    assert.equal(refundQuestion(tx, RULES), '⚠ Gezahlt hat „Hausverwaltung Gruber GmbH“ (Buchungsregel „Miete Studio“) — Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen) oder Einnahme? Bitte prüfen. Text: „Guthaben BK-Abrechnung 2025“')
+    assert.equal(refundQuestion(tx, RULES), '⚠ Gezahlt hat „Hausverwaltung Beispiel GmbH“ (Buchungsregel „Miete Studio“) — Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen) oder Einnahme? Bitte prüfen. Text: „Guthaben BK-Abrechnung 2025“')
   })
 
   test('a Buchungsregel keyword in the payer’s name, as a whole word: asked', () => {
@@ -47,7 +47,7 @@ describe('refundReason — a credit from an expense vendor', () => {
 
   test('a keyword in the free text of a client’s transfer is no refund (review: MIETE, Magenta)', () => {
     // a revenue credit with „MIETE“ in its text, as in July (made-up values)
-    const uni = credit('Testakademie Wien Rechnungswesen', '0000900123/MIETE 06/26/01.07.2026/MIETE 07/26/|VD/900001006|BKAUATWWXXX AT483200000012345864|Testakademie Wien Rechnungswesen', 1980)
+    const uni = credit('Testakademie Wien Rechnungswesen', '0000900123/MIETE 06/26/01.07.2026/MIETE 07/26/|VD/900001006|BKAUATWWXXX AT380000000000000028|Testakademie Wien Rechnungswesen', 1980)
     assert.equal(refundReason(uni, [rule('Studio 1 Miete', ['Testmann Anton|Miete', 'Aufnahmeraum'])]), null)
     assert.equal(refundReason(credit('Agentur X GmbH', 'Gutschrift|Honorar Jingle Magenta Kampagne'), RULES), null)
     // „romiete“ (a bank-text keyword) inside a word of the payer's name
@@ -71,8 +71,8 @@ describe('refundReason — a credit from an expense vendor', () => {
   })
 
   test('an inactive rule or a blank keyword matches nothing', () => {
-    const tx = credit('Hausverwaltung Gruber GmbH', 'Gutschrift|Guthaben BK-Abrechnung')
-    assert.equal(refundReason(tx, [rule('Miete Studio', ['Hausverwaltung Gruber'], { active: false })]), null)
+    const tx = credit('Hausverwaltung Beispiel GmbH', 'Gutschrift|Guthaben BK-Abrechnung')
+    assert.equal(refundReason(tx, [rule('Miete Studio', ['Hausverwaltung Beispiel'], { active: false })]), null)
     assert.equal(refundReason(credit('Client GmbH', 'Gutschrift|Projekt Juli'), [rule('Leer', ['', '  '])]), null)
   })
 
@@ -95,7 +95,7 @@ describe('refundReason — a credit from an expense vendor', () => {
 
   test('the Finanzamt (Abgabenkonto)', () => {
     assert.equal(refundReason(credit('FINANZAMT OESTERREICH',
-      'Gutschrift|BUNDATWWXXX AT151234512345678901 FINANZAMT OESTERREICH|Rückzahlung Abgabenkonto 03 123/4567'), []),
+      'Gutschrift|BUNDATWWXXX AT080000000000000083 FINANZAMT OESTERREICH|Rückzahlung Abgabenkonto 03 123/4567'), []),
       'Finanzamt')
     assert.equal(refundReason(credit('Republik Österreich', 'Gutschrift|Guthaben Abgabenkonto 03 123/4567'), []), 'Finanzamt')
   })

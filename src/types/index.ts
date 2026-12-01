@@ -68,7 +68,8 @@ export interface Settings {
   expenses_from: string | null
   // The owner's „Lieferanten-Hinweise (KI)“ (PR 9c, decision D17; lib/expenses/input.ts
   // parseVendorHints): a payment processor's prefix in the bank text, the vendor behind it, the
-  // country it is established in ('' = AT). Absent before 20261202_ai_suggestions.sql.
+  // country it is established in ('' = AT). Absent before 20261202_ai_suggestions.sql. Empty:
+  // Bookmatic's built-in list applies (lib/expenses/vendor-hints.ts DEFAULT_VENDOR_HINTS).
   vendor_hints?: { prefix: string; name: string; country: string; note?: string }[]
   bank_name: string | null
   bank_account_holder: string | null
@@ -440,6 +441,9 @@ export interface BankLine {
   receipt_gmail: BankLineGmailReceipt | null
   // PR 9c: Claude's last answer for a line no Buchungsregel covers (absent before 9c's migration)
   ai_answer?: BankLineAiAnswer | null
+  // PR 9c: when an ask for this line started (lib/expenses/classify.ts): one at a time; one older
+  // than 90 seconds is taken as gone. null: none running (absent before 9c's migration)
+  ai_claim?: string | null
   bookamat_claim: string | null
   bookamat_pending: BankLinePending | null
   created_at: string
@@ -453,13 +457,17 @@ export interface BankLineAiAnswer {
   kind: 'expense' | 'income'
   model: string
   at: string
-  // A hash of what Claude was given (lib/expenses/ai-answer.ts aiInputsHash): the line's cells,
-  // the year it is booked in, and for a debit its receipt (which one), the Buchungsregeln (ids and
-  // when each was changed) and the vendor hints. When it no longer matches the line's, the answer
-  // is shown as outdated („KI-Vorschlag veraltet — erneut fragen“) and can be asked again
+  // A hash of what Claude was given (lib/expenses/ai-answer.ts aiInputsHash): the answer's kind,
+  // the line's cells, the year it is booked in, and for a debit which receipt it had. When it no
+  // longer matches the line's, the answer is not used: the row says it is outdated („KI-Vorschlag
+  // veraltet — erneut fragen“) and is the owner's to fill in or to ask again
   inputs: string
   answer: Record<string, unknown> | null
   error: string | null
+  // A failure only: how many asks in a row have failed (this one included; a failure stored
+  // without it counts as 1). After three the page's automatic run no longer asks the line: only
+  // „Erneut fragen“ does (lib/expenses/ai-answer.ts autoAskAllowed)
+  attempts?: number
 }
 
 // PR 9b „Belege aus Gmail“. What the line's last Gmail search found (lib/expenses/receipts.ts),

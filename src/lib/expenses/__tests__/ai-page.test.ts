@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { aiAskable, aiSuggestionOf, autoAskDue, noteKind, noteLines, noteParts, receiptAttached, receiptNet, type AiLine } from '../ai-page'
-import { AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
+import { aiAskable, aiSuggestionOf, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, type AiLine } from '../ai-page'
+import { autoAskAllowed, AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
 import { ruleFactNotes } from '../rule-facts'
@@ -127,6 +127,41 @@ describe('D14: the lines the page asks Claude about by itself', () => {
     assert.equal(autoAskDue(view('expense'), debitRow(OWN_TRANSFER), FROM), false)
     assert.equal(autoAskDue(view('expense', { line: { status: 'skipped' } }), debitRow(), FROM), false)
   })
+  test('a line whose asks failed too often is asked again only on „Erneut fragen“, as the server says (ai.autoAsk)', () => {
+    const failed = { kind: 'expense' as const, model: 'claude-opus-5-5', at: NOW, error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', outdated: false }
+    assert.equal(autoAskDue(view('expense', { ai: { ...failed, attempts: 3, autoAsk: false } }), debitRow(), FROM), false)
+    assert.equal(autoAskDue(view('expense', { ai: { ...failed, attempts: 2, autoAsk: true } }), debitRow(), FROM), true)
+    // An answer that is no failure: never by itself, whatever it says
+    assert.equal(autoAskDue(view('expense', { ai: { ...failed, error: null, autoAsk: true } }), debitRow(), FROM), false)
+    // „KI fragen“ always may
+    assert.equal(aiAskable(view('expense', { ai: { ...failed, attempts: 3, autoAsk: false } }), debitRow()), true)
+  })
+})
+
+describe('D14 asks Claude by itself only where the owner has not decided yet', () => {
+  test('not a line the owner ticked, set a field of by hand, split, or said „ohne Beleg“ for', () => {
+    assert.equal(ownerDecided({}, false), false)
+    assert.equal(ownerDecided(null, false), false)
+    assert.equal(ownerDecided({}, true), true)
+    assert.equal(ownerDecided({ override: { cost_account_id: '11' } }, false), true)
+    // A field cleared on purpose is set by hand too
+    assert.equal(ownerDecided({ override: { vatin: '' } }, false), true)
+    assert.equal(ownerDecided({ override: { description: 'Abo' } }, false), true)
+    assert.equal(ownerDecided({ no_receipt: true }, false), true)
+    assert.equal(ownerDecided({ lines: [{ label: 'a', amount_gross: 20, vat_percent: 20 }, { label: 'b', amount_gross: 29.9, vat_percent: 10 }] }, false), true)
+    assert.equal(ownerDecided({ override: {}, lines: [] }, false), false)
+  })
+  test('the cap: only once failed asks in a row are more than the automatic run makes — never for an answer that could not be read', () => {
+    const failed = (attempts: number) => ({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', attempts })
+    for (let attempts = 1; attempts <= AI_AUTO_RETRIES + 2; attempts++) {
+      // The page says „capped“ exactly when the server's run no longer asks by itself
+      assert.equal(askCapped({ attempts }), !autoAskAllowed(failed(attempts)), String(attempts))
+    }
+    // An unreadable stored answer: attempts 0, not asked by itself — and not capped
+    assert.equal(askCapped({ attempts: 0 }), false)
+    assert.equal(askCapped({}), false)
+    assert.equal(askCapped(null), false)
+  })
 })
 
 describe('D15 (1) in the line’s editor: the „ohne Beleg“ box', () => {
@@ -145,6 +180,13 @@ describe('D15 (1) in the line’s editor: the „ohne Beleg“ box', () => {
     // The owner's business Steuerkonto on a row Claude never saw: it applies
     assert.deepEqual(receiptNet(debitRow(), { override: { cost_account_id: '11' } }, LISTS, false), { applies: true, required: true })
   })
+  test('a fixed rule’s row: none on the Steuerkonto the rule set; once the owner moves it to a business one, the box as for any other', () => {
+    const own = debitRow(OWN_TRANSFER, { ai_suggested: { ...SUGGESTION, cost_account_id: 13, purchasetax_account_id: 23, tax_percent: 0, source: 'rule' } })
+    assert.deepEqual(receiptNet(own, {}, LISTS, false), { applies: false, required: false })
+    assert.deepEqual(receiptNet(own, { override: { cost_account_id: '11' } }, LISTS, false), { applies: true, required: true })
+    assert.deepEqual(receiptNet(own, { override: { cost_account_id: '11' }, no_receipt: true }, LISTS, false), { applies: true, required: false })
+    assert.deepEqual(receiptNet(own, { override: { cost_account_id: '11' } }, LISTS, true), { applies: false, required: false })
+  })
   test('the Beleg the booking attaches: one the line has and its row did not drop', () => {
     assert.equal(receiptAttached({ line: view('expense', { line: { receipt_path: 'x/beleg.pdf' } }).line, receiptDropped: false }), true)
     assert.equal(receiptAttached({ line: view('expense', { line: { receipt_path: 'x/beleg.pdf' } }).line, receiptDropped: true }), false)
@@ -160,8 +202,8 @@ describe('what the page shows of a row', () => {
     assert.equal(aiSuggestionOf(creditRow(CREDIT, { ai_suggested: { revenue_account_id: 32, vat_account_id: 25, bank_account_id: 41, vat_percent: 20, country: '', vatin: '', title: 'x', category: 'x', reasoning: 'x', source: 'ai', uncertain: ['vat_rate'] } }))?.uncertain?.[0], 'vat_rate')
   })
   test('the notes the page words itself, a Buchungsregel’s fact check, other warnings, the rest', () => {
-    const kinds = [AI_OUTDATED_NOTE, BELEG_NET_NOTE, AI_SKIPPED_NOTE, HAND_RECEIPT_AI_NOTE, RECEIPT_NO_TEXT_NOTE, AI_LISTS_MISSING_NOTE].map(noteKind)
-    assert.deepEqual(kinds, ['outdated', 'belegNet', 'skipped', 'handReceipt', 'noText', 'listsMissing'])
+    const kinds = [AI_OUTDATED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, AI_SKIPPED_NOTE, HAND_RECEIPT_AI_NOTE, RECEIPT_NO_TEXT_NOTE, AI_LISTS_MISSING_NOTE].map(noteKind)
+    assert.deepEqual(kinds, ['outdated', 'unreadable', 'belegNet', 'skipped', 'handReceipt', 'noText', 'listsMissing'])
     const cloud = vendorOf(rule({ id: 'r-cloud', name: 'Cloud Dienst', tax_account: 'IG Erwerb von Leistungen' }), LISTS)
     const facts = ruleFactNotes(cloud, LISTS, classifierFacts({ transaction: SOFT, invoiceText: null, receipt: { state: 'none' } }))
     assert.ok(facts.length > 0)
@@ -194,7 +236,7 @@ describe('what the page shows of a row', () => {
 })
 
 describe('the page’s modules stay client-safe', () => {
-  test('ai-page.ts, rule-from-row.ts, vendor-hints.ts and everything they load import no package, no node module and no server module', () => {
+  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts and everything they load import no package, no node module and no server module', () => {
     const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
     const find = (base: string) => ['', '.ts', '/index.ts'].map(s => base + s).find(f => existsSync(f) && statSync(f).isFile())
     const seen = new Set<string>()
@@ -213,7 +255,7 @@ describe('the page’s modules stay client-safe', () => {
         else outside.push(`${spec} (${file.slice(src.length)})`)
       }
     }
-    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'vendor-hints.ts']) walk(join(src, 'lib/expenses', f))
+    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts']) walk(join(src, 'lib/expenses', f))
     assert.deepEqual(outside, [])
     for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts']) {
       assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)

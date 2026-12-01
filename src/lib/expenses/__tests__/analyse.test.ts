@@ -35,13 +35,13 @@ const rule = (o: Partial<Vendor> & Pick<Vendor, 'id' | 'name' | 'match_strings'>
   category: '', active: true, amount_min: null, amount_max: null, invoice_address_match: '', email_body_keywords: [], notes_template: '',
   skip_invoice_search: false, ...o,
 })
-const RENT = rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['HAUSMANN PETER'], cost_account_id: 12, skip_invoice_search: true })
+const RENT = rule({ id: 'r-rent', name: 'Studio Miete', match_strings: ['TESTVERMIETER MAX'], cost_account_id: 12, skip_invoice_search: true })
 const SOFTWARE = rule({ id: 'r-soft', name: 'Software Abo', match_strings: ['MUSTER SOFTWARE'] })
 const TEL_A = rule({ id: 'r-tel-a', name: 'Telefon Büro', match_strings: ['MUSTER TELEKOM'] })
 const TEL_B = rule({ id: 'r-tel-b', name: 'Telefon Studio', match_strings: ['MUSTER TELEKOM'] })
 const RULES = [RENT, SOFTWARE, TEL_A, TEL_B]
 
-const rentDebit = line('Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Hausmann Peter|Miete Juni', '-700,00')
+const rentDebit = line('Abbuchung Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juni', '-700,00')
 
 test('a transfer to the owner\'s own account: Privatentnahme by the fixed rule, on the statement\'s own bank account', () => {
   const row = analyseExpense(line('Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 Konrad Testmann|Privat', '-500,00'), RULES, LISTS)

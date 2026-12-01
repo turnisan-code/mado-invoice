@@ -16,7 +16,7 @@ import type { EasybankTransaction } from '@/lib/expenses/types'
 const OWN = 'AT000000000000000001'                 // the CSV's own account (column 0)
 const DE = 'DE89370400440532013000'
 const GB = 'GB29NWBK60161331926819'
-const AT = 'AT483200000012345864'
+const AT = 'AT380000000000000028'
 const firstLine = (words: string, stamp: string) => words.padEnd(57 - stamp.length) + stamp
 const CREDIT = firstLine('Gutschrift Überweisung', 'FE/900002096')
 
@@ -80,7 +80,7 @@ describe('the spec’s table (§ 2.3): a Buchungsregel decides nothing; the row 
     assert.equal(refundQuestion(tx, [rule('Testmann', 'Testmann')]), null)
   })
   test('c) the Finanzamt or the SVS named after the account line, nobody readable as the payer: their own two-way text', () => {
-    const fa = credit(`${CREDIT}|BUNDATWWXXX AT151234512345678901|FINANZAMT OESTERREICH|Rückzahlung ESt 2025`)
+    const fa = credit(`${CREDIT}|BUNDATWWXXX AT080000000000000083|FINANZAMT OESTERREICH|Rückzahlung ESt 2025`)
     assert.equal(authorityCredit(fa), null)
     assert.equal(refundReason(fa, []), null)
     assert.equal(refundQuestion(fa, []),
@@ -96,7 +96,7 @@ describe('the spec’s table (§ 2.3): a Buchungsregel decides nothing; the row 
       '⚠ Der Text nennt das Finanzamt; wer gezahlt hat, ist nicht eindeutig — Kundenzahlung (dann Einnahme) oder Erstattung vom Finanzamt (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.')
   })
   test('the Finanzamt as the payer: its refund, decided before any Buchungsregel — never an Aufwandsminderung', () => {
-    const fa = credit(`${CREDIT}|BUNDATWWXXX AT151234512345678901 FINANZAMT OESTERREICH`)
+    const fa = credit(`${CREDIT}|BUNDATWWXXX AT080000000000000083 FINANZAMT OESTERREICH`)
     assert.equal(refundReason(fa, [rule('Finanzamt', 'Finanzamt')]), 'Finanzamt')
     assert.equal(refundNote('Finanzamt'), FINANZAMT_CREDIT_NOTE)
     assert.equal(refundQuestion(fa, [rule('Finanzamt', 'Finanzamt')]), null)
@@ -111,7 +111,7 @@ describe('the spec’s table (§ 2.3): a Buchungsregel decides nothing; the row 
     assert.equal(refundQuestion(own, [rule('Magenta', 'Magenta')]), null)
   })
   test('a keyword before the account line, the payer last: neither a refund nor asked (July’s „MIETE“ credit)', () => {
-    const tx = credit(`0000900123/MIETE 06/26/01.07.2026/MIETE 07/26/|VD/900001006|BKAUATWWXXX AT483200000012345864|Testakademie Wien Rechnungswesen`)
+    const tx = credit(`0000900123/MIETE 06/26/01.07.2026/MIETE 07/26/|VD/900001006|BKAUATWWXXX AT380000000000000028|Testakademie Wien Rechnungswesen`)
     const rules = [rule('Studio 1 Miete', 'Testmann Anton|Miete', 'Aufnahmeraum')]
     assert.equal(refundReason(tx, rules), null)
     assert.equal(refundQuestion(tx, rules), null)

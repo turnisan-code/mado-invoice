@@ -11,9 +11,10 @@
 // - Haiku's free-text JSON (a prefilled „{“, temperature 0, one retry) is a structured output of
 //   Opus 5.5 at low effort (its thinking cannot be turned off), with Anthropic's server-side
 //   refusal fallback (`fallbacks: 'default'`), as the PDF reader (lib/expenses/pdf-reader.ts);
-// - the rules, the year's lists and the past bookings are one system block, cached
-//   (`cache_control`, ephemeral): the same for every credit of an Analyse; the credit is the
-//   user message;
+// - the system part is two blocks, each cached (`cache_control`, ephemeral): the rules with the
+//   year's lists, the same for every credit until the owner changes an account; then the past
+//   bookings, last, which every new booking changes — so a new booking rewrites only that block's
+//   cache. The credit is the user message;
 // - the owner's name and UID come from Einstellungen (or are passed in), never written here; the
 //   statement's own IBAN is not among the CSV fields (lib/expenses/own-transfer.ts
 //   promptCsvFields); no Drive invoice text (Mado searches none for such a credit);
@@ -88,18 +89,32 @@ export function incomeAccountList(lists: IncomeLists | null | undefined): string
     .join('\n')
 }
 
-/**
- * The system part: Bookmatic's rules, the year's Ertragskonten with their Umsatzsteuerkonten, the
- * past income bookings, the tax rules, the choice of the Ertragskonto and the answer's fields. The
- * same for every credit of an Analyse, so it is cached. The owner's name (an own transfer) and UID
- * (never the client's) are those of Einstellungen unless given; without a UID the line names none.
- */
-export function incomeSystemPrompt(o: IncomePromptOptions): string {
-  const ownerName = (o.ownerName ?? OWNER_NAME).trim()
-  const ownVatin = (o.ownVatin ?? OWN_VATIN).trim()
+// The past income bookings as the last system block (they change with every new booking)
+export function incomeExamplesBlock(o: IncomePromptOptions): string {
   const examples = o.examples === null
     ? '(Buchungshistorie nicht abrufbar)'
     : formatPastIncomeExamples(o.examples ?? [], { revenue: o.lists?.revenue_accounts ?? [], tax: o.lists?.purchasetax_accounts ?? [] })
+  return `VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):
+${examples}`
+}
+
+/**
+ * The system part, two blocks: Bookmatic's rules, the year's Ertragskonten with their
+ * Umsatzsteuerkonten, the tax rules, the choice of the Ertragskonto and the answer's fields; then
+ * the past income bookings (incomeExamplesBlock). The same for every credit of an Analyse, so both
+ * are cached, the examples last. The owner's name (an own transfer) and UID (never the client's)
+ * are those of Einstellungen unless given; without a UID the line names none.
+ */
+export function incomeSystemBlocks(o: IncomePromptOptions): [string, string] {
+  return [incomeRulesBlock(o), incomeExamplesBlock(o)]
+}
+
+// The system part as the model reads it: its blocks one after the other
+export const incomeSystemPrompt = (o: IncomePromptOptions): string => incomeSystemBlocks(o).join('\n\n')
+
+function incomeRulesBlock(o: IncomePromptOptions): string {
+  const ownerName = (o.ownerName ?? OWNER_NAME).trim()
+  const ownVatin = (o.ownVatin ?? OWN_VATIN).trim()
   return `Du bist ein österreichischer Steuerberater-Assistent. Lies die vollständigen Bankdaten der Transaktion sorgfältig durch und leite daraus ab, was diese Einnahme ist — bevor du klassifizierst. Die Transaktion folgt als eigene Nachricht.
 
 SCHRITT 1 — LIES DEN BUCHUNGSTEXT UND LEITE AB:
@@ -116,9 +131,6 @@ SCHRITT 2 — KLASSIFIZIERE:
 VERFÜGBARE ERTRAGSKONTEN — unter jedem die USt-Konten (Umsatzsteuer-Ausgang), die bookamat dafür erlaubt; wähle das USt-Konto nur aus denen des gewählten Ertragskontos, auch bei 0 % USt:
 ${incomeAccountList(o.lists)}
 
-VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):
-${examples}
-
 ÖSTERREICHISCHES STEUERRECHT:
 - Standard: 20 % USt für Dienstleistungen (ermäßigte Sätze 13, 10 oder 4,9 % nur, wenn die Rechnung sie ausweist)
 - EU B2B mit UID-Nummer: Reverse Charge → 0% USt, country = ISO-Code des Kunden
@@ -134,8 +146,8 @@ Verwende NIEMALS ein spezialisiertes Ertragskonto wie "Einnahmen aus freien Dien
 "Miete", "Förderung", "Lizenz" o.ä. — auch dann nicht, wenn der Kontoname zur Leistung zu
 passen scheint oder frühere Buchungen ein solches Konto verwendet haben. Die einzige Ausnahme
 ist eine echte Privateinlage (siehe Regel oben), die auf das Privateinlagen-Konto gebucht wird.
-Die VERGANGENEN BUCHUNGEN oben sind nur für USt-Satz und Kundenland als Muster gedacht, NICHT
-für die Wahl des Ertragskontos.
+Die VERGANGENEN EINNAHMEN-BUCHUNGEN (letzter Abschnitt) sind nur für USt-Satz und Kundenland
+als Muster gedacht, NICHT für die Wahl des Ertragskontos.
 
 Antworte mit einem JSON-Objekt:
 {
@@ -176,8 +188,9 @@ export type IncomeClassifierInput = IncomeContext & { examples?: readonly Income
 
 /**
  * The request one credit sends: Opus 5.5 at low effort, the answer held to INCOME_ANSWER, the
- * refusal fallback opted in; the system part cached (its one block carries the breakpoint), the
- * credit as the only message. No prefill and no sampling parameters (Opus 5.5 refuses them).
+ * refusal fallback opted in; the system part's two blocks each cached (incomeSystemBlocks: the
+ * rules with the year's lists, then the past bookings), the credit as the only message. No
+ * prefill and no sampling parameters (Opus 5.5 refuses them).
  */
 export function incomeClassifierRequest(input: IncomeClassifierInput, owner: { ownerName?: string; ownVatin?: string } = {}) {
   return {
@@ -186,11 +199,11 @@ export function incomeClassifierRequest(input: IncomeClassifierInput, owner: { o
     betas: [FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA],
     fallbacks: 'default' as const,
     output_config: { effort: 'low' as const, format: betaZodOutputFormat(INCOME_ANSWER) },
-    system: [{
+    system: incomeSystemBlocks({ lists: input.lists, examples: input.examples, ...owner }).map(text => ({
       type: 'text' as const,
-      text: incomeSystemPrompt({ lists: input.lists, examples: input.examples, ...owner }),
+      text,
       cache_control: { type: 'ephemeral' as const },
-    }],
+    })),
     messages: [{ role: 'user' as const, content: incomeCreditPrompt(input.tx) }],
   }
 }

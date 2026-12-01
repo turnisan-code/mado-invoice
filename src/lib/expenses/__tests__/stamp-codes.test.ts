@@ -16,7 +16,7 @@ import type { EasybankTransaction } from '@/lib/expenses/types'
 // and never proves a same-day twin. Synthetic rows
 // only: documentation IBANs, made-up names, stamp digits outside any real run.
 const OWN = 'AT000000000000000001'                 // the CSV's own account (column 0)
-const AT = 'AT483200000012345864'
+const AT = 'AT380000000000000028'
 const AT2 = 'AT611904300234573201'
 const DE = 'DE89370400440532013000'
 const firstLine = (words: string, stamp: string) => words.padEnd(57 - stamp.length) + stamp

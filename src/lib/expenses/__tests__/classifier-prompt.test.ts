@@ -30,8 +30,12 @@ import { OWN_BUSINESS_IBANS } from '../own-transfer'
 import { TEST_OWNER } from './owner'
 import type { EasybankTransaction, Vendor } from '../types'
 
-// The test owner as Einstellungen give it (./owner.ts)
-const OWNER: PromptOwner = { name: TEST_OWNER.name, businessIbans: OWN_BUSINESS_IBANS, vatin: TEST_OWNER.vatin }
+// The account the statements come from: Einstellungen' IBAN, the first business account
+// (lib/expenses/owner.ts expenseOwnerOf), on every line as the CSV's column 0
+const STATEMENT_IBAN = 'AT611904300234573201'
+// The test owner as Einstellungen give it, in the real setup: the statement's own account first,
+// then the other business accounts (./owner.ts)
+const OWNER: PromptOwner = { name: TEST_OWNER.name, businessIbans: [STATEMENT_IBAN, ...OWN_BUSINESS_IBANS], vatin: TEST_OWNER.vatin }
 // The whole prompt as the model reads it: the system blocks, then the row
 const all = (p: ExpensePrompt) => [...p.system, p.user].join('\n\n')
 
@@ -59,7 +63,7 @@ const PURCHASE = [6589, 6593, 6594, 6597, 6601, 6603, 6604]
 
 const tx: EasybankTransaction = {
   date: '2026-07-14', counterparty: 'HERTZ UK\\HEATHROW', amount: 296.94, type: 'expense',
-  currency: 'EUR', reference: 'HERTZ UK 296,94', raw: {},
+  currency: 'EUR', reference: 'HERTZ UK 296,94', raw: { col0: STATEMENT_IBAN },
 }
 
 const built = (over: Partial<Parameters<typeof buildExpensePrompt>[0]> = {}) => buildExpensePrompt({
@@ -147,8 +151,9 @@ describe('expense prompt — reverse charge (audit P1-3)', () => {
 })
 
 describe('expense prompt — private only by purpose (audit P1-12)', () => {
-  // A debit as the CSV gives it: column 0 is the account's own IBAN, on every row
-  const OWN_IBAN = 'AT611904300234573201'
+  // A debit as the CSV gives it: column 0 is the account's own IBAN, on every row — Einstellungen'
+  // IBAN, among the owner's business accounts
+  const OWN_IBAN = STATEMENT_IBAN
   const col1 = 'Abbuchung Echtzeitüberweisung FE/900001019|BKAUATWWXXX DE89370400440532013000 Beispiel GmbH|Rechnung 4711'
   const bankTx: EasybankTransaction = {
     date: '2026-09-01', counterparty: 'Rechnung 4711', amount: 480, type: 'expense', currency: 'EUR', reference: col1,
@@ -157,10 +162,12 @@ describe('expense prompt — private only by purpose (audit P1-12)', () => {
   const row = () => built({ transaction: bankTx })
   const p = () => all(row())
 
-  test('the CSV’s own IBAN is not in the prompt; the other fields are', () => {
+  test('the CSV’s own IBAN is not in the prompt — neither among the CSV fields nor among the business accounts, though it is one; the other fields are', () => {
     const fields = row().user.slice(row().user.indexOf('ALLE CSV-FELDER'))
     assert.ok(fields.startsWith('ALLE CSV-FELDER'))
+    assert.ok(OWNER.businessIbans.includes(OWN_IBAN))
     assert.doesNotMatch(p(), new RegExp(OWN_IBAN))
+    assert.ok(row().system.every(b => !b.includes(OWN_IBAN)))
     assert.doesNotMatch(fields, /col0:/)
     assert.match(fields, /col1: Abbuchung Echtzeitüberweisung/)
     assert.match(fields, /col4: -480,00/)
@@ -184,8 +191,9 @@ describe('expense prompt — private only by purpose (audit P1-12)', () => {
     // an own transfer that reaches the model anyway; the owner named as the holder
     assert.match(rule, /bucht die App selbst[^\n]*"Privatentnahme"[^\n]*uncertain\.private = true/)
     assert.match(rule, /Inhaber des Gegenkontos: Konrad Testmann/)
-    // the owner's other business account is the exception: an Umbuchung, neither private nor an expense
-    assert.ok(OWN_BUSINESS_IBANS.length > 0)
+    // the owner's other business account is the exception: an Umbuchung, neither private nor an
+    // expense — the statement's own account is not „the other“ one
+    assert.ok(OWN_BUSINESS_IBANS.length > 0 && !OWN_BUSINESS_IBANS.includes(OWN_IBAN))
     assert.ok(rule.includes(`uncertain.private = true. Ausnahme: eine Überweisung auf das andere Geschäftskonto des Nutzers (IBAN ${OWN_BUSINESS_IBANS.join(', ')}) ist eine Umbuchung zwischen seinen Konten — keine Privatentnahme und keine Ausgabe: dann title = "Umbuchung", uncertain.accounts = true, "skip": false.`))
     // a supplier who is a person is no hint, nor „privat“ inside a name
     assert.match(rule, /Überweisung an eine ANDERE Person ist kein Hinweis auf privat/)
@@ -340,8 +348,8 @@ describe('receiptShowsVat', () => {
     assert.ok(!receiptShowsVat('Steuerschuldnerschaft des Leistungsempfängers, 19 % USt'))
     assert.ok(!receiptShowsVat('USt-IdNr.: ATU12345675\nRabatt 10%'))
     assert.ok(!receiptShowsVat('USt-IdNr.: ATU12345675 · 20% Rabatt'))
-    assert.ok(!receiptShowsVat('VAT Reg No: GB 219 3345 68'))
-    assert.ok(!receiptShowsVat('VAT No. GB219334568 · 10% Rabatt'))
+    assert.ok(!receiptShowsVat('VAT Reg No: GB 123 4567 89'))
+    assert.ok(!receiptShowsVat('VAT No. GB123456789 · 10% Rabatt'))
     assert.ok(!receiptShowsVat('MwSt.-Nr. DE123456789'))
     assert.ok(!receiptShowsVat(''))
     assert.ok(!receiptShowsVat(null))
@@ -554,11 +562,14 @@ describe('receiptVatRates — the rates of the VAT a receipt shows', () => {
 
 describe('the owner as a parameter (Einstellungen), never a constant', () => {
   const rule1 = (p: ExpensePrompt) => section(all(p), '1. PRIVATE', '2. SOZIALVERSICHERUNG')
-  test('the owner given: the holder’s name, the other business accounts, the own UID in REGEL 0 and in the answer’s vatin', () => {
-    const other: PromptOwner = { name: 'Erika Beispiel', businessIbans: ['DE89370400440532013000', 'AT611904300234573201'], vatin: 'ATU99999999' }
+  test('the owner given: the holder’s name, the other business accounts (not the statement’s own), the own UID in REGEL 0 and in the answer’s vatin', () => {
+    const other: PromptOwner = { name: 'Erika Beispiel', businessIbans: ['DE89370400440532013000', STATEMENT_IBAN.toLowerCase(), 'GB29NWBK60161331926819'], vatin: 'ATU99999999' }
     const p = all(built({ owner: other }))
     assert.match(rule1(built({ owner: other })), /eigene Konten des Nutzers \(Inhaber des Gegenkontos: Erika Beispiel\) bucht die App selbst/)
-    assert.ok(p.includes('Geschäftskonto des Nutzers (IBAN DE89370400440532013000, AT611904300234573201) ist eine Umbuchung'))
+    assert.ok(p.includes('Geschäftskonto des Nutzers (IBAN DE89370400440532013000, GB29NWBK60161331926819) ist eine Umbuchung'))
+    assert.ok(!p.toUpperCase().includes(STATEMENT_IBAN))
+    // the statement's account alone: no other business account, the clause left out
+    assert.doesNotMatch(all(built({ owner: { ...other, businessIbans: [STATEMENT_IBAN] } })), /Geschäftskonto des Nutzers|\(IBAN /)
     assert.ok(p.includes('"Ihre UID"/"Rechnung an"/ATU99999999 ist die eigene UID des Nutzers, niemals'))
     assert.ok(p.includes('"vatin": <UID-Nummer des Lieferanten falls bekannt, sonst "" — niemals ATU99999999 (eigene UID)>,'))
     // nothing of the test owner set in the modules
@@ -593,8 +604,12 @@ describe('D15: the payee’s name, and a purpose that cannot be read is no priva
   })
   test('the rule: no words in the purpose and nothing else saying what was bought → a business expense to the payee, Beleg needed, accounts uncertain; private only when the purpose says so', () => {
     assert.ok(section(prompt(), '1. PRIVATE', '2. SOZIALVERSICHERUNG').includes(
-      '   - Ist der Zweck nicht lesbar (im Verwendungszweck steht nur ein Code oder eine Referenz, keine Wörter) und sagt auch sonst nichts, was gekauft wurde (keine Regel hier, kein Beispiel, kein RECHNUNGSTEXT): NICHT "privat" raten. Dann ist es eine Betriebsausgabe an den Empfänger der Zahlung (TRANSAKTION "Empfänger (Name)", ist das leer, die Gegenseite): requires_invoice = true, uncertain.accounts = true. Nur ein Verwendungszweck, der es deutlich sagt, macht eine Zahlung privat.\n'))
+      '   - Ist der Zweck nicht lesbar (im Verwendungszweck steht nur ein Code oder eine Referenz, keine Wörter) und sagt auch sonst nichts, was gekauft wurde (keine Regel hier, kein Beispiel, kein RECHNUNGSTEXT): NICHT "privat" raten. Dann ist es eine Betriebsausgabe an den Empfänger der Zahlung (TRANSAKTION "Empfänger (Name)", ist das leer, die Gegenseite): requires_invoice = true, uncertain.accounts = true. In diesem Fall macht nur ein Verwendungszweck, der es deutlich sagt, eine Zahlung privat; private Versicherungen (Regel 1) und REGEL 0d gelten weiter.\n'))
+    // never a rule for every payment: private insurance and car costs stay private by what they are
+    assert.doesNotMatch(prompt(), /(?:^|\. )Nur ein Verwendungszweck, der es deutlich sagt, macht eine Zahlung privat/m)
     assert.match(UNCERTAIN_NOTES.accounts, /der Zweck ist nicht lesbar \(Regel 1\)/)
+    // the cases are examples: any other doubt about the accounts counts too
+    assert.match(UNCERTAIN_NOTES.accounts, /, sonst jeder andere Zweifel an einem der beiden Konten; sonst false$/)
   })
 })
 
@@ -629,13 +644,23 @@ describe('the system blocks and the row: the stable part cached, the row on its 
     assert.deepEqual(b.system, a.system)
     assert.notEqual(b.user, a.user)
   })
-  test('the request: each block a text block, cache_control (ephemeral) on the last one only; the row as the one user message', () => {
+  test('the request: each block a text block, cache_control (ephemeral) after the Buchungsregeln’s examples and after the past bookings; the row as the one user message', () => {
     const p = built()
     const body = classifierRequest(p)
     assert.deepEqual(body.system.map(b => b.type), ['text', 'text', 'text', 'text'])
     assert.deepEqual(body.system.map(b => b.text), p.system)
-    assert.deepEqual(body.system.map(b => 'cache_control' in b ? b.cache_control : null), [null, null, null, { type: 'ephemeral' }])
+    assert.deepEqual(body.system.map(b => 'cache_control' in b ? b.cache_control : null), [null, null, { type: 'ephemeral' }, { type: 'ephemeral' }])
     assert.deepEqual(body.messages, [{ role: 'user', content: p.user }])
+  })
+  test('a new booking changes only the last block: the rules, the vendor hints, the accounts and the Buchungsregeln’s examples before the first breakpoint stay byte for byte the same', () => {
+    const hints = formatVendorHintsBlock([{ prefix: 'MOL*NUKI', name: 'Nuki', country: 'AT', note: 'Smart Home' }])
+    const before = classifierRequest(built({ vendorHintsBlock: hints, vendorExamples: '- "Muster Software" (Keywords: MUSTER): Lizenzgebühren, 20% USt (Vorsteuer Inland), 100% abzugsfähig' }))
+    const after = classifierRequest(built({ vendorHintsBlock: hints, vendorExamples: '- "Muster Software" (Keywords: MUSTER): Lizenzgebühren, 20% USt (Vorsteuer Inland), 100% abzugsfähig', pastExamples: '- "Muster Software – Juli 2026" → Konto: 701 (Lizenzgebühren), USt-Konto: 6589 (Vorsteuer Inland), 20.00% Steuer, 100.00% abzugsfähig' }))
+    assert.deepEqual(after.system.slice(0, 3), before.system.slice(0, 3))
+    assert.notDeepEqual(after.system[3], before.system[3])
+    // the vendor hints are in the first block, before the first breakpoint
+    assert.ok(before.system[0].text.includes('"MOL*NUKI" → Nuki'))
+    assert.ok(!('cache_control' in before.system[0]) && 'cache_control' in before.system[2])
   })
   test('no „certainty“ left anywhere: every former „niedrig“ is a part of `uncertain`', () => {
     assert.doesNotMatch(prompt(), /certainty|"niedrig"|"hoch"/)

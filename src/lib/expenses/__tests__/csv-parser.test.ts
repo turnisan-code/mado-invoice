@@ -12,7 +12,7 @@ const OWN = 'AT000000000000000001'                 // the CSV's own account (col
 const DE = 'DE89370400440532013000'
 const GB = 'GB29NWBK60161331926819'
 const FR = 'FR1420041010050500013M02606'
-const AT = 'AT483200000012345864'
+const AT = 'AT380000000000000028'
 
 // easybank's first line: its words, padded to 57 characters, its stamp at the end
 const firstLine = (words: string, stamp: string) => words.padEnd(57 - stamp.length) + stamp

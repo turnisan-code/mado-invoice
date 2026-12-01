@@ -11,11 +11,16 @@
 // it. The statement's own Zahlungsmittelkonto is the rule's „— das des Kontoauszugs —“ (''): the
 // booking takes the statement's account first anyway, and a rule then fits every business account.
 //
+// The panel's checks as the owner changes the draft: what keeps it from being saved, field by field
+// (ruleDraftProblems), keywords so short they fit other payees too (shortKeywords), and how many of
+// the page's other open lines the keywords would fit as well (keywordMatches).
+//
 // Pure and client-safe.
 import type { BankLineReview, BookingRule } from '@/types'
-import type { BookamatAccount, BookamatAccounts, MatchedTransaction } from './types'
+import type { BookamatAccount, BookamatAccounts, EasybankTransaction, MatchedTransaction } from './types'
 import { resolveExpenseDefaults, type AccountLookup } from './row-defaults'
-import { accountByTitle } from './rules'
+import { accountByTitle, vendorOf } from './rules'
+import { matchRules } from './rule-match'
 import { statementBankAccountId } from './bank-account'
 import { cleanCounterparty } from './invoice-parsing'
 import { holderNameOf } from './own-transfer'
@@ -26,8 +31,9 @@ export type RuleDraft = Omit<BookingRule, 'id' | 'created_at' | 'updated_at'>
 
 // The new rule's title: the rule's name and the month („Muster Software 07/2026“)
 export const RULE_TITLE_TEMPLATE = '{vendor} {month_short}'
-// What the route takes of a text (lib/expenses/input.ts parseRule)
-const TEXT_MAX = 200
+// What the route takes of a text, and how many keywords (lib/expenses/input.ts parseRule)
+export const TEXT_MAX = 200
+export const MAX_KEYWORDS = 20
 
 // The e-mail address of a From header („Muster Software <rechnung@muster.example>“ →
 // „rechnung@muster.example“), as a rule's „E-Mail-Absender“ is searched (from:…); '' for none
@@ -117,4 +123,76 @@ export function ruleFromRow({ row, override, lists, sender }: RuleFromRowInput):
     invoice_address_match: '',
     skip_receipt: false,
   }
+}
+
+// ─── The draft as the owner changes it ───────────────────────────────────────────
+
+// The fields of a draft the owner can change in the panel, in the panel's order
+export type RuleDraftField =
+  | 'name' | 'category' | 'match_strings' | 'cost_account' | 'tax_account' | 'bank_account'
+  | 'tax_percent' | 'ba_amount' | 'ba_tax' | 'country' | 'vatin' | 'email_sender' | 'title_template'
+
+// Why a field keeps the draft from being saved: empty, a number outside 0–100, too many keywords,
+// a text too long
+export type RuleDraftProblem = { field: RuleDraftField; problem: 'missing' | 'range' | 'tooMany' | 'tooLong' }
+
+/**
+ * What keeps a draft from being saved, field by field in the panel's order: what the route
+ * refuses (lib/expenses/input.ts parseRule — a name, texts of at most TEXT_MAX characters, at
+ * most MAX_KEYWORDS keywords, the rate and the BA values from 0 to 100) and what the page asks
+ * before it saves (a keyword, a Steuerkonto). The fields the panel does not show are the
+ * draft's own (ruleFromRow), as the route takes them. None: the draft can be saved.
+ */
+export function ruleDraftProblems(d: RuleDraft): RuleDraftProblem[] {
+  const out: RuleDraftProblem[] = []
+  const tooLong = (v: unknown) => typeof v !== 'string' || v.length > TEXT_MAX
+  const percentOk = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100
+  const text = (field: RuleDraftField, value: unknown, required = false) => {
+    if (tooLong(value)) out.push({ field, problem: 'tooLong' })
+    else if (required && !(value as string).trim()) out.push({ field, problem: 'missing' })
+  }
+  text('name', d.name, true)
+  text('category', d.category)
+  const keywords = Array.isArray(d.match_strings) ? d.match_strings : []
+  if (!keywords.some(k => typeof k === 'string' && k.trim())) out.push({ field: 'match_strings', problem: 'missing' })
+  else if (keywords.length > MAX_KEYWORDS) out.push({ field: 'match_strings', problem: 'tooMany' })
+  else if (keywords.some(tooLong)) out.push({ field: 'match_strings', problem: 'tooLong' })
+  text('cost_account', d.cost_account, true)
+  text('tax_account', d.tax_account)
+  text('bank_account', d.bank_account)
+  for (const field of ['tax_percent', 'ba_amount', 'ba_tax'] as const) {
+    if (!percentOk(d[field])) out.push({ field, problem: 'range' })
+  }
+  text('country', d.country)
+  text('vatin', d.vatin)
+  text('email_sender', d.email_sender)
+  text('title_template', d.title_template)
+  return out
+}
+
+// A keyword shorter than this fits other payees' payments too: a rule fits a payment by a keyword
+// anywhere in its counterparty or bank text (lib/expenses/rule-match.ts matchRules)
+export const SHORT_KEYWORD = 4
+
+// The keywords shorter than SHORT_KEYWORD characters, trimmed, each once
+export const shortKeywords = (keywords: readonly string[]): string[] =>
+  [...new Set(keywords.map(k => k.trim()).filter(k => k && [...k].length < SHORT_KEYWORD))]
+
+/**
+ * How many of `payments` the keywords fit, as a Buchungsregel's keywords fit a payment
+ * (lib/expenses/rule-match.ts matchRules: any case, anywhere in the counterparty or the bank
+ * text). The amount range and the invoice address a rule may add are not counted: the draft has
+ * none.
+ */
+export function keywordMatches(
+  keywords: readonly string[],
+  payments: readonly Pick<EasybankTransaction, 'counterparty' | 'reference' | 'amount'>[],
+): number {
+  const probe = vendorOf({
+    id: 'draft', name: 'draft', active: true, category: '', match_strings: [...keywords], email_sender: '', email_body_keywords: [],
+    cost_account: '', tax_account: '', bank_account: '', tax_percent: 0, ba_amount: 0, ba_tax: 0, country: '', vatin: '',
+    title_template: '', notes_template: '', amount_min: null, amount_max: null, invoice_address_match: '', skip_receipt: false,
+    created_at: '', updated_at: '',
+  }, null)
+  return payments.filter(tx => matchRules(tx, [probe]).rule !== null).length
 }
