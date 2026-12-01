@@ -30,11 +30,13 @@ interface Props {
   lineBookedRefs: string[]
   // Receipts from Gmail (PR 9b): what the debits' searches may do
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
+  // PR 9c: whether Claude can be asked for a line's accounts (ANTHROPIC_API_KEY)
+  claude?: boolean
 }
 
 type Tab = 'income' | 'expenses'
 
-export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail }: Props) {
+export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail, claude }: Props) {
   const { t, lang } = useT()
   const [statement, setStatement] = useState<LoadedStatement | null>(null)
   // A new file or none: a new epoch, never one an earlier answer had (a column mapping keeps it)
@@ -186,7 +188,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
             {state() ?? (view && (
               <>
                 {banner}
-                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} />
+                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude} />
               </>
             ))}
           </section>
@@ -206,7 +208,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           {state() ?? (view && (
             <>
               {banner}
-              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} />
+              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} />
             </>
           ))}
         </section>

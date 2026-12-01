@@ -1,0 +1,222 @@
+import './owner'
+// Claude's suggestions as the „Kontoauszug“ page shows and asks for them (PR 9c,
+// lib/expenses/ai-page.ts): which lines „KI fragen“ can ask about (as the classify route takes
+// them), which the page asks about by itself after an upload (decision D14: debits from the
+// switch-over date on, never asked or failed), the safety net of D15 (1) as the line's editor shows
+// it („ohne Beleg“), the notes the page words itself, and the page's modules staying client-safe.
+// Made-up accounts, names, IBANs and UIDs only.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, existsSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { aiAskable, aiSuggestionOf, autoAskDue, noteKind, noteLines, noteParts, receiptAttached, receiptNet, type AiLine } from '../ai-page'
+import { AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
+import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
+import { PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
+import { ruleFactNotes } from '../rule-facts'
+import { classifierFacts } from '../classifier-guards'
+import { transactionOfCells } from '../csv-parser'
+import { vendorOf } from '../rules'
+import { TEST_OWNER } from './owner'
+import type { AiSuggestion, BookamatAccounts, EasybankTransaction, MatchedIncomeTransaction, MatchedTransaction } from '../types'
+import type { BookingRule } from '@/types'
+
+const OWN = 'AT611904300234573201'
+const NOW = '2026-11-20T08:00:00Z'
+const LISTS: BookamatAccounts = {
+  year: 2026,
+  cost_accounts: [
+    { id: 11, name: 'Lizenzgebühren', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
+    { id: 13, name: 'Privatentnahmen (allgemein)', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }], deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
+  ],
+  purchasetax_accounts: [
+    { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00'] },
+    { id: 22, name: 'IG Erwerb von Leistungen', group: '2', tax_values: ['20.00'] },
+    { id: 23, name: 'Keine Vorsteuer', group: '2', tax_values: ['0.00'] },
+  ],
+  bank_accounts: [{ id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
+}
+
+const tx = (text: string, amount: number, date = '15.07.2026'): EasybankTransaction => {
+  const t = transactionOfCells([OWN, text, date, date, amount.toFixed(2).replace('.', ','), 'EUR'])
+  assert.ok(t, text)
+  return t
+}
+const SOFT = tx('Abbuchung SEPA-Lastschrift OG/900002031|BKAUATWWXXX AT000000000000000021 Muster Software GmbH|Abo Juli 2026', -49.9)
+const OWN_TRANSFER = tx(`Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX AT000000000000000001 ${TEST_OWNER.name}|Privat`, -500)
+const CREDIT = tx('Gutschrift Überweisung FE/900002044|BKAUATWWXXX AT000000000000000044 Muster Studio GmbH|Projekt Juli', 480)
+const DEPOSIT = tx(`Gutschrift Überweisung FE/900002060|BKAUATWWXXX AT000000000000000060 ${TEST_OWNER.name}|Private Einzahlung`, 500)
+
+const SUGGESTION: AiSuggestion = {
+  cost_account_id: 11, purchasetax_account_id: 21, bank_account_id: 41, tax_percent: 20, deductibility_amount_percent: 100,
+  country: '', supplier_region: 'AT', vatin: '', title: 'Muster Software – Juli 2026', category: 'Software', reasoning: 'Abo.',
+  requires_invoice: true, certainty: 'hoch', uncertain: [], source: 'ai',
+}
+const debitRow = (t = SOFT, o: Partial<MatchedTransaction> = {}): MatchedTransaction => ({
+  transaction: t, vendor: null, confidence: 0, gmail_message_id: null, gmail_subject: null, gmail_date: null, pdf_attachment_name: null,
+  pdf_base64: null, extracted_invoice_date: null, extracted_invoice_number: null, extracted_amount: null, title: t.counterparty,
+  status: 'unknown_vendor', ...o,
+})
+const creditRow = (t = CREDIT, o: Partial<MatchedIncomeTransaction> = {}): MatchedIncomeTransaction => ({
+  transaction: t, drive_file_id: null, drive_file_name: null, pdf_base64: null, extracted_invoice_number: null, extracted_invoice_date: null,
+  extracted_amount: null, title: t.counterparty, status: 'unknown', ...o,
+})
+const view = (kind: AiLine['kind'], o: { line?: Partial<AiLine['line']> } & Partial<Omit<AiLine, 'line'>> = {}): AiLine => {
+  const { line, ...rest } = o
+  return {
+    kind,
+    line: {
+      id: '11111111-1111-4111-8111-111111111111', line_key: 'key-1', statement_iban: OWN, booked_on: '2026-07-15', value_on: null,
+      amount: kind === 'expense' ? -49.9 : 480, currency: 'EUR', counterparty: '', fee: null, status: 'open', review: {}, receipt_path: null,
+      receipt_name: null, receipt_search: null, receipt_gmail: null, bookamat_claim: null, bookamat_pending: null, created_at: NOW, updated_at: NOW,
+      ...line,
+    },
+    madoDocument: null, accountGate: null, invoicePayment: false, ai: null, ...rest,
+  }
+}
+const rule = (o: Partial<BookingRule> & Pick<BookingRule, 'id' | 'name'>): BookingRule => ({
+  active: true, category: '', match_strings: ['MUSTER SOFTWARE'], email_sender: '', email_body_keywords: [], cost_account: 'Lizenzgebühren',
+  tax_account: 'Vorsteuer Inland', bank_account: '', tax_percent: 20, ba_amount: 100, ba_tax: 100, country: '', vatin: '',
+  title_template: '{vendor} {month_short}', notes_template: '', amount_min: null, amount_max: null, invoice_address_match: '',
+  skip_receipt: false, created_at: NOW, updated_at: NOW, ...o,
+})
+const PENDING = { year: 2026, kind: 'expense' as const, booking_id: null, amount: 49.9, date: '2026-07-15', title: 'x', at: NOW }
+
+describe('„KI fragen“: the lines Claude can be asked about, as the classify route takes them', () => {
+  test('a debit no Buchungsregel and no fixed rule books; not a rule’s row, rules to choose among, an own transfer', () => {
+    assert.equal(aiAskable(view('expense'), debitRow()), true)
+    const r = vendorOf(rule({ id: 'r-1', name: 'Muster Software' }), LISTS)
+    assert.equal(aiAskable(view('expense'), debitRow(SOFT, { vendor: r })), false)
+    assert.equal(aiAskable(view('expense'), debitRow(SOFT, { rule_choices: [r, { ...r, id: 'r-2' }] })), false)
+    assert.equal(aiAskable(view('expense'), debitRow(OWN_TRANSFER)), false)
+  })
+  test('only an open line with no booking attempt, not a Mado document’s money, on a business account in euro — the switch-over date aside', () => {
+    for (const [what, v] of [
+      ['booked', view('expense', { line: { status: 'booked' } })],
+      ['skipped', view('expense', { line: { status: 'skipped' } })],
+      ['attempt open', view('expense', { line: { bookamat_pending: PENDING } })],
+      ['Mado document', view('expense', { madoDocument: 'Zahlung zu Rechnung RE-2026-001' })],
+      ['not a business account', view('expense', { accountGate: 'Kein Geschäftskonto' })],
+    ] as const) assert.equal(aiAskable(v, debitRow()), false, what)
+    // Before the switch-over date: asked on a click all the same (the route answers it)
+    assert.equal(aiAskable(view('expense', { gate: 'Vor dem Umstellungsdatum' } as Partial<AiLine>), debitRow()), true)
+  })
+  test('a credit that pays no invoice; not a refund, not a Privateinlage', () => {
+    assert.equal(aiAskable(view('bank_income'), creditRow()), true)
+    assert.equal(aiAskable(view('bank_income', { invoicePayment: true }), creditRow()), false)
+    assert.equal(aiAskable(view('bank_income'), creditRow(CREDIT, { refund: 'SVS' })), false)
+    assert.equal(aiAskable(view('bank_income'), creditRow(DEPOSIT)), false)
+  })
+})
+
+describe('D14: the lines the page asks Claude about by itself', () => {
+  const FROM = '2026-07-01'
+  test('a debit Claude can be asked about, from the switch-over date on, never asked or whose last attempt failed', () => {
+    assert.equal(autoAskDue(view('expense'), debitRow(), FROM), true)
+    assert.equal(autoAskDue(view('expense', { line: { booked_on: '2026-07-01' } }), debitRow(), FROM), true)
+    assert.equal(autoAskDue(view('expense', { ai: { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', outdated: false } }), debitRow(), FROM), true)
+  })
+  test('none before the switch-over date or without one; none asked already (outdated or not); never a credit; never one „KI fragen“ would not ask', () => {
+    assert.equal(autoAskDue(view('expense', { line: { booked_on: '2026-06-30' } }), debitRow(), FROM), false)
+    assert.equal(autoAskDue(view('expense'), debitRow(), null), false)
+    for (const outdated of [false, true]) {
+      assert.equal(autoAskDue(view('expense', { ai: { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated } }), debitRow(), FROM), false)
+    }
+    assert.equal(autoAskDue(view('bank_income'), creditRow(), FROM), false)
+    assert.equal(autoAskDue(view('expense'), debitRow(OWN_TRANSFER), FROM), false)
+    assert.equal(autoAskDue(view('expense', { line: { status: 'skipped' } }), debitRow(), FROM), false)
+  })
+})
+
+describe('D15 (1) in the line’s editor: the „ohne Beleg“ box', () => {
+  const ai = debitRow(SOFT, { ai_suggested: SUGGESTION, status: 'missing_invoice' })
+  test('a business Steuerkonto without a Buchungsregel and without a Beleg: the box is shown; unticked it keeps the line from being booked', () => {
+    assert.deepEqual(receiptNet(ai, {}, LISTS, false), { applies: true, required: true })
+    // Ticked: shown still, the line bookable
+    assert.deepEqual(receiptNet(ai, { no_receipt: true }, LISTS, false), { applies: true, required: false })
+  })
+  test('none with a Beleg attached, on a private Steuerkonto, on a Buchungsregel’s row, without any Steuerkonto', () => {
+    assert.deepEqual(receiptNet(ai, {}, LISTS, true), { applies: false, required: false })
+    assert.deepEqual(receiptNet(ai, { override: { cost_account_id: '13' } }, LISTS, false), { applies: false, required: false })
+    const r = vendorOf(rule({ id: 'r-1', name: 'Muster Software' }), LISTS)
+    assert.deepEqual(receiptNet({ ...ai, vendor: r }, {}, LISTS, false), { applies: false, required: false })
+    assert.deepEqual(receiptNet(debitRow(), {}, LISTS, false), { applies: false, required: false })
+    // The owner's business Steuerkonto on a row Claude never saw: it applies
+    assert.deepEqual(receiptNet(debitRow(), { override: { cost_account_id: '11' } }, LISTS, false), { applies: true, required: true })
+  })
+  test('the Beleg the booking attaches: one the line has and its row did not drop', () => {
+    assert.equal(receiptAttached({ line: view('expense', { line: { receipt_path: 'x/beleg.pdf' } }).line, receiptDropped: false }), true)
+    assert.equal(receiptAttached({ line: view('expense', { line: { receipt_path: 'x/beleg.pdf' } }).line, receiptDropped: true }), false)
+    assert.equal(receiptAttached({ line: view('expense').line, receiptDropped: false }), false)
+  })
+})
+
+describe('what the page shows of a row', () => {
+  test('Claude’s suggestion, never a fixed rule’s', () => {
+    assert.equal(aiSuggestionOf(debitRow(SOFT, { ai_suggested: SUGGESTION }))?.cost_account_id, 11)
+    assert.equal(aiSuggestionOf(debitRow(SOFT, { ai_suggested: { ...SUGGESTION, source: 'rule' } })), null)
+    assert.equal(aiSuggestionOf(debitRow()), null)
+    assert.equal(aiSuggestionOf(creditRow(CREDIT, { ai_suggested: { revenue_account_id: 32, vat_account_id: 25, bank_account_id: 41, vat_percent: 20, country: '', vatin: '', title: 'x', category: 'x', reasoning: 'x', source: 'ai', uncertain: ['vat_rate'] } }))?.uncertain?.[0], 'vat_rate')
+  })
+  test('the notes the page words itself, a Buchungsregel’s fact check, other warnings, the rest', () => {
+    const kinds = [AI_OUTDATED_NOTE, BELEG_NET_NOTE, AI_SKIPPED_NOTE, HAND_RECEIPT_AI_NOTE, RECEIPT_NO_TEXT_NOTE, AI_LISTS_MISSING_NOTE].map(noteKind)
+    assert.deepEqual(kinds, ['outdated', 'belegNet', 'skipped', 'handReceipt', 'noText', 'listsMissing'])
+    const cloud = vendorOf(rule({ id: 'r-cloud', name: 'Cloud Dienst', tax_account: 'IG Erwerb von Leistungen' }), LISTS)
+    const facts = ruleFactNotes(cloud, LISTS, classifierFacts({ transaction: SOFT, invoiceText: null, receipt: { state: 'none' } }))
+    assert.ok(facts.length > 0)
+    for (const n of facts) assert.equal(noteKind(n), 'ruleFact', n)
+    assert.equal(noteKind('⚠ Mehrere Buchungsregeln passen: „A“, „B“ — Regel wählen'), 'warn')
+    assert.equal(noteKind('Regel „A“ gewählt (mehrere passten)'), 'info')
+  })
+  test('a note’s parts as the engine joins them', () => {
+    assert.deepEqual(noteParts(`${AI_OUTDATED_NOTE} · ${BELEG_NET_NOTE} ·  Beleg aus Gmail `), [AI_OUTDATED_NOTE, BELEG_NET_NOTE, 'Beleg aus Gmail'])
+    assert.deepEqual(noteParts(null), [])
+    assert.deepEqual(noteParts(''), [])
+  })
+  test('the note line by line: the notes the page words itself and a rule’s fact check each on its own, any other run joined again as it came', () => {
+    // A note that holds „ · “ itself stays one line, as before
+    assert.deepEqual(noteLines(PRIVATE_DEPOSIT_RULE_NOTE), [{ kind: 'info', text: PRIVATE_DEPOSIT_RULE_NOTE }])
+    const fact = '⚠ Buchungsregel „Cloud Dienst“: UID-Nummer fehlt — in der Regel eintragen.'
+    const note = [AI_OUTDATED_NOTE, BELEG_NET_NOTE, '⚠ 2 Belege in Gmail gefunden, keiner sicher', 'Suche fehlgeschlagen', fact, 'Regel „A“ gewählt (mehrere passten)', 'Zuordnung über Rechnungsadresse („A“)', HAND_RECEIPT_AI_NOTE].join(' · ')
+    assert.deepEqual(noteLines(note), [
+      { kind: 'outdated', text: AI_OUTDATED_NOTE },
+      { kind: 'belegNet', text: BELEG_NET_NOTE },
+      { kind: 'warn', text: '⚠ 2 Belege in Gmail gefunden, keiner sicher · Suche fehlgeschlagen' },
+      { kind: 'ruleFact', text: fact },
+      { kind: 'info', text: 'Regel „A“ gewählt (mehrere passten) · Zuordnung über Rechnungsadresse („A“)' },
+      { kind: 'handReceipt', text: HAND_RECEIPT_AI_NOTE },
+    ])
+    assert.deepEqual(noteLines(null), [])
+    // Every part is shown, in its order
+    assert.equal(noteLines(note).map(l => l.text).join(' · '), note)
+  })
+})
+
+describe('the page’s modules stay client-safe', () => {
+  test('ai-page.ts, rule-from-row.ts, vendor-hints.ts and everything they load import no package, no node module and no server module', () => {
+    const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+    const find = (base: string) => ['', '.ts', '/index.ts'].map(s => base + s).find(f => existsSync(f) && statSync(f).isFile())
+    const seen = new Set<string>()
+    const outside: string[] = []
+    const walk = (file: string) => {
+      if (seen.has(file)) return
+      seen.add(file)
+      const text = readFileSync(file, 'utf8')
+      for (const m of text.matchAll(/^\s*(?:import|export)\s+(?!type\b)([^;]*?)\sfrom\s+['"]([^'"]+)['"]/gm)) {
+        const inner = /^\{([\s\S]*)\}$/.exec(m[1].trim())
+        if (inner && inner[1].split(',').map(s => s.trim()).filter(Boolean).every(s => s.startsWith('type '))) continue
+        const spec = m[2]
+        const base = spec.startsWith('@/') ? join(src, spec.slice(2)) : spec.startsWith('.') ? resolve(dirname(file), spec) : null
+        const next = base ? find(base) : undefined
+        if (next) walk(next)
+        else outside.push(`${spec} (${file.slice(src.length)})`)
+      }
+    }
+    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'vendor-hints.ts']) walk(join(src, 'lib/expenses', f))
+    assert.deepEqual(outside, [])
+    for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts']) {
+      assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)
+    }
+  })
+})

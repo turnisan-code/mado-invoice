@@ -8,14 +8,18 @@
 // line when it is booked: the server books it only as shown. Only „Bereit“ lines are ticked on
 // their own; the server checks every line again. A debit's receipt is searched in Gmail (PR 9b):
 // on „In Gmail suchen“, and by itself for the lines from the switch-over date on (decision D11);
-// what the search found and did not attach is listed with „Vorschau“ and „Anhängen“.
+// what the search found and did not attach is listed with „Vorschau“ and „Anhängen“. A line no
+// Buchungsregel books gets Claude's suggestion (PR 9c): on „KI fragen“, and for a debit by itself
+// once its Gmail search is over (decision D14); never ticked on its own. Such a debit on a business
+// Steuerkonto needs its Beleg or the owner's „ohne Beleg“ (D15), and can become a Buchungsregel.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Eye, Loader2, Mail, Paperclip, Plus, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import RuleFromRowPanel from './RuleFromRowPanel'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
@@ -27,7 +31,8 @@ import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } fr
 import { handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
-import type { BookamatAccount, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from '@/lib/expenses/types'
+import type { ClassifyLineResult } from '@/lib/expenses/classify'
+import type { AiIncomeRowSuggestion, AiSuggestion, BookamatAccount, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction, UncertainPart } from '@/lib/expenses/types'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from '@/lib/expenses/booking-payload'
 import { blockingProblems, validatePayload, type BookingProblem } from '@/lib/expenses/booking-validation'
 import { resolveExpenseDefaults, resolveIncomeDefaults, type AccountLookup } from '@/lib/expenses/row-defaults'
@@ -39,6 +44,9 @@ import { statementBankAccountId } from '@/lib/expenses/bank-account'
 import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
+import { AI_LISTS_MISSING_NOTE } from '@/lib/expenses/ai-answer'
+import { aiAskable, aiSuggestionOf, autoAskDue, noteLines, receiptAttached, receiptNet, type NoteKind } from '@/lib/expenses/ai-page'
+import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 
 interface Props {
   kind: 'expense' | 'bank_income'
@@ -53,6 +61,9 @@ interface Props {
   // Debits only (PR 9b): whether Mado may read Gmail (gmail.readonly granted), whether Claude can
   // read what it finds (ANTHROPIC_API_KEY), and the switch-over date from which it searches by itself
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
+  // PR 9c: whether Claude can be asked for a line's accounts (ANTHROPIC_API_KEY); not given: asked,
+  // and the route says
+  claude?: boolean
 }
 
 // Searches running at a time (each one line's request, up to 60 s)
@@ -60,6 +71,12 @@ const SEARCHES_AT_ONCE = 2
 // The lines searched by themselves while the page is open: never twice, whatever re-renders or
 // remounts the list
 const AUTO_TRIED = new Set<string>()
+// Claude asked by itself (PR 9c, decision D14): lines at a time (each one request, up to 60 s), and
+// the lines asked about while the page is open — never twice, whatever re-renders or remounts the list
+const ASKS_AT_ONCE = 2
+const AUTO_ASKED = new Set<string>()
+// A refusal of the classify route that says the page's view of the line is old: read again
+const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'line_changed', 'rule_row', 'mado_document', 'invoice_payment'])
 
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
@@ -80,6 +97,19 @@ const PILL_CLS: Record<Pill, string> = {
   skipped: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
+const UNSURE_CLS = 'inline-block text-[10px] leading-none px-1.5 py-0.5 rounded-full font-medium text-amber-800 bg-amber-100 dark:bg-amber-950 dark:text-amber-300'
+// The notes the page words itself (lib/expenses/ai-page.ts noteKind), and how each is shown
+const NOTE_TEXT: Partial<Record<NoteKind, DictKey>> = {
+  outdated: 'expenses.ai.note.outdated',
+  belegNet: 'expenses.ai.note.belegNet',
+  skipped: 'expenses.ai.note.skipped',
+  handReceipt: 'expenses.ai.note.handReceipt',
+  noText: 'expenses.ai.note.noText',
+  listsMissing: 'expenses.ai.note.listsMissing',
+}
+const NOTE_TONE: Record<NoteKind, 'warn' | 'error' | 'info'> = {
+  outdated: 'warn', belegNet: 'warn', skipped: 'warn', handReceipt: 'warn', noText: 'warn', listsMissing: 'error', ruleFact: 'warn', warn: 'warn', info: 'info',
+}
 const SAVE_DELAY_MS = 600
 // Lines per booking request: each request stays well inside the server's time
 const BOOK_CHUNK = 15
@@ -167,7 +197,7 @@ function useAutosave(save: (id: string, review: BankLineReview) => Promise<boole
   return { queue, flush }
 }
 
-export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = {}, onChanged, gmail }: Props) {
+export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = {}, onChanged, gmail, claude }: Props) {
   const { t, lang } = useT()
   const [reviews, setReviews] = useState<Record<string, BankLineReview>>({})
   const [selection, setSelection] = useState<Record<string, boolean>>({})
@@ -180,6 +210,21 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // The lines whose Gmail search is running; Gmail found unreadable (a grant without gmail.readonly)
   const [searching, setSearching] = useState<Record<string, boolean>>({})
   const [gmailBlocked, setGmailBlocked] = useState(false)
+  // PR 9c: the lines Claude is being asked about (their editor locked, not ticked); Claude found not
+  // set up by a request; what the list last said to a screen reader
+  const [asking, setAsking] = useState<Record<string, boolean>>({})
+  const [claudeMissing, setClaudeMissing] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+  // The Buchungsregel drafted from a line („Als Buchungsregel speichern“), and where the focus goes
+  // back to: the button, else the line's editor (one editor is open at a time)
+  const [ruleDraft, setRuleDraft] = useState<{ id: string; draft: RuleDraft } | null>(null)
+  const ruleButton = useRef<HTMLButtonElement>(null)
+  const editorBox = useRef<HTMLDivElement>(null)
+  // The lines whose automatic Gmail search is due or running: Claude is asked about them after it
+  const gmailWait = useRef(new Set<string>())
+  // Claude asked by itself (D14): the lines waiting, the requests running, whether a line changed,
+  // how many were answered, when the lines were last read again, the reading again planned
+  const asks = useRef({ queue: [] as string[], running: 0, changed: false, answered: 0, lastReload: 0, reload: null as ReturnType<typeof setTimeout> | null })
   // Aborted when the list leaves the page: its searches stop
   const alive = useRef(new AbortController())
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
@@ -217,6 +262,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const dup = row.duplicate_of && !acked.has(row.duplicate_of.id) ? row.duplicate_of : null
     const refund = v.kind === 'bank_income' ? (row as MatchedIncomeTransaction).refund ?? null : null
     const choice = v.kind === 'expense' && isOpenRuleChoice(row as MatchedTransaction) && !ownerSetRuleFields(ov)
+    // PR 9c: Claude's suggestion on the row; whether Claude can be asked about the line; D15 (1) as
+    // the owner set the line now — the „ohne Beleg“ box shown, the line held without a Beleg
+    const ai = aiSuggestionOf(row)
+    const askable = aiAskable(v, row)
+    const net = v.kind === 'expense' ? receiptNet(row as MatchedTransaction, review, lists, receiptAttached(v)) : { applies: false, required: false }
     const status = (row.duplicate_of ? (row as { own_status?: string }).own_status : row.status) ?? row.status
     const pendingLine = !!v.line.bookamat_pending
     let pill: Pill
@@ -228,19 +278,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     else if (dup) pill = dup.certain ? 'duplicate' : 'possible'
     else if (choice) pill = 'choice'
     else if (status === 'ready') pill = 'ready'
-    else if (status === 'no_invoice' || status === 'missing_invoice') pill = 'receipt'
+    else if (status === 'no_invoice' || status === 'missing_invoice' || net.required) pill = 'receipt'
     else if (status === 'needs_review') pill = 'review'
     else pill = 'unknown'
     const blocking = blockingProblems(problems).length > 0
     // A line with an open attempt can be booked again whatever it shows now: the server settles
     // the attempt before anything else
     const bookable = v.line.status === 'open'
-      && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking))
-    return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ticked: pill === 'ready' && bookable }
+      && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required))
+    const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
+    return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, ticked: pill === 'ready' && bookable }
   }), [lines, reviewOf, accounts, accountsErrors, t])
 
   type Prepared = (typeof prepared)[number]
-  const isChecked = (p: Prepared) => p.bookable && !searching[p.v.line.id] && (selection[p.v.line.id] ?? p.ticked)
+  const isChecked = (p: Prepared) => p.bookable && !searching[p.v.line.id] && !asking[p.v.line.id] && (selection[p.v.line.id] ?? p.ticked)
   const chosen = prepared.filter(isChecked)
   const bulk = prepared.filter(p => p.bookable && p.pill === 'ready')
   const allChecked = bulk.length > 0 && bulk.every(isChecked)
@@ -410,7 +461,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     let changed = false
     let lastReload = Date.now()
     setSearching(s => ({ ...s, ...Object.fromEntries(ids.map(id => [id, true])) }))
-    const done = (id: string) => setSearching(s => ({ ...s, [id]: false }))
+    // A line's turn is over: Claude may be asked about it (PR 9c)
+    const done = (id: string) => {
+      gmailWait.current.delete(id)
+      setSearching(s => ({ ...s, [id]: false }))
+    }
     const worker = async () => {
       for (let id = queue.shift(); id && !signal.aborted; id = queue.shift()) {
         const res = await fetch(`/api/bank-lines/${id}/receipts`, {
@@ -441,6 +496,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // Lines the batch never reached (the page left): searched on the next visit
     if (signal.aborted) for (const left of queue) AUTO_TRIED.delete(left)
     for (const left of queue) done(left)
+    for (const id of ids) gmailWait.current.delete(id)
     if (changed && !signal.aborted) await onChanged()
   }, [onChanged, t])
 
@@ -461,10 +517,184 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       && (!v.line.receipt_search || onlyFailed(v.line.receipt_search)) && !AUTO_TRIED.has(v.line.id))
     if (!due.length) return
     const ids = due.map(v => v.line.id)
-    for (const id of ids) AUTO_TRIED.add(id)
+    for (const id of ids) {
+      AUTO_TRIED.add(id)
+      // Claude is asked about the line once its search is over (PR 9c, below)
+      gmailWait.current.add(id)
+    }
     // Started once this render is done: the batch marks its lines as it begins
     queueMicrotask(() => void searchGmail(ids, true))
   }, [kind, lines, gmail, gmailBlocked, searchGmail])
+
+  // ─── Claude's suggestions (PR 9c) ──────────────────────────────────────────
+
+  const claudeReady = claude !== false && !claudeMissing
+  const lineLabel = (p: Prepared) => p.payload.title || p.row.transaction.counterparty || '—'
+
+  // A line Claude is asked about is never ticked by an earlier click: the answer changes what it books
+  const untick = (id: string) => setSelection(s => {
+    if (!(id in s)) return s
+    const next = { ...s }
+    delete next[id]
+    return next
+  })
+
+  // D14, by itself: one request per line, two at a time, each line once per visit; the lines are
+  // read again once answers came, at most every 15 s (a Gmail search ending line by line would
+  // otherwise read them again for every line). Silent: a line not asked or refused is said on
+  // „KI fragen“. Claude not set up stops the run; leaving the page stops it, and the lines it never
+  // reached are asked on the next visit.
+  const askAuto = useCallback((ids: readonly string[]) => {
+    const signal = alive.current.signal
+    const pool = asks.current
+    if (signal.aborted) {
+      for (const id of ids) AUTO_ASKED.delete(id)
+      return
+    }
+    const reloadSoon = () => {
+      if (pool.reload) return
+      pool.reload = setTimeout(() => {
+        pool.reload = null
+        if (signal.aborted || !pool.changed) return
+        pool.changed = false
+        pool.lastReload = Date.now()
+        void onChanged()
+      }, Math.max(0, pool.lastReload + 15_000 - Date.now()))
+    }
+    pool.queue.push(...ids)
+    const worker = async () => {
+      pool.running++
+      // The page left: no line is taken from the queue any more (those left are asked next visit)
+      while (!signal.aborted && pool.queue.length) {
+        const id = pool.queue.shift()!
+        setAsking(s => ({ ...s, [id]: true }))
+        setSelection(s => {
+          if (!(id in s)) return s
+          const next = { ...s }
+          delete next[id]
+          return next
+        })
+        const res = await fetch(`/api/bank-lines/${id}/classify`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true }), signal,
+        }).catch(() => null)
+        if (signal.aborted) break
+        setAsking(s => ({ ...s, [id]: false }))
+        const body = res ? await res.json().catch(() => ({})) as { status?: string; code?: string } : {}
+        if (res?.ok) {
+          if (body.status === 'classified' || body.status === 'failed') pool.changed = true
+          if (body.status === 'classified') pool.answered++
+        } else if (body.code === 'ai_not_configured') {
+          setClaudeMissing(true)
+          pool.queue.splice(0)
+        } else if (body.code && STALE_CODES.has(body.code)) pool.changed = true
+        if (pool.changed) reloadSoon()
+      }
+      pool.running--
+      if (signal.aborted) {
+        for (const left of pool.queue.splice(0)) AUTO_ASKED.delete(left)
+        return
+      }
+      if (pool.running || pool.queue.length || !pool.answered) return
+      setAnnouncement(n(pool.answered, t('expenses.ai.autoOne', { count: pool.answered }), t('expenses.ai.autoOther', { count: pool.answered })))
+      pool.answered = 0
+    }
+    while (pool.running < ASKS_AT_ONCE && pool.queue.length) void worker()
+  }, [onChanged, t])
+
+  // D14: the open debits no Buchungsregel and no fixed rule books, from the switch-over date on,
+  // never asked or whose last attempt failed — each once its automatic Gmail search is over (the
+  // receipt it attaches is part of what Claude reads, and would outdate an answer given before it);
+  // a line no search waits for (Gmail not connected, or searched on an earlier visit) at once. The
+  // route decides again. Credits only on „KI fragen“.
+  useEffect(() => {
+    if (kind !== 'expense' || !claudeReady) return
+    const switchFrom = gmail?.switchFrom ?? null
+    const due = prepared.filter(p => autoAskDue(p.v, p.row, switchFrom) && !AUTO_ASKED.has(p.v.line.id)
+      && !gmailWait.current.has(p.v.line.id) && !searching[p.v.line.id] && !asking[p.v.line.id])
+    if (!due.length) return
+    const ids = due.map(p => p.v.line.id)
+    for (const id of ids) AUTO_ASKED.add(id)
+    // Started once this render is done: each request marks its line as it begins
+    queueMicrotask(() => askAuto(ids))
+  }, [kind, claudeReady, gmail, prepared, searching, asking, askAuto])
+
+  // „KI fragen“ / „Erneut fragen“: Claude asked about one line, the line's edits saved first (Claude
+  // reads the year of the Buchungsdatum as set), then the lines read again. Its own lock: the rest
+  // of the list stays usable while Claude answers (up to a minute). A click takes the line out of
+  // the automatic run.
+  async function askClaude(p: Prepared) {
+    const id = p.v.line.id
+    const label = lineLabel(p)
+    asks.current.queue = asks.current.queue.filter(x => x !== id)
+    setAsking(s => ({ ...s, [id]: true }))
+    untick(id)
+    setAnnouncement(t('expenses.ai.asking'))
+    if (await saved([id])) {
+      const signal = alive.current.signal
+      const res = await fetch(`/api/bank-lines/${id}/classify`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}), signal,
+      }).catch(() => null)
+      if (signal.aborted) return
+      if (res?.ok) {
+        const body = await res.json().catch(() => null) as ClassifyLineResult | null
+        if (body?.status === 'classified') setAnnouncement(t('expenses.ai.answered', { line: label }))
+        else {
+          const error = (body && 'error' in body && body.error) || (body && 'reason' in body && body.reason) || t('messages.generic')
+          toast.error(t('expenses.ai.failed', { line: label, error }))
+          setAnnouncement(t('expenses.ai.failed', { line: label, error }))
+        }
+        await onChanged()
+      } else {
+        const code = res ? (await res.clone().json().catch(() => ({})) as { code?: unknown }).code : null
+        const error = await failText(t, res)
+        if (code === 'ai_not_configured') setClaudeMissing(true)
+        toast.error(t('expenses.ai.askFailed', { error }))
+        setAnnouncement(t('expenses.ai.askFailed', { error }))
+        if (res?.status === 409) await onChanged()
+      }
+    } else setAnnouncement('')
+    setAsking(s => ({ ...s, [id]: false }))
+  }
+
+  // D15 (1): the owner's „ohne Beleg“, in the review as every save sends it; the row's state (its
+  // pill, „Beleg fehlt“) is the server's: read again once it is saved
+  function setNoReceipt(p: Prepared, on: boolean) {
+    const review: BankLineReview = { ...p.typed }
+    if (on) review.no_receipt = true
+    else delete review.no_receipt
+    setReview(p.v.line.id, review)
+    void autosave.flush([p.v.line.id]).then(left => (left.length ? undefined : onChanged()))
+  }
+
+  // „Als Buchungsregel speichern“: the rule the row would make, for the owner to check; once saved,
+  // the lines are read again and the row is booked by it
+  function openRuleDraft(p: Prepared) {
+    const sender = p.v.line.receipt_gmail?.candidate.from ?? p.v.line.receipt_search?.chosen?.from ?? null
+    setRuleDraft({ id: p.v.line.id, draft: ruleFromRow({ row: p.row as MatchedTransaction, override: p.review.override, lists: p.lists, sender }) })
+  }
+
+  function closeRuleDraft() {
+    setRuleDraft(null)
+    setTimeout(() => (ruleButton.current ?? editorBox.current)?.focus(), 0)
+  }
+
+  async function saveRule(draft: RuleDraft): Promise<boolean> {
+    setBusy(true)
+    const res = await fetch('/api/booking-rules', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) }).catch(() => null)
+    if (!res?.ok) {
+      toast.error(t('expenses.ruleFromRow.failed', { error: await failText(t, res) }))
+      setBusy(false)
+      return false
+    }
+    toast.success(t('expenses.ruleFromRow.saved'))
+    setAnnouncement(t('expenses.ruleFromRow.saved'))
+    setRuleDraft(null)
+    await onChanged()
+    setBusy(false)
+    // The row is the rule's now: its button is gone, the editor keeps the focus
+    setTimeout(() => (ruleButton.current ?? editorBox.current)?.focus(), 0)
+    return true
+  }
 
   async function attachCandidate(p: Prepared, c: GmailCandidate) {
     setBusy(true)
@@ -504,11 +734,18 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   const pillLabel = (pill: Pill): string => t(`expenses.pill.${pill}`)
 
-  function accountSelect(value: number, list: BookamatAccount[], onChange: (id: string) => void, label: string, disabled: boolean) {
+  // „Unsicher“: a part of Claude's suggestion Claude was not sure of (PR 9c)
+  const unsureBadge = () => <span className={UNSURE_CLS} title={t('expenses.ai.unsureHint')}>{t('expenses.ai.unsure')}</span>
+  // A field's label, marked „Unsicher“ while it shows a value Claude was not sure of
+  const fieldLabel = (label: string, unsure?: boolean) => (
+    <span className="flex flex-wrap items-center gap-1.5 font-medium">{label}{unsure && unsureBadge()}</span>
+  )
+
+  function accountSelect(value: number, list: BookamatAccount[], onChange: (id: string) => void, label: string, disabled: boolean, unsure?: boolean) {
     const known = list.some(a => a.id === value)
     return (
       <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-        <span className="block font-medium">{label}</span>
+        {fieldLabel(label, unsure)}
         <Select value={value ? String(value) : ''} disabled={disabled} onChange={e => onChange(e.target.value)}>
           <option value="">{t('expenses.choose')}</option>
           {!known && value > 0 && <option value={value}>#{value}</option>}
@@ -527,10 +764,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     )
   }
 
-  function percentField(label: string, value: number, locked: number | null, onChange: (v: string) => void, disabled: boolean) {
+  function percentField(label: string, value: number, locked: number | null, onChange: (v: string) => void, disabled: boolean, unsure?: boolean) {
     return (
       <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-        <span className="block font-medium">{label}</span>
+        {fieldLabel(label, unsure && locked === null)}
         {locked !== null
           ? <p className="text-sm text-neutral-700 dark:text-neutral-200 py-2">{t('expenses.locked', { value: locked })}</p>
           : <Input type="number" min={0} max={100} step="0.01" value={String(value)} disabled={disabled} onChange={e => onChange(e.target.value)} />}
@@ -538,11 +775,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     )
   }
 
-  function rateSelect(value: number, rates: number[], onChange: (v: string) => void, label: string, disabled: boolean) {
+  function rateSelect(value: number, rates: number[], onChange: (v: string) => void, label: string, disabled: boolean, unsure?: boolean) {
     const list = [...new Set([...rates, value])].sort((a, b) => b - a)
     return (
       <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-        <span className="block font-medium">{label}</span>
+        {fieldLabel(label, unsure)}
         <Select value={String(value)} disabled={disabled} onChange={e => onChange(e.target.value)}>
           {list.map(r => <option key={r} value={r}>{r} %</option>)}
         </Select>
@@ -555,8 +792,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const review = p.typed
     const ov = (review.override ?? {}) as Record<string, string>
     const set = (key: string) => (value: string) => setOverride(p, key, value)
-    const locked = v.line.status !== 'open' || p.pendingLine || busy || !!searching[v.line.id]
+    const locked = v.line.status !== 'open' || p.pendingLine || busy || !!searching[v.line.id] || !!asking[v.line.id]
     const rates = (id: number) => allowedRates(lists?.purchasetax_accounts?.find(a => a.id === id)) ?? [...AT_VAT_RATES, 0]
+    // PR 9c: „Unsicher“ on a field while it shows Claude's value; none once the owner set it (a
+    // rate or BA value left empty is still Claude's, an account cleared on purpose is not)
+    const claudes = (key: string, emptyIsClaudes = false) => !!p.ai && (ov[key] === undefined || (emptyIsClaudes && ov[key] === ''))
+    const unsure = (key: string, ...parts: UncertainPart[]) => claudes(key, !key.endsWith('_account_id')) && parts.some(x => p.unsure.includes(x))
     const fields = v.kind === 'expense' ? (() => {
       const costLookup = lookup(lists?.cost_accounts)
       const d = resolveExpenseDefaults(row as MatchedTransaction, ov, id => lists?.cost_accounts?.find(a => a.id === id)?.name, 0, costLookup)
@@ -564,10 +805,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       const pool = purchasePool(lists?.purchasetax_accounts, cost?.purchasetaxaccounts)
       return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {accountSelect(d.costAccountId, lists?.cost_accounts ?? [], set('cost_account_id'), t('expenses.costAccount'), locked)}
-          {accountSelect(d.purchasetaxAccountId, pool, set('purchasetax_account_id'), t('expenses.taxAccount'), locked)}
-          {rateSelect(d.taxPercent, rates(d.purchasetaxAccountId), set('tax_percent'), t('expenses.rate'), locked)}
-          {percentField(t('expenses.baAmount'), d.deductAmountPercent, d.locks.amount, set('deductibility_amount_percent'), locked)}
+          {accountSelect(d.costAccountId, lists?.cost_accounts ?? [], set('cost_account_id'), t('expenses.costAccount'), locked, unsure('cost_account_id', 'accounts', 'private'))}
+          {accountSelect(d.purchasetaxAccountId, pool, set('purchasetax_account_id'), t('expenses.taxAccount'), locked, unsure('purchasetax_account_id', 'accounts'))}
+          {rateSelect(d.taxPercent, rates(d.purchasetaxAccountId), set('tax_percent'), t('expenses.rate'), locked, unsure('tax_percent', 'vat_rate'))}
+          {percentField(t('expenses.baAmount'), d.deductAmountPercent, d.locks.amount, set('deductibility_amount_percent'), locked, unsure('deductibility_amount_percent', 'ba'))}
           {percentField(t('expenses.baTax'), d.deductTaxPercent, d.locks.tax, set('deductibility_tax_percent'), locked)}
           {textField(t('expenses.vatin'), ov.vatin ?? d.vatin, set('vatin'), locked)}
           {textField(t('expenses.country'), ov.country ?? d.country, set('country'), locked, 'text', 'AT')}
@@ -580,9 +821,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       const pool = linkedTaxAccounts(lists?.purchasetax_accounts, revenue?.purchasetaxaccounts, 'sales')
       return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {accountSelect(d.revenueAccountId, lists?.revenue_accounts ?? [], set('revenue_account_id'), t('expenses.revenueAccount'), locked)}
-          {accountSelect(d.vatAccountId, pool, set('vat_account_id'), t('expenses.vatAccount'), locked)}
-          {rateSelect(d.vatPercent, rates(d.vatAccountId), set('vat_percent'), t('expenses.rate'), locked)}
+          {accountSelect(d.revenueAccountId, lists?.revenue_accounts ?? [], set('revenue_account_id'), t('expenses.revenueAccount'), locked, unsure('revenue_account_id', 'accounts'))}
+          {accountSelect(d.vatAccountId, pool, set('vat_account_id'), t('expenses.vatAccount'), locked, unsure('vat_account_id', 'vat_rate'))}
+          {rateSelect(d.vatPercent, rates(d.vatAccountId), set('vat_percent'), t('expenses.rate'), locked, unsure('vat_percent', 'vat_rate'))}
           {textField(t('expenses.vatin'), ov.vatin ?? d.vatin, set('vatin'), locked)}
           {textField(t('expenses.country'), ov.country ?? d.country, set('country'), locked, 'text', 'AT')}
         </div>
@@ -596,7 +837,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
 
     return (
-      <div className="space-y-4 px-4 sm:px-6 pb-5 pt-1">
+      <div ref={editorBox} tabIndex={-1} className="space-y-4 px-4 sm:px-6 pb-5 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800 rounded-md">
         {choices.length > 1 && (
           <div className="rounded-md bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 px-3 py-2 space-y-2">
             <p className="text-xs font-medium text-blue-800 dark:text-blue-300">{t(p.choice ? 'expenses.choiceTitle' : 'expenses.choiceOther')}</p>
@@ -608,6 +849,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               ))}
             </div>
           </div>
+        )}
+        {aiPanel(p, locked)}
+        {ruleDraft?.id === v.line.id && (
+          <RuleFromRowPanel key={v.line.id} lineId={v.line.id} draft={ruleDraft.draft} lists={lists} year={p.year} busy={busy} onSave={saveRule} onCancel={closeRuleDraft} />
         )}
         {fields}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -677,8 +922,115 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           {p.pendingLine && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void discardAttempt(v)}>{t('expenses.discard')}</Button>}
           {saving[v.line.id] && <span className="text-[11px] text-neutral-400 ml-auto">{t(`expenses.save.${saving[v.line.id]}`)}</span>}
         </div>
+        {noReceiptBox(p, locked)}
         {candidates(p, locked)}
       </div>
+    )
+  }
+
+  // Claude's suggestion in the line's editor (PR 9c): by which model and when, how sure, its title
+  // and its reasoning in full (a guard's ⚠ note leads it); „KI fragen“ / „Erneut fragen“; and
+  // „Als Buchungsregel speichern“ for a debit no rule books. The row says the accounts and the
+  // notes; the fields below show what is booked.
+  function aiPanel(p: Prepared, locked: boolean) {
+    const { v } = p
+    const s = p.ai
+    const askable = p.askable && claudeReady
+    const canRule = v.kind === 'expense' && v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.typed)
+    const running = !!asking[v.line.id]
+    const label = lineLabel(p)
+    const drafting = ruleDraft?.id === v.line.id
+    const ruleButtonEl = canRule && (
+      <Button ref={ruleButton} type="button" variant="outline" size="sm" disabled={locked} aria-expanded={drafting}
+        aria-label={t('expenses.ruleFromRow.buttonOf', { line: label })}
+        onClick={() => (drafting ? closeRuleDraft() : openRuleDraft(p))}>
+        <BookmarkPlus size={12} aria-hidden /> {t('expenses.ruleFromRow.button')}
+      </Button>
+    )
+    // Nothing of Claude's to show or ask (Claude not set up, never asked): the rule's button alone
+    if (!s && !v.ai && !askable) return canRule ? <div className="flex flex-wrap gap-2">{ruleButtonEl}</div> : null
+    return (
+      <div className="rounded-md bg-violet-50/60 dark:bg-violet-950/20 border border-violet-200 dark:border-violet-900 px-3 py-2 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Sparkles size={13} aria-hidden className="text-violet-600 dark:text-violet-400 shrink-0" />
+          <p className="text-xs font-medium text-violet-900 dark:text-violet-200">{t('expenses.ai.title')}</p>
+          {v.ai && <span className="text-[11px] text-neutral-500 dark:text-neutral-400">{t('expenses.ai.meta', { model: v.ai.model, date: formatDate(v.ai.at, lang) })}</span>}
+          {s?.certainty === 'niedrig' && unsureBadge()}
+        </div>
+        {s ? (
+          <div className="space-y-1 text-xs text-neutral-700 dark:text-neutral-300">
+            <p className="break-words"><span className="font-medium">{t('expenses.title')}:</span> {s.title || '—'}</p>
+            {p.unsure.length > 0 && (
+              <p className="text-amber-800 dark:text-amber-300">{t('expenses.ai.unsureParts', { parts: p.unsure.map(x => t(`expenses.ai.part.${x}`)).join(', ') })}</p>
+            )}
+            {s.reasoning && <p className="whitespace-pre-line break-words"><span className="font-medium">{t('expenses.ai.reasoning')}:</span> {s.reasoning}</p>}
+          </div>
+        ) : !v.ai && askable && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">{t(v.kind === 'expense' ? 'expenses.ai.none' : 'expenses.ai.noneCredit')}</p>
+        )}
+        {(askable || canRule) && (
+          <div className="flex flex-wrap gap-2">
+            {askable && (
+              <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={locked} aria-busy={running || undefined}
+                aria-label={running ? undefined : t(v.ai ? 'expenses.ai.askAgainOf' : 'expenses.ai.askOf', { line: label })}
+                onClick={() => void askClaude(p)}>
+                {running ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />}
+                {running ? t('expenses.ai.asking') : t(v.ai ? 'expenses.ai.askAgain' : 'expenses.ai.ask')}
+              </Button>
+            )}
+            {ruleButtonEl}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // D15 (1): a debit no Buchungsregel books, on a business Steuerkonto, without a Beleg — „Ohne
+  // Beleg buchen“ when there is none (lib/expenses/ai-page.ts receiptNet). Shown while it is ticked,
+  // so it can be unticked.
+  function noReceiptBox(p: Prepared, locked: boolean) {
+    const { v } = p
+    if (v.kind !== 'expense' || v.line.status !== 'open' || p.pendingLine || receiptAttached(v)) return null
+    if (!p.net.applies && !p.typed.no_receipt) return null
+    const hintId = `no-receipt-${v.line.id}`
+    return (
+      <div className="rounded-md border border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 space-y-1">
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <input type="checkbox" className={CHECKBOX_CLS} checked={!!p.typed.no_receipt} disabled={locked} aria-describedby={hintId}
+            onChange={e => setNoReceipt(p, e.target.checked)} />
+          <span>{t('expenses.noReceipt')}</span>
+          {p.unsure.includes('receipt_needed') && <span className={UNSURE_CLS}>{t('expenses.ai.receiptUnsure')}</span>}
+        </label>
+        <p id={hintId} className="text-[11px] text-neutral-600 dark:text-neutral-400">{t('expenses.noReceiptHint')}</p>
+      </div>
+    )
+  }
+
+  // Claude's suggestion on the row, as Claude made it (the editor's fields show what is booked): the
+  // accounts by name, the rate, BA Betrag, the country, the UID; „Unsicher“ where it was not sure
+  function aiSummary(p: Prepared) {
+    const s = p.ai
+    if (!s) return null
+    const nameOf = (list: BookamatAccount[] | undefined, id: number) => (id ? list?.find(a => a.id === id)?.name ?? `#${id}` : '—')
+    const values = p.v.kind === 'expense'
+      ? (() => {
+        const e = s as AiSuggestion
+        return [nameOf(p.lists?.cost_accounts, e.cost_account_id), nameOf(p.lists?.purchasetax_accounts, e.purchasetax_account_id),
+          t('expenses.ai.rateOf', { value: e.tax_percent }), t('expenses.ai.baOf', { value: e.deductibility_amount_percent })]
+      })()
+      : (() => {
+        const i = s as AiIncomeRowSuggestion
+        return [nameOf(p.lists?.revenue_accounts, i.revenue_account_id), nameOf(p.lists?.purchasetax_accounts, i.vat_account_id), t('expenses.ai.rateOf', { value: i.vat_percent })]
+      })()
+    const where = [s.country || 'AT', s.vatin ? t('expenses.ai.vatinOf', { value: s.vatin }) : ''].filter(Boolean)
+    return (
+      <p className="text-[11px] leading-snug mt-1 text-violet-800 dark:text-violet-300 break-words">
+        <Sparkles size={11} aria-hidden className="inline-block align-[-1px] mr-1" />
+        {t('expenses.ai.label')}: {[...values, ...where].join(' · ')}
+        {p.unsure.length > 0
+          ? <span className={`${UNSURE_CLS} ml-1.5`}>{t('expenses.ai.unsureParts', { parts: p.unsure.map(x => t(`expenses.ai.part.${x}`)).join(', ') })}</span>
+          : s.certainty === 'niedrig' && <span className={`${UNSURE_CLS} ml-1.5`}>{t('expenses.ai.unsure')}</span>}
+      </p>
     )
   }
 
@@ -722,7 +1074,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     if (v.gate) out.push({ text: v.gate, tone: 'info' })
     if (hints[v.line.line_key]) out.push({ text: hints[v.line.line_key], tone: 'warn' })
     if (refund) out.push({ text: row.match_note ?? refund, tone: 'info' })
-    else if (row.match_note) out.push({ text: row.match_note, tone: 'info' })
+    else {
+      // The row's notes (PR 9c): those the page knows in the UI's language, each on a line; the
+      // safety net's (D15) as the owner set the line now, after an outdated answer's
+      const parts = noteLines(row.match_note).filter(x => x.kind !== 'belegNet')
+      const said = (x: { kind: NoteKind; text: string }) => {
+        const key = NOTE_TEXT[x.kind]
+        return { text: key ? t(key) : x.text, tone: NOTE_TONE[x.kind] }
+      }
+      out.push(...parts.filter(x => x.kind === 'outdated').map(said))
+      if (p.net.required && v.line.status === 'open' && !v.gate && !v.madoDocument) out.push({ text: t('expenses.ai.note.belegNet'), tone: 'warn' })
+      out.push(...parts.filter(x => x.kind !== 'outdated').map(said))
+    }
+    // Why Claude gave no suggestion (PR 9c)
+    if (row.ai_error) out.push({ text: row.ai_error === AI_LISTS_MISSING_NOTE ? t('expenses.ai.note.listsMissing') : row.ai_error, tone: 'error' })
     if (row.duplicate_check_failed) out.push({ text: t('expenses.checkFailed', { error: row.duplicate_check_failed }), tone: 'error' })
     if (dup) out.push({ text: t(dup.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', { title: dup.title, date: formatDate(dup.date, lang), id: dup.id }), tone: dup.certain ? 'error' : 'warn' })
     if (p.pendingLine) out.push({ text: t('expenses.pendingHint'), tone: 'warn' })
@@ -806,7 +1171,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   return (
     <div className="space-y-3">
+      <p role="status" className="sr-only">{announcement}</p>
       {gmailNote}
+      {!claudeReady && prepared.some(p => p.askable) && (
+        <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} aria-hidden /> {t('expenses.ai.missing')}</p>
+      )}
       {Object.entries(accountsErrors).map(([year, error]) => (
         <p key={year} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.accountsMissing', { year, error })}</p>
       ))}
@@ -828,7 +1197,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           return (
             <div key={v.line.id} className={isChecked(p) ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''}>
               <div className="flex items-start gap-3 px-4 sm:px-6 py-3">
-                <input type="checkbox" className={`${CHECKBOX_CLS} mt-1`} checked={isChecked(p)} disabled={!p.bookable || busy || !!searching[v.line.id]}
+                <input type="checkbox" className={`${CHECKBOX_CLS} mt-1`} checked={isChecked(p)} disabled={!p.bookable || busy || !!searching[v.line.id] || !!asking[v.line.id]}
                   aria-label={t(p.pendingLine ? 'expenses.rebook' : 'expenses.select')} onChange={e => setSelection(s => ({ ...s, [v.line.id]: e.target.checked }))} />
                 <button type="button" onClick={() => setOpen(expanded ? null : v.line.id)} className="flex-1 min-w-0 text-left">
                   <div className="flex items-baseline justify-between gap-3">
@@ -848,8 +1217,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                     {v.line.receipt_path && <Paperclip size={12} className="text-neutral-400" aria-label={t('expenses.receipt')} />}
                     <span aria-live="polite" className="inline-flex items-center gap-1 text-xs text-neutral-500">
                       {searching[v.line.id] && <><Loader2 size={12} className="animate-spin" /> {t('expenses.gmailSearching')}</>}
+                      {asking[v.line.id] && !searching[v.line.id] && <><Loader2 size={12} className="animate-spin" /> {t('expenses.ai.asking')}</>}
                     </span>
                   </div>
+                  {aiSummary(p)}
                   {notes(p).map((note, i) => (
                     <p key={i} className={`text-[11px] leading-tight mt-1 ${note.tone === 'error' ? 'text-red-600 dark:text-red-400' : note.tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>{note.text}</p>
                   ))}
