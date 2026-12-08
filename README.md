@@ -393,12 +393,19 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
 - **When:**
   - on „KI fragen“ for a line;
   - by itself, after a statement upload, for the open debits without a rule, from the
-    switch-over date on, once the line's Gmail search has ended, two at a time. A line the owner
-    has decided (ticked, filled in, „ohne Beleg“) is left alone. A failed ask is tried again at
-    most twice;
+    switch-over date on, once the line's Gmail search has ended, one line at a time. A line the
+    owner has decided (ticked, filled in, „ohne Beleg“) is left alone. A failed ask is tried again
+    at most twice. If Bookamat's lists can't be read, this run stops, and the lines it didn't reach
+    wait for „KI fragen“;
   - credits only on „KI fragen“.
 
   One ask per line runs at a time (`bank_lines.ai_claim`).
+- **Bookamat read once per run:** the year's account lists and the past bookings that one ask
+  reads are reused by the asks after it, whether automatic, „KI fragen“ or „Probelauf“. They stay
+  reused for up to 10 minutes while the server stays warm. A read that fails isn't kept. So an
+  account just added in Bookamat can take up to 10 minutes to reach Claude. Booking and the
+  statement page always read the lists afresh, so the guards check each answer against the
+  current lists.
 - **Kept:** Claude's answer as it came (`bank_lines.ai_answer`, `20261202_ai_suggestions.sql`).
   Bookmatic's 14 guards, in its order, run every time the row is built, so a new rule, vendor hint
   or account list applies without asking again. An answer whose line changed (its cells, its year
