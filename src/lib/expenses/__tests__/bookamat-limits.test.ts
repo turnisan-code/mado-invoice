@@ -6,6 +6,7 @@ import './owner'
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
+import { BookamatError } from '@/lib/bookamat'
 import { resetGate, setGateClock } from '@/lib/bookamat-gate'
 import { readExpenseAccounts } from '../accounts'
 import { bookLines, type LineSettings } from '../book'
@@ -122,6 +123,15 @@ test('the year’s four lists go one after another: Bookamat refuses none', asyn
     'http GET preferences/purchasetaxaccounts/', 'http GET preferences/bankaccounts/',
   ])
   assert.deepEqual([lists.cost_accounts.length, lists.revenue_accounts?.length, lists.purchasetax_accounts.length, lists.bank_accounts.length], [1, 1, 2, 1])
+})
+
+test('a list Bookamat keeps refusing ends the read: the three after it are not asked', async () => {
+  globalThis.fetch = (async (input: string | URL) => {
+    log.push(`http GET ${String(input).replace('https://www.bookamat.com/api/v1/at/2026/', '').split('&')[0]}`)
+    return new Response(PARALLEL, { status: 429 })
+  }) as typeof fetch
+  await assert.rejects(readExpenseAccounts(CREDS, 2026), (err: unknown) => err instanceof BookamatError && err.code === 'busy')
+  assert.deepEqual(log, Array(3).fill('http GET preferences/costaccounts/?group=2'))
 })
 
 test('a line is booked while Bookamat takes one request at a time', async () => {

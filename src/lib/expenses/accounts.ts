@@ -64,13 +64,12 @@ async function listAll(creds: BookamatCredentials, year: number, path: string, d
   return out
 }
 
+// One list after another: Bookamat answers one request per user at a time (since 30 Nov 2026)
 export async function readExpenseAccounts(creds: BookamatCredentials, year: number, deadline?: number): Promise<BookamatAccounts> {
-  const [cost, revenue, tax, bank] = await Promise.all([
-    listAll(creds, year, 'preferences/costaccounts/?group=2', deadline),
-    listAll(creds, year, 'preferences/costaccounts/?group=1', deadline),
-    listAll(creds, year, 'preferences/purchasetaxaccounts/', deadline),
-    listAll(creds, year, 'preferences/bankaccounts/', deadline),
-  ])
+  const cost = await listAll(creds, year, 'preferences/costaccounts/?group=2', deadline)
+  const revenue = await listAll(creds, year, 'preferences/costaccounts/?group=1', deadline)
+  const tax = await listAll(creds, year, 'preferences/purchasetaxaccounts/', deadline)
+  const bank = await listAll(creds, year, 'preferences/bankaccounts/', deadline)
   const keep = <T>(list: (T | null)[]) => list.filter((x): x is T => !!x)
   return {
     year,

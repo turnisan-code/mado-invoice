@@ -195,12 +195,11 @@ async function fetchList(creds: BookamatCredentials, year: number, path: string,
   return out
 }
 
+// One list after another: Bookamat answers one request per user at a time (since 30 Nov 2026)
 export async function fetchBookamatAccounts(creds: BookamatCredentials, year: number, deadline?: number): Promise<BookamatAccounts> {
-  const [bankAccounts, costAccounts, vatAccounts] = await Promise.all([
-    fetchList(creds, year, 'preferences/bankaccounts/?format=json', deadline),
-    fetchList(creds, year, 'preferences/costaccounts/?format=json', deadline),
-    fetchList(creds, year, 'preferences/purchasetaxaccounts/?format=json', deadline),
-  ])
+  const bankAccounts = await fetchList(creds, year, 'preferences/bankaccounts/?format=json', deadline)
+  const costAccounts = await fetchList(creds, year, 'preferences/costaccounts/?format=json', deadline)
+  const vatAccounts = await fetchList(creds, year, 'preferences/purchasetaxaccounts/?format=json', deadline)
   return { bankAccounts, costAccounts, vatAccounts }
 }
 
@@ -741,10 +740,11 @@ export async function syncBookamatDocument(
       }
 
       // Every year's accounts are resolved before anything is posted, so a missing account never
-      // leaves a document half booked.
+      // leaves a document half booked. One payment after another: Bookamat answers one request per
+      // user at a time.
       const client = doc.clients
       const clientName = clientDisplayName(client)
-      const payloads = await Promise.all(todo.map(async p => {
+      const payloadOf = async (p: (typeof todo)[number]) => {
         const vat: Partial<Record<VatRate, number>> = {}
         for (const g of totals.vat_groups) vat[g.rate] = await resolver.resolve(p.year, 'vatAccounts', configuredVat[g.rate]!)
         const accounts: BookingAccounts = {
@@ -767,7 +767,9 @@ export async function syncBookamatDocument(
             amounts: bookingLines(p, totals.vat_groups, accounts),
           },
         }
-      }))
+      }
+      const payloads: Awaited<ReturnType<typeof payloadOf>>[] = []
+      for (const p of todo) payloads.push(await payloadOf(p))
 
       // Last before anything is posted: does Bookamat already have this money from a booking Mado
       // did not make? Then nothing is booked; the owner takes that booking over or says it is other

@@ -109,6 +109,27 @@ test('the three account lists go one after another: Bookamat refuses none (today
   assert.deepEqual([accounts.bankAccounts.length, accounts.costAccounts.length, accounts.vatAccounts.length], [1, 1, 1])
 })
 
+test('a list Bookamat keeps refusing ends the read: the lists after it are not asked', async () => {
+  // A wait before sending again passes at once; a wait for the turn takes real time, so a list
+  // queued behind the refused one would be sent once that ends.
+  setGateClock({
+    now: () => now,
+    sleep: (ms, signal) => {
+      if (!signal) { waits.push(ms); return Promise.resolve() }
+      return new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, ms)
+        signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+      })
+    },
+    random: () => 0,
+  })
+  const sent = scripted([{ status: 429, body: PARALLEL }, { status: 429, body: PARALLEL }, { status: 429, body: PARALLEL }])
+  const err = await rejection(fetchBookamatAccounts(CREDS, 2026))
+  assert.equal(err.code, 'busy')
+  assert.deepEqual(sent, Array(3).fill('GET preferences/bankaccounts/?format=json'))
+  assert.deepEqual(waits, [1000, 2000])
+})
+
 test('first come, first served: a request waits for the answer before it, a booking included', async () => {
   setGateClock(null)
   const bookamat = oneAtATime({ hold: true })

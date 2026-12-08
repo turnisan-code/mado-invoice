@@ -43,6 +43,8 @@ type World = {
   // Another sync took the claim over before the journal was written.
   claimLost?: boolean
   payments?: typeof doc.payments
+  // The invoice's date (default 1 Jun 2026)
+  date?: string
   status?: string
   // What the document has recorded already.
   bookings?: unknown[]
@@ -83,7 +85,7 @@ function setup(world: World) {
   const db = fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}${op.action === 'update' ? ` ${Object.keys(op.values as object).join(',')}` : ''}`)
     if (op.table === 'documents' && op.action === 'select') {
-      return { data: { ...doc, payments: world.payments ?? doc.payments, status: world.status ?? doc.status, bookamat_bookings: world.bookings ?? [], bookamat_pending: world.pending ?? null } }
+      return { data: { ...doc, date: world.date ?? doc.date, payments: world.payments ?? doc.payments, status: world.status ?? doc.status, bookamat_bookings: world.bookings ?? [], bookamat_pending: world.pending ?? null } }
     }
     if (op.table === 'documents' && op.action === 'update' && op.returning) {
       const journal = 'bookamat_pending' in (op.values as object)
@@ -115,7 +117,7 @@ function setup(world: World) {
       return json({ count: list.length, next: null, results: list })
     }
     if (method === 'GET' && /^2026\/bookings\/\?title=/.test(path)) return json({ count: (world.titled ?? []).length, next: null, results: world.titled ?? [] })
-    if (method === 'POST' && path === '2026/bookings/') {
+    if (method === 'POST' && /^\d{4}\/bookings\/$/.test(path)) {
       if (world.postAnswer === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
       if (world.postAnswer === 'parallel') return parallel429()
       if (world.postAnswer === 'limit') return limit429()
@@ -504,4 +506,22 @@ test('the daily job stops when Bookamat refuses for now (the lists, or the dupli
     // The lists: one request, refused; the rest of the run sends nothing
     if (refuse === 'lists') assert.deepEqual(log.filter(l => l.startsWith('http')), [`http GET ${thisYear}/preferences/bankaccounts/?format=json`])
   }
+})
+
+test('a document paid across the new year: each year’s lists are read in turn, then both are posted', async () => {
+  const db = setup({ date: '2025-12-01', payments: [
+    { id: P1, date: '2025-12-15', amount: 420, kind: 'payment', method: 'bank' },
+    { id: P2, date: '2026-01-12', amount: 420, kind: 'payment', method: 'bank' },
+  ] })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(res.ok, true, JSON.stringify(res))
+  const lists = log.filter(l => l.includes('/preferences/')).map(l => l.replace(/^http GET (\d{4})\/preferences\/(\w+)\/.*$/, '$1 $2'))
+  assert.deepEqual(lists, [
+    '2025 bankaccounts', '2025 costaccounts', '2025 purchasetaxaccounts',
+    '2026 bankaccounts', '2026 costaccounts', '2026 purchasetaxaccounts',
+  ])
+  assert.deepEqual(posts(), ['http POST 2025/bookings/', 'http POST 2026/bookings/'])
+  // Every account was resolved before the first post
+  const lastList = log.reduce((at, l, i) => (l.includes('/preferences/') ? i : at), -1)
+  assert.ok(lastList < log.indexOf('http POST 2025/bookings/'), log.join('\n'))
 })
