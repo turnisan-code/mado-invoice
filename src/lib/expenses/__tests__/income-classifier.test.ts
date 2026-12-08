@@ -728,3 +728,23 @@ describe('the parts', () => {
     assert.doesNotMatch(src, /process\.env|@anthropic-ai|zod/)
   })
 })
+
+describe('the year’s lists and the examples are only read, never changed: classifyLine reuses them between asks', () => {
+  const deepFreeze = <T>(v: T): T => {
+    if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+      Object.freeze(v)
+      for (const x of Object.values(v)) deepFreeze(x)
+    }
+    return v
+  }
+  test('frozen, they give the same classification — a client’s payment, the Finanzamt in its purpose, a Vorsteuerkonto Claude picked', async () => {
+    const past: IncomeExampleBooking[] = [{ title: 'RN_202504901 - Muster Studio GmbH', country: 'DE', amounts: [{ group: '1', costaccount: link(EINNAHMEN), purchasetaxaccount: link(UST_INLAND), tax_percent: '20.00' }] }]
+    const shared = () => structuredClone({ lists: LISTS, examples: past })
+    const cases: [EasybankTransaction, unknown][] = [[CLIENT, ANSWER], [FA_CLIENT, ANSWER], [NO_NUMBER, answer({ revenue_account_id: SONSTIGE.id, vat_account_id: VST_INLAND.id })]]
+    for (const [tx, a] of cases) {
+      const frozen = await classifyIncome(input(tx, deepFreeze(shared())), {}, standIn(ok(a)).messages)
+      assert.deepEqual(frozen, await classifyIncome(input(tx, shared()), {}, standIn(ok(a)).messages))
+      assert.ok(!('error' in frozen), JSON.stringify(frozen))
+    }
+  })
+})

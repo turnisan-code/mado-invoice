@@ -265,6 +265,21 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     assert.doesNotMatch(p.system[1], /6596: Drittland Leistungen/)
     assert.equal(classifierRequest(p).system.length, 4)
   })
+  test('the year’s lists and the past bookings are only read, never changed: classifyLine reuses them between asks', async () => {
+    const deepFreeze = <T>(v: T): T => {
+      if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+        Object.freeze(v)
+        for (const x of Object.values(v)) deepFreeze(x)
+      }
+      return v
+    }
+    const booking = { title: 'Muster Hosting – Juni 2026', amounts: [{ group: '2', costaccount: { id: 701, name: 'Lizenzgebühren' }, purchasetaxaccount: { id: 6589, name: 'Vorsteuer Inland' }, tax_percent: '20.00', deductibility_amount_percent: '100.00' }] }
+    const shared = () => structuredClone({ accounts: ACCOUNTS, pastBookings: [booking] })
+    // The guards set Claude's sales-side account right, reading the lists: the same with them frozen
+    const frozen = await classifyExpense({ ...INPUT, ...deepFreeze(shared()) }, {}, standIn(ok()).messages)
+    assert.deepEqual(frozen, await classifyExpense({ ...INPUT, ...shared() }, {}, standIn(ok()).messages))
+    assert.ok(frozen && !('error' in frozen) && frozen.suggestion, JSON.stringify(frozen))
+  })
 })
 
 describe('classifyExpense — without ANTHROPIC_API_KEY Claude is never asked', () => {
