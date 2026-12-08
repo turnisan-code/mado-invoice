@@ -4,7 +4,9 @@
 // guards Mado's own sync has (8a/8b): a claim per line; an earlier attempt settled first; a
 // journal written before the post; nothing posted in a run's last seconds; a lost answer looked
 // up in Bookamat (by title, date and amount) and only taken as never arrived two minutes on; the
-// booking recorded once (bookamat_bookings, bank_lines_booking_guard).
+// booking recorded once (bookamat_bookings, bank_lines_booking_guard). A line that needs its Beleg
+// (the safety net of D15 (1), or a Buchungsregel that asks for one) and has one is posted only
+// once that Beleg is loaded and with time left to attach it (PR 9c).
 //
 // Only the owner books, from the „Kontoauszug“ page: no daily job, and Claude cannot (D9). Mado
 // books statement lines only from the switch-over date the owner set (until then Bookmatic does,
@@ -34,6 +36,8 @@ import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers
 import { payloadFingerprint } from './fingerprint'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, LINE_COLUMNS, type LineRow, type StoredLine } from './lines'
+import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
+import { vendorHintsInEffect } from './vendor-hints'
 import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
 
 export { lineKind, lineRow, lineTransaction } from './lines'
@@ -42,13 +46,16 @@ export const CLAIM_TTL_MS = 3 * 60_000
 // A post whose answer was lost is only taken as never arrived when Bookamat still has no such
 // booking this long after it was sent (as Mado's own sync, src/lib/bookamat.ts)
 export const UNCONFIRMED_MS = 2 * 60_000
-// Below this much time left in a run nothing is claimed or posted any more, and no Beleg attached
-const MIN_POST_MS = 8_000
-const MIN_ATTACH_MS = 10_000
+// Below this much time left in a run nothing is claimed or posted any more, and no Beleg attached.
+// A line whose Beleg must be attached (prepare's `beleg`) is posted only with time left for both:
+// MIN_POST_MS + MIN_ATTACH_MS.
+export const MIN_POST_MS = 8_000
+export const MIN_ATTACH_MS = 10_000
 // As Bookmatic: the first post and up to four corrections
 const MAX_POSTS = 5
 
-export type LineSettings = BookamatSettings & OwnerSettings & { expenses_from?: string | null }
+// `vendor_hints`: the owner's „Lieferanten-Hinweise (KI)“ as stored (lib/expenses/vendor-hints.ts)
+export type LineSettings = BookamatSettings & OwnerSettings & { expenses_from?: string | null; vendor_hints?: unknown }
 
 // What the booking says about a line, in the words the page shows
 const deDay = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
@@ -58,11 +65,20 @@ export const LINE_TEXT = {
   notBusiness: (iban: string) => `Konto ${iban || '—'} ist keines deiner Geschäftskonten (Einstellungen → Buchungsregeln) — nicht gebucht`,
   currency: (currency: string) => `In ${currency}, nicht in Euro — in Bookamat selbst buchen`,
   accounts: (year: number) => `Konten von Bookamat ${year} nicht ladbar — nichts gebucht`,
+  // D15 (1): a debit no Buchungsregel and no fixed rule books, on a business Steuerkonto, without
+  // a Beleg and without „ohne Beleg“ (lib/expenses/ai-answer.ts belegRequired)
+  receiptRequired: BELEG_REQUIRED_TEXT,
   split: 'Eine Aufteilung braucht mindestens zwei Zeilen',
   changed: 'Die Zeile hat sich seit der Anzeige geändert — Seite neu laden, prüfen, dann buchen',
   unconfirmed: 'Bookamat hat die Buchung noch nicht bestätigt — in zwei Minuten erneut buchen: Mado sieht dann zuerst in Bookamat nach',
   receiptDropped: 'Der Beleg aus Gmail gehört nach der gewählten Regel nicht zu dieser Zeile — nicht angehängt',
   noTime: 'Keine Zeit mehr in diesem Durchgang — nichts gesendet, erneut buchen',
+  // A line that needs its Beleg (D15 (1)) with one to attach: posted only once the Beleg is loaded
+  // and with time left for the post and the attach
+  receiptNoTime: 'Keine Zeit mehr, um zu buchen und den Beleg anzuhängen — nichts gesendet, erneut buchen',
+  receiptUnavailable: (why: string) => `Der Beleg lässt sich nicht anhängen (${why}) — nichts gebucht: Beleg neu anhängen, dann buchen`,
+  // A booking found from an earlier attempt (its answer was lost): its Beleg was not attached then
+  receiptNotAttached: 'Beleg nicht angehängt — „Beleg anhängen“ an der Zeile',
   inProgress: 'Diese Zeile wird gerade gebucht, oder sie ist nicht mehr offen',
   madoBooking: (title: string, id: number) => `In Bookamat schon für einen Beleg aus Mado gebucht („${title}“, #${id}) — dort erfasst, hier nicht buchen`,
   noRevenueAccount: 'Kein Ertragskonto gewählt',
@@ -86,9 +102,11 @@ export type LineResult =
   | { id: string; status: 'duplicate'; existing: DuplicateMatch }
   | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
-  | { id: string; status: 'error'; error: string; code?: string; problems?: BookingProblem[] }
+  // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable)
+  | { id: string; status: 'error'; error: string; code?: string; problems?: BookingProblem[]; reason?: string }
 
-export type LoadReceipt = (line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>) => Promise<{ bytes: Uint8Array; name: string | null } | null>
+export type LoadedReceipt = { bytes: Uint8Array; name: string | null }
+export type LoadReceipt = (line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>) => Promise<LoadedReceipt | null>
 
 // A line to book, with the fingerprint of the booking the page showed for it
 export type BookEntry = { id: string; fingerprint?: string | null }
@@ -159,6 +177,8 @@ export async function bookLines(
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
   const rules = (ruleData ?? []) as BookingRule[]
+  // Claude's stored answers are checked as the page checked them: the vendor hints in effect
+  const ai: AiContext = { hints: vendorHintsInEffect(settings.vendor_hints) }
 
   // Credits recorded on an invoice in the „Einnahmen“ tab are that invoice's money (8b books it)
   const keys = [...byId.values()].map(l => l.line_key)
@@ -184,10 +204,10 @@ export async function bookLines(
   const open = [...byId.values()].filter(l => l.status === 'open').flatMap(l => {
     try {
       const l2 = listsOf(yearOf(l, lineTransaction(l)))
-      return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2) }]
+      return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2, ai) }]
     } catch { return [] }
   })
-  const dup = await checkDuplicates(supabase, creds, open, rules, listsOf, opts.deadline)
+  const dup = await checkDuplicates(supabase, creds, open, rules, listsOf, opts.deadline, ai)
   const builtOf = new Map(open.map(o => [o.id, o.built]))
 
   const results: LineResult[] = []
@@ -202,8 +222,10 @@ export async function bookLines(
   }
   return results
 
-  // Everything the booking checks before anything is posted: a refusal, or the payload
-  type Prepared = { result: LineResult } | { payload: BookingPayload; problems: BookingProblem[]; year: number; kind: BankBookingKind; receipt: boolean }
+  // Everything the booking checks before anything is posted: a refusal, or the payload. `receipt`:
+  // the line has a Beleg the booking attaches; `beleg`: that Beleg must be attached — the safety net
+  // of D15 (1) covers the line as the owner left it, or its Buchungsregel asks for a Beleg.
+  type Prepared = { result: LineResult } | { payload: BookingPayload; problems: BookingProblem[]; year: number; kind: BankBookingKind; receipt: boolean; beleg: boolean }
   function prepare(line: StoredLine, entry: BookEntry): Prepared {
     const kind = lineKind(line)
     const ek = engineKind(kind)
@@ -223,7 +245,7 @@ export async function bookLines(
     if (currency !== 'EUR') return { result: error(line.id, LINE_TEXT.currency(currency), 'currency') }
 
     const vendors = vendorsOf(rules, yearLists)
-    const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists)
+    const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists, ai)
     const ov = (built.row.override ?? {}) as Record<string, string>
     if (built.kind === 'expense') {
       if ((built.row.booking_lines?.length ?? 0) === 1) return { result: error(line.id, LINE_TEXT.split, 'split') }
@@ -251,7 +273,17 @@ export async function bookLines(
     const match = checked.duplicate_of ?? null
     if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
     if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
-    return { payload, problems, year, kind, receipt: receiptKept(line, built.kind === 'expense' ? built.row : null) }
+    // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
+    // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
+    // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt)
+    const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
+    if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
+      return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }
+    }
+    // The Beleg the safety net asks for goes with the booking or nothing is posted; a Buchungsregel's
+    // receipt is attached after the post as before (9b: as time allows, said in the result)
+    const beleg = receipt && built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, false)
+    return { payload, problems, year, kind, receipt, beleg }
   }
 
   async function bookLine(line: StoredLine, entry: BookEntry): Promise<LineResult> {
@@ -323,12 +355,14 @@ export async function bookLines(
 
     try {
       // 1. Booked already: a booking recorded on this line whose line was not marked
-      const { data: ledger, error: ledgerErr } = await supabase.from('bookamat_bookings').select('year, booking_id, booked_on, amount').eq('bank_line_id', line.id)
+      const { data: ledger, error: ledgerErr } = await supabase.from('bookamat_bookings').select('year, booking_id, booked_on, amount, pdf_attached_at').eq('bank_line_id', line.id)
       if (ledgerErr) throw new BookamatError('database', ledgerErr.message)
-      const mine = (ledger ?? [])[0] as { year: number; booking_id: string; booked_on: string | null; amount: number } | undefined
+      const mine = (ledger ?? [])[0] as { year: number; booking_id: string; booked_on: string | null; amount: number; pdf_attached_at?: string | null } | undefined
       if (mine) {
         await markBooked(String(mine.booking_id))
-        return booked(String(mine.booking_id), { year: mine.year, kind: lineKind(line), booking_id: String(mine.booking_id), amount: Number(mine.amount), date: mine.booked_on ?? String(line.booked_on), title: '', at: claimedAt }, { recovered: true })
+        return booked(String(mine.booking_id), { year: mine.year, kind: lineKind(line), booking_id: String(mine.booking_id), amount: Number(mine.amount), date: mine.booked_on ?? String(line.booked_on), title: '', at: claimedAt }, {
+          recovered: true, receiptError: line.receipt_path && !mine.pdf_attached_at ? LINE_TEXT.receiptNotAttached : null,
+        })
       }
 
       // 2. An earlier attempt whose outcome is open: recorded if Bookamat has it; taken as never
@@ -338,7 +372,8 @@ export async function bookLines(
         const found = pending.booking_id ?? await findLineBooking(supabase, creds, pending, opts.deadline)
         if (found) {
           await record(pending, found)
-          return booked(found, pending, { recovered: true })
+          // The attempt that posted it never got to the attach
+          return booked(found, pending, { recovered: true, receiptError: line.receipt_path ? LINE_TEXT.receiptNotAttached : null })
         }
         if (Date.now() - Date.parse(pending.at) < UNCONFIRMED_MS) return error(line.id, LINE_TEXT.unconfirmed, 'unconfirmed')
         if (!await saveJournal(null)) throw new BookamatError('in_progress', LINE_TEXT.inProgress, 409)
@@ -347,6 +382,19 @@ export async function bookLines(
       // 3. The checks
       const prep = prepare(line, entry)
       if ('result' in prep) return prep.result
+
+      // A Beleg the line needs is loaded before anything is posted, with time left for the post
+      // and the attach — else nothing is posted: a booking that needs its Beleg never goes to
+      // Bookamat without it
+      const minPost = prep.beleg ? MIN_POST_MS + MIN_ATTACH_MS : MIN_POST_MS
+      const noTime = () => (prep.beleg ? error(line.id, LINE_TEXT.receiptNoTime, 'receipt_no_time') : error(line.id, LINE_TEXT.noTime, 'timeout'))
+      let file: LoadedReceipt | null = null
+      if (prep.beleg) {
+        if (opts.deadline && opts.deadline - Date.now() < minPost) return noTime()
+        const loaded = await loadAttachable(line, opts.loadReceipt)
+        if ('error' in loaded) return { id: line.id, status: 'error', error: LINE_TEXT.receiptUnavailable(loaded.error), code: 'receipt_unavailable', reason: loaded.error }
+        file = loaded.file
+      }
 
       // 4. The post: journaled first; Bookamat refusing it for a cause it names is corrected
       let payload: BookingPayload = { ...prep.payload, title: prep.payload.title.trim() }
@@ -361,18 +409,20 @@ export async function bookLines(
       const journal: BankLinePending = {
         year: prep.year, kind: prep.kind, booking_id: null, amount: prep.kind === 'expense' ? -total : total, date: payload.date, title: payload.title, at: new Date().toISOString(),
       }
-      if (opts.deadline && opts.deadline - Date.now() < MIN_POST_MS) return error(line.id, LINE_TEXT.noTime, 'timeout')
+      if (opts.deadline && opts.deadline - Date.now() < minPost) return noTime()
       if (!await saveJournal(journal)) throw new BookamatError('in_progress', `${LINE_TEXT.inProgress} — nichts gesendet`, 409)
 
+      // A post whose Beleg must follow may not use the time the attach needs
+      const postDeadline = opts.deadline && prep.beleg ? opts.deadline - MIN_ATTACH_MS : opts.deadline
       let bookingId: string | null = null
       for (let attempt = 1; !bookingId; attempt++) {
-        if (opts.deadline && opts.deadline - Date.now() < MIN_POST_MS) {
+        if (opts.deadline && opts.deadline - Date.now() < minPost) {
           // Nothing of this attempt was sent (a refused post books nothing)
           await saveJournal(null)
-          return error(line.id, LINE_TEXT.noTime, 'timeout')
+          return noTime()
         }
         try {
-          const answer = await bookamatFetch<{ id?: unknown }>(creds, prep.year, 'bookings/', { method: 'POST', body: payload, deadline: opts.deadline })
+          const answer = await bookamatFetch<{ id?: unknown }>(creds, prep.year, 'bookings/', { method: 'POST', body: payload, deadline: postDeadline })
           bookingId = validId(answer?.id)
           if (!bookingId) throw new BookamatError('unconfirmed', 'Bookamat hat die Buchung angenommen, aber keine Nummer genannt', 0)
         } catch (err) {
@@ -403,7 +453,10 @@ export async function bookLines(
       await record(journal, bookingId)
 
       let receiptError: string | null = null
-      if (prep.receipt && opts.loadReceipt) {
+      if (file) {
+        // The Beleg loaded before the post, in the time kept for it
+        receiptError = await attachFile(supabase, creds, line, prep.year, bookingId, payload, file, opts.deadline)
+      } else if (prep.receipt && opts.loadReceipt) {
         receiptError = opts.deadline && opts.deadline - Date.now() < MIN_ATTACH_MS
           ? 'Beleg nicht angehängt (keine Zeit mehr) — „Beleg anhängen“ an der Zeile'
           : await attachTo(supabase, creds, line, prep.year, bookingId, payload, opts.loadReceipt, opts.deadline)
@@ -417,14 +470,42 @@ export async function bookLines(
 
 const emptyPayload = (): BookingPayload => ({ title: '', date: '', date_invoice: null, amounts: [], vatin: '', country: '', description: '' })
 
+// A line's Beleg loaded before its booking is posted, as bookamat keeps it (PDF, JPG, PNG, GIF):
+// the file, or why it cannot be attached
+async function loadAttachable(line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>, loadReceipt?: LoadReceipt): Promise<{ file: LoadedReceipt } | { error: string }> {
+  if (!loadReceipt) return { error: 'nicht ladbar' }
+  try {
+    const file = await loadReceipt(line)
+    if (!file || !file.bytes?.length) return { error: 'nicht gefunden' }
+    const named = attachmentName(file.bytes, 'Beleg', file.name)
+    if (named.error !== undefined) return { error: named.error }
+    return { file }
+  } catch (err) {
+    return { error: errorText(err).slice(0, 200) }
+  }
+}
+
 // The Beleg, after the booking exists: a failure never fails the line, it is said
 async function attachTo(
   supabase: SupabaseClient, creds: BookamatCredentials, line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>,
   year: number, bookingId: string, payload: Pick<BookingPayload, 'title' | 'date'>, loadReceipt: LoadReceipt, deadline?: number,
 ): Promise<string | null> {
+  let file: LoadedReceipt | null
   try {
-    const file = await loadReceipt(line)
-    if (!file) return 'Beleg nicht gefunden — nicht angehängt'
+    file = await loadReceipt(line)
+  } catch (err) {
+    return `Beleg nicht angehängt (${errorText(err)})`.slice(0, 300)
+  }
+  if (!file) return 'Beleg nicht gefunden — nicht angehängt'
+  return attachFile(supabase, creds, line, year, bookingId, payload, file, deadline)
+}
+
+// A loaded Beleg attached to the booking, its attachment recorded; a failure is said, never thrown
+async function attachFile(
+  supabase: SupabaseClient, creds: BookamatCredentials, line: Pick<BankLine, 'id'>,
+  year: number, bookingId: string, payload: Pick<BookingPayload, 'title' | 'date'>, file: LoadedReceipt, deadline?: number,
+): Promise<string | null> {
+  try {
     const named = attachmentName(file.bytes, `${payload.title}_${payload.date}`.replace(/\s+/g, '_'), file.name)
     if (named.error !== undefined) return named.error
     await bookamatFetch(creds, year, 'bookings/attachments/', {

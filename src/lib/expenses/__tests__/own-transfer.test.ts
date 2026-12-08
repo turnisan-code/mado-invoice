@@ -35,7 +35,7 @@ const SAME_LINE = `Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX ${PRI
 const END_OF_TEXT = `Abbuchung SEPA-Zahlung (EU-Raum) VB/900002044|NTSBDEB1XXX ${PRIVATE} Konrad Testmann`
 const NEXT_LINE = 'Gutschrift Echtzeitüberweisung FE/900001009|BKAUATWWXXX LT121000011101001000|Beispiel GmbH'
 const RENT = `Abbuchung Dauerauftrag BG/900001021|BKAUATWWXXX ${OTHER} Mustermann Max|Büromiete Musterstraße 1Konrad Testmann`
-const POLICY = `Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/900001022|BKAUATWWXXX ${PRIVATE}|Muster Versicherung Speziale Krankenversich`
+const POLICY = `Nulltarifversicherung Optik, Praemie 07/2026 bis 06/20|27, Vers.-Nr.9100000000, Testmann Konrad|OG/900001022|BKAUATWWXXX ${PRIVATE}|Muster Versicherung AG Krankenversich`
 const FINANZAMT = 'Abbuchung Echtzeitüberweisung FE/900001019|GB29NWBK60161331926819 Wien 3/6/7/11/15 Schwechat Gerasd|2601/03+10000E'
 const CARD = 'Bezahlung Karte MC/900001027|E-COMM 9,57 USD 0,00 01.11. 23:26|ADOBE SYSTEMS SOFTWARE\\SAGGAR'
 
@@ -185,7 +185,7 @@ describe('ownTransfer — a transfer between this account and one of the owner�
     assert.equal(ref('Rg 4711 Studio'), 'Rg 4711')
     assert.equal(ref('Rechnung 987654321098'), 'Rechnung 987654321098')
     assert.equal(ref('Rechnungsnr. 123'), 'Rechnungsnr. 123')
-    assert.equal(ref('INV-260820-24'), 'INV-260820-24')
+    assert.equal(ref('INV-123456-78'), 'INV-123456-78')
     assert.equal(ref('Private Auszahlung'), null)
     assert.equal(ref('Ware 2026 Kern 12'), null)
   })
