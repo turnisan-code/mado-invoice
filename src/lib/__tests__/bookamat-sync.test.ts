@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { autoSyncBookamat, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
+import { resetGate, setGateClock } from '@/lib/bookamat-gate'
 
 const DOC = '00000000-0000-4000-8000-000000000001'
 const P1 = '00000000-0000-4000-8000-0000000000b1'
@@ -29,12 +30,16 @@ const income = (id: number, date: string, title: string, amount: string) =>
   ({ id, status: '1', title, date, description: '', amounts: [{ group: '1', amount }] })
 
 type World = {
-  // A year's bookings as Bookamat lists them; 'fail' answers 500, 'missing' 404.
-  years?: Record<number, unknown[] | 'fail' | 'missing'>
+  // A year's bookings as Bookamat lists them; 'fail' answers 500, 'missing' 404, 'limit' Bookamat's
+  // hourly limit (429).
+  years?: Record<number, unknown[] | 'fail' | 'missing' | 'limit'>
+  // 'limit': the account lists answer Bookamat's hourly limit (429).
+  lists?: 'limit'
   // `on: 'line'`: recorded on a statement line (PR 9a), not on a document
   recordedElsewhere?: { year: number; booking_id: string; on?: 'line' }[]
-  // What a post answers: 'ok' (default) or a 502 from a gateway
-  postAnswer?: 'ok' | '502'
+  // What a post answers: 'ok' (default), a 502 from a gateway, or a 429: another request of the
+  // user running ('parallel', every time) or the hourly limit ('limit')
+  postAnswer?: 'ok' | '502' | 'parallel' | 'limit'
   // Another sync took the claim over before the journal was written.
   claimLost?: boolean
   payments?: typeof doc.payments
@@ -59,6 +64,19 @@ afterEach(() => {
   if (saved === undefined) delete process.env.VERCEL_ENV
   else process.env.VERCEL_ENV = saved
   globalThis.fetch = realFetch
+  resetGate()
+})
+
+// Bookamat's 429 bodies as documented (since 30 Nov 2026), the limit with its Retry-After.
+const parallel429 = () => new Response('{"detail": "Parallel requests are not allowed. Please wait for the response of your previous request."}', { status: 429 })
+const limit429 = () => new Response('{"detail": "Request was throttled."}', { status: 429, headers: { 'Retry-After': '600' } })
+// The gate's waits before sending again pass at once; a wait for the turn takes real time.
+const quickResends = () => setGateClock({
+  sleep: (ms, signal) => (signal ? new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+  }) : Promise.resolve()),
+  random: () => 0,
 })
 
 function setup(world: World) {
@@ -84,6 +102,7 @@ function setup(world: World) {
     const path = url.replace('https://www.bookamat.com/api/v1/at/', '')
     log.push(`http ${method} ${path}`)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    if (path.includes('preferences/') && world.lists === 'limit') return limit429()
     if (path.includes('preferences/bankaccounts/')) return json({ results: [{ id: 11, title: 'Geschäftskonto' }], next: null })
     if (path.includes('preferences/costaccounts/')) return json({ results: [{ id: 22, title: 'Einnahmen' }], next: null })
     if (path.includes('preferences/purchasetaxaccounts/')) return json({ results: [{ id: 88, title: 'Umsatzsteuer Inland' }], next: null })
@@ -92,11 +111,14 @@ function setup(world: World) {
       const list = world.years?.[Number(yearRead[1])] ?? []
       if (list === 'fail') return new Response('{"detail":"Server error"}', { status: 500 })
       if (list === 'missing') return new Response('{"detail":"Nicht gefunden."}', { status: 404 })
+      if (list === 'limit') return limit429()
       return json({ count: list.length, next: null, results: list })
     }
     if (method === 'GET' && /^2026\/bookings\/\?title=/.test(path)) return json({ count: (world.titled ?? []).length, next: null, results: world.titled ?? [] })
     if (method === 'POST' && path === '2026/bookings/') {
       if (world.postAnswer === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
+      if (world.postAnswer === 'parallel') return parallel429()
+      if (world.postAnswer === 'limit') return limit429()
       bodies.push(JSON.parse(String(init?.body)))
       return json({ id: 99000 + bodies.length }, 201)
     }
@@ -407,5 +429,79 @@ test('„Buchung vergessen“ forgets only what is recorded here and gone from B
     const gone = world({ id: 'r1' }, answer)
     assert.equal(await resetBookamatSync(gone.client, DOC, target, creds), null)
     assert.equal(gone.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'delete'), true)
+  }
+})
+
+// ─── Bookamat refusing for now (429, since 30 Nov 2026) ─────────────────────────────────────────
+
+const LIMIT_TEXT = /^Anfragelimit von Bookamat erreicht \(pro Stunde oder Tag\) — wieder ab ca\. (\d\d\.\d\d\. )?\d\d:\d\d\.$/
+
+test('a booking Bookamat refuses for its limit books nothing: the journal goes, the document says until when (503)', async () => {
+  quickResends()
+  const db = setup({ postAnswer: 'limit' })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(!res.ok && res.code, 'rate_limited')
+  assert.equal(!res.ok && res.status, 503)
+  // A limit with a long Retry-After is not waited out: one post, refused
+  assert.equal(posts().length, 1)
+  // Written before the post, taken back after the refusal: nothing is left „not confirmed yet“
+  const journal = db.ops.filter(o => o.table === 'documents' && o.action === 'update' && 'bookamat_pending' in (o.values as object))
+    .map(o => (o.values as { bookamat_pending: unknown[] | null }).bookamat_pending)
+  assert.equal(journal.length, 2)
+  assert.ok(Array.isArray(journal[0]))
+  assert.equal(journal[1], null)
+  assert.deepEqual(log.filter(l => l === 'db documents update bookamat_pending' || l.startsWith('http POST')), [
+    'db documents update bookamat_pending', 'http POST 2026/bookings/', 'db documents update bookamat_pending',
+  ])
+  const stored = db.ops.find(o => o.table === 'documents' && o.action === 'update' && 'bookamat_error' in (o.values as object))
+  assert.match(String((stored?.values as { bookamat_error: string }).bookamat_error), LIMIT_TEXT)
+})
+
+test('a booking Bookamat keeps refusing as a parallel request is sent three times, then busy: nothing booked', async () => {
+  quickResends()
+  const db = setup({ postAnswer: 'parallel' })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(!res.ok && res.code, 'busy')
+  assert.equal(!res.ok && res.status, 503)
+  assert.equal(posts().length, 3)
+  assert.equal(journalWrites().length, 2)
+  assert.equal(db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'), false)
+  const stored = db.ops.find(o => o.table === 'documents' && o.action === 'update' && 'bookamat_error' in (o.values as object))
+  assert.match(String((stored?.values as { bookamat_error: string }).bookamat_error), /^Bookamat war gerade mit einer anderen Anfrage deines Kontos beschäftigt/)
+})
+
+test('the duplicate search refused for now books nothing and says why', async () => {
+  quickResends()
+  const db = setup({ years: { 2026: 'limit' } })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(!res.ok && res.code, 'duplicate_check_failed')
+  assert.equal(!res.ok && res.detail?.cause, 'rate_limited')
+  assert.deepEqual(posts(), [])
+  const stored = db.ops.find(o => o.table === 'documents' && o.action === 'update' && 'bookamat_error' in (o.values as object))
+  assert.match(String((stored?.values as { bookamat_error: string }).bookamat_error), /darum wurde nichts gebucht \(Anfragelimit von Bookamat erreicht/)
+})
+
+test('the daily job stops when Bookamat refuses for now (the lists, or the duplicate search); the rest waits', async () => {
+  const thisYear = Number(new Date().toISOString().slice(0, 4))
+  const SECOND = '00000000-0000-4000-8000-000000000004'
+  const first = { ...doc, mcp_payments_at: null, payments: [{ id: P1, date: `${thisYear}-01-15`, amount: 840, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
+  const second = { ...first, id: SECOND, number: 'RN-209906002', payments: [{ id: P2, date: `${thisYear}-01-20`, amount: 840, kind: 'payment', method: 'bank' }] }
+  for (const refuse of ['lists', 'search'] as const) {
+    resetGate()
+    quickResends()
+    log = []
+    const db = fakeSupabase((op: Op) => {
+      if (op.table === 'documents' && op.action === 'select') return { data: op.single ? (op.filters.some(f => f[2] === SECOND) ? second : first) : [first, second] }
+      if (op.table === 'documents' && op.action === 'update' && op.returning) return { data: [{ bookamat_pending: null }] }
+      if (op.table === 'bookamat_bookings' && op.action === 'select') return { data: [] }
+      return { error: null }
+    })
+    setup(refuse === 'lists' ? { lists: 'limit' } : { years: { [thisYear]: 'limit' } })
+    const results = await autoSyncBookamat(db.client, { ...settings, bookamat_accounts_year: thisYear } as BookamatSettings, async () => { throw new Error('no PDF here') })
+    assert.deepEqual(results.map(r => [r.number, r.ok]), [['RN-209906001', false]], refuse)
+    assert.match(String(results[0].error), /Anfragelimit von Bookamat erreicht/)
+    assert.deepEqual(posts(), [])
+    // The lists: one request, refused; the rest of the run sends nothing
+    if (refuse === 'lists') assert.deepEqual(log.filter(l => l.startsWith('http')), [`http GET ${thisYear}/preferences/bankaccounts/?format=json`])
   }
 })
