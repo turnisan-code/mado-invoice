@@ -395,8 +395,8 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - by itself, after a statement upload, for the open debits without a rule, from the
     switch-over date on, once the line's Gmail search has ended, one line at a time. A line the
     owner has decided (ticked, filled in, „ohne Beleg“) is left alone. A failed ask is tried again
-    at most twice. If Bookamat's lists can't be read, this run stops, and the lines it didn't reach
-    wait for „KI fragen“;
+    at most twice. If Bookamat's lists can't be read (also when Bookamat doesn't have the line's
+    year yet), this run stops, and the lines it didn't reach wait for „KI fragen“;
   - credits only on „KI fragen“.
 
   One ask per line runs at a time (`bank_lines.ai_claim`).
