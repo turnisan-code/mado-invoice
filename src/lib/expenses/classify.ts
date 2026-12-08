@@ -8,7 +8,8 @@
 // the line is booked in, and the past bookings as examples — Bookmatic's getRecentBookings: the
 // last 12 months from each year's books the months touch, newest year first, 50 for a debit (its
 // expense bookings are taught, their accounts found by title in the line's year), 100 for a credit
-// (the first 10 income bookings are taught). The receipt's text is the one the line keeps (9b's
+// (the first 10 income bookings are taught). The lists and the examples one ask read serve the asks
+// after it for up to 10 minutes (reusedRead). The receipt's text is the one the line keeps (9b's
 // search, or the PDF attached from its list). Nothing is ever written to Bookamat.
 //
 // Claude's answer is kept on the line as it came (bank_lines.ai_answer) with the hash of what it
@@ -63,6 +64,8 @@ export const EXPENSE_EXAMPLES = 50
 export const INCOME_EXAMPLES = 100
 // An ask's claim on its line (bank_lines.ai_claim) this old is taken as gone: the route ends at 60 s
 export const AI_CLAIM_TTL_MS = 90_000
+// How long the year's lists and the examples one ask read serve the asks after it (reusedRead)
+export const READS_REUSE_MS = 10 * 60_000
 
 export const CLASSIFY_TEXT = {
   booked: 'Diese Zeile ist schon gebucht — nichts gefragt',
@@ -174,6 +177,44 @@ export async function readRecentBookings(creds: BookamatCredentials, limit: numb
   }
   return out
 }
+
+// What the asks read from Bookamat, reused between them (the owner's „go easy“ for 9c, under
+// Bookamat's limit of one request at a time): the year's lists and the examples one ask read serve
+// the asks after it for up to 10 minutes while this server instance stays warm — one read for a
+// run of asks, where each ask read four lists and the examples. Kept as the promise, so asks at
+// the same moment share one read. A read that fails is dropped at once (the next ask reads again);
+// an ask that joined a read another ask started, which then failed, reads on its own. Nothing else
+// reuses them: a booking (lib/expenses/book.ts) and the statement page read the lists afresh. The
+// asks only read them and never change them (one ask's lists are the next one's).
+type KeptRead = { at: number; read: Promise<unknown> }
+const KEPT_READS = new Map<string, KeptRead>()
+
+/** Forgets what was read (tests: a new stand-in Bookamat) */
+export function forgetKeptReads(): void {
+  KEPT_READS.clear()
+}
+
+async function reusedRead<T>(key: string, now: () => number, read: () => Promise<T>): Promise<T> {
+  const t = now()
+  const fresh = (k: KeptRead) => k.at <= t && t - k.at < READS_REUSE_MS
+  const kept = KEPT_READS.get(key)
+  if (kept && fresh(kept)) {
+    try {
+      return await (kept.read as Promise<T>)
+    } catch {
+      // That read failed (perhaps another ask's, timed by that ask): this ask reads on its own
+    }
+  }
+  for (const [k, v] of KEPT_READS) if (!fresh(v)) KEPT_READS.delete(k)
+  const entry: KeptRead = { at: t, read: read() }
+  KEPT_READS.set(key, entry)
+  entry.read.catch(() => {
+    if (KEPT_READS.get(key) === entry) KEPT_READS.delete(key)
+  })
+  return entry.read as Promise<T>
+}
+const listsKey = (creds: BookamatCredentials, year: number) => JSON.stringify(['lists', creds.username, creds.country, year])
+const examplesKey = (creds: BookamatCredentials, limit: number, today: string) => JSON.stringify(['examples', creds.username, creds.country, limit, today])
 
 async function loadLine(supabase: SupabaseClient, lineId: string): Promise<StoredLine> {
   const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('id', lineId).maybeSingle()
@@ -300,7 +341,7 @@ export async function classifyLine(
   const readsUntil = started + READS_BUDGET_MS
   let lists: BookamatAccounts
   try {
-    lists = await readExpenseAccounts(creds, year, readsUntil)
+    lists = await reusedRead(listsKey(creds, year), now, () => readExpenseAccounts(creds, year, readsUntil))
   } catch (err) {
     throw refuse('accounts', CLASSIFY_TEXT.accounts(year, err instanceof Error ? err.message : String(err)), 502)
   }
@@ -326,9 +367,10 @@ export async function classifyLine(
 
   // The ask itself: the examples, Claude, the answer kept
   async function askClaude(claimedAt: string | null): Promise<ClassifyLineResult> {
-    // The examples, once; unreadable: none („Buchungshistorie nicht abrufbar“)
+    // The examples, once (or as an ask before read them); unreadable: none („Buchungshistorie nicht abrufbar“)
     const today = new Date(now()).toISOString().slice(0, 10)
-    const examples = await readRecentBookings(creds, debit ? EXPENSE_EXAMPLES : INCOME_EXAMPLES, today, readsUntil).catch(() => null)
+    const limit = debit ? EXPENSE_EXAMPLES : INCOME_EXAMPLES
+    const examples = await reusedRead(examplesKey(creds, limit, today), now, () => readRecentBookings(creds, limit, today, readsUntil)).catch(() => null)
 
     // Claude, within the request's time
     const deadline = started + CLASSIFY_BUDGET_MS

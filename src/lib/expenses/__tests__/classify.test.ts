@@ -4,12 +4,12 @@ import './owner'
 // and given to Claude, what is kept and where, the refusals, `auto` before the switch-over and
 // once only (a failure at most twice again), a dry run that writes nothing, a failure that never
 // replaces a usable answer, one ask at a time (the claim), a late ask that never overwrites a newer
-// answer, no ask without the owner's UID, a credit, and Bookmatic's getRecentBookings. Made-up
-// accounts, names, IBANs, stamps and credentials only.
+// answer, no ask without the owner's UID, a credit, Bookamat's lists and examples reused between
+// asks, and Bookmatic's getRecentBookings. Made-up accounts, names, IBANs, stamps and credentials only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { classifyLine, readRecentBookings, ClassifyError, CLASSIFY_TEXT, type ClassifyDeps, type ClassifyLineResult, type ClassifySettings } from '../classify'
+import { classifyLine, forgetKeptReads, readRecentBookings, ClassifyError, CLASSIFY_TEXT, READS_REUSE_MS, type ClassifyDeps, type ClassifyLineResult, type ClassifySettings } from '../classify'
 import { aiInputsHash, lineAiInputs } from '../ai-answer'
 import { DEFAULT_VENDOR_HINTS } from '../vendor-hints'
 import { pastYearWindow } from '../duplicates'
@@ -105,6 +105,8 @@ beforeEach(() => { http = [] })
 afterEach(() => { globalThis.fetch = realFetch })
 
 function setup(world: World) {
+  // A new stand-in Bookamat: nothing an earlier test read is reused
+  forgetKeptReads()
   const db = fakeSupabase((op: Op) => {
     if (op.table === 'bank_lines' && op.action === 'select') return { data: hasFilter(op, 'eq', 'id', world.line.id) ? world.line : null }
     if (op.table === 'booking_rules') return { data: RULES }
@@ -454,6 +456,98 @@ describe('classifyLine — the owner’s UID, the vendor hints in effect (review
     const { deps, calls } = claude()
     classified(await run(db, deps, {}, { ...SETTINGS, vendor_hints: [] } as ClassifySettings))
     assert.equal((calls[0].input as ExpenseClassifierInput).vendorHints, DEFAULT_VENDOR_HINTS)
+  })
+})
+
+describe('classifyLine — Bookamat’s lists and examples reused between asks (the owner’s „go easy“)', () => {
+  // The stand-in classifier freezes what it was given, all the way down: an ask that changed the
+  // shared lists or examples in place would throw
+  const deepFreeze = (v: unknown): void => {
+    if (!v || typeof v !== 'object' || Object.isFrozen(v)) return
+    Object.freeze(v)
+    for (const x of Object.values(v)) deepFreeze(x)
+  }
+  const freezing = () => {
+    const c = claude()
+    const { expense, income } = c.deps
+    c.deps.expense = (input, opts) => { deepFreeze(input.accounts); deepFreeze(input.pastBookings); return expense(input, opts) }
+    c.deps.income = (input, opts) => { deepFreeze(input.lists); deepFreeze(input.examples); return income(input, opts) }
+    return c
+  }
+  const listsOf = (c: ReturnType<typeof claude>) =>
+    c.calls.map(x => (x.kind === 'expense' ? (x.input as ExpenseClassifierInput).accounts : (x.input as IncomeClassifierInput).lists))
+  // Bookamat's reads so far: the lists' years, the examples' limits
+  const reads = () => ({
+    lists: http.filter(h => h.path.startsWith('preferences/')).map(h => h.year),
+    examples: http.filter(h => h.path.startsWith('bookings/')).map(h => Number(/limit=(\d+)/.exec(h.path)![1])),
+  })
+  const LINES_2026 = [2026, 2026, 2026, 2026]
+  const CREDIT_2026 = (): BankLine => bankLine({}, CREDIT_TEXT, 480)
+  const DEBIT_2025 = (): BankLine => bankLine({ cells: [OWN, DEBIT_TEXT, '15.06.2025', '15.06.2025', '-49,90', 'EUR'], booked_on: '2025-06-15' })
+
+  test('a run of asks — by itself, a click, a dry run, a credit — reads the year’s four lists once and the examples once per kind, all GET; none changes them', async () => {
+    const world: World = { line: bankLine() }
+    const db = setup(world)
+    const c = freezing()
+    classified(await run(db, c.deps, { auto: true }))
+    classified(await run(db, c.deps))
+    classified(await run(db, c.deps, { dryRun: true }))
+    world.line = CREDIT_2026()
+    classified(await run(db, c.deps))
+    assert.deepEqual(c.calls.map(x => x.kind), ['expense', 'expense', 'expense', 'income'])
+    assert.deepEqual(reads(), { lists: LINES_2026, examples: [50, 100] })
+    assert.ok(http.every(h => h.method === 'GET'))
+    // The very lists of the first ask, every time; the debits' examples too
+    const lists = listsOf(c)
+    assert.ok(lists.every(l => l === lists[0]))
+    const past = c.calls.filter(x => x.kind === 'expense').map(x => (x.input as ExpenseClassifierInput).pastBookings)
+    assert.ok(past[0]?.length === 50 && past.every(p => p === past[0]))
+    assert.equal((c.calls[3].input as IncomeClassifierInput).examples?.length, 100)
+  })
+
+  test('asks at the same moment share one read', async () => {
+    const db = setup({ line: bankLine() })
+    const c = claude()
+    await Promise.all([run(db, c.deps), run(db, c.deps)])
+    assert.equal(c.calls.length, 2)
+    assert.deepEqual(reads(), { lists: LINES_2026, examples: [50] })
+  })
+
+  test('a read that failed is not kept: the next ask reads again', async () => {
+    const world: World = { line: bankLine(), accountsFail: true, bookingsFail: true }
+    const db = setup(world)
+    const c = claude()
+    await assert.rejects(run(db, c.deps), (e: unknown) => e instanceof ClassifyError && e.code === 'accounts' && e.status === 502)
+    assert.equal(c.calls.length, 0)
+    // The lists read again; the examples fail: Claude is asked without them
+    world.accountsFail = false
+    let before = reads()
+    classified(await run(db, c.deps))
+    assert.deepEqual(reads().lists.slice(before.lists.length), LINES_2026)
+    assert.equal((c.calls[0].input as ExpenseClassifierInput).pastBookings, null)
+    // The lists kept, the examples read again
+    world.bookingsFail = false
+    before = reads()
+    classified(await run(db, c.deps))
+    assert.deepEqual([reads().lists.length, reads().examples.slice(before.examples.length)], [before.lists.length, [50]])
+    assert.equal((c.calls[1].input as ExpenseClassifierInput).pastBookings?.length, 50)
+  })
+
+  test('after 10 minutes they are read again, and a line of another year reads that year’s lists', async () => {
+    const world: World = { line: bankLine() }
+    const db = setup(world)
+    const c = claude()
+    const t0 = Date.now()
+    classified(await run(db, c.deps, { now: () => t0 }))
+    classified(await run(db, c.deps, { now: () => t0 + READS_REUSE_MS - 1 }))
+    assert.deepEqual(reads().lists, LINES_2026)
+    classified(await run(db, c.deps, { now: () => t0 + READS_REUSE_MS }))
+    assert.deepEqual(reads().lists, [...LINES_2026, ...LINES_2026])
+    world.line = DEBIT_2025()
+    classified(await run(db, c.deps, { now: () => t0 + READS_REUSE_MS }))
+    assert.deepEqual(reads().lists, [...LINES_2026, ...LINES_2026, 2025, 2025, 2025, 2025])
+    const lists = listsOf(c)
+    assert.ok(lists[0] === lists[1] && lists[1] !== lists[2] && lists[2] !== lists[3])
   })
 })
 
