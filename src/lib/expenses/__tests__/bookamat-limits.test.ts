@@ -1,6 +1,7 @@
 import './owner'
-// Statement lines while Bookamat refuses for now (429, its rules since 30 Nov 2026): a post Bookamat
-// refuses books nothing and leaves no journal behind; the year's four lists go one at a time.
+// Statement lines under Bookamat's rules since 30 Nov 2026: a post Bookamat refuses for now (429)
+// or for its country books nothing and leaves no journal behind; the year's four lists go one at a
+// time.
 // A stand-in Supabase and a stand-in Bookamat that refuses a request while another one of the
 // user runs, as the real one does. Made-up accounts, names, IBANs, amounts and credentials only.
 import { afterEach, beforeEach, test } from 'node:test'
@@ -47,9 +48,12 @@ const PARALLEL = '{"detail": "Parallel requests are not allowed. Please wait for
 const savedEnv = process.env.VERCEL_ENV
 const realFetch = globalThis.fetch
 let log: string[] = []
+// The country of every booking posted, in order
+let countries: unknown[] = []
 beforeEach(() => {
   process.env.VERCEL_ENV = 'production'
   log = []
+  countries = []
   resetGate()
   // The gate's waits before sending again pass at once; a wait for the turn takes real time.
   setGateClock({
@@ -67,8 +71,9 @@ afterEach(() => {
   resetGate()
 })
 
-// Bookamat serving one request of the user at a time; a booking answers `post`.
-function bookamat(post: 'parallel' | 'limit' | 'ok' = 'ok') {
+// Bookamat serving one request of the user at a time; a booking answers `post` ('country': a 400
+// naming the country field; Bookamat's wording for it is not documented, this one is made up).
+function bookamat(post: 'parallel' | 'limit' | 'country' | 'ok' = 'ok') {
   let running = 0
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -85,6 +90,8 @@ function bookamat(post: 'parallel' | 'limit' | 'ok' = 'ok') {
     for (const [prefix, list] of Object.entries(LISTS)) if (path.startsWith(prefix)) return json({ results: list, next: null })
     if (method === 'GET' && path.startsWith('bookings/?')) return json({ results: [], next: null })
     if (method === 'POST' && path === 'bookings/') {
+      countries.push((JSON.parse(String(init?.body)) as { country?: unknown }).country)
+      if (post === 'country') return json({ country: ['Land passt nicht zu den Steuerkonten.'] }, 400)
       if (post === 'parallel') return new Response(PARALLEL, { status: 429 })
       if (post === 'limit') return new Response('{"detail": "Request was throttled."}', { status: 429, headers: { 'Retry-After': '600' } })
       return json({ id: 9001 }, 201)
@@ -93,14 +100,14 @@ function bookamat(post: 'parallel' | 'limit' | 'ok' = 'ok') {
   }) as typeof fetch
 }
 
-function database() {
+function database(rule: BookingRule = RULE) {
   return fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}${op.action === 'update' ? ` ${Object.keys(op.values as object).join(',')}` : ''}`)
     if (op.table === 'bank_lines' && op.action === 'select') {
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) return { data: LINE }
       return { data: [LINE] }
     }
-    if (op.table === 'booking_rules') return { data: [RULE] }
+    if (op.table === 'booking_rules') return { data: [rule] }
     if (op.table === 'documents') return { data: [] }
     if (op.table === 'payments') return { data: [] }
     if (op.table === 'bank_lines' && op.action === 'update' && op.returning) {
@@ -163,3 +170,18 @@ for (const [post, code, text] of [
     assert.equal(db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'), false)
   })
 }
+
+test('a country Bookamat refuses is sent once and named: nothing booked, no journal left (owner, 8 Dec 2026)', async () => {
+  bookamat('country')
+  const db = database({ ...RULE, country: 'DE' })
+  const [r] = await bookLines(db.client, SETTINGS, [{ id: 'l-cafe' }])
+  assert.equal(r.status, 'error', JSON.stringify(r))
+  assert.equal(r.status === 'error' ? r.error : '', 'Land „DE“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: Land passt nicht zu den Steuerkonten.)')
+  // Not changed, not dropped, not sent again
+  assert.deepEqual(countries, ['DE'])
+  const journal = journalWrites(db)
+  assert.equal(journal.length, 2)
+  assert.notEqual(journal[0], null)
+  assert.equal(journal[1], null)
+  assert.equal(db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'), false)
+})

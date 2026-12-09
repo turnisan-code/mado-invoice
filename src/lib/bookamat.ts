@@ -63,6 +63,17 @@ export function bookamatMessage(text: string): string {
   return text.trim().slice(0, 300) || 'Bookamat request failed'
 }
 
+// A booking Bookamat refused for its country (since 30 Nov 2026 the country must match the VAT
+// accounts) names the country it was sent with. Mado no longer changes or drops a refused country
+// and books again (the owner's decision of 8 Dec 2026): the owner corrects the country or the tax
+// account. null when no country was sent, or Bookamat's answer does not name the country field.
+export function countryRefusal(sent: unknown, body: unknown, message: string): string | null {
+  const country = sent && typeof sent === 'object' ? (sent as { country?: unknown }).country : undefined
+  if (typeof country !== 'string' || !country.trim()) return null
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !('country' in body)) return null
+  return `Land „${country.trim()}“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: ${message})`
+}
+
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
 export type BookamatCredentials = { username: string; apiKey: string; country: string }
@@ -155,7 +166,7 @@ export async function bookamatFetch<T = unknown>(
   const message = bookamatMessage(text)
   if (status === 401 || status === 403) throw new BookamatError('auth', message, status, {}, body)
   if (status === 404 && !path.startsWith('bookings/attachments')) throw new BookamatError('year_missing', message, status, { year }, body)
-  throw new BookamatError('bookamat', message, status, {}, body)
+  throw new BookamatError('bookamat', (status === 400 && countryRefusal(init.body, body, message)) || message, status, {}, body)
 }
 
 // ─── Accounts ────────────────────────────────────────────────────────────────

@@ -224,12 +224,44 @@ describe('adaptBookingPayload — self-heal only the line bookamat names (P0-10)
     assert.deepEqual(out!.notes, ['BA USt auf 0 % gesetzt — bookamat sperrt das Feld für dieses Steuerkonto'])
   })
 
-  test('date and country corrections are reported too', () => {
+  test('a date correction is reported too', () => {
     const d = adaptBookingPayload(payload(), JSON.stringify({ non_field_errors: ['Date invoice is required because of the selected purchasetax account.'] }))
     assert.equal(d!.payload.date_invoice, '2026-06-15')
     assert.deepEqual(d!.notes, ['Rechnungsdatum fehlte — Zahlungsdatum 2026-06-15 eingesetzt, bitte prüfen'])
-    const c = adaptBookingPayload({ ...payload(), country: 'UK' }, '{"country":["\\"UK\\" is not a valid choice."]}')
-    assert.equal(c!.payload.country, 'GB')
-    assert.deepEqual(c!.notes, ['Land „UK“ → „GB“'])
+  })
+
+  // The owner's decision of 8 Dec 2026: Bookamat wants the country to match the tax accounts
+  // (30 Nov 2026); Mado names a refused country and books nothing, it never picks another one.
+  // Bookamat's wording of that refusal is not documented: the texts below are made up.
+  test('a country Bookamat refuses is neither changed nor dropped: nothing to correct', () => {
+    assert.equal(adaptBookingPayload({ ...payload(), country: 'UK' }, '{"country":["\\"UK\\" is not a valid choice."]}'), null)
+    assert.equal(adaptBookingPayload({ ...payload(), country: 'DE' }, JSON.stringify({ country: ['Land passt nicht zu den Steuerkonten.'] })), null)
+    // Next to a blocked field, only the field is corrected: the country stays as it was sent
+    const both = adaptBookingPayload({ ...payload(), country: 'DE' }, JSON.stringify({ country: ['Land passt nicht zu den Steuerkonten.'], amounts: { 0: { non_field_errors: [TAX_BLOCKED] } } }))
+    assert.equal(both!.payload.country, 'DE')
+    assert.deepEqual(both!.notes, ['BA USt auf 0 % gesetzt — bookamat sperrt das Feld für dieses Steuerkonto'])
+  })
+
+  // Since 30 Nov 2026 Bookamat names the failing lines in an object keyed by their index from 0
+  test('the per-line object: key "1" is the second line, never the first', () => {
+    const p = payload([line(), line({ costaccount: 28194, amount: '1.50', tax_percent: '0.00', purchasetaxaccount: 6601 })])
+    const out = adaptBookingPayload(p, JSON.stringify({ amounts: { 1: { non_field_errors: [TAX_BLOCKED] } } }))
+    assert.equal(out!.payload.amounts[0].deductibility_tax_percent, '100.00')
+    assert.equal(out!.payload.amounts[1].deductibility_tax_percent, '0.00')
+    assert.deepEqual(out!.notes, ['Zeile 2: BA USt auf 0 % gesetzt — bookamat sperrt das Feld für dieses Steuerkonto'])
+  })
+
+  test('the per-line object for a booking’s only line: key "0" heals it', () => {
+    const out = adaptBookingPayload(payload(), JSON.stringify({ amounts: { 0: { non_field_errors: [TAX_BLOCKED] } } }))
+    assert.equal(out!.payload.amounts[0].deductibility_tax_percent, '0.00')
+    assert.deepEqual(out!.notes, ['BA USt auf 0 % gesetzt — bookamat sperrt das Feld für dieses Steuerkonto'])
+  })
+
+  test('a key that is no line of the booking: nothing is corrected, not even a booking’s only line', () => {
+    for (const key of ['1', '-1', '01', '1.0', ' 0', 'x', 'non_field_errors']) {
+      assert.equal(adaptBookingPayload(payload(), JSON.stringify({ amounts: { [key]: { non_field_errors: [TAX_BLOCKED] } } })), null, key)
+    }
+    // Two lines and a key past the last: the line that is there is not guessed either
+    assert.equal(adaptBookingPayload(payload([line(), line()]), JSON.stringify({ amounts: { 0: {}, 2: { non_field_errors: [TAX_BLOCKED] } } })), null)
   })
 })
