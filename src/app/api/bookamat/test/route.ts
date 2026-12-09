@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser, settingsUnavailable } from '@/lib/auth'
-import { BOOKAMAT_SETTINGS_COLUMNS, BookamatError, credentialsOf, fetchBookamatAccounts, recordBookamatError as storeBookamatError, settingsT, type BookamatSettings } from '@/lib/bookamat'
+import { BOOKAMAT_SETTINGS_COLUMNS, BookamatError, credentialsOf, fetchBookamatAccounts, recordBookamatError as storeBookamatError, refusedForNow, settingsT, type BookamatSettings } from '@/lib/bookamat'
 import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { today } from '@/lib/utils/document'
@@ -8,7 +8,12 @@ import { today } from '@/lib/utils/document'
 // Settings → Bookamat → Test connection: the stored credentials reach Bookamat and every
 // configured account still exists in the year it was chosen in. Success clears the last error.
 // On a preview the test only reads: the result is shown, never stored.
+// The lists one after another, each page in Bookamat's turn: together within 25 s of the route's 30
+export const maxDuration = 30
+const READS_MS = 25_000
+
 export async function POST() {
+  const deadline = Date.now() + READS_MS
   const auth = await requireUser()
   if (!auth.ok) return auth.response
   const { supabase } = auth
@@ -26,7 +31,7 @@ export async function POST() {
   const t = settingsT(settings)
   const year = settings.bookamat_accounts_year ?? Number(today().slice(0, 4))
   try {
-    const accounts = await fetchBookamatAccounts(credentialsOf(settings), year)
+    const accounts = await fetchBookamatAccounts(credentialsOf(settings), year, deadline)
     const checks: [string, number | null, { id: number }[]][] = [
       ['bank', settings.bookamat_bank_account_id, accounts.bankAccounts],
       ['cash', settings.bookamat_cash_account_id, accounts.bankAccounts],
@@ -53,6 +58,6 @@ export async function POST() {
     const e = err instanceof BookamatError ? err : null
     const payload = { error: err instanceof Error ? err.message : 'Bookamat request failed', code: e?.code, detail: e?.detail }
     await recordBookamatError(supabase, settings.id, null, bookamatErrorMessage(t, payload))
-    return NextResponse.json(payload, { status: 502 })
+    return NextResponse.json(payload, { status: refusedForNow(e?.code) ? 503 : 502 })
   }
 }

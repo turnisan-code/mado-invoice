@@ -15,12 +15,14 @@ import type { BookingCandidate, BookingRef } from '@/lib/bookamat-search'
 // 'preview': this deployment does not write to Bookamat (src/lib/deployment.ts).
 // 'external_duplicate': Bookamat has a booking Mado did not make that may be this money (the
 // failure carries the `candidates`); 'duplicate_check_failed': Bookamat could not be searched for
-// one. Either way nothing was booked.
+// one. Either way nothing was booked. 'busy' and 'rate_limited' (Bookamat's rules since 30 Nov
+// 2026): another request of the same Bookamat user was running, or the hourly or daily limit is
+// reached (`detail.time`: from when Bookamat takes requests again, if it said); nothing was booked.
 export type BookamatErrorCode =
   | 'not_configured' | 'not_found' | 'not_issued' | 'not_eur' | 'not_settled' | 'nothing_to_book' | 'no_items'
   | 'cash_account_missing' | 'vat_account_missing' | 'account_missing' | 'accounts_stale' | 'in_progress' | 'auth'
   | 'year_missing' | 'timeout' | 'network' | 'bookamat' | 'db_write' | 'database' | 'not_synced' | 'unconfirmed'
-  | 'unknown_outcome' | 'held' | 'preview' | 'external_duplicate' | 'duplicate_check_failed'
+  | 'unknown_outcome' | 'held' | 'preview' | 'external_duplicate' | 'duplicate_check_failed' | 'busy' | 'rate_limited'
   | 'adopt_not_found' | 'adopt_mismatch' | 'adopt_taken' | 'adopt_other_year' | 'adopt_kind' | 'adopt_other_number'
   | 'adopt_unsettled' | 'adopt_nothing_left' | 'adopt_booked_year' | 'adopt_payment_booked' | 'forget_not_found' | 'forget_still_booked'
 
@@ -32,7 +34,7 @@ const ERROR_CODES: readonly BookamatErrorCode[] = [
   'year_missing', 'timeout', 'network', 'bookamat', 'db_write', 'database', 'not_synced', 'unconfirmed',
   'unknown_outcome', 'preview', 'external_duplicate', 'duplicate_check_failed', 'adopt_not_found', 'adopt_mismatch',
   'adopt_taken', 'adopt_other_year', 'adopt_kind', 'adopt_other_number', 'adopt_unsettled', 'adopt_nothing_left', 'adopt_booked_year', 'adopt_payment_booked',
-  'forget_not_found', 'forget_still_booked',
+  'forget_not_found', 'forget_still_booked', 'busy', 'rate_limited',
 ]
 
 // A route's error payload in the UI language; the general API codes (signed out, bad request) are
@@ -45,6 +47,8 @@ export function bookamatErrorMessage(t: TFn, payload: unknown, fallback = t('com
   const code = ERROR_CODES.find(c => c === p.code)
   const detail = p.detail && typeof p.detail === 'object' ? p.detail as ErrorDetail : {}
   if (code === 'bookamat') return t('books.errors.bookamat', { ...detail, message: raw ?? fallback })
+  // Bookamat's limit without a time it takes requests again from
+  if (code === 'rate_limited' && !detail.time) return t('books.errors.rate_limited_later')
   const known = code ? t(`books.errors.${code}` as DictKey, detail) : knownApiError(t, p)
   if (raw && (!known || code === 'database')) console.error('[bookamat] failed:', p.code ?? '', raw)
   return known ?? fallback

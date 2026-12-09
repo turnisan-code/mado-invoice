@@ -9,6 +9,7 @@ import { isUiLang, makeT, type TFn } from '@/lib/i18n'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { archiveErrorMessage } from '@/lib/issued-pdf'
 import { bookamatWritesAllowed } from '@/lib/deployment'
+import { GateRefusal, gateNow, sendInTurn, viennaTime, type GateAnswer } from '@/lib/bookamat-gate'
 import {
   SearchLimitError, WINDOW_DAYS, addDays, bookingKey, candidateFit, describeCandidate, euro, findCandidates, numberPattern, readYear,
   moneyTarget, toBookingLite, yearsBetween, type BookingCandidate, type BookingLite, type BookingRef, type GetPage, type MoneyTarget,
@@ -62,6 +63,18 @@ export function bookamatMessage(text: string): string {
   return text.trim().slice(0, 300) || 'Bookamat request failed'
 }
 
+// A booking Bookamat refused for its country (since 30 Nov 2026 the country must match the VAT
+// accounts) names the country it was sent with. Mado no longer changes or drops a refused country
+// and books again (the owner's decision of 8 Dec 2026): the owner corrects the country or the VAT
+// account („Vorsteuerkonto“ on an expense, „Umsatzsteuerkonto“ on a credit, as the statement page
+// names them). null when no country was sent, or Bookamat's answer does not name the country field.
+export function countryRefusal(sent: unknown, body: unknown, message: string): string | null {
+  const country = sent && typeof sent === 'object' ? (sent as { country?: unknown }).country : undefined
+  if (typeof country !== 'string' || !country.trim()) return null
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !('country' in body)) return null
+  return `Land „${country.trim()}“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: ${message})`
+}
+
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
 export type BookamatCredentials = { username: string; apiKey: string; country: string }
@@ -80,10 +93,31 @@ function yearBase(creds: BookamatCredentials, year: number): string {
   return `${BASE}${creds.country}/${year}/`
 }
 
+// A request Bookamat refused for now, or that never got its turn (bookamat-gate.ts): nothing was
+// booked. Status 429, so every caller treats it as a refusal, never as a booking that may exist.
+// The message is the owner's German text, as the statement page shows it as it comes; the
+// documents, Settings and Claude word it from en/de by its code.
+function refusalError(refusal: GateRefusal): BookamatError {
+  const de = makeT('de')
+  if (refusal.reason === 'busy') return new BookamatError('busy', de('books.errors.busy'), 429)
+  if (refusal.retryAt == null) return new BookamatError('rate_limited', de('books.errors.rate_limited_later'), 429)
+  const time = viennaTime(refusal.retryAt, gateNow())
+  return new BookamatError('rate_limited', de('books.errors.rate_limited', { time }), 429, { time })
+}
+
+// Bookamat refused for now (busy, or its hourly or daily limit): every further call of the run
+// would be refused the same way.
+export const refusedForNow = (code: string | undefined): boolean => code === 'busy' || code === 'rate_limited'
+
 // Every Bookamat request: the year's base URL, the ApiKey header, a timeout (never past
-// `deadline`, the end of the time a cron run has for Bookamat) and Bookamat's error text parsed
+// `deadline`, the end of the time a run has for Bookamat) and Bookamat's error text parsed
 // into a BookamatError. `path` is relative to the year ("bookings/"), or an absolute URL inside it
-// (a list's `next` page).
+// (a list's `next` page). It goes out in the Bookamat user's turn, one request at a time, and a
+// 429 is sent again within limits, else it ends as 'busy' or 'rate_limited' (bookamat-gate.ts).
+// The timeout starts when the request is sent, not while it waits for its turn. A call without a
+// deadline has its own timeout from now as one: its wait for the turn, the request and any resend
+// together never take longer than the one request did before the queue (what a route's
+// maxDuration was sized for: adopt's 30 s, an attachment's 60 s).
 export async function bookamatFetch<T = unknown>(
   creds: BookamatCredentials,
   year: number,
@@ -91,41 +125,54 @@ export async function bookamatFetch<T = unknown>(
   init: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; deadline?: number } = {},
 ): Promise<T> {
   if (!creds.username || !creds.apiKey) throw new BookamatError('not_configured', 'Bookamat is not configured', 400)
+  const method = init.method ?? 'GET'
   // Reads go anywhere; a write (a booking, an attachment) only from production.
-  if ((init.method ?? 'GET') !== 'GET' && !bookamatWritesAllowed()) throw new BookamatError('preview', PREVIEW_REFUSAL, 403)
+  if (method !== 'GET' && !bookamatWritesAllowed()) throw new BookamatError('preview', PREVIEW_REFUSAL, 403)
   const base = yearBase(creds, year)
   const url = path.startsWith(base) ? path : `${base}${path}`
   if (!url.startsWith(base) || /[\s#]|\.\./.test(url.slice(base.length))) throw new BookamatError('bookamat', 'Invalid Bookamat path', 400)
-  const timeout = Math.min(init.timeoutMs ?? TIMEOUT_MS, init.deadline ? init.deadline - Date.now() : Infinity)
-  if (timeout < 1000) throw new BookamatError('timeout', 'No time left for Bookamat in this run')
 
-  let res: Response
+  const timeoutMs = init.timeoutMs ?? TIMEOUT_MS
+  const deadline = init.deadline ?? gateNow() + timeoutMs
+  // One request and its whole answer, in the turn.
+  const exchange = async (): Promise<GateAnswer> => {
+    const timeout = Math.min(timeoutMs, deadline - gateNow())
+    if (timeout < 1000) throw new BookamatError('timeout', 'No time left for Bookamat in this run')
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `ApiKey ${creds.username}:${creds.apiKey}`,
+          Accept: 'application/json',
+          ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        signal: AbortSignal.timeout(timeout),
+        cache: 'no-store',
+      })
+      // The body under the same timeout: an answer cut off is no answer.
+      return { status: res.status, text: await res.text(), headers: res.headers }
+    } catch (err) {
+      const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+      throw new BookamatError(timedOut ? 'timeout' : 'network', timedOut ? 'Bookamat did not answer in time' : `Bookamat unreachable: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  let answer: GateAnswer
   try {
-    res = await fetch(url, {
-      method: init.method ?? 'GET',
-      headers: {
-        Authorization: `ApiKey ${creds.username}:${creds.apiKey}`,
-        Accept: 'application/json',
-        ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(timeout),
-      cache: 'no-store',
-    })
+    answer = await sendInTurn({ user: creds.username, write: method !== 'GET', deadline, method, url }, exchange)
   } catch (err) {
-    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-    throw new BookamatError(timedOut ? 'timeout' : 'network', timedOut ? 'Bookamat did not answer in time' : `Bookamat unreachable: ${err instanceof Error ? err.message : String(err)}`)
+    throw err instanceof GateRefusal ? refusalError(err) : err
   }
 
-  const text = await res.text()
+  const { status, text } = answer
   let body: unknown = null
   try { body = text ? JSON.parse(text) : null } catch { body = text }
-  if (res.ok) return body as T
+  if (status >= 200 && status < 300) return body as T
 
   const message = bookamatMessage(text)
-  if (res.status === 401 || res.status === 403) throw new BookamatError('auth', message, res.status, {}, body)
-  if (res.status === 404 && !path.startsWith('bookings/attachments')) throw new BookamatError('year_missing', message, res.status, { year }, body)
-  throw new BookamatError('bookamat', message, res.status, {}, body)
+  if (status === 401 || status === 403) throw new BookamatError('auth', message, status, {}, body)
+  if (status === 404 && !path.startsWith('bookings/attachments')) throw new BookamatError('year_missing', message, status, { year }, body)
+  throw new BookamatError('bookamat', (status === 400 && countryRefusal(init.body, body, message)) || message, status, {}, body)
 }
 
 // ─── Accounts ────────────────────────────────────────────────────────────────
@@ -165,12 +212,11 @@ async function fetchList(creds: BookamatCredentials, year: number, path: string,
   return out
 }
 
+// One list after another: Bookamat answers one request per user at a time (since 30 Nov 2026)
 export async function fetchBookamatAccounts(creds: BookamatCredentials, year: number, deadline?: number): Promise<BookamatAccounts> {
-  const [bankAccounts, costAccounts, vatAccounts] = await Promise.all([
-    fetchList(creds, year, 'preferences/bankaccounts/?format=json', deadline),
-    fetchList(creds, year, 'preferences/costaccounts/?format=json', deadline),
-    fetchList(creds, year, 'preferences/purchasetaxaccounts/?format=json', deadline),
-  ])
+  const bankAccounts = await fetchList(creds, year, 'preferences/bankaccounts/?format=json', deadline)
+  const costAccounts = await fetchList(creds, year, 'preferences/costaccounts/?format=json', deadline)
+  const vatAccounts = await fetchList(creds, year, 'preferences/purchasetaxaccounts/?format=json', deadline)
   return { bankAccounts, costAccounts, vatAccounts }
 }
 
@@ -203,9 +249,14 @@ export class AccountResolver {
     let title: string | undefined
     for (const source of sources) {
       if (source === year) continue
+      // A year that cannot be read is no source, unless Bookamat refused for now: that is no
+      // stale setting, and every other read would be refused too.
       const list = this.configuredYear != null
         ? await this.accounts(source)
-        : await this.accounts(source).catch(() => null)
+        : await this.accounts(source).catch(err => {
+          if (err instanceof BookamatError && refusedForNow(err.code)) throw err
+          return null
+        })
       title = list?.[kind].find(a => a.id === id)?.title
       if (title) break
     }
@@ -289,14 +340,16 @@ export type LoadPdf = (documentId: string) => Promise<{ buffer: Buffer; filename
 
 const fail = (status: number, code: BookamatErrorCode, error: string, extra: Partial<SyncFailure> = {}): SyncFailure => ({ ok: false, status, code, error, ...extra })
 
-// Bookamat unreachable or failing is a 502; a booking whose fate is still open a 409; the
-// database a 500; anything the owner can fix (settings, accounts, a rejected booking) a 400.
+// Bookamat unreachable or failing is a 502, Bookamat busy or at its limit a 503; a booking whose
+// fate is still open a 409; the database a 500; anything the owner can fix (settings, accounts, a
+// rejected booking) a 400.
 function asFailure(err: unknown): SyncFailure {
   if (err instanceof BookamatError) {
     const status = err.code === 'db_write' || err.code === 'database' ? 500
       : err.code === 'preview' ? 403
       : err.code === 'adopt_not_found' ? 404
       : err.code === 'unconfirmed' || err.code === 'unknown_outcome' || err.code === 'external_duplicate' || err.code === 'adopt_taken' || err.code === 'in_progress' || err.code === 'adopt_unsettled' ? 409
+      : refusedForNow(err.code) ? 503
       : err.code === 'timeout' || err.code === 'network' || err.code === 'duplicate_check_failed' || (err.code === 'bookamat' && err.status >= 500) ? 502
       : 400
     return fail(status, err.code, err.message, { detail: err.detail, ...(err.candidates?.length ? { candidates: err.candidates } : {}) })
@@ -418,7 +471,10 @@ export async function findExternalBookings(
       ? (err.code === 'year_missing' ? input.t('books.errors.year_missing', { year: err.detail.year ?? '' }) : bookamatErrorMessage(input.t, { code: err.code, error: err.message, detail: err.detail }))
       : err instanceof SearchLimitError && input.t ? input.t('books.duplicates.tooMany', { year: err.year })
       : err instanceof Error ? err.message : String(err)
-    throw new BookamatError('duplicate_check_failed', `Bookamat could not be searched for an earlier booking of ${input.number}: ${reason}`, err instanceof BookamatError ? err.status : 0, { reason })
+    // `cause`: the read's own code (the daily job stops on a refusal for now).
+    throw new BookamatError('duplicate_check_failed', `Bookamat could not be searched for an earlier booking of ${input.number}: ${reason}`, err instanceof BookamatError ? err.status : 0, {
+      reason, ...(err instanceof BookamatError ? { cause: err.code } : {}),
+    })
   }
   // Per payment: a booking the owner said is other money counts as such for the payment it was
   // found for (one without a payment, from an older tab, for all of them).
@@ -701,10 +757,11 @@ export async function syncBookamatDocument(
       }
 
       // Every year's accounts are resolved before anything is posted, so a missing account never
-      // leaves a document half booked.
+      // leaves a document half booked. One payment after another: Bookamat answers one request per
+      // user at a time.
       const client = doc.clients
       const clientName = clientDisplayName(client)
-      const payloads = await Promise.all(todo.map(async p => {
+      const payloadOf = async (p: (typeof todo)[number]) => {
         const vat: Partial<Record<VatRate, number>> = {}
         for (const g of totals.vat_groups) vat[g.rate] = await resolver.resolve(p.year, 'vatAccounts', configuredVat[g.rate]!)
         const accounts: BookingAccounts = {
@@ -727,7 +784,9 @@ export async function syncBookamatDocument(
             amounts: bookingLines(p, totals.vat_groups, accounts),
           },
         }
-      }))
+      }
+      const payloads: Awaited<ReturnType<typeof payloadOf>>[] = []
+      for (const p of todo) payloads.push(await payloadOf(p))
 
       // Last before anything is posted: does Bookamat already have this money from a booking Mado
       // did not make? Then nothing is booked; the owner takes that booking over or says it is other
@@ -1159,8 +1218,10 @@ export async function autoSyncBookamat(
     results.push(outcome.ok
       ? { number: doc.number, ok: true, bookings: outcome.created.map(c => `${c.bookingId} (${c.year})`) }
       : { number: doc.number, ok: false, error: bookamatErrorMessage(t, outcome) })
-    // Bookamat refuses every further call the same way.
-    if (!outcome.ok && (outcome.code === 'auth' || outcome.code === 'not_configured')) break
+    // Bookamat refuses every further call the same way: wrong credentials, or busy or at its limit
+    // (also when that stopped the duplicate search). The rest waits for the next run.
+    if (!outcome.ok && (outcome.code === 'auth' || outcome.code === 'not_configured' || refusedForNow(outcome.code)
+      || (outcome.code === 'duplicate_check_failed' && refusedForNow(String(outcome.detail?.cause ?? ''))))) break
   }
   return results
 }

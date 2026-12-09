@@ -320,19 +320,27 @@ test('Mado books from the switch-over on, from a business account, in euros', as
   assert.equal((await book(db, ['l-other']))[0].status, 'booked')
 })
 
-test('a refused booking is healed where Bookamat names the cause — up to four corrections, every one said; the country first', async () => {
-  const line = { ...RENT, review: { override: { country: 'XX' } } }
+test('a refused booking is healed where Bookamat names the cause, every correction said; a refused country is named, never changed', async () => {
   const refusals = [
     { amounts: [{ non_field_errors: ['Deductibility amount percent is blocked for this account.'] }] },
-    { amounts: [{ non_field_errors: ['Deductibility tax percent is blocked for this account.'] }] },
+    // Bookamat's per-line form since 30 Nov 2026: an object keyed by the line's index from 0
+    { amounts: { 0: { non_field_errors: ['Deductibility tax percent is blocked for this account.'] } } },
     { non_field_errors: ['Date invoice is required because of the selected purchasetax account.'] },
-    { country: ['"XX" is not a valid choice.'] },
   ]
-  const db = setup({ lines: [line], posts: [...refusals, 'ok'] })
+  const db = setup({ lines: [RENT], posts: [...refusals, 'ok'] })
   const [r] = await book(db, ['l-rent'])
   assert.equal(r.status, 'booked')
-  assert.equal(r.status === 'booked' && r.corrections.length, 4)
-  assert.deepEqual([posted[0].amounts[0].deductibility_amount_percent, posted[0].country], ['0.00', ''])
+  assert.equal(r.status === 'booked' && r.corrections.length, 3)
+  const [healed] = posted[0].amounts as { deductibility_amount_percent?: string; deductibility_tax_percent?: string }[]
+  assert.deepEqual([healed.deductibility_amount_percent, healed.deductibility_tax_percent], ['0.00', '0.00'])
+  // A country Bookamat refuses is named and not sent again, the journal goes (the owner's
+  // decision of 8 Dec 2026: Bookamat wants it to match the tax accounts since 30 Nov)
+  log = []
+  const xx = setup({ lines: [{ ...RENT, review: { override: { country: 'XX' } } }], posts: [{ country: ['"XX" is not a valid choice.'] }] })
+  const [refused] = await book(xx, ['l-rent'])
+  assert.equal(refused.status === 'error' && refused.error, 'Land „XX“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: "XX" is not a valid choice.)')
+  assert.equal(log.filter(l => l === 'http POST bookings/').length, 1)
+  assert.equal(journalWrites(xx).at(-1), null)
   // A country alias is corrected before the first post, and said
   const uk = setup({ lines: [{ ...RENT, review: { override: { country: 'uk' } } }] })
   const [first] = await book(uk, ['l-rent'])
