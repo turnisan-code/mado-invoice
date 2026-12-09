@@ -10,6 +10,14 @@ import type { BookingPayload } from '@/lib/expenses/types'
 // A line's index as Bookamat names it since 30 Nov 2026: a whole number from 0, as written
 const INDEX = /^(0|[1-9]\d*)$/
 
+// A 400 body's fields, or null when it is not a JSON object
+function bodyOf(errText: string): Record<string, unknown> | null {
+  try {
+    const body: unknown = JSON.parse(errText)
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+  } catch { return null }
+}
+
 // The per-line part of a bookamat 400 body, one entry per line of the booking ('' for a line it
 // does not name). Two forms: the old list by position, {"amounts":[{},{"non_field_errors":["…
 // blocked …"]}]}, and since 30 Nov 2026 an object keyed by the line's index from 0 that names only
@@ -18,9 +26,7 @@ const INDEX = /^(0|[1-9]\d*)$/
 // line that is not there or a key that is no index: then no line is corrected, none guessed.
 // Never by Object.values: that would put line 2's error on line 1.
 function lineErrors(errText: string, lineCount: number): string[] | null | false {
-  let body: unknown
-  try { body = JSON.parse(errText) } catch { return null }
-  const amounts = body && typeof body === 'object' ? (body as { amounts?: unknown }).amounts : undefined
+  const amounts = bodyOf(errText)?.amounts
   if (Array.isArray(amounts)) return amounts.map((e: unknown) => JSON.stringify(e ?? ''))
   if (!amounts || typeof amounts !== 'object') return null
   const out: string[] = Array(lineCount).fill('')
@@ -42,6 +48,9 @@ export type PayloadAdaptation = { payload: BookingPayload; notes: string[] }
 // correction is described in `notes`, so it is never silent. A refused country
 // is not among them (see the top of this file).
 export function adaptBookingPayload(p: BookingPayload, errText: string): PayloadAdaptation | null {
+  // A refusal that names the country is final: the country stays as it was sent, so a booking
+  // with anything else corrected would only be refused again (one request less against the limit)
+  if ('country' in (bodyOf(errText) ?? {})) return null
   const next: BookingPayload = JSON.parse(JSON.stringify(p))
   const notes: string[] = []
 

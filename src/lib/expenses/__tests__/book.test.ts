@@ -338,7 +338,7 @@ test('a refused booking is healed where Bookamat names the cause, every correcti
   log = []
   const xx = setup({ lines: [{ ...RENT, review: { override: { country: 'XX' } } }], posts: [{ country: ['"XX" is not a valid choice.'] }] })
   const [refused] = await book(xx, ['l-rent'])
-  assert.equal(refused.status === 'error' && refused.error, 'Land „XX“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: "XX" is not a valid choice.)')
+  assert.equal(refused.status === 'error' && refused.error, 'Land „XX“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: "XX" is not a valid choice.)')
   assert.equal(log.filter(l => l === 'http POST bookings/').length, 1)
   assert.equal(journalWrites(xx).at(-1), null)
   // A country alias is corrected before the first post, and said

@@ -236,10 +236,12 @@ describe('adaptBookingPayload — self-heal only the line bookamat names (P0-10)
   test('a country Bookamat refuses is neither changed nor dropped: nothing to correct', () => {
     assert.equal(adaptBookingPayload({ ...payload(), country: 'UK' }, '{"country":["\\"UK\\" is not a valid choice."]}'), null)
     assert.equal(adaptBookingPayload({ ...payload(), country: 'DE' }, JSON.stringify({ country: ['Land passt nicht zu den Steuerkonten.'] })), null)
-    // Next to a blocked field, only the field is corrected: the country stays as it was sent
-    const both = adaptBookingPayload({ ...payload(), country: 'DE' }, JSON.stringify({ country: ['Land passt nicht zu den Steuerkonten.'], amounts: { 0: { non_field_errors: [TAX_BLOCKED] } } }))
-    assert.equal(both!.payload.country, 'DE')
-    assert.deepEqual(both!.notes, ['BA USt auf 0 % gesetzt — bookamat sperrt das Feld für dieses Steuerkonto'])
+    // Next to a blocked field nothing is corrected either: the country stays, so Bookamat would
+    // refuse the booking again (a request less against its limit)
+    const both = JSON.stringify({ country: ['Land passt nicht zu den Steuerkonten.'], amounts: { 0: { non_field_errors: [TAX_BLOCKED] } } })
+    assert.equal(adaptBookingPayload({ ...payload(), country: 'DE' }, both), null)
+    // Without the country the blocked field is corrected, as before
+    assert.ok(adaptBookingPayload(payload(), JSON.stringify({ amounts: { 0: { non_field_errors: [TAX_BLOCKED] } } })))
   })
 
   // Since 30 Nov 2026 Bookamat names the failing lines in an object keyed by their index from 0

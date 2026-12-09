@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { apiError, invalidJson, readJsonObject, requireUser, settingsUnavailable } from '@/lib/auth'
-import { BookamatError, fetchBookamatAccounts } from '@/lib/bookamat'
+import { BookamatError, fetchBookamatAccounts, refusedForNow } from '@/lib/bookamat'
 import { today } from '@/lib/utils/document'
 
 // Lists the current year's Bookamat accounts for the Settings pickers. The year goes back with
@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ...accounts, year })
   } catch (err) {
     const e = err instanceof BookamatError ? err : null
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Bookamat request failed', code: e?.code, detail: e?.detail }, { status: 400 })
+    // Busy or at its limit: nothing wrong with the settings, Bookamat takes requests again later
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Bookamat request failed', code: e?.code, detail: e?.detail }, { status: refusedForNow(e?.code) ? 503 : 400 })
   }
 }

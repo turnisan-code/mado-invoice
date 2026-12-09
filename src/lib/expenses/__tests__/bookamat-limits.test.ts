@@ -72,7 +72,8 @@ afterEach(() => {
 })
 
 // Bookamat serving one request of the user at a time; a booking answers `post` ('country': a 400
-// naming the country field; Bookamat's wording for it is not documented, this one is made up).
+// naming the country field, in the words Bookamat refused a country with before 30 Nov; its
+// wording for the new rule is not documented).
 function bookamat(post: 'parallel' | 'limit' | 'country' | 'ok' = 'ok') {
   let running = 0
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -91,7 +92,7 @@ function bookamat(post: 'parallel' | 'limit' | 'country' | 'ok' = 'ok') {
     if (method === 'GET' && path.startsWith('bookings/?')) return json({ results: [], next: null })
     if (method === 'POST' && path === 'bookings/') {
       countries.push((JSON.parse(String(init?.body)) as { country?: unknown }).country)
-      if (post === 'country') return json({ country: ['Land passt nicht zu den Steuerkonten.'] }, 400)
+      if (post === 'country') return json({ country: ['"DE" is not a valid choice.'] }, 400)
       if (post === 'parallel') return new Response(PARALLEL, { status: 429 })
       if (post === 'limit') return new Response('{"detail": "Request was throttled."}', { status: 429, headers: { 'Retry-After': '600' } })
       return json({ id: 9001 }, 201)
@@ -176,7 +177,7 @@ test('a country Bookamat refuses is sent once and named: nothing booked, no jour
   const db = database({ ...RULE, country: 'DE' })
   const [r] = await bookLines(db.client, SETTINGS, [{ id: 'l-cafe' }])
   assert.equal(r.status, 'error', JSON.stringify(r))
-  assert.equal(r.status === 'error' ? r.error : '', 'Land „DE“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: Land passt nicht zu den Steuerkonten.)')
+  assert.equal(r.status === 'error' ? r.error : '', 'Land „DE“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: "DE" is not a valid choice.)')
   // Not changed, not dropped, not sent again
   assert.deepEqual(countries, ['DE'])
   const journal = journalWrites(db)

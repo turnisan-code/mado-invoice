@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser, settingsUnavailable } from '@/lib/auth'
-import { BOOKAMAT_SETTINGS_COLUMNS, BookamatError, credentialsOf, fetchBookamatAccounts, recordBookamatError as storeBookamatError, settingsT, type BookamatSettings } from '@/lib/bookamat'
+import { BOOKAMAT_SETTINGS_COLUMNS, BookamatError, credentialsOf, fetchBookamatAccounts, recordBookamatError as storeBookamatError, refusedForNow, settingsT, type BookamatSettings } from '@/lib/bookamat'
 import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { today } from '@/lib/utils/document'
@@ -53,6 +53,6 @@ export async function POST() {
     const e = err instanceof BookamatError ? err : null
     const payload = { error: err instanceof Error ? err.message : 'Bookamat request failed', code: e?.code, detail: e?.detail }
     await recordBookamatError(supabase, settings.id, null, bookamatErrorMessage(t, payload))
-    return NextResponse.json(payload, { status: 502 })
+    return NextResponse.json(payload, { status: refusedForNow(e?.code) ? 503 : 502 })
   }
 }

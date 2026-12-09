@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BookamatError, bookamatFetch, fetchBookamatAccounts } from '@/lib/bookamat'
-import { QUEUE_CAP_MS, resetGate, retryAfterMs, setGateClock, viennaTime } from '@/lib/bookamat-gate'
+import { RETRY_AFTER_CAP_MS, resetGate, retryAfterMs, setGateClock, viennaTime } from '@/lib/bookamat-gate'
 
 const CREDS = { username: 'synthetic', apiKey: 'not-a-key', country: 'at' }
 const BASE = 'https://www.bookamat.com/api/v1/at/2026/'
@@ -44,8 +44,8 @@ afterEach(() => {
   else process.env.VERCEL_ENV = savedEnv
 })
 
-type Reply = { status: number; body?: string; retryAfter?: string }
-const answer = (r: Reply) => new Response(r.body ?? '{}', { status: r.status, headers: r.retryAfter != null ? { 'Retry-After': r.retryAfter } : {} })
+type Reply = { status: number; body?: string; retryAfter?: string; headers?: Record<string, string> }
+const answer = (r: Reply) => new Response(r.body ?? '{}', { status: r.status, headers: { ...(r.retryAfter != null ? { 'Retry-After': r.retryAfter } : {}), ...r.headers } })
 
 // Bookamat answering with `replies` in order; every request is logged.
 function scripted(replies: Reply[]) {
@@ -219,13 +219,17 @@ test('Retry-After as an HTTP date', async () => {
 })
 
 test("Bookamat's hourly limit: not sent again, the time in Vienna; this instance answers for it until then", async () => {
-  const sent = scripted([{ status: 429, body: LIMIT, retryAfter: '600' }, { status: 200, body: '{"results": [], "next": null}' }])
+  // Its rate-limit headers go to the log, in either spelling
+  const headers = { 'X-RateLimit-Remaining': '0', 'X-Rate-Limit-Reset': '600' }
+  const sent = scripted([{ status: 429, body: LIMIT, retryAfter: '600', headers }, { status: 200, body: '{"results": [], "next": null}' }])
   const err = await rejection(bookamatFetch(CREDS, 2026, 'preferences/costaccounts/?format=json'))
   assert.equal(err.code, 'rate_limited')
   assert.equal(err.status, 429)
   assert.deepEqual(err.detail, { time: '14:30' })
   assert.equal(err.message, 'Anfragelimit von Bookamat erreicht (pro Stunde oder Tag) — wieder ab ca. 14:30.')
   assert.deepEqual(waits, [])
+  assert.match(warnings[0], /limit Retry-After=600 .*x-ratelimit-remaining=0/)
+  assert.match(warnings[0], /x-rate-limit-reset=600/)
   // Within the 10 minutes: answered here, nothing sent
   now += 300_000
   const again = await rejection(bookamatFetch(CREDS, 2026, 'bookings/', { method: 'POST', body: {} }))
@@ -297,15 +301,18 @@ test('a booking whose deadline comes while it waits for its turn is never sent',
   assert.deepEqual(bookamat.log, ['start GET preferences/costaccounts/', 'end GET preferences/costaccounts/'])
 })
 
-test('without a deadline a call waits 20 s at most for its turn, then it is busy and sends nothing', async () => {
+test('without a deadline a call’s own timeout is its deadline: it waits for its turn while its margin is left, then it is busy and sends nothing', async () => {
   const bookamat = oneAtATime({ hold: true })
   const read = bookamatFetch(CREDS, 2026, 'preferences/costaccounts/?format=json')
-  const err = await rejection(bookamatFetch(CREDS, 2026, 'preferences/bankaccounts/?format=json'))
-  assert.equal(err.code, 'busy')
-  assert.deepEqual(waits, [QUEUE_CAP_MS])
+  // A read: 20 s timeout, a second kept for the request
+  assert.equal((await rejection(bookamatFetch(CREDS, 2026, 'preferences/bankaccounts/?format=json'))).code, 'busy')
+  // A booking: 20 s, 8 s kept; an attachment: its 30 s, 8 s kept
+  assert.equal((await rejection(bookamatFetch(CREDS, 2026, 'bookings/', { method: 'POST', body: {} }))).code, 'busy')
+  assert.equal((await rejection(bookamatFetch(CREDS, 2026, 'bookings/attachments/', { method: 'POST', body: {}, timeoutMs: 30_000 }))).code, 'busy')
+  assert.deepEqual(waits, [19_000, 12_000, 22_000])
   await bookamat.go()
   await read
-  assert.equal(bookamat.log.some(l => l.includes('bankaccounts')), false)
+  assert.deepEqual(bookamat.log, ['start GET preferences/costaccounts/', 'end GET preferences/costaccounts/'])
 })
 
 test('a preview still refuses a booking before it queues', async () => {
@@ -321,6 +328,21 @@ test('Retry-After: seconds or an HTTP date; anything else is unreadable', () => 
   assert.equal(retryAfterMs('Tue, 01 Dec 2026 13:35:00 GMT', NOW), 900_000)
   assert.equal(retryAfterMs('Mon, 30 Nov 2026 13:35:00 GMT', NOW), 0)
   for (const v of [null, '', 'abc', '-1', '1.5']) assert.equal(retryAfterMs(v, NOW), null, String(v))
+  // Past two days it counts as two days: a time beyond the calendar would break the message
+  assert.equal(retryAfterMs('172800', NOW), RETRY_AFTER_CAP_MS)
+  for (const v of ['172801', '99999999999999', '9'.repeat(400), 'Fri, 31 Dec 9999 23:59:59 GMT']) assert.equal(retryAfterMs(v, NOW), RETRY_AFTER_CAP_MS, v.slice(0, 20))
+})
+
+test('a limit with an absurd Retry-After is said as two days ahead, and remembered for an hour', async () => {
+  const sent = scripted([{ status: 429, body: LIMIT, retryAfter: '99999999999999' }])
+  const err = await rejection(bookamatFetch(CREDS, 2026, 'preferences/costaccounts/?format=json'))
+  assert.equal(err.code, 'rate_limited')
+  assert.deepEqual(err.detail, { time: '03.12. 14:20' })
+  // Answered here, nothing sent, no broken time
+  const again = await rejection(bookamatFetch(CREDS, 2026, 'bookings/', { method: 'POST', body: {} }))
+  assert.equal(again.code, 'rate_limited')
+  assert.deepEqual(again.detail, { time: '03.12. 14:20' })
+  assert.equal(sent.length, 1)
 })
 
 test('the time a limit ends, in Vienna: rounded up to the minute, with the day when it is not today', () => {

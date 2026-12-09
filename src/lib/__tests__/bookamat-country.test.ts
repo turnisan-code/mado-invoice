@@ -9,7 +9,7 @@ const SAID = 'Land passt nicht zu den Steuerkonten.'
 
 test('a refused country is named, with Bookamat’s words after it', () => {
   assert.equal(countryRefusal({ country: ' DE ' }, { country: [SAID] }, SAID),
-    `Land „DE“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: ${SAID})`)
+    `Land „DE“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: ${SAID})`)
 })
 
 test('no country sent, or Bookamat names no country field: its own words stay', () => {

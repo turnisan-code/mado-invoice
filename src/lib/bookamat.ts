@@ -65,13 +65,14 @@ export function bookamatMessage(text: string): string {
 
 // A booking Bookamat refused for its country (since 30 Nov 2026 the country must match the VAT
 // accounts) names the country it was sent with. Mado no longer changes or drops a refused country
-// and books again (the owner's decision of 8 Dec 2026): the owner corrects the country or the tax
-// account. null when no country was sent, or Bookamat's answer does not name the country field.
+// and books again (the owner's decision of 8 Dec 2026): the owner corrects the country or the VAT
+// account („Vorsteuerkonto“ on an expense, „Umsatzsteuerkonto“ on a credit, as the statement page
+// names them). null when no country was sent, or Bookamat's answer does not name the country field.
 export function countryRefusal(sent: unknown, body: unknown, message: string): string | null {
   const country = sent && typeof sent === 'object' ? (sent as { country?: unknown }).country : undefined
   if (typeof country !== 'string' || !country.trim()) return null
   if (!body || typeof body !== 'object' || Array.isArray(body) || !('country' in body)) return null
-  return `Land „${country.trim()}“ nimmt Bookamat nicht an — Land oder Steuerkonto prüfen (Bookamat: ${message})`
+  return `Land „${country.trim()}“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen (Bookamat: ${message})`
 }
 
 // ─── HTTP ────────────────────────────────────────────────────────────────────
@@ -113,7 +114,10 @@ export const refusedForNow = (code: string | undefined): boolean => code === 'bu
 // into a BookamatError. `path` is relative to the year ("bookings/"), or an absolute URL inside it
 // (a list's `next` page). It goes out in the Bookamat user's turn, one request at a time, and a
 // 429 is sent again within limits, else it ends as 'busy' or 'rate_limited' (bookamat-gate.ts).
-// The timeout starts when the request is sent, not while it waits for its turn.
+// The timeout starts when the request is sent, not while it waits for its turn. A call without a
+// deadline has its own timeout from now as one: its wait for the turn, the request and any resend
+// together never take longer than the one request did before the queue (what a route's
+// maxDuration was sized for: adopt's 30 s, an attachment's 60 s).
 export async function bookamatFetch<T = unknown>(
   creds: BookamatCredentials,
   year: number,
@@ -128,9 +132,11 @@ export async function bookamatFetch<T = unknown>(
   const url = path.startsWith(base) ? path : `${base}${path}`
   if (!url.startsWith(base) || /[\s#]|\.\./.test(url.slice(base.length))) throw new BookamatError('bookamat', 'Invalid Bookamat path', 400)
 
+  const timeoutMs = init.timeoutMs ?? TIMEOUT_MS
+  const deadline = init.deadline ?? gateNow() + timeoutMs
   // One request and its whole answer, in the turn.
   const exchange = async (): Promise<GateAnswer> => {
-    const timeout = Math.min(init.timeoutMs ?? TIMEOUT_MS, init.deadline ? init.deadline - gateNow() : Infinity)
+    const timeout = Math.min(timeoutMs, deadline - gateNow())
     if (timeout < 1000) throw new BookamatError('timeout', 'No time left for Bookamat in this run')
     try {
       const res = await fetch(url, {
@@ -153,7 +159,7 @@ export async function bookamatFetch<T = unknown>(
   }
   let answer: GateAnswer
   try {
-    answer = await sendInTurn({ user: creds.username, write: method !== 'GET', deadline: init.deadline, method, url }, exchange)
+    answer = await sendInTurn({ user: creds.username, write: method !== 'GET', deadline, method, url }, exchange)
   } catch (err) {
     throw err instanceof GateRefusal ? refusalError(err) : err
   }

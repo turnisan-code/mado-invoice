@@ -39,8 +39,12 @@ export const MAX_SENDS = 3
 // a wait (what its callers keep for a post today); a read needs a second.
 export const WRITE_MARGIN_MS = 8_000
 export const READ_MARGIN_MS = 1_000
-// A call without a deadline waits this long at most for its turn.
+// A call without a deadline waits this long at most for its turn (bookamatFetch gives every call
+// one: its own timeout).
 export const QUEUE_CAP_MS = 20_000
+// A Retry-After longer than this counts as this: Bookamat's daily limit ends within a day, and a
+// time past the calendar's end would break the owner's message.
+export const RETRY_AFTER_CAP_MS = 2 * 24 * 60 * 60_000
 // Without a Retry-After Bookamat can be read, a parallel refusal is sent again after 1 s, then 2 s.
 const PARALLEL_WAITS_MS = [1_000, 2_000]
 // A Retry-After up to this is waited out; a longer one is not.
@@ -89,14 +93,15 @@ export function resetGate() {
 // The gate's time: deadlines and Retry-After are measured with it.
 export const gateNow = () => state.clock.now()
 
-// Retry-After as seconds or as an HTTP date, in ms from `now`; null when missing or unreadable.
+// Retry-After as seconds or as an HTTP date, in ms from `now` (at most RETRY_AFTER_CAP_MS); null
+// when missing or unreadable.
 export function retryAfterMs(value: string | null, now: number): number | null {
   const v = value?.trim()
   if (!v) return null
-  if (/^\d+$/.test(v)) return Number(v) * 1000
+  if (/^\d+$/.test(v)) return Math.min(Number(v) * 1000, RETRY_AFTER_CAP_MS)
   if (!/[a-z]/i.test(v)) return null
   const at = Date.parse(v)
-  return Number.isNaN(at) ? null : Math.max(0, at - now)
+  return Number.isNaN(at) ? null : Math.min(Math.max(0, at - now), RETRY_AFTER_CAP_MS)
 }
 
 // When a limit ends, for the owner: Vienna time, rounded up to the minute, with the day when it is
@@ -162,7 +167,7 @@ async function takeTurn(req: GateRequest): Promise<() => void> {
 function log429(req: GateRequest, answer: GateAnswer, parallel: boolean) {
   let path = '?'
   try { path = new URL(req.url).pathname } catch { /* not a URL */ }
-  const rate = [...answer.headers].filter(([name]) => /ratelimit/i.test(name)).map(([name, value]) => `${name}=${value}`)
+  const rate = [...answer.headers].filter(([name]) => /rate-?limit/i.test(name)).map(([name, value]) => `${name}=${value}`)
   console.warn('[bookamat] 429', req.method, path, parallel ? 'parallel' : 'limit', `Retry-After=${answer.headers.get('retry-after') ?? '-'}`, ...rate)
 }
 
