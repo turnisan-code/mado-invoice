@@ -400,8 +400,14 @@ anything is posted again, the booking recorded on the line (`bookamat_bookings.b
 unique). A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
 and „Buchung vergessen…“ is chosen; while an attempt's outcome is open the line is held
 (MI051, „Offenen Versuch verwerfen“ once Bookamat has no booking of it). A booking Bookamat
-refuses for a cause it names (a blocked BA value, a missing invoice or delivery date, a
-country code) is corrected and posted again, and every correction is listed.
+refuses for a cause it names (a blocked BA value on the line it names — by its position, or since
+30 Nov 2026 by its number from 0 —, a missing invoice or delivery date) is corrected and posted
+again, and every correction is listed; a line number the booking does not have corrects nothing.
+A country Bookamat refuses (since 30 Nov 2026 it must match the VAT accounts) is not changed, and
+nothing else is corrected: the line says
+„Land „DE“ nimmt Bookamat nicht an — Land oder Vorsteuer- bzw. Umsatzsteuerkonto prüfen“ with
+Bookamat's own words, and nothing is booked. A booking of more than 10 lines (Bookamat takes 10)
+is blocked before it is sent.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each
@@ -411,6 +417,22 @@ Rules that fit a debit equally ask „Regel wählen“. The same page keeps the 
 business accounts (`settings.own_ibans`): a transfer to or from one is no Privatentnahme or
 Privateinlage.
 
+## Bookamat: one request at a time
+
+Since 30 Nov 2026 Bookamat answers one request per user at a time, refuses an overlapping one with a
+429, and counts requests per hour and per day. Every request Mado sends waits for its Bookamat
+user's turn (`src/lib/bookamat-gate.ts`: first come, first served, per Vercel instance), and Mado
+reads account lists and a document's payments one after another. A request with a deadline gets its
+turn only while enough of it is left (8 s for a booking, 1 s for a read), else it ends unsent; a
+request without one has its own timeout as its deadline, so waiting, sending and any resend together
+take no longer than the request did before. A 429 for an overlap (Bookmatic, another instance) is
+sent again after Bookamat's Retry-After of up to 5 s, or after 1 s, then 2 s; a limit only after a
+Retry-After of up to 5 s, else the instance remembers it (an hour at most). At most three sends.
+What could not be sent ends as `busy` or `rate_limited`: nothing is booked and the journal goes, the
+routes answer 503, the documents and the statement page say so (the limit with its time in Vienna),
+and so does Claude; the daily job stops until its next run. Every 429 is logged (`[bookamat] 429 …`,
+with its Retry-After and any rate-limit headers).
+
 ## Crons
 
 `vercel.json` schedules two daily runs (the Vercel Hobby plan allows two, once a day each):
@@ -418,7 +440,7 @@ Privateinlage.
 | Path | Schedule (UTC) | Does |
 |---|---|---|
 | `/api/cron/recurring` | `0 6 * * *` | Creates (and optionally issues) the invoices of due recurring schedules; a period that overlaps one an invoice of the schedule already covers is skipped and logged, so no day is billed twice (see below); a client changed from a Claude connection and not saved in Mado since gets drafts (checked again just before numbering, and no archive copy is made from it). |
-| `/api/cron/reminders` | `0 8 * * *` | Books payments (part payments too, one booking each) and refunds in Bookamat when automatic sync is on — money from 1 January of last year on; a document with older money still to book is logged as held for the owner — marks past-due invoices overdue (and overdue ones whose due date now lies ahead sent again) and sends the reminders that are due; a client changed from a Claude connection and not saved in Mado since gets neither a booking nor a reminder, nor does an address Claude wrote get a reminder, nor an invoice or credit note whose payments or refunds Claude changed a booking or a reminder until the owner confirms them. |
+| `/api/cron/reminders` | `0 8 * * *` | Books payments (part payments too, one booking each) and refunds in Bookamat when automatic sync is on — money from 1 January of last year on; a document with older money still to book is logged as held for the owner; when Bookamat is busy or at its request limit the run books no more and the rest waits for the next day — marks past-due invoices overdue (and overdue ones whose due date now lies ahead sent again) and sends the reminders that are due; a client changed from a Claude connection and not saved in Mado since gets neither a booking nor a reminder, nor does an address Claude wrote get a reminder, nor an invoice or credit note whose payments or refunds Claude changed a booking or a reminder until the owner confirms them. |
 
 Vercel sends `Authorization: Bearer $CRON_SECRET`; a call without it gets 401.
 

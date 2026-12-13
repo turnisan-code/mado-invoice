@@ -49,6 +49,9 @@ function parseAdopt(value: unknown): AdoptBooking[] | null {
 // payment, and attaches the frozen PDF. `adopt` records bookings an earlier attempt created
 // but could not store (its `pending`), instead of booking them again.
 export async function POST(req: NextRequest) {
+  // Bookamat's part ends within the route's 60 s (maxDuration), the claim released and the error
+  // recorded, as /api/bank-lines/book does; a request may first wait for its turn (lib/bookamat-gate.ts).
+  const deadline = Date.now() + 50_000
   const auth = await requireUser()
   if (!auth.ok) return auth.response
   const { supabase } = auth
@@ -64,7 +67,7 @@ export async function POST(req: NextRequest) {
   const { data: settings, error: settingsErr } = await supabase.from('settings').select(BOOKAMAT_SETTINGS_COLUMNS).single()
   if (settingsErr || !settings) return settingsUnavailable(settingsErr)
 
-  const result = await syncBookamat(supabase, settings as unknown as BookamatSettings, body.documentId, { adopt, acknowledge })
+  const result = await syncBookamat(supabase, settings as unknown as BookamatSettings, body.documentId, { adopt, acknowledge, deadline })
   if (!result.ok) {
     const { status, ...payload } = result
     return NextResponse.json(payload, { status })

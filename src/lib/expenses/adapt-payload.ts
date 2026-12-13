@@ -1,18 +1,40 @@
 // Ported from Bookmatic lib/bookamat.ts (475072f): the self-heal of a booking Bookamat
 // refused with a 400, and the attachment name it keeps. Pure: Mado's client
 // (lib/expenses/book.ts) retries with the corrected payload and reports every note.
+// A country Bookamat refuses is no longer changed or dropped: the owner's decision of 8 Dec
+// 2026 (as for Bookmatic on 2 Dec), since Bookamat wants the country to match the VAT
+// accounts (30 Nov 2026). The refusal names the country (bookamatFetch) and nothing is booked;
+// the alias step before the post (UK → GB, book.ts) stays.
 import type { BookingPayload } from '@/lib/expenses/types'
-import { normalizeCountry } from './vat-origin'
 
-// The per-line part of a bookamat 400 body: it names a line by its position,
-// e.g. {"amounts":[{},{"non_field_errors":["… blocked …"]}]}. null when the body
-// has no per-line list (not JSON, or the error is about the booking itself).
-function lineErrors(errText: string): string[] | null {
+// A line's index as Bookamat names it since 30 Nov 2026: a whole number from 0, as written
+const INDEX = /^(0|[1-9]\d*)$/
+
+// A 400 body's fields, or null when it is not a JSON object
+function bodyOf(errText: string): Record<string, unknown> | null {
   try {
-    const body = JSON.parse(errText)
-    if (body && Array.isArray(body.amounts)) return body.amounts.map((e: unknown) => JSON.stringify(e ?? ''))
-  } catch { /* not JSON */ }
-  return null
+    const body: unknown = JSON.parse(errText)
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+  } catch { return null }
+}
+
+// The per-line part of a bookamat 400 body, one entry per line of the booking ('' for a line it
+// does not name). Two forms: the old list by position, {"amounts":[{},{"non_field_errors":["…
+// blocked …"]}]}, and since 30 Nov 2026 an object keyed by the line's index from 0 that names only
+// the failing lines, {"amounts":{"1":{"non_field_errors":["… blocked …"]}}}. null when the body
+// has no per-line part (not JSON, or the error is about the booking itself); false when it names a
+// line that is not there or a key that is no index: then no line is corrected, none guessed.
+// Never by Object.values: that would put line 2's error on line 1.
+function lineErrors(errText: string, lineCount: number): string[] | null | false {
+  const amounts = bodyOf(errText)?.amounts
+  if (Array.isArray(amounts)) return amounts.map((e: unknown) => JSON.stringify(e ?? ''))
+  if (!amounts || typeof amounts !== 'object') return null
+  const out: string[] = Array(lineCount).fill('')
+  for (const [key, e] of Object.entries(amounts)) {
+    if (!INDEX.test(key) || Number(key) >= lineCount) return false
+    out[Number(key)] = JSON.stringify(e ?? '')
+  }
+  return out
 }
 
 // A corrected payload plus one German line per correction, for the result screen.
@@ -20,21 +42,17 @@ export type PayloadAdaptation = { payload: BookingPayload; notes: string[] }
 
 // bookamat rejects some payloads with per-account validation rules that aren't
 // exposed via its account API (deductibility "blocked" for a cost account, a
-// date required by a purchasetax account, an invalid country). Given a 400 body,
-// return a corrected payload for the known issues it names, or null if we can't
-// self-heal. A 400 never persists a booking, so retrying after a correction is safe.
-// Every correction is described in `notes`, so it is never silent.
+// date required by a purchasetax account). Given a 400 body, return a corrected
+// payload for the known issues it names, or null if we can't self-heal. A 400
+// never persists a booking, so retrying after a correction is safe. Every
+// correction is described in `notes`, so it is never silent. A refused country
+// is not among them (see the top of this file).
 export function adaptBookingPayload(p: BookingPayload, errText: string): PayloadAdaptation | null {
+  // A refusal that names the country is final: the country stays as it was sent, so a booking
+  // with anything else corrected would only be refused again (one request less against the limit)
+  if ('country' in (bodyOf(errText) ?? {})) return null
   const next: BookingPayload = JSON.parse(JSON.stringify(p))
   const notes: string[] = []
-
-  // Invalid country → try to normalise; if that doesn't change it, drop the
-  // country rather than fail the whole booking (it's a non-blocking field).
-  if (/is not a valid choice/i.test(errText) && /country/i.test(errText)) {
-    const fixed = normalizeCountry(next.country)
-    if (fixed !== next.country) { notes.push(`Land „${next.country}“ → „${fixed}“`); next.country = fixed }
-    else if (next.country) { notes.push(`Land „${next.country}“ von bookamat nicht akzeptiert — entfernt`); next.country = '' }
-  }
 
   // Cost account "blocks" a deductibility value. Earlier attempts DELETED the
   // field and got "deductibility_…: This field is required" back — i.e. the
@@ -52,12 +70,13 @@ export function adaptBookingPayload(p: BookingPayload, errText: string): Payload
   // Only on the line bookamat names. Lines carry their own Steuerkonten, and the
   // block belongs to one account: zeroing every line turned e.g. a 500 € IG-Erwerb
   // line next to a locked fee line into BA USt 0 — Erwerbsteuer owed, no Vorsteuer.
-  // When the error can't be tied to a line on a multi-line booking, don't guess.
-  const perLine = lineErrors(errText)
+  // When the error can't be tied to a line on a multi-line booking, don't guess; when it names
+  // a line the booking does not have, correct none (not even a booking's only line).
+  const perLine = lineErrors(errText, next.amounts.length)
   const zeroBlocked = (re: RegExp, field: 'deductibility_amount_percent' | 'deductibility_tax_percent', label: string) => {
     if (!re.test(errText)) return
-    const lines = perLine
-      ? perLine.map((e, k) => (re.test(e) ? k : -1)).filter(k => k >= 0)
+    const lines = perLine === false ? []
+      : perLine ? perLine.map((e, k) => (re.test(e) ? k : -1)).filter(k => k >= 0)
       : next.amounts.length === 1 ? [0] : []
     for (const k of lines) {
       const a = next.amounts[k]

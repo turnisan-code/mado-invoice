@@ -13,6 +13,8 @@ export function expenseError(err: unknown): NextResponse {
       : err.code === 'in_progress' || err.code === 'unknown_outcome' || err.code === 'forget_still_booked' || err.code === 'unconfirmed' || err.code === 'held' ? 409
       : err.code === 'preview' ? 403
       : err.code === 'timeout' || err.code === 'network' || (err.code === 'bookamat' && err.status >= 500) ? 502
+      // Bookamat busy or at its limit: nothing was booked, it takes requests again later
+      : err.code === 'busy' || err.code === 'rate_limited' ? 503
       : 400
     return NextResponse.json({ error: err.message, code: err.code, detail: err.detail, details: err.detail }, { status })
   }

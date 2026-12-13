@@ -3,7 +3,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { blockingProblems, bookingYearProblem, ruleBlockText, ruleProblems, validatePayload, type ValidationLists } from '../booking-validation'
+import { MAX_AMOUNTS, blockingProblems, bookingYearProblem, ruleBlockText, ruleProblems, validatePayload, type ValidationLists } from '../booking-validation'
 import type { PayDay } from '../booking-dates'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from '../booking-payload'
 import { lineDefaults, resolveExpenseDefaults, resolveIncomeDefaults } from '../row-defaults'
@@ -127,6 +127,15 @@ describe('validatePayload — what bookamat would refuse (P1-2, P1-3)', () => {
     assert.deepEqual(messages(payload({}, none)), ['Vorsteuerkonto fehlt'])
     const one = [line(), line({ costaccount: 28194, purchasetaxaccount: 6589, tax_percent: '0.00' })]
     assert.deepEqual(messages(payload({}, one)), ['Zeile 2: „Vorsteuer Inland“ ist mit dem Steuerkonto „Bankspesen“ nicht erlaubt — erlaubt: Keine Vorsteuer'])
+  })
+  test('more than 10 lines: blocked, Bookamat takes at most 10 per booking (since 30 Nov 2026)', () => {
+    assert.equal(MAX_AMOUNTS, 10)
+    const split = (n: number) => payload({}, Array.from({ length: n }, () => line({ amount: '2.16' })))
+    assert.deepEqual(validatePayload(split(10), 'expense', LISTS, { expectedTotal: 21.6 }), [])
+    const out = validatePayload(split(11), 'expense', LISTS, { expectedTotal: 23.76 })
+    assert.deepEqual(out, [{ line: undefined, message: 'Bookamat nimmt höchstens 10 Zeilen je Buchung — die Aufteilung auf 10 Zeilen kürzen', blocking: true }])
+    // Without the account lists too
+    assert.deepEqual(validatePayload(split(11), 'income', null).map(x => [x.message, x.blocking]), [['Bookamat nimmt höchstens 10 Zeilen je Buchung — die Aufteilung auf 10 Zeilen kürzen', true]])
   })
   test('a Buchungsdatum outside the books’ year is blocked', () => {
     assert.match(messages(payload({ date: '2027-01-02' }), 'expense', { year: 2026 })[0], /02\.01\.2027 liegt nicht im Buchungsjahr 2026/)

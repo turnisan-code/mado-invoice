@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bookamatState, hasMoneyToBook, hasUnbookedMoney, planBookings, unbookedPlan } from '@/lib/bookamat-client'
 import { bookingLines } from '@/lib/bookamat'
+import { MAX_AMOUNTS } from '@/lib/expenses/booking-validation'
 
 test('one booking per payment, on its own date, numbered as part payments', () => {
   const { bookings } = planBookings({
@@ -230,4 +231,13 @@ test('the state follows each payment: a new part payment makes a booked invoice 
   assert.equal(bookamatState({ ...doc, payments: [p1, p2], bookamat_bookings: [{ year: 2026, kind: 'income', amount: 150 }] }), 'synced')
   // Rows read without ids (an older caller): any booking counts as covering everything.
   assert.equal(bookamatState({ ...doc, payments: [{ kind: 'payment', amount: 10 }], bookamat_bookings: [booked1] }), 'synced')
+})
+
+test('an income booking has at most 8 lines, within Bookamat’s 10: four VAT rates, bank and cash each', () => {
+  const groups = ([20, 13, 10, 0] as const).map(rate => ({ rate, base: 100, amount: rate }))
+  const accounts = { bank: 1, cash: 9, cost: 2, vat: { 20: 3, 13: 6, 10: 4, 0: 5 } }
+  const lines = bookingLines({ year: 2026, kind: 'income', date: '2026-01-01', amount: 443, cash: 200, paymentId: 'x', before: 0, part: null }, groups, accounts)
+  assert.equal(lines.length, 8)
+  assert.ok(lines.length <= MAX_AMOUNTS)
+  assert.equal(Math.round(lines.reduce((s, l) => s + Number(l.amount), 0) * 100), 44300)
 })

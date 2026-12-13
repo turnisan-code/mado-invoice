@@ -2174,6 +2174,9 @@ export const en = {
       forget_still_booked: 'Bookamat still has booking #{id} ({year}). Delete it there first, then forget it here — otherwise the next sync books the money twice.',
       adopt_payment_booked: 'Mado booked this payment already ({bookings}): booking #{id} is possibly a second booking of it. Check it in Bookamat — neither take it over nor book anyway.',
       adopt_taken: 'Booking #{id} is already recorded on another document or statement line in Mado.',
+      busy: 'Bookamat was busy with another request for your account (Bookmatic, or another request from Mado). Nothing was sent. Try again in a minute.',
+      rate_limited: 'Bookamat\'s request limit is reached (per hour or per day). It takes requests again from about {time}.',
+      rate_limited_later: 'Bookamat\'s request limit is reached (per hour or per day). Try again later.',
     },
     zero: {
       rc: '0 % EU reverse charge (IG Leistungen)',

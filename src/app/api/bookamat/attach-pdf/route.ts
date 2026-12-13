@@ -11,6 +11,9 @@ export const maxDuration = 60
 // anything: to the bookings that have no attachment yet, or to all of them when every one has.
 // Country, year and booking ids come from the database, never from the request.
 export async function POST(req: NextRequest) {
+  // The uploads within 50 s of the 60: one Bookamat cannot take in time is left unsent, never cut
+  // off while Bookamat may be storing it
+  const deadline = Date.now() + 50_000
   const auth = await requireUser()
   if (!auth.ok) return auth.response
   const { supabase } = auth
@@ -34,7 +37,7 @@ export async function POST(req: NextRequest) {
 
   const missing = bookings.filter(b => !b.pdf_attached_at)
   const targets = missing.length ? missing : bookings
-  const result = await attachPdf(supabase, settings, documentId, targets, async id => getIssuedPdf(supabase, id, 'on_demand'))
+  const result = await attachPdf(supabase, settings, documentId, targets, async id => getIssuedPdf(supabase, id, 'on_demand'), deadline)
   if (!result.attached) {
     const error = result.error ?? settingsT(settings)('books.sync.attachNone')
     await recordBookamatError(supabase, settings.id, null, error)
