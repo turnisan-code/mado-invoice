@@ -390,12 +390,20 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     12 Buchungsregeln as examples, and the vendor hints.
 
   The upload's privacy note says so.
-- **Past bookings as examples:** the newest of the last 12 months, the newest year first. Mado
-  reads 50 for a debit and teaches the expense bookings among them, or 100 for a credit and
-  teaches the first 10 income bookings among them. Claude sees each one's title, accounts, rates
-  and country, but not its date or amount. Bookamat lists bookings oldest first unless asked, so
-  Mado asks with `ordering=-date,-id`. Before December 2026 it didn't, and Claude was taught the
-  year's first bookings.
+- **Past bookings as examples:**
+  - **Which ones:** from the last 12 months, the newest first. Mado asks each year's books those
+    months touch for their newest bookings, the newest year first, until it has 50 for a debit or
+    100 for a credit.
+    - It leaves out deleted bookings after reading them, and fills the gap from the older year,
+      not from the same year's next bookings.
+    - Bookamat lists bookings oldest first unless asked, so Mado asks with `ordering=-date,-id`.
+      Before December 2026 it didn't, and Claude was taught the year's first bookings.
+  - **What Claude is taught:**
+    - for a debit, the expense bookings among them;
+    - for a credit, the first 10 income bookings among them.
+
+    Neither teaches a booking whose Steuerkonto is on the other side. Claude sees each one's
+    title, accounts, rates and country, but not its date or amount.
 - **When:**
   - on „KI fragen“ for a line;
   - by itself, after a statement upload, for the open debits without a rule, from the
@@ -408,9 +416,9 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
 - **Bookamat read once per run:** the year's account lists and the past bookings that one ask
   reads are reused by the asks after it, whether automatic, „KI fragen“ or „Probelauf“. They stay
   reused for up to 10 minutes while the server stays warm. A read that fails isn't kept. So an
-  account just added in Bookamat can take up to 10 minutes to reach Claude. Booking and the
-  statement page always read the lists afresh, so the guards check each answer against the
-  current lists.
+  account just added in Bookamat, or a booking just made, can take up to 10 minutes to reach
+  Claude. Booking and the statement page always read the lists afresh, so the guards check each
+  answer against the current lists.
 - **Kept:** Claude's answer as it came (`bank_lines.ai_answer`, `20261202_ai_suggestions.sql`).
   Bookmatic's 14 guards, in its order, run every time the row is built, so a new rule, vendor hint
   or account list applies without asking again. An answer whose line changed (its cells, its year
@@ -435,10 +443,12 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
 - **„Probelauf“:** `POST /api/bank-lines/[id]/classify` with `{ "dryRun": true }` asks Claude and
   keeps nothing. Its answer's `examples` says which past bookings Claude was given:
   - `read`: how many were read;
-  - `taught`: how many of them Claude was taught;
-  - `from` and `until`: the booking dates of those taught.
+  - `taught`: how many of them Claude was taught (0 when Claude isn't asked, as for a credit in a
+    year without Ertragskonten);
+  - `from` and `until`: the booking dates of those taught (`null` when none was taught).
 
-  It is `null` when Bookamat couldn't give them („Buchungshistorie nicht abrufbar“).
+  It is `null` when Claude was given none: Bookamat couldn't give them („Buchungshistorie nicht
+  abrufbar“), or the prompt couldn't read them, in which case the ask fails too.
 
 Mado books a statement line only when:
 
