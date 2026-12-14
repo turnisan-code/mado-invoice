@@ -122,19 +122,16 @@ export const exampleAccountText = (a: { id?: number; name?: string } | null | un
   return `${r.id ?? '?'} (${r.name || '?'})`
 }
 
-// Few-shot lines from past bookamat bookings: expense bookings only (every line group
-// "2"), and none on a sales-side Vorsteuerkonto. Income bookings carry „Umsatzsteuer
-// Inland“ or „Drittland Leistungen“; taught as expense examples, they put outbound
-// accounts on expenses (audit P1-3).
-// `resolveWith`: the lists of the year set. The examples span two years' books in
-// January, so each account is printed by its id in these lists, never by an id of
-// another year's (lib/expenses/rule-accounts.ts). Without them the lines are as before.
-export function formatPastExpenseExamples(
-  bookings: readonly PastBooking[],
+// The past bookings a debit's prompt teaches, in the order read: expense bookings only
+// (every line group "2"), and none on a sales-side Vorsteuerkonto. Income bookings carry
+// „Umsatzsteuer Inland“ or „Drittland Leistungen“; taught as expense examples, they put
+// outbound accounts on expenses (audit P1-3). `resolveWith`: as formatPastExpenseExamples.
+export function taughtExpenseExamples<T extends PastBooking>(
+  bookings: readonly T[],
   ptAccounts: TaxAccountLike[] = [],
   resolveWith?: { cost: AccountRef[]; tax: AccountRef[] },
-): string {
-  const lines = bookings
+): T[] {
+  return bookings
     .filter(b => bookingInGroup(b, '2'))
     .filter(b => {
       const pt = b.amounts![0].purchasetaxaccount
@@ -143,6 +140,33 @@ export function formatPastExpenseExamples(
       const id = resolveWith ? resolveExampleAccount(pt, resolveWith.tax).id : pt.id
       return !isSalesTaxAccount(ptAccounts.find(a => a.id === id) ?? { id: pt.id ?? 0, name: pt.name ?? '' })
     })
+}
+
+// The lists a debit's past bookings are taught with: the year set's (expensePromptOf)
+const exampleListsOf = (accounts: ExpenseClassifierInput['accounts']) =>
+  ({ cost: accounts.cost_accounts, tax: accounts.purchasetax_accounts })
+
+// The past bookings the prompt of `input` teaches (expensePromptOf prints exactly these), in
+// the order read: what a „Probelauf“ says of them (lib/expenses/classify.ts)
+export function expenseExamplesTaught(input: Pick<ExpenseClassifierInput, 'pastBookings' | 'accounts'>): PastBooking[] {
+  return taughtExpenseExamples(input.pastBookings ?? [], input.accounts.purchasetax_accounts, exampleListsOf(input.accounts))
+}
+
+// Few-shot lines from past bookamat bookings: the ones taughtExpenseExamples keeps.
+// `resolveWith`: the lists of the year set. The examples span two years' books in
+// January, so each account is printed by its id in these lists, never by an id of
+// another year's (lib/expenses/rule-accounts.ts). Without them the lines are as before.
+export function formatPastExpenseExamples(
+  bookings: readonly PastBooking[],
+  ptAccounts: TaxAccountLike[] = [],
+  resolveWith?: { cost: AccountRef[]; tax: AccountRef[] },
+): string {
+  return expenseExampleLines(taughtExpenseExamples(bookings, ptAccounts, resolveWith), resolveWith)
+}
+
+// The lines of the past bookings taught, `resolveWith` as formatPastExpenseExamples
+function expenseExampleLines(taught: readonly PastBooking[], resolveWith?: { cost: AccountRef[]; tax: AccountRef[] }): string {
+  const lines = taught
     .map(b => {
       const amt = b.amounts![0]
       const cost = resolveWith
@@ -590,8 +614,7 @@ export function expensePromptOf(input: ExpenseClassifierInput): ExpensePrompt {
     vendorExamples: formatVendorExamples(input.vendors ?? [], accounts),
     pastExamples: input.pastBookings === null
       ? '(Buchungshistorie nicht abrufbar)'
-      : formatPastExpenseExamples(input.pastBookings ?? [], accounts.purchasetax_accounts,
-        { cost: accounts.cost_accounts, tax: accounts.purchasetax_accounts }),
+      : expenseExampleLines(expenseExamplesTaught(input), exampleListsOf(accounts)),
     vendorHintsBlock: formatVendorHintsBlock(input.vendorHints ?? []),
     owner: input.owner ?? currentPromptOwner(),
   })

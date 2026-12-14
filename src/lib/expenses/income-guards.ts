@@ -128,16 +128,15 @@ const exampleAccountText = (a: { id?: number; name?: string } | null | undefined
 }
 
 /**
- * Few-shot lines from past bookamat bookings: income bookings only (every line group "1"; an
- * expense booking would teach Vorsteuerkonten as income), and none whose Umsatzsteuerkonto is a
- * Vorsteuerkonto (P2-10: none is ever offered). At most ten. `resolveWith`: the lists of the
- * year set; each account is printed by its id there (the examples span two years' books in
- * January). Without them, as given.
+ * The past bookings a credit's prompt teaches, in the order read: income bookings only (every
+ * line group "1"; an expense booking would teach Vorsteuerkonten as income), and none whose
+ * Umsatzsteuerkonto is a Vorsteuerkonto (P2-10: none is ever offered). At most ten.
+ * `resolveWith`: as formatPastIncomeExamples.
  */
-export function formatPastIncomeExamples(
-  bookings: readonly IncomeExampleBooking[],
+export function taughtIncomeExamples<T extends IncomeExampleBooking>(
+  bookings: readonly T[],
   resolveWith?: { revenue: readonly AccountRef[]; tax: readonly AccountRef[] },
-): string {
+): T[] {
   return bookings
     .filter(b => bookingInGroup(b, '1'))
     .filter(b => {
@@ -149,6 +148,26 @@ export function formatPastIncomeExamples(
       return !isPurchaseTaxAccount(known ?? { id: Number(pt.id) || 0, name: pt.name ?? '' })
     })
     .slice(0, 10)
+}
+
+/**
+ * Few-shot lines from past bookamat bookings: the ones taughtIncomeExamples keeps. `resolveWith`:
+ * the lists of the year set; each account is printed by its id there (the examples span two
+ * years' books in January). Without them, as given.
+ */
+export function formatPastIncomeExamples(
+  bookings: readonly IncomeExampleBooking[],
+  resolveWith?: { revenue: readonly AccountRef[]; tax: readonly AccountRef[] },
+): string {
+  return incomeExampleLines(taughtIncomeExamples(bookings, resolveWith), resolveWith)
+}
+
+// The lines of the past bookings taught, `resolveWith` as formatPastIncomeExamples
+export function incomeExampleLines(
+  taught: readonly IncomeExampleBooking[],
+  resolveWith?: { revenue: readonly AccountRef[]; tax: readonly AccountRef[] },
+): string {
+  return taught
     .map(b => {
       const amt = b.amounts![0]
       return `- "${b.title ?? ''}" → ` +

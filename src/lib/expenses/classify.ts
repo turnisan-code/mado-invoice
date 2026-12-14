@@ -5,12 +5,14 @@
 //
 // What Claude is given is read once per request, GET only: the settings (the owner's name, UIDs
 // and business IBANs, the vendor hints), the Buchungsregeln, the year's account lists of the year
-// the line is booked in, and the past bookings as examples — Bookmatic's getRecentBookings: the
-// last 12 months from each year's books the months touch, newest year first, 50 for a debit (its
-// expense bookings are taught, their accounts found by title in the line's year), 100 for a credit
-// (the first 10 income bookings are taught). The lists and the examples one ask read serve the asks
-// after it for up to 10 minutes (reusedRead). The receipt's text is the one the line keeps (9b's
-// search, or the PDF attached from its list). Nothing is ever written to Bookamat.
+// the line is booked in, and the past bookings as examples, read as Bookmatic's getRecentBookings
+// reads them but each year's newest first (EXAMPLES_ORDERING; Bookmatic asks for no order, so it
+// gets each year's oldest): the last 12 months from each year's books the months touch, newest year
+// first, 50 for a debit (its expense bookings are taught, their accounts found by title in the
+// line's year), 100 for a credit (the first 10 income bookings are taught). The lists and the
+// examples one ask read serve the asks after it for up to 10 minutes (reusedRead). The receipt's
+// text is the one the line keeps (9b's search, or the PDF attached from its list). Nothing is ever
+// written to Bookamat.
 //
 // Claude's answer is kept on the line as it came (bank_lines.ai_answer) with the hash of what it
 // rests on (lib/expenses/ai-answer.ts aiInputsHash); the guards run on it each time the row is
@@ -20,8 +22,9 @@
 // only to an open line with no booking attempt, under the ask's own claim, and only over the answer
 // the ask loaded: a late ask never overwrites a newer answer (line_changed). A failed attempt
 // never replaces an answer that can be used; a failure counts the asks that failed in a row. A dry
-// run („Probelauf“) writes nothing, not even a claim. Without the owner's UID (Einstellungen)
-// nothing is asked: the guards that keep the owner's own UID off a supplier need it (uid_missing).
+// run („Probelauf“) writes nothing, not even a claim, and says which examples Claude was given
+// (ExamplesSeen). Without the owner's UID (Einstellungen) nothing is asked: the guards that keep
+// the owner's own UID off a supplier need it (uid_missing).
 // `auto` (the page's run after an upload, decision D14): only from the switch-over date on, and
 // only for a line not asked yet or whose last asks failed — at most twice again (AI_AUTO_RETRIES),
 // then only „Erneut fragen“ asks it; never again by itself for an answer the line has outgrown.
@@ -48,10 +51,13 @@ import { aiInputsHash, autoAskAllowed, failedAttempts, lineAiInputs, lineReceipt
 import { classifierOptions } from './analyse-run'
 import type { AiCallOptions } from './ai-call'
 import {
-  classifierConfigured, classifyExpense, isNonBookable, CLASSIFIER_MODEL,
+  classifierConfigured, classifyExpense, expenseExamplesTaught, isNonBookable, CLASSIFIER_MODEL,
   type ClassifyResult, type ExpenseClassifierInput, type PastBooking,
 } from './classifier'
-import { classifyIncome, INCOME_CLASSIFIER_MODEL, type IncomeClassification, type IncomeClassifierInput, type IncomeExampleBooking } from './income-classifier'
+import {
+  classifyIncome, incomeExamplesTaught, INCOME_CLASSIFIER_MODEL,
+  type IncomeClassification, type IncomeClassifierInput, type IncomeExampleBooking,
+} from './income-classifier'
 import type { BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from './types'
 
 // The route's time (maxDuration), the time the year's lists and the examples may take, and the
@@ -62,6 +68,10 @@ export const CLASSIFY_BUDGET_MS = 50_000
 // Past bookings read as examples: a debit's (its expense bookings taught), a credit's (10 taught)
 export const EXPENSE_EXAMPLES = 50
 export const INCOME_EXAMPLES = 100
+// The examples are the newest: Bookamat lists bookings oldest first unless told otherwise (by
+// date only, read on 14 Dec 2026: until then Claude was taught the year's first ones); the id
+// orders the bookings of one day
+export const EXAMPLES_ORDERING = '-date,-id'
 // An ask's claim on its line (bank_lines.ai_claim) this old is taken as gone: the route ends at 60 s
 export const AI_CLAIM_TTL_MS = 90_000
 // How long the year's lists and the examples one ask read serve the asks after it (reusedRead)
@@ -120,6 +130,12 @@ export const classifyDeps = (): ClassifyDeps => ({
 
 export type ClassifySettings = LineSettings
 
+// What a „Probelauf“ says of the past bookings Claude was given as examples: how many were read,
+// how many of them the prompt teaches (a debit: its expense bookings; a credit: its first 10
+// income bookings; none when Claude is not asked), and the booking dates of those taught (null:
+// none taught)
+export type ExamplesSeen = { read: number; taught: number; from: string | null; until: string | null }
+
 export type ClassifyLineResult =
   // `auto` only: nothing asked, and why
   | { status: 'not_classified'; reason: string }
@@ -140,6 +156,10 @@ export type ClassifyLineResult =
     row: MatchedTransaction | MatchedIncomeTransaction
     ai: AiView | null
     ms: number
+    // A dry run only: the examples Claude was given; null when none: Bookamat could not give them
+    // („Buchungshistorie nicht abrufbar“), or the prompt could not read them (the ask then fails as
+    // a real one does). Never kept, and not part of the answer's inputs hash.
+    examples?: ExamplesSeen | null
   }
 
 // A value the database takes as jsonb: no NUL character, no lone surrogate (as lib/expenses/receipts.ts)
@@ -149,10 +169,13 @@ const jsonSafe = <T>(v: T): T =>
 type ListPage = { results?: unknown; next?: unknown } | unknown[] | string | null
 
 /**
- * Up to `limit` bookings of the 12 months up to `today` (Bookmatic lib/bookamat.ts
- * getRecentBookings): from each year's books the months touch, the newest year first, until there
- * are `limit`. A year Bookamat does not have has none; any other failure throws (the caller then
- * gives Claude none: „Buchungshistorie nicht abrufbar“). Deleted bookings are left out. GET only.
+ * Up to `limit` bookings of the 12 months up to `today`, read as Bookmatic's getRecentBookings
+ * (lib/bookamat.ts) reads them: from each year's books the months touch, the newest year first,
+ * until there are `limit`. Unlike Bookmatic, which asks for no order and so gets each year's
+ * oldest, each year's newest bookings first (EXAMPLES_ORDERING). A year Bookamat does not have has
+ * none; any other failure throws (the caller then gives Claude none: „Buchungshistorie nicht
+ * abrufbar“). Deleted bookings are left out after the read: the ones they leave missing come from
+ * the next older year's books, not from the same year's next bookings. GET only.
  */
 export async function readRecentBookings(creds: BookamatCredentials, limit: number, today: string, deadline?: number): Promise<Record<string, unknown>[]> {
   const w = pastYearWindow(today)
@@ -164,7 +187,7 @@ export async function readRecentBookings(creds: BookamatCredentials, limit: numb
     const until = w.until < `${y}-12-31` ? w.until : `${y}-12-31`
     let res: ListPage
     try {
-      res = await bookamatFetch<ListPage>(creds, y, `bookings/?date_from=${from}&date_until=${until}&limit=${want}&format=json`, { deadline })
+      res = await bookamatFetch<ListPage>(creds, y, `bookings/?date_from=${from}&date_until=${until}&limit=${want}&ordering=${EXAMPLES_ORDERING}&format=json`, { deadline })
     } catch (err) {
       if (err instanceof BookamatError && err.code === 'year_missing') continue
       throw err
@@ -176,6 +199,22 @@ export async function readRecentBookings(creds: BookamatCredentials, limit: numb
     out.push(...live.slice(0, want))
   }
   return out
+}
+
+// A dry run's ExamplesSeen: the examples read (null: none) and the ones the prompt teaches of them
+// (`teach`); examples the prompt cannot read either: null, as a real ask then fails
+function examplesSeenOf(read: readonly unknown[] | null, teach: () => readonly object[]): ExamplesSeen | null {
+  if (read === null) return null
+  let taught: readonly object[]
+  try {
+    taught = teach()
+  } catch {
+    return null
+  }
+  const dates = taught.map(b => (b as { date?: unknown }).date)
+    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+  return { read: read.length, taught: taught.length, from: dates[0] ?? null, until: dates.at(-1) ?? null }
 }
 
 // What the asks read from Bookamat, reused between them (the owner's „go easy“ for 9c, under
@@ -381,17 +420,25 @@ export async function classifyLine(
     const at = new Date(now()).toISOString()
     const inputs = aiInputsHash(lineAiInputs(line, answerKind, year))
     let answer: BankLineAiAnswer
+    // A dry run says which examples Claude was given: those the prompt teaches, worked out from
+    // the very input the classifier gets (classifier.ts expenseExamplesTaught, income-classifier.ts
+    // incomeExamplesTaught)
+    let seen: ExamplesSeen | null = null
     if (debit) {
-      const r = await deps.expense({
+      const input: ExpenseClassifierInput = {
         transaction: tx, accounts: lists, vendors, pastBookings: examples as PastBooking[] | null, vendorHints: hints,
         invoiceText: receipt.text, receipt: receipt.facts,
-      }, call)
+      }
+      if (opts.dryRun) seen = examplesSeenOf(examples, () => expenseExamplesTaught(input))
+      const r = await deps.expense(input, call)
       if (!r) throw refuse('ai_not_configured', CLASSIFY_TEXT.notConfigured, 503)
       answer = 'error' in r
         ? { kind: 'expense', model: CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
         : { kind: 'expense', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
     } else {
-      const r = await deps.income({ tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }, call)
+      const input: IncomeClassifierInput = { tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }
+      if (opts.dryRun) seen = examplesSeenOf(examples, () => incomeExamplesTaught(input))
+      const r = await deps.income(input, call)
       answer = 'error' in r
         ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
         : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
@@ -427,6 +474,7 @@ export async function classifyLine(
       row: row.row,
       ai: row.ai ?? null,
       ms: now() - started,
+      ...(opts.dryRun ? { examples: seen } : {}),
     }
   }
 }

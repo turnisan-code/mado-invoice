@@ -2,10 +2,12 @@ import './owner'
 // „KI fragen“ for one statement line (PR 9c, lib/expenses/classify.ts classifyLine) against a
 // stand-in Supabase, a stand-in Bookamat (GET only) and a stand-in classifier: what is read once
 // and given to Claude, what is kept and where, the refusals, `auto` before the switch-over and
-// once only (a failure at most twice again), a dry run that writes nothing, a failure that never
-// replaces a usable answer, one ask at a time (the claim), a late ask that never overwrites a newer
-// answer, no ask without the owner's UID, a credit, Bookamat's lists and examples reused between
-// asks, and Bookmatic's getRecentBookings. Made-up accounts, names, IBANs, stamps and credentials only.
+// once only (a failure at most twice again), a dry run that writes nothing and says which examples
+// Claude was given, a failure that never replaces a usable answer, one ask at a time (the claim), a
+// late ask that never overwrites a newer answer, no ask without the owner's UID, a credit,
+// Bookamat's lists and examples reused between asks, and readRecentBookings (read as Bookmatic's
+// getRecentBookings reads, but each year's newest first). Made-up accounts, names, IBANs, stamps
+// and credentials only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
@@ -14,8 +16,9 @@ import { aiInputsHash, lineAiInputs } from '../ai-answer'
 import { DEFAULT_VENDOR_HINTS } from '../vendor-hints'
 import { pastYearWindow } from '../duplicates'
 import { credentialsOf } from '@/lib/bookamat'
-import type { ExpenseClassifierInput } from '../classifier'
-import type { IncomeClassifierInput } from '../income-classifier'
+import { setGateClock } from '@/lib/bookamat-gate'
+import { expensePromptOf, type ExpenseClassifierInput } from '../classifier'
+import { classifyIncome, incomeExamplesBlock, INCOME_LISTS_MISSING, type IncomeClassifierInput } from '../income-classifier'
 import type { AiCallOptions } from '../ai-call'
 import type { MatchedIncomeTransaction, MatchedTransaction } from '../types'
 import type { BankLine, BankLineAiAnswer, BookingRule } from '@/types'
@@ -80,10 +83,26 @@ const ACCOUNTS: Record<string, unknown[]> = {
   'preferences/purchasetaxaccounts/': [
     { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00'] }, { id: 23, name: 'Keine Vorsteuer', group: '2', tax_values: ['0.00'] },
     { id: 24, name: 'Keine Umsatzsteuer', group: '1' }, { id: 25, name: 'Umsatzsteuer Inland', group: '1', tax_values: ['20.00'] },
+    { id: 26, name: 'Steuerkonto Sonderfall', group: '1' },
   ],
   'preferences/bankaccounts/': [{ id: 40, name: 'Geschäftskonto - Musterbank' }, { id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
 }
-const pastBooking = (k: number, group = '2') => ({ id: 9100 + k, title: `Vergangen ${k}`, date: '2026-05-02', amounts: [{ group, costaccount: { id: 11, name: 'Lizenzgebühren' }, purchasetaxaccount: { id: 21, name: 'Vorsteuer Inland' }, tax_percent: '20.00' }] })
+// Booking k of a year's made-up books, one a day from 2 January (its title says its date): every
+// third an income booking
+const dayOf = (year: number, k: number) => new Date(Date.UTC(year, 0, 2 + k)).toISOString().slice(0, 10)
+const idOf = (year: number, k: number) => 9100 + (year - 2026) * 1000 + k
+// Bookings 116 (an expense) and 117 (an income) name a Steuerkonto by another year's id. Only the
+// year's list, matched by name, says it is sales side (Bookamat's group; by its name alone it
+// would be a Vorsteuerkonto): a debit's prompt leaves 116 out, a credit's teaches 117.
+const LISTED_SIDE = { id: 126, name: 'Steuerkonto Sonderfall' }
+const pastBooking = (k: number, group = '2', year = 2026) => ({
+  id: idOf(year, k), title: `Vergangen ${dayOf(year, k)}`, date: dayOf(year, k),
+  amounts: [group === '1'
+    ? { group, costaccount: { id: 32, name: 'Einnahmen' }, purchasetaxaccount: k === 117 ? LISTED_SIDE : { id: 25, name: 'Umsatzsteuer Inland' }, tax_percent: '20.00' }
+    : { group, costaccount: { id: 11, name: 'Lizenzgebühren' }, purchasetaxaccount: k === 116 ? LISTED_SIDE : { id: 21, name: 'Vorsteuer Inland' }, tax_percent: '20.00' }],
+})
+// A year's bookings, unless the world says otherwise: more than either kind reads
+const BOOKINGS_A_YEAR = 120
 
 type World = {
   line: BankLine
@@ -93,16 +112,30 @@ type World = {
   changed?: boolean
   // another ask holds the line's claim
   claimHeld?: boolean
-  // Bookamat: its lists fail; its bookings fail; how many bookings each year has
+  // Bookamat: its lists fail; its bookings fail; how many bookings each year has (BOOKINGS_A_YEAR);
+  // the year has no Ertragskonten; the newest booking has a line the prompt cannot read
   accountsFail?: boolean
   bookingsFail?: boolean
   perYear?: Record<number, number>
+  noRevenue?: boolean
+  unreadable?: boolean
 }
 
 const realFetch = globalThis.fetch
 let http: { method: string; year: number; path: string }[] = []
 beforeEach(() => { http = [] })
 afterEach(() => { globalThis.fetch = realFetch })
+
+// A day for the asks whose reads depend on it (Bookamat's bookings of the 12 months up to it): the
+// day Bookamat's order was read, or a 3 January. Mado's clock, the ask's start and the Bookamat
+// gate's clock (the reads' deadline is measured with it) all say it.
+const DEC_14 = Date.parse('2026-12-14T08:00:00Z')
+const JAN_3 = Date.parse('2026-01-03T08:00:00Z')
+const onDay = (at: number, o: Parameters<typeof classifyLine>[4] = {}) => {
+  setGateClock({ now: () => at })
+  return { now: () => at, startedAt: at, ...o }
+}
+afterEach(() => setGateClock(null))
 
 function setup(world: World) {
   // A new stand-in Bookamat: nothing an earlier test read is reused
@@ -131,13 +164,23 @@ function setup(world: World) {
     if (method !== 'GET') throw new Error(`Bookamat written: ${method} ${path}`)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
     for (const [prefix, list] of Object.entries(ACCOUNTS)) {
-      if (path.startsWith(prefix)) return world.accountsFail ? json({ detail: 'Wartung' }, 503) : json({ results: list, next: null })
+      if (!path.startsWith(prefix)) continue
+      if (world.accountsFail) return json({ detail: 'Wartung' }, 503)
+      return json({ results: world.noRevenue && prefix === 'preferences/costaccounts/?group=1' ? [] : list, next: null })
     }
     if (path.startsWith('bookings/?date_from=')) {
       if (world.bookingsFail) return json({ detail: 'Wartung' }, 500)
-      const limit = Number(/limit=(\d+)/.exec(path)![1])
-      const n = Math.min(limit, world.perYear?.[year] ?? limit)
-      return json({ results: Array.from({ length: n }, (_, k) => pastBooking(k, k % 3 ? '2' : '1')), next: null })
+      const q = new URLSearchParams(path.slice(path.indexOf('?') + 1))
+      const limit = Number(q.get('limit'))
+      const [from, until] = [q.get('date_from')!, q.get('date_until')!]
+      // As Bookamat: the bookings of the dates asked, the oldest first by date unless asked
+      // otherwise (read on 14 Dec 2026)
+      const all: unknown[] = Array.from({ length: world.perYear?.[year] ?? BOOKINGS_A_YEAR }, (_, k) => pastBooking(k, k % 3 ? '2' : '1', year))
+        .filter(b => b.date >= from && b.date <= until)
+      if (world.unreadable) all.push({ id: 9099, title: 'Vergangen kaputt', date: until, amounts: [null] })
+      if (q.get('ordering') === '-date,-id') all.reverse()
+      else if (q.has('ordering')) throw new Error(`unexpected ordering ${q.get('ordering')}`)
+      return json({ results: all.slice(0, limit), next: all.length > limit ? `${url}&page=2` : null })
     }
     throw new Error(`unexpected request ${method} ${url}`)
   }) as typeof fetch
@@ -179,7 +222,7 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     const line = bankLine(WITH_RECEIPT)
     const db = setup({ line })
     const { deps, calls } = claude()
-    const r = classified(await run(db, deps, { startedAt: Date.now() }))
+    const r = classified(await run(db, deps, onDay(DEC_14)))
     assert.deepEqual([r.status, r.kind, r.dryRun, r.saved], ['classified', 'expense', false, true])
     // One call, with everything the request read
     assert.equal(calls.length, 1)
@@ -198,8 +241,12 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     // (the newest year had them all)
     assert.ok(http.every(h => h.method === 'GET'))
     const examples = http.filter(h => h.path.startsWith('bookings/'))
-    const w = pastYearWindow(new Date().toISOString().slice(0, 10))
-    assert.deepEqual(examples.map(h => [h.year, h.path]), [[w.years[0], `bookings/?date_from=${w.from > `${w.years[0]}-01-01` ? w.from : `${w.years[0]}-01-01`}&date_until=${w.until}&limit=50&format=json`]])
+    const w = pastYearWindow('2026-12-14')
+    assert.deepEqual(examples.map(h => [h.year, h.path]), [[w.years[0], `bookings/?date_from=${w.from > `${w.years[0]}-01-01` ? w.from : `${w.years[0]}-01-01`}&date_until=${w.until}&limit=50&ordering=-date,-id&format=json`]])
+    // … the year's newest 50 (Bookamat's own order is the oldest first)
+    assert.deepEqual(input.pastBookings?.map(b => b.id), Array.from({ length: 50 }, (_, i) => idOf(w.years[0], BOOKINGS_A_YEAR - 1 - i)))
+    // Only a dry run says which examples Claude was given
+    assert.ok(!('examples' in r))
     assert.equal(http.filter(h => h.path.startsWith('preferences/')).length, 4)
     assert.ok(http.filter(h => h.path.startsWith('preferences/')).every(h => h.year === 2026))
     // Kept: the answer as it came, with the hash of what it was given, only on an open line with no
@@ -285,6 +332,91 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     const b = claude()
     await assert.rejects(run(db, b.deps), (e: unknown) => e instanceof ClassifyError && e.code === 'accounts' && e.status === 502)
     assert.equal(b.calls.length, 0)
+    assert.deepEqual(writes(db), [])
+  })
+})
+
+describe('classifyLine — a „Probelauf“ says which examples Claude was given', () => {
+  const dry = (at: number) => onDay(at, { dryRun: true })
+  // The past bookings a prompt teaches, by the dates in their made-up titles
+  const taughtIn = (prompt: string) => {
+    const dates = [...prompt.matchAll(/^- "Vergangen (\d{4}-\d{2}-\d{2})" →/gm)].map(m => m[1]).sort()
+    return { taught: dates.length, from: dates[0] ?? null, until: dates.at(-1) ?? null }
+  }
+  const expenseTaught = (input: unknown) => {
+    const prompt = expensePromptOf(input as ExpenseClassifierInput)
+    return taughtIn([...prompt.system, prompt.user].join('\n'))
+  }
+  const examplesRead = () => http.filter(h => h.path.startsWith('bookings/')).map(h => [h.year, h.path])
+
+  test('a debit: the year’s newest 50 read, the expense bookings among them taught — as many and as dated as the prompt teaches them', async () => {
+    const db = setup({ line: bankLine() })
+    const { deps, calls } = claude()
+    const r = classified(await run(db, deps, dry(DEC_14)))
+    assert.deepEqual(examplesRead(), [[2026, 'bookings/?date_from=2026-01-01&date_until=2026-12-14&limit=50&ordering=-date,-id&format=json']])
+    // The newest 50 are k 119 … 70. Every third is an income booking and is not taught; nor is
+    // 116, whose Steuerkonto is sales side by the year's list
+    assert.deepEqual(expenseTaught(calls[0].input), { taught: 33, from: dayOf(2026, 70), until: dayOf(2026, 119) })
+    assert.deepEqual(r.examples, { read: 50, ...expenseTaught(calls[0].input) })
+    assert.deepEqual(writes(db), [])
+  })
+
+  test('3 January: the new year’s few bookings, then the old year’s newest — both years taught as the prompt teaches them', async () => {
+    const db = setup({ line: bankLine() })
+    const { deps, calls } = claude()
+    const r = classified(await run(db, deps, dry(JAN_3)))
+    assert.deepEqual(examplesRead(), [
+      [2026, 'bookings/?date_from=2026-01-01&date_until=2026-01-03&limit=50&ordering=-date,-id&format=json'],
+      [2025, 'bookings/?date_from=2025-01-03&date_until=2025-12-31&limit=48&ordering=-date,-id&format=json'],
+    ])
+    // 2026's 2 (k 1 taught, k 0 an income booking), then 2025's newest 48: k 119 … 72, 31 of them
+    // taught (16 are income bookings, 116 is on a sales-side Steuerkonto)
+    assert.deepEqual(expenseTaught(calls[0].input), { taught: 32, from: dayOf(2025, 73), until: dayOf(2026, 1) })
+    assert.deepEqual(r.examples, { read: 50, ...expenseTaught(calls[0].input) })
+  })
+
+  test('a credit: 100 read, the first 10 income bookings among them taught — as the prompt teaches them', async () => {
+    const db = setup({ line: bankLine({}, CREDIT_TEXT, 480) })
+    const { deps, calls } = claude()
+    const r = classified(await run(db, deps, dry(DEC_14)))
+    const input = calls[0].input as IncomeClassifierInput
+    const taught = taughtIn(incomeExamplesBlock({ lists: input.lists, examples: input.examples }))
+    // The newest income bookings: k 117, 114, … 90. 117 among them: its Steuerkonto is sales side
+    // by the year's list
+    assert.deepEqual(taught, { taught: 10, from: dayOf(2026, 90), until: dayOf(2026, 117) })
+    assert.deepEqual(r.examples, { read: 100, ...taught })
+  })
+
+  test('a failed answer still says which examples Claude was given', async () => {
+    const db = setup({ line: bankLine() })
+    const r = classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps, dry(DEC_14)))
+    assert.deepEqual([r.status, r.examples], ['failed', { read: 50, taught: 33, from: dayOf(2026, 70), until: dayOf(2026, 119) }])
+    assert.deepEqual(writes(db), [])
+  })
+
+  test('none given: none taught has no dates; a credit without Ertragskonten is not asked, so none taught', async () => {
+    let db = setup({ line: bankLine(), perYear: { 2026: 0, 2025: 0 } })
+    let r = classified(await run(db, claude().deps, dry(DEC_14)))
+    assert.deepEqual(r.examples, { read: 0, taught: 0, from: null, until: null })
+    // The real income classifier, which stops before it asks
+    db = setup({ line: bankLine({}, CREDIT_TEXT, 480), noRevenue: true })
+    const notAsked = { create: () => { throw new Error('Claude asked') } } as unknown as Parameters<typeof classifyIncome>[2]
+    const deps: ClassifyDeps = { ...claude().deps, income: (input, opts) => classifyIncome(input, opts, notAsked) }
+    r = classified(await run(db, deps, dry(DEC_14)))
+    assert.deepEqual([r.status, r.error, r.examples], ['failed', INCOME_LISTS_MISSING, { read: 100, taught: 0, from: null, until: null }])
+    assert.deepEqual(writes(db), [])
+  })
+
+  test('examples Bookamat cannot give, or the prompt cannot read: null, and the dry run still answers', async () => {
+    let db = setup({ line: bankLine(), bookingsFail: true })
+    let r = classified(await run(db, claude({ expense: { error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded' } }).deps, dry(DEC_14)))
+    assert.deepEqual([r.status, r.examples], ['failed', null])
+    db = setup({ line: bankLine(), unreadable: true })
+    const { deps, calls } = claude()
+    r = classified(await run(db, deps, dry(DEC_14)))
+    assert.equal(r.examples, null)
+    // The real prompt cannot read them either: the classifier's ask fails on them
+    assert.throws(() => expensePromptOf(calls[0].input as ExpenseClassifierInput), TypeError)
     assert.deepEqual(writes(db), [])
   })
 })
@@ -489,11 +621,11 @@ describe('classifyLine — Bookamat’s lists and examples reused between asks (
     const world: World = { line: bankLine() }
     const db = setup(world)
     const c = freezing()
-    classified(await run(db, c.deps, { auto: true }))
-    classified(await run(db, c.deps))
-    classified(await run(db, c.deps, { dryRun: true }))
+    classified(await run(db, c.deps, onDay(DEC_14, { auto: true })))
+    classified(await run(db, c.deps, onDay(DEC_14)))
+    classified(await run(db, c.deps, onDay(DEC_14, { dryRun: true })))
     world.line = CREDIT_2026()
-    classified(await run(db, c.deps))
+    classified(await run(db, c.deps, onDay(DEC_14)))
     assert.deepEqual(c.calls.map(x => x.kind), ['expense', 'expense', 'expense', 'income'])
     assert.deepEqual(reads(), { lists: LINES_2026, examples: [50, 100] })
     assert.ok(http.every(h => h.method === 'GET'))
@@ -508,7 +640,7 @@ describe('classifyLine — Bookamat’s lists and examples reused between asks (
   test('asks at the same moment share one read', async () => {
     const db = setup({ line: bankLine() })
     const c = claude()
-    await Promise.all([run(db, c.deps), run(db, c.deps)])
+    await Promise.all([run(db, c.deps, onDay(DEC_14)), run(db, c.deps, onDay(DEC_14))])
     assert.equal(c.calls.length, 2)
     assert.deepEqual(reads(), { lists: LINES_2026, examples: [50] })
   })
@@ -517,18 +649,18 @@ describe('classifyLine — Bookamat’s lists and examples reused between asks (
     const world: World = { line: bankLine(), accountsFail: true, bookingsFail: true }
     const db = setup(world)
     const c = claude()
-    await assert.rejects(run(db, c.deps), (e: unknown) => e instanceof ClassifyError && e.code === 'accounts' && e.status === 502)
+    await assert.rejects(run(db, c.deps, onDay(DEC_14)), (e: unknown) => e instanceof ClassifyError && e.code === 'accounts' && e.status === 502)
     assert.equal(c.calls.length, 0)
     // The lists read again; the examples fail: Claude is asked without them
     world.accountsFail = false
     let before = reads()
-    classified(await run(db, c.deps))
+    classified(await run(db, c.deps, onDay(DEC_14)))
     assert.deepEqual(reads().lists.slice(before.lists.length), LINES_2026)
     assert.equal((c.calls[0].input as ExpenseClassifierInput).pastBookings, null)
     // The lists kept, the examples read again
     world.bookingsFail = false
     before = reads()
-    classified(await run(db, c.deps))
+    classified(await run(db, c.deps, onDay(DEC_14)))
     assert.deepEqual([reads().lists.length, reads().examples.slice(before.examples.length)], [before.lists.length, [50]])
     assert.equal((c.calls[1].input as ExpenseClassifierInput).pastBookings?.length, 50)
   })
@@ -551,14 +683,20 @@ describe('classifyLine — Bookamat’s lists and examples reused between asks (
   })
 })
 
-describe('readRecentBookings — Bookmatic’s getRecentBookings on Mado’s reads', () => {
+describe('readRecentBookings — read as Bookmatic’s getRecentBookings reads, but each year’s newest first', () => {
   test('the 12 months up to today, newest year first, until there are enough; a year Bookamat lacks has none; deleted ones left out; GET only', async () => {
-    setup({ line: bankLine(), perYear: { 2027: 20, 2026: 100 } })
+    setup({ line: bankLine(), perYear: { 2026: 100 } })
     const out = await readRecentBookings(credentialsOf(SETTINGS), 50, '2027-01-05')
     assert.equal(out.length, 50)
     assert.deepEqual(http.map(h => [h.method, h.year, h.path]), [
-      ['GET', 2027, 'bookings/?date_from=2027-01-01&date_until=2027-01-05&limit=50&format=json'],
-      ['GET', 2026, 'bookings/?date_from=2026-01-05&date_until=2026-12-31&limit=30&format=json'],
+      ['GET', 2027, 'bookings/?date_from=2027-01-01&date_until=2027-01-05&limit=50&ordering=-date,-id&format=json'],
+      ['GET', 2026, 'bookings/?date_from=2026-01-05&date_until=2026-12-31&limit=46&ordering=-date,-id&format=json'],
+    ])
+    // Each year's newest first: 2027's 4 so far (2 to 5 January), then 2026's newest 46 — not the
+    // year's first ones, which Bookamat lists first unless asked (read on 14 Dec 2026)
+    assert.deepEqual(out.map(b => b.id), [
+      ...Array.from({ length: 4 }, (_, i) => idOf(2027, 3 - i)),
+      ...Array.from({ length: 46 }, (_, i) => idOf(2026, 99 - i)),
     ])
     // A year Bookamat does not have: none, the next is read
     http = []
