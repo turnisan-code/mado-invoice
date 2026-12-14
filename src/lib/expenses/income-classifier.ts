@@ -35,7 +35,7 @@ import { OWN_VATIN } from './vatin'
 import { cleanCounterparty } from './invoice-parsing'
 import { CLASSIFIER_TIME_NOTE } from './receipt-match'
 import {
-  formatPastIncomeExamples, incomeOutcomeOf, offeredRevenueAccounts, unsuggestedIncomeNote,
+  incomeExampleLines, incomeOutcomeOf, offeredRevenueAccounts, taughtIncomeExamples, unsuggestedIncomeNote,
   type IncomeContext, type IncomeExampleBooking, type IncomeLists, type IncomeOutcome,
 } from './income-guards'
 
@@ -89,11 +89,20 @@ export function incomeAccountList(lists: IncomeLists | null | undefined): string
     .join('\n')
 }
 
+// The lists a credit's past bookings are taught with: the year set's (incomeExamplesBlock)
+const incomeExampleLists = (lists: IncomeLists | null | undefined) =>
+  ({ revenue: lists?.revenue_accounts ?? [], tax: lists?.purchasetax_accounts ?? [] })
+
+// The past bookings a credit's prompt teaches (incomeExamplesBlock prints exactly these), in the
+// order read
+const incomeExamplesOf = (o: Pick<IncomePromptOptions, 'lists' | 'examples'>): IncomeExampleBooking[] =>
+  taughtIncomeExamples(o.examples ?? [], incomeExampleLists(o.lists))
+
 // The past income bookings as the last system block (they change with every new booking)
 export function incomeExamplesBlock(o: IncomePromptOptions): string {
   const examples = o.examples === null
     ? '(Buchungshistorie nicht abrufbar)'
-    : formatPastIncomeExamples(o.examples ?? [], { revenue: o.lists?.revenue_accounts ?? [], tax: o.lists?.purchasetax_accounts ?? [] })
+    : incomeExampleLines(incomeExamplesOf(o), incomeExampleLists(o.lists))
   return `VERGANGENE EINNAHMEN-BUCHUNGEN (Muster zum Lernen):
 ${examples}`
 }
@@ -218,6 +227,14 @@ export type IncomeClassifierMessages = {
 // The row messages of a classification that failed
 export const INCOME_CLASSIFIER_MISSING = 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY fehlt) — kein KI-Vorschlag'
 export const INCOME_LISTS_MISSING = 'Ertragskonten von bookamat nicht ladbar — kein KI-Vorschlag: Konten selbst wählen oder neu analysieren'
+// Without Ertragskonten Claude is not asked (classifyIncome: INCOME_LISTS_MISSING)
+const incomeListsMissing = (lists: IncomeLists | null | undefined): boolean => !lists?.revenue_accounts?.length
+
+// What a „Probelauf“ says of a credit's examples (lib/expenses/classify.ts): the past bookings its
+// prompt teaches, in the order read; none when Claude is not asked for want of Ertragskonten
+export function incomeExamplesTaught(input: Pick<IncomeClassifierInput, 'lists' | 'examples'>): IncomeExampleBooking[] {
+  return incomeListsMissing(input.lists) ? [] : incomeExamplesOf(input)
+}
 export const incomeUnreadableNote = (detail: string): string => `KI-Vorschlag nicht lesbar — ${detail}`
 export function incomeFailedNote(e: unknown): string {
   if (e instanceof Anthropic.APIConnectionTimeoutError) return 'KI-Vorschlag fehlgeschlagen — Zeitüberschreitung'
@@ -286,7 +303,7 @@ export async function classifyIncome(
   const { ownerName, ownVatin, ...call } = opts
   const failed = (error: string): IncomeClassification =>
     ({ error, status: 'unknown', note: unsuggestedIncomeNote(input.tx, input.vendors) })
-  if (!input.lists?.revenue_accounts?.length) return failed(INCOME_LISTS_MISSING)
+  if (incomeListsMissing(input.lists)) return failed(INCOME_LISTS_MISSING)
   let answer: IncomeAnswer
   try {
     const request = incomeClassifierRequest(input, { ownerName, ownVatin })
