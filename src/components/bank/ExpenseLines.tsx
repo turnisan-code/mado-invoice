@@ -705,8 +705,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // route found), read at most every 15 s (a Gmail search ending line by line would otherwise read
   // them again for every line); a line nothing changed on is unlocked at once. Silent: a line not
   // asked or refused is said on „KI fragen“, and another ask running for it (another tab) is left
-  // to answer. Claude not set up, Bookamat's lists not readable, or the owner's UID missing (said
-  // once), stops the run; leaving
+  // to answer. Claude not set up, or the owner's UID missing (said once), stops the run; leaving
   // the page stops it — the asks running go on (askLine) — and the lines it never reached are asked
   // by themselves only after a statement holding them is uploaded again (D14: never on a plain
   // visit), else on „KI fragen“. Once it is over, the lines answered last are read again at once.
@@ -775,12 +774,6 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         unlock([id])
         if (body.code === 'ai_not_configured') {
           setClaudeMissing(true)
-          pool.queue.splice(0)
-        } else if (body.code === 'accounts') {
-          // Bookamat's lists could not be read (its limit, a fault, a year it lacks): the run stops
-          // rather than read them again for every line. As with Claude not set up, the lines it did
-          // not reach count as asked for this visit (no run asks them again and fails again):
-          // „KI fragen“ asks them
           pool.queue.splice(0)
         } else if (body.code === UID_MISSING) {
           noteUidMissing()
