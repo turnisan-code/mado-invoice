@@ -123,7 +123,7 @@ describe('countryFromVatin — the country a complete UID names', () => {
     assert.equal(countryFromVatin('SE123456789001'), 'SE')
   })
   test('GB with 9 or 12 digits, CHE (MWST/TVA/IVA), NO (MVA)', () => {
-    assert.equal(countryFromVatin('GB219334568'), 'GB')
+    assert.equal(countryFromVatin('GB123456789'), 'GB')
     assert.equal(countryFromVatin('GB 123 4567 89 012'), 'GB')
     assert.equal(countryFromVatin('CHE-123.456.789 MWST'), 'CH')
     assert.equal(countryFromVatin('CHE-123.456.789 TVA'), 'CH')
@@ -141,7 +141,7 @@ describe('countryFromVatin — the country a complete UID names', () => {
     }
   })
   test('no country: AT without the U, the non-Union OSS number, a US tax number, unknown prefixes', () => {
-    for (const v of ['AT12345678', 'EU372000041', '12-3456789', 'US123456789', 'XX123456789', 'CN91110000']) {
+    for (const v of ['AT12345678', 'EU123456789', '12-3456789', 'US123456789', 'XX123456789', 'CN91110000']) {
       assert.equal(countryFromVatin(v), '', v)
     }
   })
@@ -176,11 +176,11 @@ describe('vatOrigin — whose VAT a supplier charges', () => {
   test('a foreign country without UID; a GB or CH UID does not move a foreign address', () => {
     assert.deepEqual(vatOrigin('DE', ''), { origin: 'foreign', country: 'DE', uidCountry: '', basis: 'country' })
     assert.deepEqual(vatOrigin('UK', null), { origin: 'foreign', country: 'GB', uidCountry: '', basis: 'country' })
-    assert.deepEqual(vatOrigin('IE', 'GB219334568'), { origin: 'foreign', country: 'IE', uidCountry: 'GB', basis: 'country' })
+    assert.deepEqual(vatOrigin('IE', 'GB123456789'), { origin: 'foreign', country: 'IE', uidCountry: 'GB', basis: 'country' })
   })
   test('no country: the UID’s prefix decides', () => {
     assert.deepEqual(vatOrigin('', 'PL1234567890'), { origin: 'foreign', country: 'PL', uidCountry: 'PL', basis: 'uid' })
-    assert.deepEqual(vatOrigin(null, 'GB219334568'), { origin: 'foreign', country: 'GB', uidCountry: 'GB', basis: 'uid' })
+    assert.deepEqual(vatOrigin(null, 'GB123456789'), { origin: 'foreign', country: 'GB', uidCountry: 'GB', basis: 'uid' })
     assert.deepEqual(vatOrigin(undefined, 'CHE-123.456.789 MWST'), { origin: 'foreign', country: 'CH', uidCountry: 'CH', basis: 'uid' })
   })
   test('unknown: no country and no UID, the owner’s own UID, a half-typed or XI UID, a country name', () => {

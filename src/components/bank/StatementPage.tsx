@@ -4,7 +4,9 @@
 // (StatementFile); „Einnahmen“ records the invoices' payments (BankImport, as before) and books
 // the credits that pay no invoice („Andere Gutschriften“); „Ausgaben“ books the debits. The lines
 // of an easybank statement are stored in Mado (decision D6), so a debit not booked today is still
-// here tomorrow, without the file.
+// here tomorrow, without the file. Only after a file was uploaded on this visit are the debits'
+// receipts searched in Gmail and Claude asked about them by themselves (D11, D14); a plain visit
+// only shows the lines.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Loader2 } from 'lucide-react'
@@ -30,11 +32,13 @@ interface Props {
   lineBookedRefs: string[]
   // Receipts from Gmail (PR 9b): what the debits' searches may do
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
+  // PR 9c: whether Claude can be asked for a line's accounts (ANTHROPIC_API_KEY)
+  claude?: boolean
 }
 
 type Tab = 'income' | 'expenses'
 
-export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail }: Props) {
+export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail, claude }: Props) {
   const { t, lang } = useT()
   const [statement, setStatement] = useState<LoadedStatement | null>(null)
   // A new file or none: a new epoch, never one an earlier answer had (a column mapping keeps it)
@@ -186,7 +190,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
             {state() ?? (view && (
               <>
                 {banner}
-                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} />
+                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude} />
               </>
             ))}
           </section>
@@ -206,7 +210,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           {state() ?? (view && (
             <>
               {banner}
-              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} />
+              {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
+              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement} />
             </>
           ))}
         </section>

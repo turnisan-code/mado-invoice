@@ -11,7 +11,7 @@
  */
 
 import type { EasybankTransaction } from '@/lib/expenses/types'
-import { counterpartyAccountOf } from './own-transfer'
+import { holderNameOf, isHolderName } from './own-transfer'
 
 // The invoice number a debit's bank text names, as the vendor wrote it there
 // („Muster Festnetz Rechnung 910000000777 vom 05.01.2026“ → „910000000777“), or null
@@ -57,6 +57,8 @@ const OWN_INVOICE = new RegExp(
   `${WORD_START.source}${INVOICE_WORD.source}${BEFORE_NUMBER.source}(20\\d{2}[\\/\\-]\\d{3,6}|\\d{6,})(?!\\d)`, 'gi')
 // The form of the owner's invoice numbers: YYYYMMNNN, with a plausible year and month
 const OWN_NUMBER_FORM = /^20\d{2}(?:0[1-9]|1[0-2])\d{3}$/
+/** Is this number in the form of the owner's invoice numbers (YYYYMMNNN)? */
+export const isOwnNumberForm = (n: string | null | undefined): boolean => OWN_NUMBER_FORM.test((n || '').trim())
 
 // A bank row's texts as the readers here take them (an EasybankTransaction, or a draft's)
 type BankText = { reference?: string | null; counterparty?: string | null }
@@ -137,14 +139,19 @@ export function extractIncomeInvoiceNumber(transaction: BankText): string | null
   return incomeInvoiceNumbers(transaction)[0] ?? null
 }
 
-// Who paid a credit, by name: the paying account's holder as the bank prints it
-// (lib/own-transfer.ts), else the counterparty without easybank's place and processor
-// (cleanCounterparty). A text that names an invoice number is the transfer's purpose line,
-// not a name: lib/csv-parser.ts takes the last part of the text as the counterparty when no
-// name follows the IBAN, and findCounterpartyAccount the last line („…|BIC IBAN|RN: …“).
+// Who paid a credit, by name: the holder printed after the paying account's IBAN
+// (lib/own-transfer.ts holderNameOf — never a purpose line after it, a reference before it
+// or an IBAN inside a line), else the counterparty without easybank's place and processor
+// (cleanCounterparty): the first that passes the name test (isHolderName: not easybank's
+// own first line, an account line, a reference or digits) and names no invoice number. A
+// draft's row keeps the counterparty an older reader gave it („RN: …“, „Gutschrift
+// Echtzeitüberweisung …“): the test drops those too.
 function payerName(tx: BankText & { raw?: Record<string, string> | null }): string {
-  const names = [counterpartyAccountOf(tx)?.holder ?? '', cleanCounterparty(tx.counterparty || '')]
-  return names.map(n => n.trim()).find(n => n && incomeInvoiceNumbers({ reference: n }).length === 0) ?? ''
+  const raw = tx.counterparty || ''
+  // cleaned only when the counterparty itself is a name: „RE 2 Media GmbH“ fails the test,
+  // and must not come back as „2 Media GmbH“
+  const names = [holderNameOf(tx), isHolderName(raw) ? cleanCounterparty(raw) : '']
+  return names.map(n => n.trim()).find(n => n && isHolderName(n) && incomeInvoiceNumbers({ reference: n }).length === 0) ?? ''
 }
 
 /**

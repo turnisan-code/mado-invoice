@@ -13,8 +13,11 @@
  */
 
 import type { EasybankTransaction, MatchedIncomeTransaction, Vendor } from '@/lib/expenses/types'
-import { extractIncomeInvoiceNumber, invoiceKey } from './invoice-parsing'
-import { counterpartyAccountOf, ownerNameWithExtras, ownTransfer, OWN_BUSINESS_IBANS, type CounterpartyAccount } from './own-transfer'
+import { extractIncomeInvoiceNumber, incomeInvoiceNumbers, invoiceKey, isOwnNumberForm } from './invoice-parsing'
+import {
+  accountLine, bicIbanLine, counterpartyAccountOf, holderPlaceOf, isHolderName, isIban, isReferenceLine, normIban, ownerNameWithExtras,
+  ownTransfer, OWN_BUSINESS_IBANS, payerPastNewBankLineOf, type CounterpartyAccount,
+} from './own-transfer'
 // From the card issuers' table, never from lib/card-settlement.ts: that module imports
 // this one (a cycle)
 import { issuerCreditReason } from './card-issuers'
@@ -134,7 +137,11 @@ export function ownCreditNote(tx: CreditText): string | null {
   // token, else the strict reader's
   const ref = own ? (own.invoiceRef ?? extractIncomeInvoiceNumber(tx)) : null
   if (ref) return ownCreditInvoiceNote(ref)
-  return ownerNameWithExtras(account.holder) ? ownAccountCreditNote(account.holder) : null
+  // The holder as the payer reader takes it when the account line has none: his name alone
+  // on the next line, a reference after it („…|BIC IBAN|<Name>|RE-2026-0042 …“)
+  const reading = account.holder ? null : payerReadingOf(tx)
+  const holder = account.holder || (reading?.printed ? reading.payer : '')
+  return ownerNameWithExtras(holder) ? ownAccountCreditNote(holder) : null
 }
 
 // A credit the owner's own rule or questions take: a Privateinlage (the fixed rule) or one
@@ -161,23 +168,102 @@ function hasWord(text: string, word: string): boolean {
   return new RegExp(`(?:^|[^a-z0-9äöüß])${escaped}(?![a-z0-9äöüß])`, 'i').test(text)
 }
 
-// The Buchungsregel whose keyword is the payer: the keyword step of matchRules
-// (lib/rule-match.ts) on the counterparty alone, without its amount range, which a partial
-// refund would fail. Not the free text of the transfer: a client's „Miete Aufnahmeraum“
-// or „Jingle Magenta Kampagne“ says nothing about who pays, and July's Akad. f. Kunst
-// credit carries „MIETE“ in its text. A keyword written for the bank text („Hausmann
-// Peter|Miete“) counts by its parts.
-function ruleOf(tx: CreditText, vendors: readonly RuleKeywords[]): RuleKeywords | null {
-  const payer = (tx.counterparty || '').toLowerCase()
-  if (!payer.trim()) return null
+// ─── Who paid, and what the text says after that (PR „Payer names“) ──────────────────────
+
+// A line that only completes a name the bank cut at the line's end: a legal form alone
+const LEGAL_FORM_ALONE = /^(?:&\s*Co\.?\s*)?(?:GmbH(?:\s*&\s*Co\.?\s*KG)?|Ges\.?\s*m\.?\s*b\.?\s*H\.?|m\.?\s*b\.?\s*H\.?|KG|OG|AG|SE|e\.?\s*U\.?|e\.?\s*V\.?|Ltd\.?|Limited|plc|LLC|Inc\.?|S\.?\s*A\.?|SARL|S\.?\s*r\.?\s*l\.?|S\.?\s*p\.?\s*A\.?|B\.?\s*V\.?|N\.?\s*V\.?|A\/S|ApS|AB|Oy)$/i
+
+/**
+ * Who paid a credit, and the text after that, from its bank text (lib/own-transfer.ts
+ * holderTextOf: column 1, else a reference that holds an account line):
+ * - `printed`: an account line, or a line starting with an IBAN, of someone else stands in it;
+ * - `payer`: the holder printed after that account's IBAN (holderNameOf); '' when an account
+ *   is printed but no payer can be read; when none is printed (card rows, another bank's
+ *   export, a hand-built row), the counterparty, as before;
+ * - `holderText`: the text after the account line's IBAN, whether or not the name test
+ *   takes it („12345 Media GmbH“, „Reisespesen Service GmbH“): a Buchungsregel may name it;
+ * - `iban`: the printed account's IBAN ('' when none);
+ * - `after`: shown in a note as the text after the payer — the lines after the payer's line,
+ *   after the account line when no payer can be read, without reference lines
+ *   (isReferenceLine) and without a line that only completes a cut name (a legal form
+ *   alone: „GmbH“, „Ltd“);
+ * - `text`: searched for a rule's keyword or an authority — the same lines with only account
+ *   lines and empty ones left out: the walk's reference lines hold text too („DISTROKID“
+ *   alone, „912345678901 Testnetz Gutschrift“, „KW45 Jingle …“);
+ * - `next`: the first line after the account line that is no account line.
+ */
+type PayerReading = { printed: boolean; payer: string; holderText: string; iban: string; after: string[]; text: string[]; next: string }
+function payerReadingOf(tx: CreditText): PayerReading {
+  const read = holderPlaceOf(tx)
+  if (!read || read.place.account < 0) {
+    return { printed: false, payer: (tx.counterparty || '').trim(), holderText: '', iban: '', after: [], text: [], next: '' }
+  }
+  const { text, place } = read
+  const lines = text.split('|').map(l => l.trim())
+  const rest = lines.slice((place.name ? place.line : place.account) + 1)
+  return {
+    printed: true,
+    payer: place.name,
+    holderText: accountLine(lines[place.account])?.holder ?? '',
+    iban: place.iban,
+    after: rest.filter(l => !isReferenceLine(l) && !LEGAL_FORM_ALONE.test(l)),
+    text: rest.filter(l => l && !accountLine(l)),
+    next: lines.slice(place.account + 1).find(l => l && !accountLine(l)) ?? '',
+  }
+}
+
+// The bank text: column 1, else the reference
+const creditTextOf = (tx: CreditText): string => (typeof tx.raw?.col1 === 'string' ? tx.raw.col1 : (tx.reference || ''))
+
+// The parts of a Buchungsregel's keywords („Testmann Anton|Miete“ has two)
+const partsOf = (v: RuleKeywords): string[] =>
+  (v.match_strings || []).flatMap(s => (s || '').split('|')).map(part => part.trim()).filter(Boolean)
+// The account a keyword part names: „BIC IBAN Name“ or „BIC IBAN“ (saved by „+ Buchungsregel“
+// from an older reading of a debit, or typed), or a bare IBAN; null for a word or a name
+function accountOfPart(part: string): string | null {
+  const line = bicIbanLine(part.trim().toUpperCase())
+  if (line) return line.iban
+  const iban = normIban(part)
+  return isIban(iban) ? iban : null
+}
+
+// The active Buchungsregel that names who paid a credit: a keyword part that is a word of
+// the payer's name — the keyword step of matchRules (lib/rule-match.ts) on the payer alone,
+// without its amount range, which a partial refund would fail; when no payer can be read,
+// of the text after the account line's IBAN —, or one that names an account standing in the
+// bank text. Never the free text after the payer (AUDIT.md item 4): a client's „Miete
+// Aufnahmeraum“ or „Jingle Magenta Kampagne“ says nothing about who pays; refundQuestion
+// asks about that. `iban`: the account a part named, else ''.
+type RuleHit = { rule: RuleKeywords; iban: string }
+function ruleOf(reading: PayerReading, bankText: string, vendors: readonly RuleKeywords[]): RuleHit | null {
+  const who = reading.payer || reading.holderText
   for (const v of vendors) {
     if (!v.active) continue
-    for (const s of v.match_strings || []) {
-      if (s && s.split('|').some(part => hasWord(payer, part))) return v
+    for (const part of partsOf(v)) {
+      const iban = accountOfPart(part)
+      if (iban ? hasWord(bankText, iban) : !!who && hasWord(who, part)) return { rule: v, iban: iban ?? '' }
     }
   }
   return null
 }
+
+// The first active Buchungsregel with a keyword part (a word, not an account) in these lines
+function keywordIn(lines: readonly string[], vendors: readonly RuleKeywords[]): { keyword: string; rule: string } | null {
+  const text = lines.join(' ')
+  if (!text.trim()) return null
+  for (const v of vendors) {
+    if (!v.active) continue
+    const part = partsOf(v).find(p => !accountOfPart(p) && hasWord(text, p))
+    if (part) return { keyword: part, rule: v.name }
+  }
+  return null
+}
+
+// The text names one of the owner's invoices: an RN number (invoiceKey), or a number in his
+// form YYYYMMNNN (lib/invoice-parsing.ts). A vendor's own number („Testnetz Rechnung
+// 912345678901“) is none.
+const namesOwnInvoice = (tx: CreditText): boolean =>
+  !!invoiceKey(`${tx.reference || ''} ${tx.counterparty || ''}`) || incomeInvoiceNumbers(tx).some(isOwnNumberForm)
 
 // A card transaction: easybank writes them as „MC/…|E-COMM …“ or „MC/…|POS …“, debit or
 // credit. Clients pay by transfer, so a credit in that form gives a purchase back (July's
@@ -196,34 +282,52 @@ const authorityNamedIn = (text: string): Authority | null =>
 // end, „Sozialversicherungsansta“, it still does), or the Finanzamt's own account
 const authorityOfHolder = (holder: string): Authority | null =>
   authorityNamedIn(holder) ?? (FINANZAMT_HOLDER.test(holder) ? 'Finanzamt' : null)
-// The paying account's holder as the bank prints it, or '' (no account in the text, or a
-// holder on a line of its own before the purpose line)
-const payingHolder = (tx: CreditText): string => (payingAccount(tx)?.holder ?? '').trim()
-
+/**
+ * Whether the payer was read past easybank's own line that only PR „SEPA-Zahlung“ reads as one
+ * (lib/own-transfer.ts payerPastNewBankLine): „…|BIC IBAN|Gutschrift SEPA-Zahlung
+ * (EU-Raum)|BIC IBAN Finanzamt Oesterreich“. Before that PR that line was the payer, so no
+ * authority was ever decided here. Who paid is not certain: no authority is decided by the
+ * payer read, and the authority note names no payer (a Buchungsregel's question still names
+ * it). A text with easybank's long-known words reads as before (recheck of PR „SEPA-Zahlung“).
+ */
+const payerUncertain = (tx: CreditText): boolean => payerPastNewBankLineOf(tx)
 /**
  * The Sozialversicherung or the Finanzamt paying this credit, or null. Who pays decides,
  * not what a client wrote („Workshop Finanzamt Wien“, „Honorar … abzgl.
- * Sozialversicherung“): a credit's counterparty is its purpose line whenever it has one
- * (lib/csv-parser.ts), so the payer is the paying account's holder.
+ * Sozialversicherung“): the payer is the holder printed after the paying account's IBAN
+ * (payerReadingOf), never a purpose line.
  * - „Abgabenkonto“ in the bank text: the Finanzamt, whoever the holder (its own word);
- * - else, with a holder: that holder alone — the SVS by its words, the Finanzamt by its
- *   name or its account („Wien 3/6/7/11/15 Schwechat Gerasd“); anyone else is none (a
- *   client whose name has „SVS“ as a word of its own is taken for the SVS);
- * - else (no IBAN in the text, a draft's row without it, a holder on a line of its own):
- *   the counterparty, as before.
+ * - else, with an account printed: its holder alone — the SVS by its words, the Finanzamt
+ *   by its name or its account („Wien 3/6/7/11/15 Schwechat Gerasd“); anyone else is none (a
+ *   client whose name has „SVS“ as a word of its own is taken for the SVS); none when no
+ *   holder can be read („…|BIC IBAN|Sozialversicherungsanstalt|Rückzahlung …“: refundQuestion
+ *   asks), and none when the payer was read past easybank's own line that only PR
+ *   „SEPA-Zahlung“ reads as one (payerUncertain: as before that PR, none is decided);
+ * - else (no account in the text: card rows, another bank's export, a draft's hand-built
+ *   row): the counterparty, as before.
  */
 export function authorityCredit(tx: CreditText): Authority | null {
   if (/abgabenkonto/i.test(tx.reference || '')) return 'Finanzamt'
-  const holder = payingHolder(tx)
-  return holder ? authorityOfHolder(holder) : authorityNamedIn(tx.counterparty || '')
+  const reading = payerReadingOf(tx)
+  if (reading.printed) return reading.payer && !payerUncertain(tx) ? authorityOfHolder(reading.payer) : null
+  return authorityNamedIn(tx.counterparty || '')
 }
-// Who paid a credit that is not the Sozialversicherung's or the Finanzamt's: its printed
-// holder; '' when it is theirs, or no holder is printed
-const otherPayer = (tx: CreditText): string => (authorityCredit(tx) ? '' : payingHolder(tx))
+// Who paid a credit that is not the Sozialversicherung's or the Finanzamt's, as the bank
+// names him: the printed holder — the text after the account line's IBAN even when the name
+// test rejects it („12345 Media GmbH“), as the Buchungsregel check reads it —; with no account
+// printed, the counterparty, when that is a name (not „GUTSCHRIFT“, a legal form alone, or
+// the header path's „Unknown“). '' when it is theirs, or no one can be named.
+function otherPayer(tx: CreditText): string {
+  if (authorityCredit(tx)) return ''
+  const reading = payerReadingOf(tx)
+  if (reading.printed) return reading.payer || reading.holderText
+  const named = reading.payer
+  return isHolderName(named) && named !== 'Unknown' && !LEGAL_FORM_ALONE.test(named) ? named : ''
+}
 
 /**
- * Why a credit is a refund from an expense vendor, or null when it isn't one:
- * - its counterparty or bank text has a Buchungsregel's keyword → „Buchungsregel „X““;
+ * Why a credit is a refund from an expense vendor, or null when it isn't one. Decided only
+ * where who paid is certain:
  * - the Sozialversicherung pays it → „Sozialversicherung“, or the Finanzamt → „Finanzamt“
  *   (authorityCredit: by the paying account's holder, or the Abgabenkonto);
  * - it is a card purchase given back („PROCESSOR*VENDOR“) → „Kauf bei VENDOR über X“;
@@ -233,15 +337,18 @@ const otherPayer = (tx: CreditText): string => (authorityCredit(tx) ? '' : payin
  *   client's text („Workshop bezahlt per Amex“) is none.
  * „Gutschrift“ alone says nothing: every credit's bank text starts with it. A private
  * deposit and a credit naming one of the owner's invoices (RN-…) are never refunds.
+ * A Buchungsregel decides no credit any more (PR „Payer names“, D2): a vendor the owner pays
+ * may pay him too (royalties, a payout, a landlord who is a client), and „Gutschrift“ is
+ * also a self-billed invoice. A credit a rule names is asked instead (refundQuestion), so
+ * `vendors` is not read here; the callers pass them on.
  */
 export function refundReason(tx: CreditText, vendors: readonly RuleKeywords[]): string | null {
+  // Mado: not read (see above); kept so the callers' signature stays Bookmatic's
+  void vendors
   if (isPrivateDeposit(tx)) return null
   const counterparty = tx.counterparty || ''
   const reference = tx.reference || ''
   if (invoiceKey(`${reference} ${counterparty}`)) return null
-
-  const rule = ruleOf(tx, vendors)
-  if (rule) return `Buchungsregel „${rule.name}“`
 
   // Who pays, not what a client wrote: a client's text naming either is asked instead
   // (authorityMention)
@@ -289,19 +396,26 @@ export const refundNote = (reason: string): string =>
  * may be the authority's from an account the app does not know, so it is asked, never
  * booked in bulk. Read in the counterparty and the whole bank text (a purpose over two
  * lines). None for the owner's own accounts: their own rules and questions speak
- * (isPrivateDeposit, ownCreditNote).
+ * (isPrivateDeposit, ownCreditNote). `holder` '' when the payer was read past easybank's own
+ * line that only PR „SEPA-Zahlung“ reads as one (payerUncertain): the note then names no payer,
+ * where before that PR it quoted easybank's line as the payer.
  */
 export type AuthorityMention = { authority: Authority; holder: string }
 export function authorityMention(tx: CreditText): AuthorityMention | null {
   const holder = otherPayer(tx)
-  if (!holder) return null
+  if (!holder || ownerNameWithExtras(holder)) return null
   if (isOwnCredit(tx)) return null
   const authority = authorityNamedIn(`${tx.counterparty || ''} ${tx.reference || ''}`)
-  return authority ? { authority, holder } : null
+  return authority ? { authority, holder: payerUncertain(tx) ? '' : holder } : null
 }
-export const authorityMentionNote = (m: AuthorityMention): string => m.authority === 'Finanzamt'
-  ? `⚠ Der Text nennt das Finanzamt, gezahlt hat aber „${m.holder}“ — Kundenzahlung (dann Einnahme) oder Erstattung vom Finanzamt (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.`
-  : `⚠ Der Text nennt die Sozialversicherung, gezahlt hat aber „${m.holder}“ — Kundenzahlung (dann Einnahme) oder Gutschrift der Sozialversicherung (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.`
+// The note; `holder` null or '': no payer can be read after the account line (refundQuestion
+// c), or who paid is not certain (payerUncertain)
+export const authorityMentionNote = (m: { authority: Authority; holder: string | null }): string => {
+  const who = m.holder ? `, gezahlt hat aber „${m.holder}“` : '; wer gezahlt hat, ist nicht eindeutig'
+  return m.authority === 'Finanzamt'
+    ? `⚠ Der Text nennt das Finanzamt${who} — Kundenzahlung (dann Einnahme) oder Erstattung vom Finanzamt (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.`
+    : `⚠ Der Text nennt die Sozialversicherung${who} — Kundenzahlung (dann Einnahme) oder Gutschrift der Sozialversicherung (dann nicht hier, sondern in bookamat buchen)? Bitte prüfen.`
+}
 // The note for a credit, or null when its text names neither or the authority pays it
 export const authorityMentionNoteOf = (tx: CreditText): string | null => {
   const m = authorityMention(tx)
@@ -313,53 +427,179 @@ export function flagAuthorityMention<T extends Guess>(s: T, tx: CreditText): T {
   return note ? flagGuess(s, note) : s
 }
 
+// ─── Who paid and the text point different ways: the row asks (PR „Payer names“, D2) ────
+
+const REFUND_THERE = 'Erstattung (dann nicht hier, sondern in bookamat als Aufwandsminderung buchen)'
+/** The notes of a credit the refund decision asks about (refundQuestionOf), verbatim. */
+export const payerRuleQuestionNote = (payer: string, rule: string, text: readonly string[] = []): string =>
+  `⚠ Gezahlt hat „${payer}“ (Buchungsregel „${rule}“) — ${REFUND_THERE} oder Einnahme? Bitte prüfen.${text.length ? ` Text: „${text.join(' / ')}“` : ''}`
+export const textRuleQuestionNote = (keyword: string, rule: string, payer: string): string =>
+  `⚠ Der Text enthält „${keyword}“ (Buchungsregel „${rule}“), gezahlt hat aber „${payer}“ — ${REFUND_THERE} oder Kundenzahlung (dann Einnahme)? Bitte prüfen.`
+export const unclearPayerQuestionNote = (line: string, keyword: string, rule: string): string =>
+  `⚠ Wer gezahlt hat, ist nicht eindeutig (nach dem Konto steht „${line}“); der Text enthält „${keyword}“ (Buchungsregel „${rule}“) — ${REFUND_THERE} oder Einnahme? Bitte prüfen.`
+
+/**
+ * A credit whose payer and text point different ways as to a Buchungsregel — or whose payer
+ * cannot be read —, asked instead of decided (D2), with its note:
+ * - a) a Buchungsregel names the payer (a keyword part is a word of the payer's name — when
+ *   no payer can be read, of the text after the account line's IBAN) or the paying account
+ *   (a part „BIC IBAN Name“, „BIC IBAN“ or a bare IBAN that stands in the bank text): refund
+ *   or revenue? The text after the payer follows, when there is one, reference lines left out;
+ * - b) no rule names the payer, but a line after the payer holds an active rule's keyword
+ *   part as a word — any line but an account line, the walk's reference lines included
+ *   („912345678901 Testnetz Gutschrift“): refund or the client's payment?
+ * - c) an account is printed but no payer can be read, and a line after it holds a rule's
+ *   keyword part — or names the Finanzamt or the SVS: then the authority question's text.
+ *   Without either, the Finanzamt or the SVS named elsewhere in the bank text (a purpose
+ *   before the account line, another account's holder) asks the authority question too.
+ * None for the owner's own credits (their own rule and questions speak: isOwnCredit), a
+ * credit refundReason decides, a text naming one of the owner's invoices (an RN number, or a
+ * number in his form YYYYMMNNN), and a credit the authority question asks (authorityMention).
+ * One question per row.
+ */
+export type RefundQuestion = { case: 'a' | 'b' | 'c'; note: string }
+export function refundQuestionOf(tx: CreditText, vendors: readonly RuleKeywords[]): RefundQuestion | null {
+  if (isOwnCredit(tx) || refundReason(tx, vendors) || namesOwnInvoice(tx) || authorityMention(tx)) return null
+  const reading = payerReadingOf(tx)
+  // The owner himself as the payer (his name alone on the line after the account line): his
+  // own money, never a refund or a client's payment — no question
+  if (ownerNameWithExtras(reading.payer)) return null
+  const hit = ruleOf(reading, creditTextOf(tx), vendors)
+  if (hit) {
+    const payer = reading.payer || reading.holderText || `Konto ${hit.iban || reading.iban}`
+    return { case: 'a', note: payerRuleQuestionNote(payer, hit.rule.name, reading.after) }
+  }
+  if (!reading.printed) {
+    // No account printed and no name to quote (otherPayer ''): the authority question, asked
+    // with who paid unclear
+    const authority = otherPayer(tx) ? null : authorityNamedIn(`${tx.counterparty || ''} ${tx.reference || ''}`)
+    return authority ? { case: 'c', note: authorityMentionNote({ authority, holder: null }) } : null
+  }
+  if (reading.payer) {
+    const k = keywordIn(reading.text, vendors)
+    return k ? { case: 'b', note: textRuleQuestionNote(k.keyword, k.rule, reading.payer) } : null
+  }
+  const authority = authorityNamedIn(reading.text.join(' '))
+  if (authority) return { case: 'c', note: authorityMentionNote({ authority, holder: null }) }
+  const k = keywordIn(reading.text, vendors)
+  if (k) return { case: 'c', note: unclearPayerQuestionNote(reading.next, k.keyword, k.rule) }
+  // Elsewhere in the bank text, only where the lines after the account line leave it silent:
+  // „…|Rueckzahlung Finanzamt Wien|BIC IBAN|Gutschrift SEPA-Zahlung (EU-Raum)“ asks as D1
+  // promised, and so does its „Gutschrift Überweisung“ form (recheck of PR „SEPA-Zahlung“)
+  const elsewhere = authorityNamedIn(creditTextOf(tx))
+  return elsewhere ? { case: 'c', note: authorityMentionNote({ authority: elsewhere, holder: null }) } : null
+}
+
+// A note of the refund question (refundQuestionOf), whatever rule or keyword it names
+const isRefundQuestionNote = (note: string): boolean =>
+  /^⚠ (?:Gezahlt hat „|Der Text enthält „|Wer gezahlt hat, ist nicht eindeutig)/.test(note) || note.includes('; wer gezahlt hat, ist nicht eindeutig —')
+/** A row's match_note without the refund question: a credit Mado's booking covers is Mado's payment. */
+export const withoutRefundQuestion = (note: string | null | undefined): string | null =>
+  (note || '').split(' · ').filter(p => p && !isRefundQuestionNote(p)).join(' · ') || null
+/** The AI's answer without the refund question flagRefundQuestion put in front of its reasoning. */
+export function withoutRefundQuestionGuess<T extends Guess>(s: T | undefined, tx: CreditText, vendors: readonly RuleKeywords[]): T | undefined {
+  const note = s ? refundQuestion(tx, vendors) : null
+  return s && note && (s.reasoning || '').startsWith(note) ? { ...s, reasoning: s.reasoning.slice(note.length).trim() } : s
+}
+/** The note of a credit that is asked (refundQuestionOf), else null. */
+export const refundQuestion = (tx: CreditText, vendors: readonly RuleKeywords[]): string | null =>
+  refundQuestionOf(tx, vendors)?.note ?? null
+// The AI's answer on such a credit: unsure, the note first, so „Alle“ never ticks it
+export function flagRefundQuestion<T extends Guess>(s: T, tx: CreditText, vendors: readonly RuleKeywords[]): T {
+  const note = refundQuestion(tx, vendors)
+  return note ? flagGuess(s, note) : s
+}
+
 // ─── Drafts saved before refunds were decided by who pays ─────────────────────────────
 
 // An old refund row of the Finanzamt or the Sozialversicherung that someone else paid
 export const staleAuthorityRefundNote = (holder: string): string =>
   `⚠ Älterer Entwurf: als Erstattung eingestuft, gezahlt hat aber „${holder}“ — eine Kundenzahlung? Dann CSV neu analysieren.`
+// … whose payer cannot be read after the account line (an older reader took the purpose line)
+export const STALE_UNCLEAR_AUTHORITY_REFUND_NOTE =
+  '⚠ Älterer Entwurf: als Erstattung eingestuft, wer gezahlt hat, ist aber nicht eindeutig — CSV neu analysieren, dann entscheiden.'
+// An old refund row of a Buchungsregel: a rule decides no credit any more (D2)
+export const staleRuleRefundNote = (rule: string): string =>
+  `⚠ Älterer Entwurf: als Erstattung (Buchungsregel „${rule}“) eingestuft — jetzt wird bei solchen Gutschriften gefragt: CSV neu analysieren, dann entscheiden.`
 
 /**
  * A draft analysed before this update, loaded (lib/import-drafts.ts convertDraftRows,
  * before the income account guard): an income row the refund check now calls a refund
- * (an SVS credit with a purpose line; a Buchungsregel's by `rules`, the current ones —
- * none: only the refunds that need none) becomes a refund row, as the booking route
- * already treats it: `refund`, its note in front of match_note, its suggestion kept but
- * never booked. Only a row with no refund yet, no Mado invoice and no fixed rule's
- * suggestion. A row held as booked (status 'duplicate') converts too and keeps its hold,
- * as a new Analyse holds a refund row (PR „Job 1 fixes“ § 3.1): its booking is then shown
- * beside the refund, not beside a revenue suggestion. `changed`: the converted rows not
- * held as booked — the page unticks them; a held row is never counted or unticked.
- * An old refund row of the Finanzamt or the Sozialversicherung that someone else paid (a
- * client whose text named it) keeps `refund`: there is no AI answer to fall back on, and
- * the booking route keeps skipping it until a new Analyse. Its note says so, in front.
- * Converting twice changes nothing.
+ * (an SVS credit with a purpose line) becomes a refund row, as the booking route already
+ * treats it: `refund`, its note in front of match_note, its suggestion kept but never
+ * booked. Only a row with no refund yet, no Mado invoice and no fixed rule's suggestion. A
+ * row held as booked (status 'duplicate') converts too and keeps its hold, as a new Analyse
+ * holds a refund row (PR „Job 1 fixes“ § 3.1): its booking is then shown beside the refund,
+ * not beside a revenue suggestion. `changed`: the converted rows not held as booked — the
+ * page unticks them; a held row is never counted or unticked.
+ * Such a row the refund decision now asks about (refundQuestion, with `rules`, the current
+ * Buchungsregeln) becomes „Unsicher“, the question first: `asked`, counted and unticked the
+ * same way — a row held as booked too when the owner booked it anyway (`acked`, „Trotzdem
+ * buchen“: then bookable). A row that carries a refund question already, whatever rule it
+ * names (a draft the updated page saved, a rule renamed since), is left as it is.
+ * An old refund row of the Finanzamt or the Sozialversicherung that they no longer pay keeps
+ * `refund`: there is no AI answer to fall back on, and the booking route keeps skipping it
+ * until a new Analyse. Its note says so, in front, once: who paid (a client whose text named
+ * them), or that who paid is unclear (no payer readable after the account line).
+ * An old refund row of a Buchungsregel („Buchungsregel „X““, PR „Payer names“): a rule
+ * decides no credit any more (D2). The refund the check now gives instead (the Finanzamt,
+ * the SVS, a card purchase given back) replaces it, its note in front; without one it keeps
+ * `refund` — the booking route keeps skipping it — with a note in front, once: a new Analyse
+ * asks. With no rules (none could be read, or none are saved) the old rule refunds and the
+ * questions are left as they are. Converting twice changes nothing.
  */
 export function refundDraftRows(
   rows: MatchedIncomeTransaction[],
   rules: readonly RuleKeywords[],
-): { rows: MatchedIncomeTransaction[]; changed: number[] } {
+  // The rows held as booked that the owner booked anyway (review.acked_income)
+  acked: readonly number[] | null = null,
+): { rows: MatchedIncomeTransaction[]; changed: number[]; asked: number[] } {
   const changed: number[] = []
+  const asked: number[] = []
+  const released = new Set((acked ?? []).map(Number))
+  const notesOf = (t: MatchedIncomeTransaction): string[] => (t.match_note || '').split(' · ').filter(Boolean)
+  const withNote = (t: MatchedIncomeTransaction, note: string): MatchedIncomeTransaction =>
+    notesOf(t).includes(note) ? t : { ...t, match_note: [note, t.match_note].filter(Boolean).join(' · ') }
   const out = rows.map((t, i) => {
     if (!t?.transaction) return t
     if (t.refund) {
+      const byRule = /^Buchungsregel „(.*)“$/.exec(t.refund)
+      if (byRule) {
+        if (rules.length === 0) return t
+        const reason = refundReason(t.transaction, rules)
+        if (!reason) return withNote(t, staleRuleRefundNote(byRule[1]))
+        const old = refundNote(t.refund)
+        return { ...t, refund: reason, match_note: [refundNote(reason), ...notesOf(t).filter(n => n !== old)].join(' · ') }
+      }
       if (t.refund !== 'Finanzamt' && t.refund !== 'Sozialversicherung') return t
-      const holder = otherPayer(t.transaction)
-      if (!holder) return t
-      const note = staleAuthorityRefundNote(holder)
-      if ((t.match_note || '').split(' · ').includes(note)) return t
-      return { ...t, match_note: [note, t.match_note].filter(Boolean).join(' · ') }
+      if (authorityCredit(t.transaction)) return t
+      const payer = otherPayer(t.transaction)
+      return withNote(t, payer ? staleAuthorityRefundNote(payer) : STALE_UNCLEAR_AUTHORITY_REFUND_NOTE)
     }
     if (t.mado_invoice || t.ai_suggested?.source === 'rule') return t
     const reason = refundReason(t.transaction, rules)
-    if (!reason) return t
-    if (t.status !== 'duplicate') changed.push(i)
-    return { ...t, refund: reason, match_note: [refundNote(reason), t.match_note].filter(Boolean).join(' · ') }
+    if (reason) {
+      if (t.status !== 'duplicate') changed.push(i)
+      return { ...t, refund: reason, match_note: [refundNote(reason), t.match_note].filter(Boolean).join(' · ') }
+    }
+    if (rules.length === 0 || notesOf(t).some(isRefundQuestionNote)) return t
+    const note = refundQuestion(t.transaction, rules)
+    if (!note) return t
+    if (t.status !== 'duplicate' || released.has(i)) asked.push(i)
+    return {
+      ...t,
+      match_note: [note, t.match_note].filter(Boolean).join(' · '),
+      ai_suggested: t.ai_suggested ? flagGuess(t.ai_suggested, note) : t.ai_suggested,
+    }
   })
-  return { rows: out, changed }
+  return { rows: out, changed, asked }
 }
 
 // The page's notice after `n` rows of an older draft became refund rows (joined to its
 // others); `unticked`: some of them were ticked (the page unticks them)
 export const refundDraftNotice = (n: number, unticked = true): string =>
   `Älterer Entwurf: ${n === 1 ? 'eine Gutschrift ist' : `${n} Gutschriften sind`} jetzt als Erstattung erkannt — nicht hier als Einnahme buchen, sondern in bookamat${unticked ? '; nicht mehr angekreuzt' : ''}.`
+// The page's notice after `n` credits of an older draft are now asked whether they are a
+// refund or revenue (refundQuestion); `unticked`: some of them were ticked (the page unticks them)
+export const refundQuestionDraftNotice = (n: number, unticked = true): string =>
+  `Älterer Entwurf: bei ${n === 1 ? 'einer Gutschrift' : `${n} Gutschriften`} ist jetzt fraglich, ob Erstattung oder Einnahme — die Frage steht an der Zeile${unticked ? '; nicht mehr angekreuzt' : ''}.`

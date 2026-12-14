@@ -67,10 +67,12 @@ export default async function StatementRoute() {
   const lineBookedRefs = ((lineBooked ?? []) as { line_key: string }[]).map(l => l.line_key)
   const bookamatConfigured = !!settings && isBookamatConfigured(settings)
   // Receipts from Gmail (PR 9b): whether Mado may read Gmail, whether Claude can read what it
-  // finds, and from when it searches by itself — booleans and a date; the token and the key stay here
+  // finds, and from when it searches by itself — booleans and a date; the token and the key stay here.
+  // The same key lets Claude suggest a line's accounts (PR 9c „KI fragen“).
+  const claude = pdfReaderConfigured()
   const gmail = {
     read: !!settings?.gmail_refresh_token && (settings.gmail_scopes ?? '').split(/\s+/).includes(GMAIL_READONLY_SCOPE),
-    reader: pdfReaderConfigured(),
+    reader: claude,
     switchFrom: (settings?.expenses_from as string | null | undefined) ?? null,
   }
 
@@ -92,6 +94,7 @@ export default async function StatementRoute() {
         owner={expenseOwnerOf(settings ?? {})}
         lineBookedRefs={lineBookedRefs}
         gmail={gmail}
+        claude={claude}
         otherPrefixes={[settings?.quote_prefix ?? 'A', settings?.credit_note_prefix ?? 'G']}
         closedInvoices={[
           ...((closedDocs ?? []) as { id: string; number: string }[]),

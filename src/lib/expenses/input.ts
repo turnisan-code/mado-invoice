@@ -11,7 +11,7 @@ export { parseReview } from './review'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v)
 
-export const LINE_SETTINGS_COLUMNS = `${BOOKAMAT_SETTINGS_COLUMNS}, owner_name, uid_number, iban, own_ibans, expenses_from`
+export const LINE_SETTINGS_COLUMNS = `${BOOKAMAT_SETTINGS_COLUMNS}, owner_name, uid_number, iban, own_ibans, expenses_from, vendor_hints`
 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 const num = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
@@ -80,3 +80,6 @@ export function parseBookEntries(value: unknown): { id: string; fingerprint: str
   }
   return out
 }
+
+// The owner's vendor hints as saved and read (PR 9c, decision D17): lib/expenses/vendor-hints.ts
+export { parseVendorHints, vendorHintsOf, MAX_VENDOR_HINTS } from './vendor-hints'

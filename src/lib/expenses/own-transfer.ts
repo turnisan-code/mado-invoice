@@ -30,20 +30,321 @@ export const normIban = (v: string | null | undefined): string => (v || '').repl
 // issuer's or a collector's IBAN here (PayLife AT37…): its debits are business expenses.
 export let OWN_BUSINESS_IBANS: string[] = []
 
-// The IBAN lengths of the countries that occur; any other country 15–34 characters
+// The IBAN lengths of the SEPA countries (Albania, Montenegro, North Macedonia, Moldova and
+// Serbia, which joined the scheme lately, included); any other country 15–34 characters
 const IBAN_LENGTH: Record<string, number> = {
   AT: 20, DE: 22, IE: 22, LT: 20, CH: 21, LU: 20, NL: 18, BE: 16, GB: 22, FR: 27, IT: 27,
   ES: 24, PL: 28, CZ: 24, SK: 24, HU: 28, SI: 19, HR: 21, SE: 24, DK: 18, FI: 18, PT: 25,
+  MT: 31, CY: 28, BG: 22, RO: 24, LV: 21, LI: 21, EE: 20, GR: 27, NO: 15, IS: 26,
+  MC: 27, SM: 27, GI: 23, AD: 24, VA: 22, AL: 28, ME: 22, MK: 19, MD: 24, RS: 22,
 }
-// Greedy and word-bounded: a whole token, never a prefix of a longer one. No mod-97 check.
+// Greedy and word-bounded: a whole token, never a prefix of a longer one (isIban checks it)
 const IBAN_TOKEN = /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g
 
-/** Is this an IBAN (shape and, for a known country, length)? */
+// ISO 13616's check digits (ISO 7064 mod 97-10): the first four characters moved to the
+// end, each letter read as 10–35, the number mod 97 is 1
+function checkDigitsHold(iban: string): boolean {
+  let rest = 0
+  for (const c of iban.slice(4) + iban.slice(0, 4)) {
+    const v = c >= 'A' && c <= 'Z' ? String(c.charCodeAt(0) - 55) : c
+    for (const d of v) rest = (rest * 10 + Number(d)) % 97
+  }
+  return rest === 1
+}
+
+/**
+ * Is this an IBAN (shape and, for a known country, length)? One with a letter after its
+ * check digits (GB29NWBK…, FR14…013M02606) also by its check digits: a mandate reference,
+ * a creditor id or an IBAN cut at a line break is none. An all-digit one is not checked
+ * (the tests' AT0000… accounts). An ISO 11649 creditor reference („RF18…“) is never one.
+ */
 export function isIban(v: string | null | undefined): boolean {
   const iban = normIban(v)
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false
+  if (iban.startsWith('RF')) return false
   const length = IBAN_LENGTH[iban.slice(0, 2)]
-  return !length || iban.length === length
+  if (length && iban.length !== length) return false
+  return !/[A-Z]/.test(iban.slice(4)) || checkDigitsHold(iban)
+}
+
+// An IBAN of a country in the table, at that country's length (isIban: and its check
+// digits when it has letters)
+const isTableIban = (iban: string): boolean => !!IBAN_LENGTH[iban.slice(0, 2)] && isIban(iban)
+
+// ─── easybank's lines: the account line, reference lines, its own first line ─────────
+// Column 1 of the CSV is one text; „|“ is a line break at 57 characters, not a field.
+
+// A BIC: bank, country, location, optional branch („BKAUATWWXXX“, „REVOLT21XXX“, „ABNANL2A“)
+const BIC = '[A-Z]{4}[A-Z]{2}[A-Z0-9]{2,5}'
+/**
+ * A line the parser passes over as „BIC IBAN“: a BIC-shaped word, then two letters and ten
+ * or more digits (the walk's rule before PR „Payer names“: „KUNDENNR KD1234567890“), or an
+ * IBAN-shaped code of 15+ characters with letters in it (GB29NWBK…). So a glued „BIC IBAN
+ * Name“ line is never a name, while an order, flight or invoice number after an all-caps word
+ * stays readable — „BESTELLUNG BE12345678 EXAMPLESHOP“, a card merchant „EUROWINGS EW1234“, a
+ * purpose „RECHNUNGSNR RE123456“. An account line starts its line and is at most 46
+ * characters long, so the bank never cuts its IBAN at the 57-character break.
+ */
+export const BIC_IBAN_LINE = new RegExp(`^${BIC}\\s+[A-Z]{2}(?:\\d{10,}|\\d{2}[A-Z0-9]{11,}(?![A-Za-z0-9]))`)
+const LETTER_CODE_LINE = new RegExp(`^${BIC}\\s+([A-Z]{2}\\d{2}[A-Z0-9]{11,})(?![A-Za-z0-9])`)
+const DIGITS_CODE_LINE = new RegExp(`^${BIC}\\s+[A-Z]{2}\\d{10,}`)
+/**
+ * A „BIC IBAN“ line by its letters alone: a code of 15+ characters with letters that is no
+ * IBAN (its check digits fail) and not the two letters and 10+ digits the walk always
+ * skipped — „BOOKINGCOM BC12AB3456789012“, „POLIZZENNR PZ12AB3456789012 Praemie“. The
+ * parser's walk names such a line as it did before PR „Payer names“ (a card merchant, a
+ * debit's purpose line); who paid (holderPlace) still passes over it.
+ */
+export function nonIbanCodeLine(line: string | null | undefined): boolean {
+  const text = (line || '').trim()
+  const m = LETTER_CODE_LINE.exec(text)
+  return !!m && !DIGITS_CODE_LINE.test(text) && !isIban(m[1])
+}
+const BIC_THEN_IBAN = new RegExp(`^(${BIC})\\s+([A-Z]{2}\\d{2}[A-Z0-9]{11,30})(?![A-Za-z0-9])`)
+const IBAN_FIRST = /^([A-Z]{2}\d{2}[A-Z0-9]{11,30})(?![A-Za-z0-9])/
+
+export type AccountLine = { iban: string; holder: string }
+
+/**
+ * easybank's account line („NWBKGB2LXXX GB29NWBK60161331926819 Example Client Ltd“): its
+ * IBAN and the text after it, trimmed ('' when nothing follows). The IBAN must pass isIban.
+ * When the BIC's country (its characters 5–6) differs from the IBAN's — a Guadeloupe BIC
+ * with a French IBAN, a Jersey BIC with a British one, „NOTPROVIDED“ — the IBAN's country
+ * must be in the table, at its length, and its check digits must hold, all-digit ones too.
+ * So „KUNDENNR KD12…“, „REFERENZ RF18…“, „RECHNUNG RE2026…“ and „KUNDENNR ME1234…“ are none.
+ * null for any other line.
+ */
+export function bicIbanLine(line: string | null | undefined): AccountLine | null {
+  const text = (line || '').trim()
+  const m = BIC_THEN_IBAN.exec(text)
+  if (!m || !isIban(m[2])) return null
+  if (m[1].slice(4, 6) !== m[2].slice(0, 2) && !(isTableIban(m[2]) && checkDigitsHold(m[2]))) return null
+  return { iban: m[2], holder: text.slice(m[0].length).trim() }
+}
+
+// A line that starts with an IBAN of a country in the table, without a BIC (the
+// Finanzamt's and the SVS's layout „AT… Name“): its IBAN and the text after it
+function ibanFirstLine(line: string | null | undefined): AccountLine | null {
+  const text = (line || '').trim()
+  const m = IBAN_FIRST.exec(text)
+  if (!m || !isTableIban(m[1])) return null
+  return { iban: m[1], holder: text.slice(m[0].length).trim() }
+}
+
+/** An account line (bicIbanLine), else a line that starts with an IBAN of a country in the table. */
+export const accountLine = (line: string | null | undefined): AccountLine | null => bicIbanLine(line) ?? ibanFirstLine(line)
+
+/**
+ * easybank's stamp: a code, „/“ and its running number („FE/900002096“). The codes seen: the
+ * seven in the owner's 2026 exports (BG, FE, MC, OG, VD, VA, VB) and six more in other
+ * easybank exports (AT, BX, IG, MB, RI, WF). The letters mean nothing the app needs (PR
+ * „SEPA-Zahlung“, D2). A closed list, never a shape: a client's text that only looks like a
+ * stamp („PO/4711“, „KW/45 Honorar“) stays text.
+ */
+const KNOWN_STAMP_CODES = 'OG|BG|MC|VD|FE'
+export const NEW_STAMP_CODES = 'VA|VB|AT|BX|IG|MB|RI|WF'
+export const STAMP_CODES = `${KNOWN_STAMP_CODES}|${NEW_STAMP_CODES}`
+// The five long-known codes count as before. The eight others count only where easybank prints
+// them in the owner's exports: ending a line, from column 46 (its first line padded to 45
+// characters, „Abbuchung SEPA-Zahlung (EU-Raum)   VB/900000001“; bankLineKind and the history's
+// lib/duplicates.ts). A line that holds only such a code („VA/123456789“), or a client's text
+// with one elsewhere („AT/2026 Projekt“, „AT/Muster Verein“, „MB/12“), stays text and a name, as
+// on main: it is never passed over, never refused as a name, and never makes another line the
+// payer, which could decide a refund instead of asking (review, rechecks and the docs check of PR
+// „SEPA-Zahlung“).
+/** A line or segment that starts with easybank's stamp: a long-known code, its digits cut or not („FE/“). */
+export const STAMP_START = new RegExp(`^(?:${KNOWN_STAMP_CODES})\\/`)
+// A line the walk passes over as easybank's stamp: a long-known code with a digit after „/“
+const STAMP_REFERENCE = new RegExp(`^(?:${KNOWN_STAMP_CODES})\\/\\d`)
+
+/**
+ * The lines the parser's walk (lib/csv-parser.ts) passes over: a line starting like an
+ * IBAN, a bare BIC, a „BIC IBAN“ line (BIC_IBAN_LINE: two letters and 10+ digits, as
+ * before PR „Payer names“, or a code of 15+ characters with letters), SPESEN, easybank's
+ * stamp alone on its line („FE/900002096“, a long-known code: the eight newer ones only end a
+ * line), an invoice reference („RN-…“, „RE/…“,
+ * „RG_…“), digits, a code starting with five digits, or less than three characters. Some
+ * names are passed over too („DISTROKID“ is BIC-shaped): who paid is read by the narrower
+ * name test (isHolderName).
+ */
+export function isReferenceLine(part: string | null | undefined): boolean {
+  const p = (part || '').trim()
+  return /^[A-Z]{2}\d{2}/.test(p)
+    || new RegExp(`^${BIC}$`).test(p)
+    || BIC_IBAN_LINE.test(p)
+    || /^SPESEN\s*:?/i.test(p)
+    || STAMP_REFERENCE.test(p)
+    || /^(RN|RE|RG)[_\-\/]/i.test(p)
+    || /^\d+$/.test(p)
+    || /^\d{5,}/.test(p)
+    || p.length < 3
+}
+
+// easybank's own first line: its booking words, then optionally its stamp („Abbuchung
+// Dauerauftrag   BG/900002099“, „Gutschrift SEPA-Überweisung FE/0“ cut by the parser,
+// „Abbuchung SEPA-Zahlung (EU-Raum)   VB/900000001“). „ue“ counts as „ü“, and words may be
+// split by a space or a hyphen. „SEPA-Zahlung“ may carry a bracketed region („(EU-Raum)“,
+// „(Nicht-EU-Raum)“). No u flag: the project compiles for a target without it (the i flag
+// still matches „Ü“ to „ü“).
+const STAMP = `(?:\\s+(?:${STAMP_CODES})\\/\\d*)?`
+const UE = '(?:ü|ue)'
+const JOIN = '[-\\s]?'
+const OLD_TRANSFER_WORDS = `online${JOIN}banking|dauerauftrag|(?:(?:echtzeit|sepa|auslands|inlands)${JOIN})?${UE}berweisung`
+const TRANSFER_WORD = `(?:${OLD_TRANSFER_WORDS}|sepa${JOIN}zahlung(?:\\s*\\([^)]*\\))?)`
+const DEBIT_WORD = `(?:(?:sepa${JOIN})?(?:firmen${JOIN})?lastschrift|einzugserm(?:ä|ae)chtigung)`
+const RETURN_WORD = `(?:r${UE}ckbuchung|r${UE}ck${JOIN}${UE}berweisung)`
+const TRANSFER_LINE = new RegExp(`^abbuchung\\s+${TRANSFER_WORD}${STAMP}$`, 'i')
+const DEBIT_LINE = new RegExp(`^(?:abbuchung\\s+)?${DEBIT_WORD}${STAMP}$`, 'i')
+const CREDIT_LINE = new RegExp(`^(?:gutschrift(?:\\s+(?:${TRANSFER_WORD}|${DEBIT_WORD}))?|(?:gutschrift\\s+)?${RETURN_WORD})${STAMP}$`, 'i')
+// easybank's own lines as the app read them before PR „SEPA-Zahlung“: its words without
+// „SEPA-Zahlung“, and a stamp of the five long-known codes only (newBankLine)
+const KNOWN_STAMP = `(?:\\s+(?:${KNOWN_STAMP_CODES})\\/\\d*)?`
+const KNOWN_TRANSFER_WORD = `(?:${OLD_TRANSFER_WORDS})`
+const KNOWN_BANK_LINES = [
+  new RegExp(`^abbuchung\\s+${KNOWN_TRANSFER_WORD}${KNOWN_STAMP}$`, 'i'),
+  new RegExp(`^(?:abbuchung\\s+)?${DEBIT_WORD}${KNOWN_STAMP}$`, 'i'),
+  new RegExp(`^(?:gutschrift(?:\\s+(?:${KNOWN_TRANSFER_WORD}|${DEBIT_WORD}))?|(?:gutschrift\\s+)?${RETURN_WORD})${KNOWN_STAMP}$`, 'i'),
+]
+
+export type BankLineKind = 'transfer' | 'debit' | 'credit'
+/**
+ * easybank's own first line, by kind — it names no one:
+ * - 'transfer': a transfer the owner made — Abbuchung Onlinebanking, Dauerauftrag,
+ *   (Echtzeit-/SEPA-/Auslands-/Inlands-)Überweisung, SEPA-Zahlung (with any bracketed region);
+ * - 'debit': a direct debit — (SEPA-)(Firmen-)Lastschrift, Einzugsermächtigung;
+ * - 'credit': Gutschrift alone or with any of these, Rückbuchung, Rücküberweisung.
+ * null for anything else: „Bezahlung Karte“, „Private Einzahlung“, „PAYLIFE ABRECHNUNG VOM
+ * …“, an Amazon order line. A newer stamp code counts only where easybank prints its stamp,
+ * from column 46, whole or cut by the parser („Gutschrift Überweisung … VA/9“): a client's
+ * „Gutschrift AT/2026“, „Gutschrift VA/900000001“ or „Rückbuchung MB/12“ stays a name (rechecks
+ * and the docs check of PR „SEPA-Zahlung“).
+ */
+const NEW_END_STAMP = new RegExp(`(?:${NEW_STAMP_CODES})\\/\\d*$`, 'i')
+export function bankLineKind(s: string | null | undefined): BankLineKind | null {
+  const p = (s || '').trim()
+  const end = NEW_END_STAMP.exec(p)
+  if (end && end.index < 45) return null
+  return TRANSFER_LINE.test(p) ? 'transfer' : DEBIT_LINE.test(p) ? 'debit' : CREDIT_LINE.test(p) ? 'credit' : null
+}
+/**
+ * Whether a line is easybank's own (bankLineKind) only since PR „SEPA-Zahlung“: its
+ * „SEPA-Zahlung“ words, or one of the eight newer stamp codes from column 46. Before that PR
+ * the app read such a line as text, so as a name, even a credit's payer (payerPastNewBankLine).
+ */
+export function newBankLine(s: string | null | undefined): boolean {
+  const p = (s || '').trim()
+  return bankLineKind(p) !== null && !KNOWN_BANK_LINES.some(r => r.test(p))
+}
+
+// An invoice word, with or without a number („RN-202612960“, „Re-Nr. 202604960“,
+// „Rechnung“); „RE/MAX Immobilien GmbH“ stays a name
+const INVOICE_WORD_LINE = /^(?:RN|RE|RG|Re-?Nr\.?|Rg\.?\s*-?\s*Nr\.?|Rechnungs-?(?:nummer|nr\.?)|Rechnung(?:\s*(?:Nr\.?|No\.?|Nummer))?|INV\s*-|Invoice(?:\s*(?:No\.?|Nr\.?|Number))?)\s*[-_\/:#.]?\s*(?:\d|$)/i
+// A web address: the parser's own test (lib/csv-parser.ts)
+const WEB_ADDRESS = /[a-zA-Z]{3,}\.[a-zA-Z]{3,}\.[a-zA-Z]{2,}/
+
+/**
+ * The name test: who paid is a name unless it is empty, digits (or starts with five), an
+ * invoice word with or without a number, a line starting with an IBAN or a „BIC IBAN“ line,
+ * a SPESEN line („Auslandsspesen 1,50“), easybank's stamp with or without digits, a card
+ * stamp (POS, E-COMM), a web address, or easybank's own first line (bankLineKind) or its
+ * first word alone. „DISTROKID“, „SOUNDCLOUD“, „RE/MAX Immobilien GmbH“ and „A1“ are names.
+ */
+export function isHolderName(s: string | null | undefined): boolean {
+  const p = (s || '').trim()
+  return passesNameChecks(p) && bankLineKind(p) === null
+}
+// The name test's checks other than easybank's own line (bankLineKind), on a trimmed line: the
+// whole test as it stood before PR „SEPA-Zahlung“ for a line that PR newly reads as easybank's
+// (newBankLine), whose old bankLineKind was null (payerPastNewBankLine)
+function passesNameChecks(p: string): boolean {
+  if (!p || /^\d+$/.test(p) || /^\d{5,}/.test(p)) return false
+  if (INVOICE_WORD_LINE.test(p)) return false
+  if (IBAN_FIRST.test(p) || BIC_IBAN_LINE.test(p)) return false
+  if (/^\S*spesen\b/i.test(p)) return false
+  if (STAMP_START.test(p)) return false
+  // a card stamp: „POS 23,90 0001 K002 …“, „E-COMM X7Y2Z9 K002 …“ — its next word holds a
+  // digit; „POS Media GmbH“ is a name
+  if (/^(POS|E-COMM)(?:\s+\S*\d|\s*$)/.test(p)) return false
+  if (WEB_ADDRESS.test(p)) return false
+  return !/^abbuchung$/i.test(p)
+}
+
+/**
+ * Where a bank text names the other side's account and its holder (holderName):
+ * - `account`: the line of that account — the first account line (bicIbanLine) that is not
+ *   the CSV's own and yields a name, else the first such line; without one, the same of the
+ *   lines starting with an IBAN of a country in the table (the Finanzamt's layout). Lines
+ *   whose check digits hold come first: a reference word may spell its code's country
+ *   („MANDATREF AT1234…“), and the tests' all-digit accounts still read when alone. -1: none;
+ * - `iban`: its IBAN ('' when none);
+ * - `line`: the line the holder stands on — the account's own line (the text after its
+ *   IBAN), else the next line when only reference lines (isReferenceLine) follow that one.
+ *   -1: no name can be read;
+ * - `name`: that holder, when it passes the name test (isHolderName); else ''.
+ */
+export type HolderPlace = { account: number; iban: string; line: number; name: string }
+// The account lines holderPlace tries, in its order, each with the line its holder would stand
+// on: the text after its IBAN, else the next line when only reference lines follow that one
+// ('' when neither). Without an account line, the lines starting with an IBAN; with one that
+// yields no name, those are not read.
+type HolderSlot = { k: number; iban: string; line: number; text: string }
+function holderSlots(bankText: string | null | undefined, ownIban?: string | null): HolderSlot[] {
+  const lines = (bankText || '').split('|')
+  const own = normIban(ownIban)
+  for (const read of [bicIbanLine, ibanFirstLine]) {
+    const accounts: { k: number; account: AccountLine }[] = []
+    for (let k = 0; k < lines.length; k++) {
+      const account = read(lines[k])
+      if (account && account.iban !== own) accounts.push({ k, account })
+    }
+    const ordered = [...accounts.filter(a => checkDigitsHold(a.account.iban)), ...accounts.filter(a => !checkDigitsHold(a.account.iban))]
+    if (ordered.length) {
+      return ordered.map(({ k, account }) => {
+        if (account.holder) return { k, iban: account.iban, line: k, text: account.holder }
+        const next = k + 1 < lines.length && lines.slice(k + 2).every(l => isReferenceLine(l)) ? lines[k + 1].trim() : ''
+        return { k, iban: account.iban, line: k + 1, text: next }
+      })
+    }
+  }
+  return []
+}
+export function holderPlace(bankText: string | null | undefined, ownIban?: string | null): HolderPlace {
+  const slots = holderSlots(bankText, ownIban)
+  const payer = slots.find(s => isHolderName(s.text))
+  if (payer) return { account: payer.k, iban: payer.iban, line: payer.line, name: payer.text }
+  return slots.length ? { account: slots[0].k, iban: slots[0].iban, line: -1, name: '' } : { account: -1, iban: '', line: -1, name: '' }
+}
+
+/**
+ * Whether holderPlace read the payer only after passing over an account line whose holder
+ * would stand on easybank's own line that PR „SEPA-Zahlung“ newly reads as one (newBankLine)
+ * and that the name test took as a name before that PR: „…|BIC IBAN|Gutschrift SEPA-Zahlung
+ * (EU-Raum)|BIC IBAN Finanzamt Oesterreich“. Before that PR the walk took that line as the
+ * payer; now it reads a later account's holder, which may be a client's text. Only the accounts
+ * the walk tries before the payer's count, never the CSV's own, and not a line the old name test
+ * refused anyway („Gutschrift SEPA-Zahlung (www.muster.at)“, a web address): a text with
+ * easybank's long-known words reads exactly as before.
+ */
+export function payerPastNewBankLine(bankText: string | null | undefined, ownIban?: string | null): boolean {
+  let passed = false
+  for (const s of holderSlots(bankText, ownIban)) {
+    if (isHolderName(s.text)) return passed
+    if (newBankLine(s.text) && passesNameChecks(s.text.trim())) passed = true
+  }
+  return false
+}
+
+/**
+ * Who a bank text names as the other side — the payer of a credit: the holder printed
+ * after the IBAN of the first account line („BIC IBAN Name“, letters allowed) that is not
+ * the CSV's own and yields a name — the text after the IBAN, else the next line when only
+ * reference lines follow that one („…|BIC IBAN|Name“, „…|BIC IBAN|Name|RN-202612960“).
+ * Without an account line, only a line that starts with an IBAN of a country in the table
+ * (the Finanzamt's and the SVS's layout „AT… Name“), the same way: an IBAN inside a line
+ * („Bitte auf DE89… überweisen“) never names anyone. '' unless it passes the name test.
+ */
+export function holderName(bankText: string | null | undefined, ownIban?: string | null): string {
+  return holderPlace(bankText, ownIban).name
 }
 
 export type CounterpartyAccount = { iban: string; holder: string }
@@ -206,6 +507,61 @@ export const withInvoiceQuestion = (text: string, own: Pick<OwnTransfer, 'invoic
     : text
 
 type TransferText = { reference?: string | null; raw?: Record<string, string> | null }
+// A row as the payer readers take it: an EasybankTransaction, or a draft's
+type HolderText = TransferText & { counterparty?: string | null }
+
+// The CSV's own IBAN of a row: column 0, else the IBAN column of a CSV with a header line
+function ownIbanOf(tx: TransferText): string | null {
+  const own = tx.raw?.col0 ?? tx.raw?.IBAN
+  return typeof own === 'string' ? own : null
+}
+
+/**
+ * The bank text a row's holder is read from: column 1; without it, the reference only when
+ * one of its lines is an account line or starts with an IBAN of a country in the table
+ * (accountLine: easybank's export with a header line, old and hand-built draft rows).
+ * null otherwise: another bank's reference is its Verwendungszweck, which names no payer.
+ */
+export function holderTextOf(tx: HolderText | null | undefined): string | null {
+  if (!tx) return null
+  const col1 = tx.raw?.col1
+  if (typeof col1 === 'string') return col1
+  const reference = typeof tx.reference === 'string' ? tx.reference : ''
+  return reference.split('|').some(line => accountLine(line)) ? reference : null
+}
+
+/**
+ * Where a bank row's text names the other side (holderPlace), read from its bank text
+ * (holderTextOf) with column 0 (else the header's IBAN column) as the own IBAN, and that
+ * text. null when no text is read. Never throws: odd text has none.
+ */
+export function holderPlaceOf(tx: HolderText | null | undefined): { text: string; place: HolderPlace } | null {
+  try {
+    const text = holderTextOf(tx)
+    return tx && text !== null ? { text, place: holderPlace(text, ownIbanOf(tx)) } : null
+  } catch {
+    return null
+  }
+}
+
+/** payerPastNewBankLine of a bank row, read as holderPlaceOf reads it. Never throws. */
+export function payerPastNewBankLineOf(tx: HolderText | null | undefined): boolean {
+  try {
+    const text = holderTextOf(tx)
+    return !!tx && text !== null && payerPastNewBankLine(text, ownIbanOf(tx))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A bank row's holder (holderName) — for a credit, who paid —, read from its bank text
+ * (holderTextOf), never from transaction.counterparty, with column 0 (else the header's
+ * IBAN column) as the own IBAN. '' when none is printed. Never throws: odd text has none.
+ */
+export function holderNameOf(tx: HolderText | null | undefined): string {
+  return holderPlaceOf(tx)?.place.name ?? ''
+}
 
 /**
  * A bank row's counterparty account (findCounterpartyAccount), read from its bank text:

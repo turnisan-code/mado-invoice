@@ -1,14 +1,15 @@
 import { createClient } from '@/lib/supabase/server'
 import BookingRulesEditor from '@/components/bank/BookingRulesEditor'
 import { today } from '@/lib/utils/document'
+import { vendorHintsOf } from '@/lib/expenses/vendor-hints'
 import type { BookingRule } from '@/types'
 
-// Einstellungen → „Buchungsregeln“ (PR 9a)
+// Einstellungen → „Buchungsregeln“ (PR 9a), with the vendor hints Claude reads (PR 9c)
 export default async function BookingRulesPage() {
   const supabase = await createClient()
   const [{ data: rules }, { data: settings }] = await Promise.all([
     supabase.from('booking_rules').select('*').order('name').order('id'),
-    supabase.from('settings').select('id, iban, own_ibans, expenses_from').single(),
+    supabase.from('settings').select('id, iban, own_ibans, expenses_from, vendor_hints').single(),
   ])
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">
@@ -19,6 +20,7 @@ export default async function BookingRulesPage() {
         ownIbans={(settings?.own_ibans as string[] | null) ?? []}
         expensesFrom={(settings?.expenses_from as string | null) ?? null}
         year={Number(today().slice(0, 4))}
+        vendorHints={vendorHintsOf(settings?.vendor_hints)}
       />
     </div>
   )

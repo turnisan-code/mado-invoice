@@ -4,7 +4,8 @@
 // recognised by a keyword in the bank text (and an amount range or, with 9b, the invoice address
 // on the Beleg), booked on the accounts named here. Accounts are chosen by their Bookamat title
 // and looked up in each year's books (decision D7), so nothing is picked again in January.
-// Also the owner's other business accounts: a transfer to or from one is no Privatentnahme.
+// Also the owner's other business accounts: a transfer to or from one is no Privatentnahme; and
+// (PR 9c) the vendor hints Claude reads for a debit no rule books (VendorHintsEditor).
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -15,11 +16,13 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import VendorHintsEditor from './VendorHintsEditor'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { apiErrorMessage } from '@/lib/api-errors'
 import type { BookingRule } from '@/types'
 import type { BookamatAccounts } from '@/lib/expenses/types'
+import type { VendorHint } from '@/lib/expenses/classifier-guards'
 import { purchasePool, taxAccountSide } from '@/lib/expenses/tax-accounts'
 import { ruleAccountIssues } from '@/lib/expenses/rules'
 import { isIban, normIban } from '@/lib/expenses/own-transfer'
@@ -43,9 +46,11 @@ interface Props {
   ownIbans: string[]
   expensesFrom: string | null
   year: number
+  // The owner's „Lieferanten-Hinweise (KI)“ as saved (settings.vendor_hints)
+  vendorHints: VendorHint[]
 }
 
-export default function BookingRulesEditor({ rules, settingsId, invoiceIban, ownIbans, expensesFrom, year }: Props) {
+export default function BookingRulesEditor({ rules, settingsId, invoiceIban, ownIbans, expensesFrom, year, vendorHints }: Props) {
   const { t } = useT()
   const router = useRouter()
   const [lists, setLists] = useState<BookamatAccounts | null>(null)
@@ -264,6 +269,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <Textarea rows={3} value={ibans} onChange={e => setIbans(e.target.value)} placeholder="AT.. .... .... .... ...." />
         <Button type="button" variant="outline" disabled={busy} onClick={() => void saveIbans()}>{t('common.save')}</Button>
       </section>
+
+      <VendorHintsEditor settingsId={settingsId} hints={vendorHints} />
 
       <ConfirmDialog
         open={!!remove}
