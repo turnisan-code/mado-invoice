@@ -292,6 +292,8 @@ export function SignOutEverywhere() {
     }
     rememberUiLang(lang)
     await createClient().auth.signOut({ scope: 'global' }).catch(() => {})
+    // A full load on purpose, as in the sidebar: it drops the client router cache.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign('/login')
   }
 

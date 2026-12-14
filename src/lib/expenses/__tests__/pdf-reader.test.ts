@@ -123,11 +123,15 @@ describe('readPdfInvoice — one read by Claude Opus 5.5 (D3a)', () => {
     assert.ok(!('temperature' in body) && !('top_p' in body) && !('thinking' in body))
   })
   test('the schema: every field required, each a value or null, nothing else', () => {
-    const schema = readerRequest(PDF).output_config.format.schema as { required: string[]; additionalProperties: boolean; properties: Record<string, { anyOf: { type: string }[] }> }
+    type Field = { type?: string | string[]; anyOf?: { type: string }[] }
+    const schema = readerRequest(PDF).output_config.format.schema as { required: string[]; additionalProperties: boolean; properties: Record<string, Field> }
     assert.deepEqual([...schema.required].sort(), ['amount', 'amount_due', 'currency', 'date', 'document_type', 'invoice_number', 'vatin'])
     assert.equal(schema.additionalProperties, false)
-    for (const [field, p] of Object.entries(schema.properties)) assert.ok(p.anyOf.some(t => t.type === 'null'), field)
-    assert.deepEqual(['amount', 'amount_due'].map(f => schema.properties[f].anyOf[0].type), ['number', 'number'])
+    // zod 4.6 spells a plain nullable field type: [X, 'null'] and one with a description
+    // anyOf: [X, null]; Anthropic's structured outputs take both as the same union
+    const types = (p: Field) => (p.anyOf ? p.anyOf.map(t => t.type) : [p.type ?? []].flat())
+    for (const [field, p] of Object.entries(schema.properties)) assert.ok(types(p).includes('null'), field)
+    assert.deepEqual(['amount', 'amount_due'].map(f => types(schema.properties[f])), [['number', 'null'], ['number', 'null']])
     // the document type: any string, the types named in its description (an answer outside the
     // list is no failed read — pdfInvoiceFields keeps only a known type)
     assert.deepEqual(schema.properties.document_type.anyOf, [{ type: 'string', description: `One of: ${DOCUMENT_TYPES.join(', ')}` }, { type: 'null' }])
