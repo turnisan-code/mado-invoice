@@ -159,7 +159,15 @@ export function formatPastIncomeExamples(
   bookings: readonly IncomeExampleBooking[],
   resolveWith?: { revenue: readonly AccountRef[]; tax: readonly AccountRef[] },
 ): string {
-  return taughtIncomeExamples(bookings, resolveWith)
+  return incomeExampleLines(taughtIncomeExamples(bookings, resolveWith), resolveWith)
+}
+
+// The lines of the past bookings taught, `resolveWith` as formatPastIncomeExamples
+export function incomeExampleLines(
+  taught: readonly IncomeExampleBooking[],
+  resolveWith?: { revenue: readonly AccountRef[]; tax: readonly AccountRef[] },
+): string {
+  return taught
     .map(b => {
       const amt = b.amounts![0]
       return `- "${b.title ?? ''}" → ` +

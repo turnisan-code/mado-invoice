@@ -142,6 +142,16 @@ export function taughtExpenseExamples<T extends PastBooking>(
     })
 }
 
+// The lists a debit's past bookings are taught with: the year set's (expensePromptOf)
+const exampleListsOf = (accounts: ExpenseClassifierInput['accounts']) =>
+  ({ cost: accounts.cost_accounts, tax: accounts.purchasetax_accounts })
+
+// The past bookings the prompt of `input` teaches (expensePromptOf prints exactly these), in
+// the order read: what a „Probelauf“ says of them (lib/expenses/classify.ts)
+export function expenseExamplesTaught(input: Pick<ExpenseClassifierInput, 'pastBookings' | 'accounts'>): PastBooking[] {
+  return taughtExpenseExamples(input.pastBookings ?? [], input.accounts.purchasetax_accounts, exampleListsOf(input.accounts))
+}
+
 // Few-shot lines from past bookamat bookings: the ones taughtExpenseExamples keeps.
 // `resolveWith`: the lists of the year set. The examples span two years' books in
 // January, so each account is printed by its id in these lists, never by an id of
@@ -151,7 +161,12 @@ export function formatPastExpenseExamples(
   ptAccounts: TaxAccountLike[] = [],
   resolveWith?: { cost: AccountRef[]; tax: AccountRef[] },
 ): string {
-  const lines = taughtExpenseExamples(bookings, ptAccounts, resolveWith)
+  return expenseExampleLines(taughtExpenseExamples(bookings, ptAccounts, resolveWith), resolveWith)
+}
+
+// The lines of the past bookings taught, `resolveWith` as formatPastExpenseExamples
+function expenseExampleLines(taught: readonly PastBooking[], resolveWith?: { cost: AccountRef[]; tax: AccountRef[] }): string {
+  const lines = taught
     .map(b => {
       const amt = b.amounts![0]
       const cost = resolveWith
@@ -599,8 +614,7 @@ export function expensePromptOf(input: ExpenseClassifierInput): ExpensePrompt {
     vendorExamples: formatVendorExamples(input.vendors ?? [], accounts),
     pastExamples: input.pastBookings === null
       ? '(Buchungshistorie nicht abrufbar)'
-      : formatPastExpenseExamples(input.pastBookings ?? [], accounts.purchasetax_accounts,
-        { cost: accounts.cost_accounts, tax: accounts.purchasetax_accounts }),
+      : expenseExampleLines(expenseExamplesTaught(input), exampleListsOf(accounts)),
     vendorHintsBlock: formatVendorHintsBlock(input.vendorHints ?? []),
     owner: input.owner ?? currentPromptOwner(),
   })

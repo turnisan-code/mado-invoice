@@ -5,10 +5,11 @@
 //
 // What Claude is given is read once per request, GET only: the settings (the owner's name, UIDs
 // and business IBANs, the vendor hints), the Buchungsregeln, the year's account lists of the year
-// the line is booked in, and the past bookings as examples — Bookmatic's getRecentBookings, the
-// newest first (EXAMPLES_ORDERING): the last 12 months from each year's books the months touch,
-// newest year first, 50 for a debit (its expense bookings are taught, their accounts found by title
-// in the line's year), 100 for a credit (the first 10 income bookings are taught). The lists and the
+// the line is booked in, and the past bookings as examples, read as Bookmatic's getRecentBookings
+// reads them but each year's newest first (EXAMPLES_ORDERING; Bookmatic asks for no order, so it
+// gets each year's oldest): the last 12 months from each year's books the months touch, newest year
+// first, 50 for a debit (its expense bookings are taught, their accounts found by title in the
+// line's year), 100 for a credit (the first 10 income bookings are taught). The lists and the
 // examples one ask read serve the asks after it for up to 10 minutes (reusedRead). The receipt's
 // text is the one the line keeps (9b's search, or the PDF attached from its list). Nothing is ever
 // written to Bookamat.
@@ -50,11 +51,13 @@ import { aiInputsHash, autoAskAllowed, failedAttempts, lineAiInputs, lineReceipt
 import { classifierOptions } from './analyse-run'
 import type { AiCallOptions } from './ai-call'
 import {
-  classifierConfigured, classifyExpense, isNonBookable, taughtExpenseExamples, CLASSIFIER_MODEL,
+  classifierConfigured, classifyExpense, expenseExamplesTaught, isNonBookable, CLASSIFIER_MODEL,
   type ClassifyResult, type ExpenseClassifierInput, type PastBooking,
 } from './classifier'
-import { classifyIncome, INCOME_CLASSIFIER_MODEL, type IncomeClassification, type IncomeClassifierInput, type IncomeExampleBooking } from './income-classifier'
-import { taughtIncomeExamples } from './income-guards'
+import {
+  classifyIncome, incomeExamplesTaught, INCOME_CLASSIFIER_MODEL,
+  type IncomeClassification, type IncomeClassifierInput, type IncomeExampleBooking,
+} from './income-classifier'
 import type { BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from './types'
 
 // The route's time (maxDuration), the time the year's lists and the examples may take, and the
@@ -129,7 +132,8 @@ export type ClassifySettings = LineSettings
 
 // What a „Probelauf“ says of the past bookings Claude was given as examples: how many were read,
 // how many of them the prompt teaches (a debit: its expense bookings; a credit: its first 10
-// income bookings), and the booking dates of those taught (null: none taught)
+// income bookings; none when Claude is not asked), and the booking dates of those taught (null:
+// none taught)
 export type ExamplesSeen = { read: number; taught: number; from: string | null; until: string | null }
 
 export type ClassifyLineResult =
@@ -152,8 +156,9 @@ export type ClassifyLineResult =
     row: MatchedTransaction | MatchedIncomeTransaction
     ai: AiView | null
     ms: number
-    // A dry run only: the examples Claude was given, or null when Bookamat could not give them
-    // („Buchungshistorie nicht abrufbar“). Never kept, and not part of the answer's inputs hash.
+    // A dry run only: the examples Claude was given; null when none: Bookamat could not give them
+    // („Buchungshistorie nicht abrufbar“), or the prompt could not read them (the ask then fails as
+    // a real one does). Never kept, and not part of the answer's inputs hash.
     examples?: ExamplesSeen | null
   }
 
@@ -164,11 +169,13 @@ const jsonSafe = <T>(v: T): T =>
 type ListPage = { results?: unknown; next?: unknown } | unknown[] | string | null
 
 /**
- * Up to `limit` bookings of the 12 months up to `today` (Bookmatic lib/bookamat.ts
- * getRecentBookings): from each year's books the months touch, the newest year first and each
- * year's newest bookings first (EXAMPLES_ORDERING), until there are `limit`. A year Bookamat does
- * not have has none; any other failure throws (the caller then gives Claude none:
- * „Buchungshistorie nicht abrufbar“). Deleted bookings are left out. GET only.
+ * Up to `limit` bookings of the 12 months up to `today`, read as Bookmatic's getRecentBookings
+ * (lib/bookamat.ts) reads them: from each year's books the months touch, the newest year first,
+ * until there are `limit`. Unlike Bookmatic, which asks for no order and so gets each year's
+ * oldest, each year's newest bookings first (EXAMPLES_ORDERING). A year Bookamat does not have has
+ * none; any other failure throws (the caller then gives Claude none: „Buchungshistorie nicht
+ * abrufbar“). Deleted bookings are left out after the read: the ones they leave missing come from
+ * the next older year's books, not from the same year's next bookings. GET only.
  */
 export async function readRecentBookings(creds: BookamatCredentials, limit: number, today: string, deadline?: number): Promise<Record<string, unknown>[]> {
   const w = pastYearWindow(today)
@@ -194,8 +201,16 @@ export async function readRecentBookings(creds: BookamatCredentials, limit: numb
   return out
 }
 
-// ExamplesSeen of the examples read and the ones the prompt teaches of them
-function examplesSeen(read: readonly unknown[], taught: readonly object[]): ExamplesSeen {
+// A dry run's ExamplesSeen: the examples read (null: none) and the ones the prompt teaches of them
+// (`teach`); examples the prompt cannot read either: null, as a real ask then fails
+function examplesSeenOf(read: readonly unknown[] | null, teach: () => readonly object[]): ExamplesSeen | null {
+  if (read === null) return null
+  let taught: readonly object[]
+  try {
+    taught = teach()
+  } catch {
+    return null
+  }
   const dates = taught.map(b => (b as { date?: unknown }).date)
     .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
     .sort()
@@ -395,11 +410,6 @@ export async function classifyLine(
     const today = new Date(now()).toISOString().slice(0, 10)
     const limit = debit ? EXPENSE_EXAMPLES : INCOME_EXAMPLES
     const examples = await reusedRead(examplesKey(creds, limit, today), now, () => readRecentBookings(creds, limit, today, readsUntil)).catch(() => null)
-    // A dry run says which of them the prompt teaches, with the very lists the prompt is built
-    // with (lib/expenses/classifier.ts expensePromptOf, income-classifier.ts incomeExamplesBlock)
-    const seen = !opts.dryRun ? undefined : examples === null ? null : examplesSeen(examples, debit
-      ? taughtExpenseExamples(examples as PastBooking[], lists.purchasetax_accounts, { cost: lists.cost_accounts, tax: lists.purchasetax_accounts })
-      : taughtIncomeExamples(examples as IncomeExampleBooking[], { revenue: lists.revenue_accounts ?? [], tax: lists.purchasetax_accounts }))
 
     // Claude, within the request's time
     const deadline = started + CLASSIFY_BUDGET_MS
@@ -410,17 +420,25 @@ export async function classifyLine(
     const at = new Date(now()).toISOString()
     const inputs = aiInputsHash(lineAiInputs(line, answerKind, year))
     let answer: BankLineAiAnswer
+    // A dry run says which examples Claude was given: those the prompt teaches, worked out from
+    // the very input the classifier gets (classifier.ts expenseExamplesTaught, income-classifier.ts
+    // incomeExamplesTaught)
+    let seen: ExamplesSeen | null = null
     if (debit) {
-      const r = await deps.expense({
+      const input: ExpenseClassifierInput = {
         transaction: tx, accounts: lists, vendors, pastBookings: examples as PastBooking[] | null, vendorHints: hints,
         invoiceText: receipt.text, receipt: receipt.facts,
-      }, call)
+      }
+      if (opts.dryRun) seen = examplesSeenOf(examples, () => expenseExamplesTaught(input))
+      const r = await deps.expense(input, call)
       if (!r) throw refuse('ai_not_configured', CLASSIFY_TEXT.notConfigured, 503)
       answer = 'error' in r
         ? { kind: 'expense', model: CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
         : { kind: 'expense', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
     } else {
-      const r = await deps.income({ tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }, call)
+      const input: IncomeClassifierInput = { tx, lists, vendors, examples: examples as IncomeExampleBooking[] | null }
+      if (opts.dryRun) seen = examplesSeenOf(examples, () => incomeExamplesTaught(input))
+      const r = await deps.income(input, call)
       answer = 'error' in r
         ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
         : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
@@ -456,7 +474,7 @@ export async function classifyLine(
       row: row.row,
       ai: row.ai ?? null,
       ms: now() - started,
-      ...(opts.dryRun ? { examples: seen ?? null } : {}),
+      ...(opts.dryRun ? { examples: seen } : {}),
     }
   }
 }
