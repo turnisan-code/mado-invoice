@@ -81,17 +81,22 @@ const ACCOUNTS: Record<string, unknown[]> = {
   'preferences/purchasetaxaccounts/': [
     { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00'] }, { id: 23, name: 'Keine Vorsteuer', group: '2', tax_values: ['0.00'] },
     { id: 24, name: 'Keine Umsatzsteuer', group: '1' }, { id: 25, name: 'Umsatzsteuer Inland', group: '1', tax_values: ['20.00'] },
+    { id: 26, name: 'Steuerkonto Sonderfall', group: '1' },
   ],
   'preferences/bankaccounts/': [{ id: 40, name: 'Geschäftskonto - Musterbank' }, { id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
 }
 // Booking k of a year's made-up books, one a day from 2 January: every third an income booking
 const dayOf = (year: number, k: number) => new Date(Date.UTC(year, 0, 2 + k)).toISOString().slice(0, 10)
 const idOf = (year: number, k: number) => 9100 + (year - 2026) * 1000 + k
+// Bookings 116 (an expense) and 117 (an income) name a Steuerkonto by another year's id. Only the
+// year's list, matched by name, says it is sales side (Bookamat's group; by its name alone it
+// would be a Vorsteuerkonto): a debit's prompt leaves 116 out, a credit's teaches 117.
+const LISTED_SIDE = { id: 126, name: 'Steuerkonto Sonderfall' }
 const pastBooking = (k: number, group = '2', year = 2026) => ({
   id: idOf(year, k), title: `Vergangen ${k}`, date: dayOf(year, k),
   amounts: [group === '1'
-    ? { group, costaccount: { id: 32, name: 'Einnahmen' }, purchasetaxaccount: { id: 25, name: 'Umsatzsteuer Inland' }, tax_percent: '20.00' }
-    : { group, costaccount: { id: 11, name: 'Lizenzgebühren' }, purchasetaxaccount: { id: 21, name: 'Vorsteuer Inland' }, tax_percent: '20.00' }],
+    ? { group, costaccount: { id: 32, name: 'Einnahmen' }, purchasetaxaccount: k === 117 ? LISTED_SIDE : { id: 25, name: 'Umsatzsteuer Inland' }, tax_percent: '20.00' }
+    : { group, costaccount: { id: 11, name: 'Lizenzgebühren' }, purchasetaxaccount: k === 116 ? LISTED_SIDE : { id: 21, name: 'Vorsteuer Inland' }, tax_percent: '20.00' }],
 })
 // A year's bookings, unless the world says otherwise: more than either kind reads
 const BOOKINGS_A_YEAR = 120
@@ -324,8 +329,9 @@ describe('classifyLine — a „Probelauf“ says which examples Claude was give
     const year = yearRead()
     const prompt = expensePromptOf(calls[0].input as ExpenseClassifierInput)
     const taught = taughtIn([...prompt.system, prompt.user].join('\n'), year)
-    // The newest 50 are k 119 … 70; every third is an income booking, not taught
-    assert.deepEqual(taught, { taught: 34, from: dayOf(year, 70), until: dayOf(year, 119) })
+    // The newest 50 are k 119 … 70. Every third is an income booking and is not taught; nor is
+    // 116, whose Steuerkonto is sales side by the year's list
+    assert.deepEqual(taught, { taught: 33, from: dayOf(year, 70), until: dayOf(year, 119) })
     assert.deepEqual(r.examples, { read: 50, ...taught })
     assert.deepEqual(writes(db), [])
   })
@@ -337,7 +343,8 @@ describe('classifyLine — a „Probelauf“ says which examples Claude was give
     const year = yearRead()
     const input = calls[0].input as IncomeClassifierInput
     const taught = taughtIn(incomeExamplesBlock({ lists: input.lists, examples: input.examples }), year)
-    // The newest income bookings: k 117, 114, … 90
+    // The newest income bookings: k 117, 114, … 90. 117 among them: its Steuerkonto is sales side
+    // by the year's list
     assert.deepEqual(taught, { taught: 10, from: dayOf(year, 90), until: dayOf(year, 117) })
     assert.deepEqual(r.examples, { read: 100, ...taught })
   })
