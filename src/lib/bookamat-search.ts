@@ -62,6 +62,12 @@ export const WINDOW_DAYS = 10
 const TOLERANCE = 0.02
 const PAGE_SIZE = 100
 export const MAX_PAGES = 20
+// The order of every list of bookings Mado reads page by page: by date, then id. Unless asked,
+// Bookamat orders a list by date only (read on 14 Dec 2026), and one day's bookings come in no
+// fixed order: a day across a page break could lose a booking and give another twice, as each
+// page is its own request. The id orders them the same way on every page. Written with a
+// literal comma, as Bookamat documents it.
+export const PAGED_ORDERING = 'date,id'
 
 export const bookingKey = (year: number, id: string) => `${year}:${id}`
 
@@ -227,19 +233,17 @@ export class SearchLimitError extends Error {
 }
 
 // Every booking of a year, page by page (Bookamat pages by `page`; `next` is null on the last
-// page). More pages than MAX_PAGES, an answer that is not a list of bookings, or a booking without
-// lines is an error, never a cut-off list. A 404 on the first page means the year has no books:
-// an empty year when `missingIsEmpty`, else an error (a year Mado books in, whose accounts were
-// just read, cannot be missing).
+// page), every page in the same order (PAGED_ORDERING). More pages than MAX_PAGES, an answer that
+// is not a list of bookings, or a booking without lines is an error, never a cut-off list. A 404
+// on the first page means the year has no books: an empty year when `missingIsEmpty`, else an
+// error (a year Mado books in, whose accounts were just read, cannot be missing).
 export async function readYear(get: GetPage, year: number, opts: { missingIsEmpty?: boolean } = {}): Promise<BookingLite[]> {
   const out: BookingLite[] = []
   for (let page = 1; ; page++) {
     if (page > MAX_PAGES) throw new SearchLimitError(year)
-    const params = new URLSearchParams({ format: 'json', limit: String(PAGE_SIZE) })
-    if (page > 1) params.set('page', String(page))
     let data: unknown
     try {
-      data = await get(year, `bookings/?${params}`)
+      data = await get(year, `bookings/?format=json&limit=${PAGE_SIZE}&ordering=${PAGED_ORDERING}${page > 1 ? `&page=${page}` : ''}`)
     } catch (err) {
       if (page === 1 && isYearMissing(err) && (opts.missingIsEmpty ?? true)) return []
       throw err

@@ -108,7 +108,7 @@ function setup(world: World) {
     if (path.includes('preferences/bankaccounts/')) return json({ results: [{ id: 11, title: 'Geschäftskonto' }], next: null })
     if (path.includes('preferences/costaccounts/')) return json({ results: [{ id: 22, title: 'Einnahmen' }], next: null })
     if (path.includes('preferences/purchasetaxaccounts/')) return json({ results: [{ id: 88, title: 'Umsatzsteuer Inland' }], next: null })
-    const yearRead = method === 'GET' ? path.match(/^(\d{4})\/bookings\/\?format=json&limit=100$/) : null
+    const yearRead = method === 'GET' ? path.match(/^(\d{4})\/bookings\/\?format=json&limit=100&ordering=date,id$/) : null
     if (yearRead) {
       const list = world.years?.[Number(yearRead[1])] ?? []
       if (list === 'fail') return new Response('{"detail":"Server error"}', { status: 500 })
@@ -392,7 +392,7 @@ test('the daily job books money from 1 January of last year on; older money is l
   const yearRead = globalThis.fetch
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const path = String(input).replace('https://www.bookamat.com/api/v1/at/', '')
-    if ((init?.method ?? 'GET') === 'GET' && /^\d{4}\/bookings\/\?format=json&limit=100$/.test(path)) return new Response(JSON.stringify({ count: 0, next: null, results: [] }), { status: 200 })
+    if ((init?.method ?? 'GET') === 'GET' && /^\d{4}\/bookings\/\?format=json&limit=100&ordering=date,id$/.test(path)) return new Response(JSON.stringify({ count: 0, next: null, results: [] }), { status: 200 })
     if ((init?.method ?? 'GET') === 'POST' && /^\d{4}\/bookings\/$/.test(path)) { log.push(`http POST ${path}`); return new Response(JSON.stringify({ id: 99100 }), { status: 201 }) }
     return yearRead(input, init)
   }) as typeof fetch

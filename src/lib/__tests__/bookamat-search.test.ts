@@ -7,6 +7,7 @@ import {
   MAX_PAGES, bookingKey, candidateFit, describeCandidate, euro, findCandidates, moneyTarget, numberPattern, otherNumberIn, readYear, toBookingLite,
   type BookingLite, type GetPage,
 } from '@/lib/bookamat-search'
+import { bookamatBooks, dayOf } from './bookamat-list'
 
 const income = (id: number, date: string, title: string, amount: string, extra: Record<string, unknown> = {}) =>
   ({ id, status: '1', title, date, description: '', amounts: [{ group: '1', amount }], ...extra })
@@ -164,8 +165,26 @@ test('a year is read page by page', async () => {
   const { get, calls } = stub({ 2026: [[income(9501, '2026-12-28', 'a', '1.00')], [income(9502, '2026-12-30', 'b', '2.00')]] })
   const found = await readYear(get, 2026)
   assert.deepEqual(found.map(b => `${b.year}:${b.id}`), ['2026:9501', '2026:9502'])
-  assert.deepEqual(calls, ['2026 bookings/?format=json&limit=100', '2026 bookings/?format=json&limit=100&page=2'])
+  // Every page by date, then id: the pages of one order
+  assert.deepEqual(calls, ['2026 bookings/?format=json&limit=100&ordering=date,id', '2026 bookings/?format=json&limit=100&ordering=date,id&page=2'])
 })
+
+// A year as Bookamat lists it (bookamat-list.ts): `before` bookings on days of their own, then ten
+// of 30 June. With 100 before, the page break falls between two days; with 95, five of that day
+// end page 1 and five start page 2.
+const yearOf = (before: number) => [
+  ...Array.from({ length: before }, (_, k) => income(9100 + k, dayOf(2026, k), `Beispiel ${k}`, '1.00')),
+  ...Array.from({ length: 10 }, (_, k) => income(9300 + k, '2026-06-30', 'Beispiel', '2.00')),
+]
+
+for (const [where, before] of [['between two days', 100], ['across a day', 95]] as const) {
+  test(`a year is read whole, every booking once, with the page break ${where}`, async () => {
+    const books = bookamatBooks({ 2026: yearOf(before) })
+    const found = await readYear(books.get, 2026)
+    assert.equal(books.calls.length, 2)
+    assert.deepEqual(found.map(b => Number(b.id)).sort((a, b) => a - b), yearOf(before).map(b => b.id))
+  })
+}
 
 test('a year without books is empty only where it may be missing; any other failure is thrown', async () => {
   const missing = stub({}, () => Object.assign(new Error('404'), { code: 'year_missing' }))
