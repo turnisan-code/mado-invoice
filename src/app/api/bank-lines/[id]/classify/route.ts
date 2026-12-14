@@ -12,8 +12,8 @@ export const maxDuration = 60
 // no Buchungsregel and no fixed rule books, or a credit that pays no Mado invoice; its answer is
 // kept on the line and the line's row is answered as the engine builds it. `auto`: the page's run
 // after an upload — only from the switch-over date on, and only for a line not asked yet or whose
-// last attempt failed (decision D14). `dryRun`: „Probelauf“, asked as above, nothing written.
-// Bookamat is only read.
+// last attempt failed (decision D14). `dryRun`: „Probelauf“, asked as above, nothing written; the
+// answer says which past bookings Claude was given as examples (`examples`). Bookamat is only read.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now()
   const auth = await requireUser()
