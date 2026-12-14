@@ -1911,6 +1911,8 @@ export const de = {
     splitAmount: 'Brutto',
     receipt: 'Beleg',
     receiptRemove: 'Beleg entfernen',
+    receiptView: 'Ansehen',
+    receiptViewOf: '{file} ansehen (öffnet einen neuen Tab)',
     gmailSearch: 'In Gmail suchen',
     gmailSearchAgain: 'Erneut in Gmail suchen',
     gmailSearching: 'Suche in Gmail…',
