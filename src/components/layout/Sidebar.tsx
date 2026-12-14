@@ -23,6 +23,7 @@ export default function Sidebar() {
   async function signOut() {
     rememberUiLang(lang)
     await createClient().auth.signOut({ scope: 'local' })
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load on purpose, see above
     window.location.assign('/login')
   }
 
