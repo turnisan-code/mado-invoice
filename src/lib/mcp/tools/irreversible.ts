@@ -16,7 +16,14 @@ import { createCreditNote } from '@/lib/services/credit-notes'
 // prepare_* only store an expiring row in mcp_actions; no business data changes.
 const PREPARE: ToolHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false }
 
-const handle = z.string().startsWith(ACTION_HANDLE_PREFIX).max(64).describe('The confirmation_id a prepare_* tool returned.')
+// A regex, not .startsWith(): zod 4.6 writes .startsWith() into the JSON Schema as the made-up
+// format "starts_with" (zod issue #6648), which strict validators reject. This is the regex
+// .startsWith() runs, with its error text, and the schema stays what zod 4.4 wrote: pattern ^mca_.*
+const handlePattern = new RegExp(`^${ACTION_HANDLE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`)
+const handle = z.string()
+  .regex(handlePattern, `Invalid string: must start with "${ACTION_HANDLE_PREFIX}"`)
+  .max(64)
+  .describe('The confirmation_id a prepare_* tool returned.')
 const addresses = (max: number, what: string) => z.array(z.string().max(254)).max(max).optional().describe(what)
 const einvoice = z.enum(['ebinterface', 'ubl', 'none']).optional()
   .describe("Attach the client's e-invoice: ebInterface or Peppol UBL. Default: the format set on the client, unless the total changed since issuing; 'none' attaches none.")
