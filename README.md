@@ -390,6 +390,12 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     12 Buchungsregeln as examples, and the vendor hints.
 
   The upload's privacy note says so.
+- **Past bookings as examples:** the newest of the last 12 months, the newest year first. Mado
+  reads 50 for a debit and teaches the expense bookings among them, or 100 for a credit and
+  teaches the first 10 income bookings among them. Claude sees each one's title, accounts, rates
+  and country, but not its date or amount. Bookamat lists bookings oldest first unless asked, so
+  Mado asks with `ordering=-date,-id`. Before December 2026 it didn't, and Claude was taught the
+  year's first bookings.
 - **When:**
   - on „KI fragen“ for a line;
   - by itself, after a statement upload, for the open debits without a rule, from the
@@ -427,7 +433,12 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   built-in hints apply.
 - **Without `ANTHROPIC_API_KEY`:** the ask buttons are hidden and the page says why.
 - **„Probelauf“:** `POST /api/bank-lines/[id]/classify` with `{ "dryRun": true }` asks Claude and
-  keeps nothing.
+  keeps nothing. Its answer's `examples` says which past bookings Claude was given:
+  - `read`: how many were read;
+  - `taught`: how many of them Claude was taught;
+  - `from` and `until`: the booking dates of those taught.
+
+  It is `null` when Bookamat couldn't give them („Buchungshistorie nicht abrufbar“).
 
 Mado books a statement line only when:
 
