@@ -6,9 +6,10 @@
 //   the bookings asked for; `next` is the next page's address, null on the last page.
 // - `ordering` names fields, comma-separated, a minus reversing one. A field Bookamat doesn't
 //   order by is left out, as DRF does. Without one, the order is by date only.
-// - Bookings that tie on every field asked for come in a new order on each request: Bookamat's
-//   own order is by date only, and one day's bookings came in no id order. Only an ordering that
-//   names `id` gives every request the same order.
+// - Bookings that tie on every field asked for come in a new order on each request. That is the
+//   worst case, not something read: Bookamat's own order is by date only, one day's bookings came
+//   in no id order, and nothing keeps their order the same from one request to the next. Only an
+//   ordering that names `id` gives every request the same order.
 // Made-up bookings only.
 
 export type ListedBooking = { id: number; date: string; [field: string]: unknown }

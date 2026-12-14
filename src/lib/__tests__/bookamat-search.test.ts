@@ -169,20 +169,22 @@ test('a year is read page by page', async () => {
   assert.deepEqual(calls, ['2026 bookings/?format=json&limit=100&ordering=date,id', '2026 bookings/?format=json&limit=100&ordering=date,id&page=2'])
 })
 
-// A year as Bookamat lists it (bookamat-list.ts): `before` bookings on days of their own, then ten
-// of 30 June. With 100 before, the page break falls between two days; with 95, five of that day
-// end page 1 and five start page 2.
-const yearOf = (before: number) => [
+// A year as Bookamat lists it (bookamat-list.ts): `before` bookings on days of their own, ten of
+// 30 June, `after` more on days of their own. With 95 before and 95 after, five of 30 June end
+// page 1 and five start page 2, whether a list runs from the oldest day or the newest; with 100
+// before and 90 after, the page break falls between two days.
+const yearOf = (before: number, after: number) => [
   ...Array.from({ length: before }, (_, k) => income(9100 + k, dayOf(2026, k), `Beispiel ${k}`, '1.00')),
   ...Array.from({ length: 10 }, (_, k) => income(9300 + k, '2026-06-30', 'Beispiel', '2.00')),
+  ...Array.from({ length: after }, (_, k) => income(9400 + k, dayOf(2026, 182 + k), `Beispiel ${k}`, '3.00')),
 ]
 
-for (const [where, before] of [['between two days', 100], ['across a day', 95]] as const) {
+for (const [where, before, after] of [['between two days', 100, 90], ['across a day', 95, 95]] as const) {
   test(`a year is read whole, every booking once, with the page break ${where}`, async () => {
-    const books = bookamatBooks({ 2026: yearOf(before) })
+    const books = bookamatBooks({ 2026: yearOf(before, after) })
     const found = await readYear(books.get, 2026)
     assert.equal(books.calls.length, 2)
-    assert.deepEqual(found.map(b => Number(b.id)).sort((a, b) => a - b), yearOf(before).map(b => b.id))
+    assert.deepEqual(found.map(b => Number(b.id)).sort((a, b) => a - b), yearOf(before, after).map(b => b.id))
   })
 }
 

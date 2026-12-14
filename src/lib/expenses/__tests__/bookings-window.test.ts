@@ -15,26 +15,29 @@ afterEach(() => { globalThis.fetch = realFetch })
 const booking = (id: number, date: string): ListedBooking =>
   ({ id, status: '1', title: `Beispiel ${id}`, date, amounts: [{ group: '2', amount: '12.00', tax_percent: '20.00' }] })
 
-// `before` bookings on days of their own, then ten of 30 June. With 100 before, the page break
-// falls between two days; with 95, five of that day end page 1 and five start page 2.
-const yearOf = (before: number) => [
+// `before` bookings on days of their own, ten of 30 June, `after` more on days of their own. With
+// 95 before and 95 after, five of 30 June end page 1 and five start page 2, whether a list runs
+// from the oldest day or the newest; with 100 before and 90 after, the page break falls between
+// two days.
+const yearOf = (before: number, after: number) => [
   ...Array.from({ length: before }, (_, k) => booking(9100 + k, dayOf(2026, k))),
   ...Array.from({ length: 10 }, (_, k) => booking(9300 + k, '2026-06-30')),
+  ...Array.from({ length: after }, (_, k) => booking(9400 + k, dayOf(2026, 182 + k))),
 ]
 
-for (const [where, before] of [['between two days', 100], ['across a day', 95]] as const) {
+for (const [where, before, after] of [['between two days', 100, 90], ['across a day', 95, 95]] as const) {
   test(`every booking of the window once, with the page break ${where}`, async () => {
-    const books = bookamatBooks({ 2026: yearOf(before) })
+    const books = bookamatBooks({ 2026: yearOf(before, after) })
     globalThis.fetch = books.fetch
     const read = await readBookingsInWindow(CREDS, WINDOW)
     // Bookamat answers 100 a page, whatever the limit asked
     assert.equal(books.calls.length, 2)
-    assert.deepEqual(read.map(b => b.id).sort((a, b) => a - b), yearOf(before).map(b => b.id))
+    assert.deepEqual(read.map(b => b.id).sort((a, b) => a - b), yearOf(before, after).map(b => b.id))
   })
 }
 
 test('every page is asked for by date, then id, the window first', async () => {
-  const books = bookamatBooks({ 2026: yearOf(95) })
+  const books = bookamatBooks({ 2026: yearOf(95, 95) })
   globalThis.fetch = books.fetch
   await readBookingsInWindow(CREDS, WINDOW)
   assert.deepEqual(books.calls, [

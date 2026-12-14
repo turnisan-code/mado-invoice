@@ -63,10 +63,10 @@ const TOLERANCE = 0.02
 const PAGE_SIZE = 100
 export const MAX_PAGES = 20
 // The order of every list of bookings Mado reads page by page: by date, then id. Unless asked,
-// Bookamat orders a list by date only (read on 14 Dec 2026), and one day's bookings come in no
-// fixed order: a day across a page break could lose a booking and give another twice, as each
-// page is its own request. The id orders them the same way on every page. Written with a
-// literal comma, as Bookamat documents it.
+// Bookamat orders a list by date only. One day's bookings came in no id order (read on 14 Dec
+// 2026), and nothing keeps their order the same from one request to the next. Each page is its
+// own request, so a day across a page break could lose a booking and give another twice. The id
+// orders them the same way on every page. Written with a literal comma, as Bookamat documents it.
 export const PAGED_ORDERING = 'date,id'
 
 export const bookingKey = (year: number, id: string) => `${year}:${id}`
