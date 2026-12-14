@@ -14,6 +14,9 @@ import type { PayDay } from './booking-dates'
 // Pure: the import page runs it in the browser on every row, the route on the payload
 // it is about to send.
 
+// The most amounts (lines) Bookamat takes in one booking, as it states since 30 Nov 2026
+export const MAX_AMOUNTS = 10
+
 export type BookingProblem = {
   line?: number        // 0-based line of a split; unset = the booking as a whole
   message: string
@@ -215,6 +218,7 @@ export function validatePayload(
     add('Keine Buchungszeile')
     return out
   }
+  if (p.amounts.length > MAX_AMOUNTS) add(`Bookamat nimmt höchstens ${MAX_AMOUNTS} Zeilen je Buchung — die Aufteilung auf ${MAX_AMOUNTS} Zeilen kürzen`)
 
   const country = normalizeCountry(p.country)
   const foreign = !!country && country !== 'AT'

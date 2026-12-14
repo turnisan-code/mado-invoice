@@ -5,9 +5,14 @@ import { readExpenseAccounts } from '@/lib/expenses/accounts'
 import { expenseError } from '@/lib/expenses/api'
 import { today } from '@/lib/utils/document'
 
+// The lists one after another, each page in Bookamat's turn: together within 25 s of the route's 30
+export const maxDuration = 30
+const READS_MS = 25_000
+
 // A year's Bookamat accounts with their details (?year=, default this year): the Buchungsregel
 // editor's choices and the row editor's
 export async function GET(req: NextRequest) {
+  const deadline = Date.now() + READS_MS
   const auth = await requireUser()
   if (!auth.ok) return auth.response
   const raw = req.nextUrl.searchParams.get('year')
@@ -16,7 +21,7 @@ export async function GET(req: NextRequest) {
   const { data: settings, error } = await auth.supabase.from('settings').select(BOOKAMAT_SETTINGS_COLUMNS).single()
   if (error || !settings) return settingsUnavailable(error)
   try {
-    return NextResponse.json(await readExpenseAccounts(credentialsOf(settings as unknown as BookamatSettings), year))
+    return NextResponse.json(await readExpenseAccounts(credentialsOf(settings as unknown as BookamatSettings), year, deadline))
   } catch (err) {
     return expenseError(err)
   }
