@@ -5,6 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLineReceiptSearch, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
+import { PAGED_ORDERING } from '@/lib/bookamat-search'
 import { vendorsOf } from './rules'
 import {
   analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, withRuleFactNotes, withStoredAnswer,
@@ -149,9 +150,10 @@ export function storedFind(search: BankLineReceiptSearch | null): StoredGmailFin
 type ListPage = { results?: unknown; next?: unknown } | unknown[] | string | null
 
 // Every booking dated in the window, year by year (Bookmatic lib/bookamat.ts
-// getBookingsInWindow); a year Bookamat does not have has none. Deleted ones are left out. An
-// answer that is no list of bookings with their lines fails the check: a duplicate check that
-// cannot read Bookamat books nothing.
+// getBookingsInWindow), every page in the same order (lib/bookamat-search.ts PAGED_ORDERING); a
+// year Bookamat does not have has none. Deleted ones are left out. An answer that is no list of
+// bookings with their lines fails the check: a duplicate check that cannot read Bookamat books
+// nothing.
 export async function readBookingsInWindow(creds: BookamatCredentials, w: { from: string; until: string }, deadline?: number): Promise<BookingLite[]> {
   const out: BookingLite[] = []
   for (const y of yearsOf(w)) {
@@ -161,7 +163,7 @@ export async function readBookingsInWindow(creds: BookamatCredentials, w: { from
       if (page > 20) throw new BookamatError('bookamat', `Zu viele Buchungen zwischen ${from} und ${until}`)
       let res: ListPage
       try {
-        res = await bookamatFetch<ListPage>(creds, y, `bookings/?date_from=${from}&date_until=${until}&limit=500${page > 1 ? `&page=${page}` : ''}&format=json`, { deadline })
+        res = await bookamatFetch<ListPage>(creds, y, `bookings/?date_from=${from}&date_until=${until}&limit=500&ordering=${PAGED_ORDERING}${page > 1 ? `&page=${page}` : ''}&format=json`, { deadline })
       } catch (err) {
         if (page === 1 && err instanceof BookamatError && err.code === 'year_missing') break
         throw err
