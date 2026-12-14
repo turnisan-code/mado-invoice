@@ -27,6 +27,12 @@ export async function receiptView(supabase: SupabaseClient, lineId: string): Pro
   // copies are stored under (lib/expenses/receipts.ts copyPath)
   if (!receiptPathOk(lineId, path)) return { ok: false, status: 404, code: 'not_found', error: 'The line’s Beleg is not in its folder' }
   const { data: signed, error: signError } = await supabase.storage.from(BUCKET).createSignedUrl(path, RECEIPT_VIEW_SECONDS)
+  // A copy gone from the bucket is not found (storage answers it with statusCode '404', newer
+  // versions with HTTP 404), not a failure of the server
+  const missing = signError as { status?: unknown; statusCode?: unknown } | null
+  if (missing && (String(missing.statusCode) === '404' || missing.status === 404)) {
+    return { ok: false, status: 404, code: 'not_found', error: 'The line’s Beleg is not in the bucket' }
+  }
   if (signError || !signed?.signedUrl) return { ok: false, status: 502, code: 'server_error', error: signError?.message ?? 'No signed link' }
   return { ok: true, url: signed.signedUrl }
 }

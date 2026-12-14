@@ -15,7 +15,7 @@ const SIGNED = 'https://project.supabase.example/storage/v1/object/sign/receipts
 
 type Sign = { bucket: string; path: string; seconds: number; options?: unknown }
 
-function client(line: Answer, sign: { data?: { signedUrl: string } | null; error?: { message: string } | null } = { data: { signedUrl: SIGNED } }) {
+function client(line: Answer, sign: { data?: { signedUrl: string } | null; error?: { message: string; statusCode?: string } | null } = { data: { signedUrl: SIGNED } }) {
   const fake = fakeSupabase(() => line)
   const signs: Sign[] = []
   const storage = {
@@ -86,6 +86,12 @@ describe('receiptView', () => {
     const c = client({ data: { receipt_path: PATH } }, { error: { message: 'Object not found' } })
     const r = await receiptView(c.supabase, LINE_ID)
     assert.deepEqual(r.ok ? null : [r.status, r.code, r.error], [502, 'server_error', 'Object not found'])
+  })
+
+  test('a copy gone from the bucket: not found, not a server error', async () => {
+    const c = client({ data: { receipt_path: PATH } }, { error: { message: 'Object not found', statusCode: '404' } })
+    const r = await receiptView(c.supabase, LINE_ID)
+    assert.deepEqual(r.ok ? null : [r.status, r.code], [404, 'not_found'])
   })
 
   test('a signing without a link is no link', async () => {
