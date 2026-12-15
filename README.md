@@ -355,9 +355,15 @@ the owner books: from this page, or by approving in Mado a batch Claude prepared
 prepare batches of up to 25 lines the page ticks by itself („Bereit“: never a KI-Vorschlag, never
 a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“); the owner checks each batch in Mado and
 approves or rejects it, and Mado books it with this page's own code (`bookLines`), each line only
-as approved and without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). There
-is no daily job for expenses, and nothing is booked from the chat. A Buchungsregel's Beleg is
-attached after the post, as time allows: a rule's line without it, or with a Beleg from Gmail not
+as approved and without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In
+the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
+its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
+stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
+Both need the connection's permission „Kontoauszug“ (`mado:statement`), the second also
+„Endgültige Aktionen vorbereiten“ (`mado:irreversible`); a connection made before has it once
+Claude is connected again and the owner keeps it ticked on the consent page. There is no daily
+job for expenses, and nothing is booked from the chat. A Buchungsregel's Beleg is attached after
+the post, as time allows: a rule's line without it, or with a Beleg from Gmail not
 proven, is never ticked by itself nor batched, but the owner may tick and book it. Only the „Ohne
 Beleg“ safety net (D15, below) makes the booking itself refuse a line without its Beleg.
 

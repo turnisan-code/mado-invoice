@@ -5,16 +5,20 @@
 // handle single-use and refuses a Claude session the approval (20261105_mcp.sql); this module
 // never trusts what Claude sends back beyond the handle, the kind and the label.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { makeT, type TFn } from '@/lib/i18n'
+import type { TFn } from '@/lib/i18n'
 import type { McpAction, McpActionKind } from '@/types'
 import { actionKind } from './actions'
 import { storedError } from './actions/common'
-import { isWorded, word, type StoredError } from './actions/words'
-import { ACTION_HANDLE_PREFIX, approveUrl } from './config'
-import { randomToken, sha256Hex } from './crypto'
+import type { StoredError } from './actions/words'
+import { approveUrl } from './config'
+import { sha256Hex } from './crypto'
 import { McpToolError, toToolError, type ToolError } from './errors'
-import { canonicalJson } from './fingerprint'
-import { codeAlways, preparedArgs, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
+import { argsHash, englishPreview, MAX_LABEL_CHARS, newActionHandle, prepareWith } from './prepare'
+import { codeAlways, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
+
+// Preparing lives in prepare.ts (9d: a tool of one kind loads without the others); its helpers are
+// still found here.
+export { argsHash, englishPreview, MAX_LABEL_CHARS, newActionHandle }
 
 // A run that has not finished after this long most likely died with its function (a timeout):
 // its outcome is unknown and the document has to be checked.
@@ -26,29 +30,6 @@ export function actionState(row: Pick<McpAction, 'status' | 'expires_at' | 'clai
   if (row.status === 'pending') return Date.parse(row.expires_at) <= now ? 'expired' : 'pending'
   if (row.status === 'running') return row.claimed_at && now - Date.parse(row.claimed_at) > STALE_RUN_MS ? 'unknown' : 'running'
   return row.status
-}
-
-// 128 bits; only the SHA-256 is stored, so the handle in the chat is the only way to name it.
-export function newActionHandle(): { handle: string; hash: string } {
-  const handle = randomToken(ACTION_HANDLE_PREFIX, 16)
-  return { handle, hash: sha256Hex(handle) }
-}
-
-export function argsHash(args: unknown): string {
-  return sha256Hex(canonicalJson(args))
-}
-
-// The longest label an action can have (an email to 30 addresses of 254 characters): confirm_action
-// must accept every label exactly.
-export const MAX_LABEL_CHARS = 10_000
-
-// Worded parts of a stored preview, in English for Claude. A stored error's dictionary key
-// (`worded`) only serves the approval page; its message is the English text.
-export function englishPreview(value: unknown, t: TFn = makeT('en')): unknown {
-  if (isWorded(value)) return word(t, 'en', value)
-  if (Array.isArray(value)) return value.map(v => englishPreview(v, t))
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'worded').map(([k, v]) => [k, englishPreview(v, t)]))
-  return value
 }
 
 const ACTION_COLUMNS = 'id, handle_hash, grant_id, kind, args, args_hash, fingerprint, label, preview, approval, status, created_at, expires_at, claimed_at, claimed_via, claimed_session, finished_at, result, error'
@@ -97,43 +78,12 @@ export function describeAction(row: McpAction, t: TFn, handle?: string): ToolRes
 
 // ─── Prepare ─────────────────────────────────────────────────────────────────
 
-// What is stored and hashed are the arguments preparing settled (preparedArgs: a batch of statement
-// lines stores each line with its pinned fingerprint).
+// What is stored and hashed are the arguments preparing settled (prepare.ts prepareWith: a batch of
+// statement lines stores each line with its pinned fingerprint).
 export async function prepareAction(ctx: ToolContext, kind: McpActionKind, rawArgs: Record<string, unknown>): Promise<ToolResult> {
   const def = actionKind(kind)
   if (!def) throw new McpToolError('internal')
-  const { prep, args } = await preparedArgs(def, ctx, rawArgs)
-  if (prep.label.length > MAX_LABEL_CHARS) throw new McpToolError('internal')
-  const { handle, hash } = newActionHandle()
-  const { data, error } = await ctx.supabase.rpc('mcp_create_action', {
-    p_handle_hash: hash,
-    p_kind: kind,
-    p_args: JSON.parse(canonicalJson(args)),
-    p_args_hash: argsHash(args),
-    p_fingerprint: prep.fingerprint,
-    p_label: prep.label,
-    p_preview: prep.preview,
-    p_force_app: prep.forceApp,
-  })
-  if (error) throw error
-  const created = (Array.isArray(data) ? data[0] : data) as { id: string; approval: 'app' | 'chat'; expires_at: string } | undefined
-  if (!created) throw new McpToolError('internal')
-  const url = approveUrl(created.id)
-  return {
-    summary: created.approval === 'app'
-      ? ctx.t('mcp.approve.prepared.app', { label: prep.label, url })
-      : ctx.t('mcp.approve.prepared.chat', { label: prep.label }),
-    data: {
-      confirmation_id: handle,
-      action: kind,
-      label: prep.label,
-      approval: created.approval,
-      ...(created.approval === 'app' ? { approve_url: url } : {}),
-      expires_at: created.expires_at,
-      preview: englishPreview(prep.preview, ctx.t),
-      warnings: prep.warnings,
-    },
-  }
+  return prepareWith(ctx, def, rawArgs)
 }
 
 // ─── Run (both channels) ─────────────────────────────────────────────────────

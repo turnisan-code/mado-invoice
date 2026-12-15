@@ -1,5 +1,6 @@
 // Read-only tools (scope mado:read), in the order tools/list shows them. They read through the
-// same services as the pages, so Claude sees the figures and statuses the owner sees.
+// same services as the pages, so Claude sees the figures and statuses the owner sees. Last comes
+// list_statement_lines (9d, scope mado:statement: the open debits of „Kontoauszug“, tools/expenses.ts).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { expectedNumber } from '@/components/forms/builder/model'
@@ -24,6 +25,7 @@ import type { CatalogueItem, InvoiceGrouping, Project, ProjectStatus, VatRate } 
 import { ACTION_TTL, appUrl, clientUrl, documentPdfUrl, documentUrl, projectUrl } from '../config'
 import { McpToolError } from '../errors'
 import { approvalChannels, defineTool, type AnyToolDef, type ToolContext } from '../types'
+import { listStatementLines } from './expenses'
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
 
@@ -738,5 +740,6 @@ export const READ_TOOLS: readonly AnyToolDef[] = [
   getVatReport,
   getClientStatement,
   listRecurring,
+  listStatementLines,
 ]
 

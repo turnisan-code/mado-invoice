@@ -21,7 +21,7 @@
 //
 // Imports nothing of the email or PDF services (common.ts), so its tests run under node.
 import { z } from 'zod'
-import { prepareBatch, readBatchState, dupText, type Batch, type BatchLine, type BatchPreview, type BatchState } from '@/lib/expenses/batch'
+import { cutIbans, prepareBatch, readBatchState, dupText, type Batch, type BatchAmount, type BatchLine, type BatchPreview, type BatchState } from '@/lib/expenses/batch'
 import { bookLines, type LineResult, type LineSettings } from '@/lib/expenses/book'
 import { LINE_SETTINGS_COLUMNS } from '@/lib/expenses/input'
 import { MAX_BOOK } from '@/lib/expenses/limits'
@@ -128,6 +128,39 @@ export function batchNotices(lines: readonly CardLine[]): Worded[] {
   return out
 }
 
+// What Claude gets of a batch in prepare's answer (ActionPreparation.answer; 9d spec §3): per line
+// its id, bank date, payee, amount, the accounts it is booked on by name (each pair once, at most
+// ANSWER_ACCOUNTS, the rest counted) and its Beleg — far under MAX_RESULT_CHARS for 25 lines
+// however long their texts and split lines. The approval card keeps the whole booking.
+export const ANSWER_ACCOUNTS = 3
+
+export type AnswerAccount = { cost: string; tax: string | null; rate: string }
+export type AnswerLine = {
+  id: string; date: string; payee: string; amount: number
+  accounts: AnswerAccount[]; more_accounts?: number; beleg: CardLine['beleg']['state']
+}
+
+// A payee's or an account's name in a row, cut to this many characters (the bank's text can make a
+// payee of a whole line)
+const ANSWER_NAME_MAX = 120
+const clip = (text: string) => (text.length > ANSWER_NAME_MAX ? `${text.slice(0, ANSWER_NAME_MAX - 1)}…` : text)
+const accountName = (a: BatchAmount['costAccount']) => clip(a.name ?? `#${a.id}`)
+
+export function answerLine(l: CardLine): AnswerLine {
+  const pairs = new Map<string, AnswerAccount>()
+  for (const a of l.amounts) {
+    const pair = { cost: accountName(a.costAccount), tax: a.taxAccount ? accountName(a.taxAccount) : null, rate: a.rate }
+    pairs.set(JSON.stringify(pair), pair)
+  }
+  const accounts = [...pairs.values()]
+  return {
+    id: l.id, date: l.date, payee: clip(cutIbans(l.payee ?? '')), amount: l.amount,
+    accounts: accounts.slice(0, ANSWER_ACCOUNTS),
+    ...(accounts.length > ANSWER_ACCOUNTS ? { more_accounts: accounts.length - ANSWER_ACCOUNTS } : {}),
+    beleg: l.beleg.state,
+  }
+}
+
 // ─── The run's outcome ───────────────────────────────────────────────────────
 
 export type LineOutcome =
@@ -194,15 +227,14 @@ export const bookExpensesAction = defineAction<Args, unknown, Input>({
     const lines: CardLine[] = ready.map(l => ({ id: l.id, ...l.preview }))
     const summary = batchSummary(lines)
     const notices = batchNotices(lines)
+    const total = cents(lines.reduce((s, l) => s + Math.abs(l.amount), 0))
+    const years = yearsOf(lines).map(Number)
     return {
       args: { lines: ready.map(l => ({ id: l.id, fingerprint: l.fingerprint })) },
       label: word(ctx.t, 'en', summary),
-      preview: {
-        summary, notices, lines,
-        total: cents(lines.reduce((s, l) => s + Math.abs(l.amount), 0)),
-        years: yearsOf(lines).map(Number),
-        statement_url: appUrl(STATEMENT_PATH),
-      },
+      preview: { summary, notices, lines, total, years, statement_url: appUrl(STATEMENT_PATH) },
+      // Claude's copy: a compact row per line (the card's texts stay in Mado)
+      answer: { summary, notices, lines: lines.map(answerLine), total, years, statement_url: appUrl(STATEMENT_PATH) },
       warnings: notices.map(n => word(ctx.t, 'en', n)),
       forceApp: true,
       fingerprint: batchFingerprint(batch.state, settings),

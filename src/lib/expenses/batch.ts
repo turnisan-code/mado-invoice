@@ -39,7 +39,7 @@ import { handReceipt } from './receipt-state'
 import { normalizeCountry } from './vat-origin'
 import { bicIbanLine } from './own-transfer'
 import type { AiView } from './ai-answer'
-import type { BookamatAccount, DuplicateInfo, EasybankTransaction, MatchedTransaction } from './types'
+import type { BookamatAccount, BookamatAccounts, BookingPayload, DuplicateInfo, EasybankTransaction, MatchedTransaction } from './types'
 
 const de = makeT('de')
 const deDay = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
@@ -181,9 +181,13 @@ export function purposeOf(tx: Pick<EasybankTransaction, 'reference'>): string {
   return (tx.reference ?? '').split('|').map(part => {
     const account = bicIbanLine(part)
     const text = account ? account.holder : part
-    return text.replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, code => `…${code.slice(-4)}`).replace(/\s+/g, ' ').trim()
+    return cutIbans(text).replace(/\s+/g, ' ').trim()
   }).filter(Boolean).join(' | ')
 }
+
+// Any IBAN-like code in a text, cut to its last four characters (the bank's text, a payee's name,
+// Claude's reasoning about the line, as Claude's list of the lines shows them: 9d)
+export const cutIbans = (text: string): string => text.replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, code => `…${code.slice(-4)}`)
 
 // The page's view of a line from the booking's loading (lib/expenses/statement.ts lineViewOf: as
 // analyseStored builds it for the page)
@@ -203,6 +207,21 @@ function viewOf(load: BookingLoad, line: LoadedLine): PageLineInput {
 
 const accountOf = (list: readonly BookamatAccount[] | undefined, id: number): BatchAccount =>
   ({ id, name: (list ?? []).find(a => Number(a.id) === Number(id))?.name ?? null })
+
+/**
+ * A booking's amount lines as they will be posted, each account by its name in the year's lists
+ * (`lists`; none: the names are null): what the approval card shows, and Claude's list of the
+ * lines (9d).
+ */
+export function amountsOf(payload: Pick<BookingPayload, 'amounts'>, lists: BookamatAccounts | null): BatchAmount[] {
+  return payload.amounts.map(a => ({
+    amount: a.amount,
+    costAccount: accountOf(lists?.cost_accounts, a.costaccount),
+    taxAccount: a.purchasetaxaccount ? accountOf(lists?.purchasetax_accounts, a.purchasetaxaccount) : null,
+    bankAccount: accountOf(lists?.bank_accounts, a.bankaccount),
+    rate: a.tax_percent, baAmount: a.deductibility_amount_percent ?? null, baTax: a.deductibility_tax_percent ?? null,
+  }))
+}
 
 function sourceOf(row: MatchedTransaction, ai: AiView | null): BatchSource {
   if (row.vendor) return { kind: 'rule', id: row.vendor.id, name: row.vendor.name, ...(row.rule_pick ? { pick: row.rule_pick } : {}) }
@@ -228,13 +247,7 @@ function previewOf(load: BookingLoad, line: LoadedLine, tx: EasybankTransaction,
     // As it is posted: the title trimmed, the country's alias resolved (lib/expenses/book.ts)
     title: payload.title.trim(), bookingDate: payload.date, invoiceDate: payload.date_invoice ?? null, deliveryDate: payload.date_delivery ?? null,
     description: payload.description,
-    amounts: payload.amounts.map(a => ({
-      amount: a.amount,
-      costAccount: accountOf(lists.cost_accounts, a.costaccount),
-      taxAccount: a.purchasetaxaccount ? accountOf(lists.purchasetax_accounts, a.purchasetaxaccount) : null,
-      bankAccount: accountOf(lists.bank_accounts, a.bankaccount),
-      rate: a.tax_percent, baAmount: a.deductibility_amount_percent ?? null, baTax: a.deductibility_tax_percent ?? null,
-    })),
+    amounts: amountsOf(payload, lists),
     country: normalizeCountry(payload.country), vatin: payload.vatin,
     source: sourceOf(row, prep.built.ai ?? null), beleg, acknowledged,
     notes: prep.problems.filter(p => !p.blocking).map(p => p.message),

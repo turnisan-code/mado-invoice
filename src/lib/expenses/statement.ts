@@ -111,10 +111,14 @@ export type StatementView = {
   unreadable: number
   // From when Mado books statement lines (Einstellungen → Buchungsregeln); null: not yet
   switchFrom: string | null
+  // Only when asked (`opts.acknowledged`, Claude's list of the lines, 9d): per line, the bookings
+  // in Bookamat's window the owner set aside with „Trotzdem buchen“ (#id, title, date, amount).
+  // The page's answer stays without it.
+  acknowledged?: Record<string, { id: number; title: string; date: string; amount: number }[]>
 }
 
 export async function analyseStored(
-  supabase: SupabaseClient, settings: LineSettings, lines: readonly BankLine[], opts: { deadline?: number; unreadable?: number } = {},
+  supabase: SupabaseClient, settings: LineSettings, lines: readonly BankLine[], opts: { deadline?: number; unreadable?: number; acknowledged?: boolean } = {},
 ): Promise<StatementView> {
   setExpenseOwner(expenseOwnerOf(settings))
   const creds = credentialsOf(settings)
@@ -178,6 +182,9 @@ export async function analyseStored(
     accountsErrors,
     unreadable: opts.unreadable ?? 0,
     switchFrom: settings.expenses_from ?? null,
+    ...(opts.acknowledged ? {
+      acknowledged: Object.fromEntries([...dup.acknowledged].map(([id, bookings]) => [id, bookings.map(b => ({ id: b.id, title: b.title, date: b.date, amount: b.total }))])),
+    } : {}),
   }
 }
 

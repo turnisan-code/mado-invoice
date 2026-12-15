@@ -117,6 +117,10 @@ export interface ActionPreparation {
   args?: Record<string, unknown>
   label: string
   preview: Record<string, unknown>
+  // What Claude gets of the preview in prepare's answer, where the stored one is too long for it
+  // (MAX_RESULT_CHARS): a batch of statement lines answers a compact row per line, the approval
+  // card keeps the whole booking (book-expenses.ts). Default: the preview, in English.
+  answer?: Record<string, unknown>
   warnings: string[]
   // Approve in Mado whatever the policy says: a recipient not on the client record, or an action
   // that may outlast the client's deadline.

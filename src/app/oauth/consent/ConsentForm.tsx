@@ -15,6 +15,8 @@ const SCOPE_KEYS = {
   'mado:read': { label: 'mcp.consent.scopeRead', hint: 'mcp.consent.scopeReadHint' },
   'mado:write': { label: 'mcp.consent.scopeWrite', hint: 'mcp.consent.scopeWriteHint' },
   'mado:irreversible': { label: 'mcp.consent.scopeIrreversible', hint: 'mcp.consent.scopeIrreversibleHint' },
+  // 9d: „Kontoauszug“, offered and ticked as the others; its batches are always approved in Mado with a code
+  'mado:statement': { label: 'mcp.consent.scopeStatement', hint: 'mcp.consent.scopeStatementHint' },
 } as const
 
 const KIND_KEYS = {
