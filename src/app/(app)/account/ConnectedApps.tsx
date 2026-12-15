@@ -28,6 +28,7 @@ const SCOPE_LABELS = {
   'mado:read': 'mcp.consent.scopeRead',
   'mado:write': 'mcp.consent.scopeWrite',
   'mado:irreversible': 'mcp.consent.scopeIrreversible',
+  'mado:statement': 'mcp.consent.scopeStatement',
 } as const
 
 const KIND_LABELS: Record<McpClientKind, 'mcp.connectedApps.clientKinds.claude_ai' | 'mcp.connectedApps.clientKinds.claude_code' | 'mcp.connectedApps.clientKinds.static'> = {

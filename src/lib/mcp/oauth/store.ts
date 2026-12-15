@@ -301,6 +301,19 @@ export async function pruneExpired(service: ServiceClient, now = Date.now()) {
   }
 }
 
+// What Claude prepared is kept 90 days at most, for every connection: the privacy note on
+// „Kontoauszug“ says so of a batch's card (9d review). mcp_create_action prunes only the
+// preparing connection's own actions, and a connection that no longer prepares (expired, revoked,
+// reconnected) never prunes them: the daily cron (api/cron/reminders) prunes them all, a day early
+// so that none is kept a day too long.
+export const ACTION_KEEP_DAYS = 90
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export async function pruneActions(service: ServiceClient, now = Date.now()) {
+  const { error } = await service.from('mcp_actions').delete().lt('created_at', iso(now - (ACTION_KEEP_DAYS - 1) * DAY_MS))
+  check(error)
+}
+
 // ─── The grant's Supabase session ────────────────────────────────────────────
 
 export interface StoredSession {

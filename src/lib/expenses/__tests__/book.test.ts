@@ -7,7 +7,8 @@ import './owner'
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { bookLines, CHECK_FAILED, discardLinePending, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, type LineResult, type LineSettings } from '../book'
+import { bookLines, CHECK_FAILED, discardLinePending, EntryError, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, type LineResult, type LineSettings } from '../book'
+import { MAX_BOOK } from '../limits'
 import { payloadFingerprint } from '../fingerprint'
 import { SVS_CREDIT_NOTE } from '../refunds'
 import { aiInputsHash, lineAiInputs, BELEG_REQUIRED_TEXT } from '../ai-answer'
@@ -355,6 +356,69 @@ test('a refused booking is healed where Bookamat names the cause, every correcti
   const other = setup({ lines: [RENT], posts: [{ non_field_errors: ['Something else entirely.'] }] })
   assert.equal((await book(other, ['l-rent']))[0].status, 'error')
   assert.equal(journalWrites(other).at(-1), null)
+})
+
+test('9d, Q9 (a): `heal: false` posts a refused booking once — not booked, Bookamat\'s reason and the correction Mado would have made said; the default still heals', async () => {
+  const blocked = { amounts: [{ non_field_errors: ['Deductibility amount percent is blocked for this account.'] }] }
+  log = []
+  const db = setup({ lines: [RENT], posts: [blocked, 'ok'] })
+  const [r] = await book(db, ['l-rent'], SETTINGS, { heal: false })
+  assert.ok(isError(r, 'refused'), JSON.stringify(r))
+  assert.ok(r.status === 'error' && r.reason?.includes('Deductibility amount percent is blocked for this account.'), r.status === 'error' ? r.reason : '')
+  assert.ok(r.status === 'error' && (r.corrections ?? []).length === 1 && r.corrections![0].length > 0)
+  assert.ok(r.status === 'error' && r.error === LINE_TEXT.notHealed(r.reason!, r.corrections!))
+  assert.match(r.status === 'error' ? r.error : '', /^Bookamat lehnt die Buchung ab: .* — nicht gebucht\. Mado hätte korrigiert: /)
+  // One post, nothing booked or recorded, the journal gone
+  assert.equal(log.filter(l => l === 'http POST bookings/').length, 1)
+  assert.equal(posted.length, 0)
+  assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
+  assert.equal(journalWrites(db).at(-1), null)
+  // A refusal without a cure is said as without `heal: false`
+  const other = setup({ lines: [RENT], posts: [{ non_field_errors: ['Something else entirely.'] }] })
+  const [plain] = await book(other, ['l-rent'], SETTINGS, { heal: false })
+  assert.ok(plain.status === 'error' && plain.code !== 'refused' && !plain.corrections)
+  // Accepted at once: booked as with the default
+  assert.equal((await book(setup({ lines: [RENT] }), ['l-rent'], SETTINGS, { heal: false }))[0].status, 'booked')
+  // The default („N buchen“): corrected and posted again
+  posted = []
+  const healing = setup({ lines: [RENT], posts: [blocked, 'ok'] })
+  const [healed] = await book(healing, ['l-rent'])
+  assert.ok(healed.status === 'booked' && healed.corrections.length === 1)
+  assert.equal(posted.length, 1)
+})
+
+test('9d: a pinned booking takes each line once, with its fingerprint, at most MAX_BOOK — else nothing is read, claimed or posted', async () => {
+  const db = setup({ lines: [RENT] })
+  const [dry] = await book(db, ['l-rent'], SETTINGS, { dryRun: true })
+  const fingerprint = dry.status === 'dry_run' ? payloadFingerprint(dry.payload) : ''
+  const refusedWith = (code: string) => (err: unknown) => err instanceof EntryError && err.code === code
+  const cases: [Parameters<typeof bookLines>[2], string][] = [
+    [[{ id: 'l-rent' }], 'fingerprint_missing'],
+    [[{ id: 'l-rent', fingerprint: '' }], 'fingerprint_missing'],
+    [[{ id: 'l-rent', fingerprint: 'not-hex!' }], 'fingerprint_missing'],
+    [[{ id: 'l-rent', fingerprint }, { id: 'l-rent', fingerprint }], 'repeated'],
+    [[], 'too_many'],
+    [Array.from({ length: MAX_BOOK + 1 }, (_, i) => ({ id: `l-${i}`, fingerprint })), 'too_many'],
+  ]
+  for (const [entries, code] of cases) {
+    log = []
+    const none = setup({ lines: [RENT] })
+    await assert.rejects(bookLines(none.client, SETTINGS, entries, { pinned: true, heal: false }), refusedWith(code), code)
+    assert.deepEqual([none.ops.length, log.length], [0, 0], code)
+  }
+  // Said in German, naming the line
+  await assert.rejects(bookLines(setup({ lines: [RENT] }).client, SETTINGS, [{ id: 'l-rent' }], { pinned: true }), /Kontozeile l-rent kommt ohne den Fingerabdruck/)
+  // Even a dry run
+  await assert.rejects(bookLines(setup({ lines: [RENT] }).client, SETTINGS, [{ id: 'l-rent' }, { id: 'l-rent' }], { pinned: true, dryRun: true }), refusedWith('repeated'))
+  // A fingerprint of another booking: „changed“, nothing posted
+  const [changed] = await bookLines(setup({ lines: [RENT] }).client, SETTINGS, [{ id: 'l-rent', fingerprint: '0000abcd' }], { pinned: true, heal: false })
+  assert.ok(isError(changed, 'changed'))
+  assert.equal(posted.length, 0)
+  // As approved: booked
+  const [ok] = await bookLines(setup({ lines: [RENT] }).client, SETTINGS, [{ id: 'l-rent', fingerprint }], { pinned: true, heal: false })
+  assert.equal(ok.status, 'booked')
+  // Without `pinned` a line sent twice is still booked once („N buchen“)
+  assert.equal((await bookLines(setup({ lines: [RENT] }).client, SETTINGS, [{ id: 'l-rent' }, { id: 'l-rent' }], { dryRun: true })).length, 1)
 })
 
 test('a lost answer keeps the journal — a 502 too; the next attempt records what Bookamat has, never within two minutes as never arrived', async () => {

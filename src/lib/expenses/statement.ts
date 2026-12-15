@@ -9,7 +9,7 @@ import type { BankLine, BookingRule } from '@/types'
 import { BookamatError, credentialsOf } from '@/lib/bookamat'
 import { readExpenseAccounts } from './accounts'
 import { vendorsOf } from './rules'
-import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, type LineRow, type StoredLine } from './lines'
+import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, type DuplicateCheck, type LineRow, type StoredLine } from './lines'
 import { LINE_TEXT, type LineSettings } from './book'
 import { transactionOfCells } from './csv-parser'
 import { bookingDateOf } from './booking-dates'
@@ -111,10 +111,14 @@ export type StatementView = {
   unreadable: number
   // From when Mado books statement lines (Einstellungen → Buchungsregeln); null: not yet
   switchFrom: string | null
+  // Only when asked (`opts.acknowledged`, Claude's list of the lines, 9d): per line, the bookings
+  // in Bookamat's window the owner set aside with „Trotzdem buchen“ (#id, title, date, amount).
+  // The page's answer stays without it.
+  acknowledged?: Record<string, { id: number; title: string; date: string; amount: number }[]>
 }
 
 export async function analyseStored(
-  supabase: SupabaseClient, settings: LineSettings, lines: readonly BankLine[], opts: { deadline?: number; unreadable?: number } = {},
+  supabase: SupabaseClient, settings: LineSettings, lines: readonly BankLine[], opts: { deadline?: number; unreadable?: number; acknowledged?: boolean } = {},
 ): Promise<StatementView> {
   setExpenseOwner(expenseOwnerOf(settings))
   const creds = credentialsOf(settings)
@@ -162,12 +166,6 @@ export async function analyseStored(
   const open = built.filter(b => b.line.status === 'open' && !b.madoDocument && !(b.kind === 'bank_income' && paid.has(b.line.line_key)))
   const dup = await checkDuplicates(supabase, creds, open.map(b => ({ ...(b.line as StoredLine), built: b.built })), rules, listsOf, opts.deadline, ai)
 
-  const gateOf = (b: (typeof built)[number]): string | null => {
-    if (!settings.expenses_from) return LINE_TEXT.notSwitched
-    if (String(b.line.booked_on) < settings.expenses_from) return LINE_TEXT.beforeSwitch(settings.expenses_from)
-    return accountGate(settings, b.tx, listsOf(b.year))
-  }
-
   return {
     lines: built.map(b => {
       const { cells: _cells, bank_text: _text, ai_answer: _answer, ...stored } = b.line
@@ -178,26 +176,48 @@ export async function analyseStored(
         receipt_search: receiptSearchForPage(stored.receipt_search),
         receipt_gmail: stored.receipt_gmail ? { ...stored.receipt_gmail, text: null } : null,
       }
-      const row = dup.rows.get(b.line.id) ?? b.built.row
-      // A booking of this payment that Mado recorded on a document: that document's money,
-      // whatever the owner said about it
-      const docBooking = b.line.status === 'open' ? dup.documentMatches.get(b.line.id) : undefined
-      const madoDocument = b.madoDocument ?? (docBooking ? LINE_TEXT.madoBooking(docBooking.title, docBooking.id) : null)
-      // A credit that is a Mado document's money asks no more whether it is one, nor whether it is
-      // a refund — in its note or in front of Claude's reasoning (Bookmatic lib/matcher.ts
-      // processIncomeTransaction: Mado rows never reach the refund question)
-      const shown = madoDocument && b.kind === 'bank_income' ? madoCreditRow(row as MatchedIncomeTransaction, vendorsOf(rules, listsOf(b.year))) : row
-      return {
-        line, kind: b.kind, year: b.year, invoicePayment: paid.has(b.line.line_key), madoDocument,
-        gate: b.line.status === 'open' ? gateOf(b) : null, accountGate: accountGate(settings, b.tx, listsOf(b.year)),
-        receiptDropped: b.kind === 'expense' && !!b.line.receipt_path && !receiptKept(b.line, b.built.row as MatchedTransaction),
-        row: shown, booking: bookingOf.get(b.line.id) ?? null, ai: b.built.ai ?? null,
-      }
+      return { line, ...lineViewOf(b, { settings, lists: listsOf(b.year), dup, paid, rules }), booking: bookingOf.get(b.line.id) ?? null }
     }),
     accounts,
     accountsErrors,
     unreadable: opts.unreadable ?? 0,
     switchFrom: settings.expenses_from ?? null,
+    ...(opts.acknowledged ? {
+      acknowledged: Object.fromEntries([...dup.acknowledged].map(([id, bookings]) => [id, bookings.map(b => ({ id: b.id, title: b.title, date: b.date, amount: b.total }))])),
+    } : {}),
+  }
+}
+
+// A line as the page shows it, but for its stored fields and its booking: from what the statement
+// read (analyseStored) or what a booking loaded (lib/expenses/book.ts loadBooking: Claude's batch,
+// 9d) — the same for both. `madoDocument`: a Mado document the line's text names (its words);
+// `lists`: the lists of the year it is booked in; `paid`: the line keys recorded on invoices.
+export function lineViewOf(
+  b: {
+    line: Pick<BankLine, 'id' | 'line_key' | 'status' | 'booked_on' | 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail'>>
+    tx: EasybankTransaction; kind: LineView['kind']; year: number; madoDocument: string | null; built: LineRow
+  },
+  ctx: { settings: Pick<LineSettings, 'expenses_from' | 'iban' | 'own_ibans'>; lists: BookamatAccounts | null; dup: DuplicateCheck; paid: ReadonlySet<string>; rules: readonly BookingRule[] },
+): Omit<LineView, 'line' | 'booking'> {
+  const { settings, lists, dup } = ctx
+  const open = b.line.status === 'open'
+  const row = dup.rows.get(b.line.id) ?? b.built.row
+  // A booking of this payment that Mado recorded on a document: that document's money,
+  // whatever the owner said about it
+  const docBooking = open ? dup.documentMatches.get(b.line.id) : undefined
+  const madoDocument = b.madoDocument ?? (docBooking ? LINE_TEXT.madoBooking(docBooking.title, docBooking.id) : null)
+  // A credit that is a Mado document's money asks no more whether it is one, nor whether it is
+  // a refund — in its note or in front of Claude's reasoning (Bookmatic lib/matcher.ts
+  // processIncomeTransaction: Mado rows never reach the refund question)
+  const shown = madoDocument && b.kind === 'bank_income' ? madoCreditRow(row as MatchedIncomeTransaction, vendorsOf(ctx.rules, lists)) : row
+  const gate = !settings.expenses_from ? LINE_TEXT.notSwitched
+    : String(b.line.booked_on) < settings.expenses_from ? LINE_TEXT.beforeSwitch(settings.expenses_from)
+    : accountGate(settings, b.tx, lists)
+  return {
+    kind: b.kind, year: b.year, invoicePayment: ctx.paid.has(b.line.line_key), madoDocument,
+    gate: open ? gate : null, accountGate: accountGate(settings, b.tx, lists),
+    receiptDropped: b.kind === 'expense' && !!b.line.receipt_path && !receiptKept(b.line, b.built.row as MatchedTransaction),
+    row: shown, ai: b.built.ai ?? null,
   }
 }
 

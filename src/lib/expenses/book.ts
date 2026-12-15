@@ -4,12 +4,16 @@
 // guards Mado's own sync has (8a/8b): a claim per line; an earlier attempt settled first; a
 // journal written before the post; nothing posted in a run's last seconds; a lost answer looked
 // up in Bookamat (by title, date and amount) and only taken as never arrived two minutes on; the
-// booking recorded once (bookamat_bookings, bank_lines_booking_guard). A line that needs its Beleg
-// (the safety net of D15 (1), or a Buchungsregel that asks for one) and has one is posted only
-// once that Beleg is loaded and with time left to attach it (PR 9c).
+// booking recorded once (bookamat_bookings, bank_lines_booking_guard). A line the safety net of
+// D15 (1) covers needs its Beleg or the owner's „ohne Beleg“; with a Beleg it is posted only once
+// that Beleg is loaded and with time left to attach it (PR 9c). A Buchungsregel's Beleg is
+// attached after the post, as time allows (9b): the booking does not require it. The page never
+// ticks a rule's line without its proven Beleg by itself („Beleg fehlt“, „Prüfen“), and Claude's
+// batches refuse it (9d, lib/expenses/batch.ts); the owner may still tick it and book it.
 //
-// Only the owner books, from the „Kontoauszug“ page: no daily job, and Claude cannot (D9). Mado
-// books statement lines only from the switch-over date the owner set (until then Bookmatic does,
+// Only the owner books: from the „Kontoauszug“ page, or by approving in Mado a batch Claude
+// prepared (9d, decision D9 (b)): no daily job, and nothing booked from the chat. Mado books
+// statement lines only from the switch-over date the owner set (until then Bookmatic does,
 // decision D2), from the owner's business accounts, in euros.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLinePending, BookingRule } from '@/types'
@@ -32,12 +36,14 @@ import { refundNote } from './refunds'
 import { normalizeCountry } from './vat-origin'
 import { normIban } from './own-transfer'
 import { expenseOwnerOf, setExpenseOwner, type OwnerSettings } from './owner'
-import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
+import { madoDocumentText, namedDocument, readMadoNumbers, type MadoNumber } from './mado-numbers'
 import { payloadFingerprint } from './fingerprint'
 import { bookamatWritesAllowed } from '@/lib/deployment'
-import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, LINE_COLUMNS, type LineRow, type StoredLine } from './lines'
+import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, LINE_COLUMNS, type DuplicateCheck, type LineRow, type StoredLine } from './lines'
 import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
 import { vendorHintsInEffect } from './vendor-hints'
+import { MAX_BOOK } from './limits'
+import { makeT } from '@/lib/i18n'
 import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
 
 export { lineKind, lineRow, lineTransaction } from './lines'
@@ -57,7 +63,8 @@ const MAX_POSTS = 5
 // `vendor_hints`: the owner's „Lieferanten-Hinweise (KI)“ as stored (lib/expenses/vendor-hints.ts)
 export type LineSettings = BookamatSettings & OwnerSettings & { expenses_from?: string | null; vendor_hints?: unknown }
 
-// What the booking says about a line, in the words the page shows
+// What the booking says about a line, in the words the page shows; 9d's own in de.ts
+const de = makeT('de')
 const deDay = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
 export const LINE_TEXT = {
   notSwitched: 'Mado bucht Kontozeilen erst ab dem Umstellungsdatum (Einstellungen → Buchungsregeln) — bis dahin bucht Bookmatic',
@@ -86,6 +93,8 @@ export const LINE_TEXT = {
   checkFailed: 'Duplikatprüfung fehlgeschlagen — nicht gebucht',
   recordedElsewhere: (id: string) => `Buchung #${id} ist in Mado schon bei einem Beleg oder einer anderen Kontozeile vermerkt — in Bookamat prüfen`,
   preview: 'Diese Version bucht nicht in Bookamat — nur die Produktion bucht',
+  // A refusal Bookamat names the cause of, not corrected and posted again (`heal: false`, 9d Q9 (a))
+  notHealed: (said: string, corrections: readonly string[]) => de('expenses.batch.notHealed', { said, corrections: corrections.join('; ') }),
 }
 // Only production writes (lib/deployment.ts): before anything is claimed, journaled or posted
 function refuseOutsideProduction(): void {
@@ -102,8 +111,10 @@ export type LineResult =
   | { id: string; status: 'duplicate'; existing: DuplicateMatch }
   | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
-  // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable)
-  | { id: string; status: 'error'; error: string; code?: string; problems?: BookingProblem[]; reason?: string }
+  // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable),
+  // or Bookamat's own words for a refusal not posted again (`heal: false`: code 'refused', with
+  // the `corrections` Mado would have made)
+  | { id: string; status: 'error'; error: string; code?: string; problems?: BookingProblem[]; reason?: string; corrections?: string[] }
 
 export type LoadedReceipt = { bytes: Uint8Array; name: string | null }
 export type LoadReceipt = (line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>) => Promise<LoadedReceipt | null>
@@ -156,23 +167,39 @@ export async function findLineBooking(
   return free[0] ?? null
 }
 
-export async function bookLines(
-  supabase: SupabaseClient,
-  settings: LineSettings,
-  entries: readonly BookEntry[],
-  opts: { dryRun?: boolean; deadline?: number; loadReceipt?: LoadReceipt } = {},
-): Promise<LineResult[]> {
-  // A preview (or a local server without BOOKAMAT_ALLOW_WRITES) writes nothing — no claim, no
-  // journal, no booking — as 8b's sync; a dry run only reads
-  if (!opts.dryRun) refuseOutsideProduction()
+// What a booking reads before it checks a line, once for all the lines asked for (PR 9a): the
+// lines (with their updated_at, 9d), the Buchungsregeln, the credits recorded on invoices, Mado's
+// numbers, each year's Bookamat lists, and the duplicate check the page showed. „N buchen“ books
+// from it (bookLines) and Claude's batch is checked from it (lib/expenses/batch.ts, 9d): checking
+// and booking are one code path.
+export type LoadedLine = StoredLine & Partial<Pick<BankLine, 'updated_at'>>
+export type BookingLoad = {
+  settings: LineSettings
+  creds: BookamatCredentials
+  ai: AiContext
+  lines: Map<string, LoadedLine>
+  rules: BookingRule[]
+  invoicePaid: Set<string>
+  madoNumbers: MadoNumber[]
+  // The year a line is booked in (its Buchungsdatum as the owner set it)
+  yearOf: (l: StoredLine, tx: EasybankTransaction) => number
+  // Each year's lists, null when Bookamat did not give them; and why (`listErrors`)
+  listsOf: (year: number) => BookamatAccounts | null
+  listErrors: Map<number, unknown>
+  dup: DuplicateCheck
+  // The open lines' rows as the duplicate check built them
+  builtOf: Map<string, LineRow>
+}
+
+export async function loadBooking(
+  supabase: SupabaseClient, settings: LineSettings, ids: readonly string[], opts: { deadline?: number } = {},
+): Promise<BookingLoad> {
   setExpenseOwner(expenseOwnerOf(settings))
   const creds = credentialsOf(settings)
-  // One attempt per line, whatever the page sent twice
-  const wanted = [...new Map(entries.map(e => [e.id, e])).values()]
 
-  const { data: lineData, error: lineErr } = await supabase.from('bank_lines').select(LINE_COLUMNS).in('id', wanted.map(e => e.id))
+  const { data: lineData, error: lineErr } = await supabase.from('bank_lines').select(`${LINE_COLUMNS}, updated_at`).in('id', [...ids])
   if (lineErr) throw new BookamatError('database', lineErr.message)
-  const byId = new Map(((lineData ?? []) as StoredLine[]).map(l => [l.id, l]))
+  const byId = new Map(((lineData ?? []) as LoadedLine[]).map(l => [l.id, l]))
 
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
@@ -192,11 +219,12 @@ export async function bookLines(
   // Each line against the books of the year it is booked in
   const yearOf = (l: StoredLine, tx: EasybankTransaction) => Number(bookingDateOf(tx, l.review?.override, engineKind(lineKind(l))).slice(0, 4))
   const lists = new Map<number, BookamatAccounts | null>()
+  const listErrors = new Map<number, unknown>()
   for (const l of byId.values()) {
     let year: number
     try { year = yearOf(l, lineTransaction(l)) } catch { continue }
     if (lists.has(year)) continue
-    try { lists.set(year, await readExpenseAccounts(creds, year, opts.deadline)) } catch { lists.set(year, null) }
+    try { lists.set(year, await readExpenseAccounts(creds, year, opts.deadline)) } catch (err) { lists.set(year, null); listErrors.set(year, err) }
   }
   const listsOf = (year: number) => lists.get(year) ?? null
 
@@ -209,10 +237,146 @@ export async function bookLines(
   })
   const dup = await checkDuplicates(supabase, creds, open, rules, listsOf, opts.deadline, ai)
   const builtOf = new Map(open.map(o => [o.id, o.built]))
+  return { settings, creds, ai, lines: byId, rules, invoicePaid, madoNumbers, yearOf, listsOf, listErrors, dup, builtOf }
+}
+
+// Everything the booking checks before anything is posted: a refusal, or the payload. `receipt`:
+// the line has a Beleg the booking attaches; `beleg`: the safety net of D15 (1) covers the line as
+// the owner left it, so that Beleg is loaded before the post and the post waits for time to attach
+// it. The booking requires a Beleg only there: a Buchungsregel's is attached after the post, as
+// time allows (9b). A rule's row without its proven Beleg is „Beleg fehlt“ or „Prüfen“
+// (lib/expenses/rule-match.ts ruleRowStatus): never ticked by the page by itself, and refused in
+// Claude's batches (9d, lib/expenses/batch.ts), but booked when the owner ticks it. `built` and
+// `lists`: the row and the year's lists it was built with (a batch's preview, 9d).
+export type Prepared =
+  | { result: LineResult }
+  | { payload: BookingPayload; problems: BookingProblem[]; year: number; kind: BankBookingKind; receipt: boolean; beleg: boolean; built: LineRow; lists: BookamatAccounts }
+
+export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntry): Prepared {
+  const { settings, rules, ai, invoicePaid, madoNumbers, listsOf, dup, builtOf } = load
+  const kind = lineKind(line)
+  const ek = engineKind(kind)
+  const tx = lineTransaction(line)
+  const named = namedDocument(tx, madoNumbers)
+  if (named) return { result: { id: line.id, status: 'skipped', reason: madoDocumentText(named, kind === 'bank_income') } }
+  if (kind === 'bank_income' && invoicePaid.has(line.line_key)) return { result: { id: line.id, status: 'skipped', reason: LINE_TEXT.invoicePayment } }
+  // The switch-over: until the owner's date Bookmatic books the statement (D2)
+  if (!settings.expenses_from) return { result: error(line.id, LINE_TEXT.notSwitched, 'not_switched') }
+  if (String(line.booked_on) < settings.expenses_from) return { result: error(line.id, LINE_TEXT.beforeSwitch(settings.expenses_from), 'before_switch') }
+  const year = load.yearOf(line, tx)
+  const yearLists = listsOf(year)
+  if (!yearLists) return { result: error(line.id, LINE_TEXT.accounts(year), 'accounts') }
+  const iban = normIban(tx.raw?.col0)
+  if (!isBusinessAccount(iban, settings, yearLists)) return { result: error(line.id, LINE_TEXT.notBusiness(iban), 'not_business_account') }
+  const currency = (tx.currency || 'EUR').trim().toUpperCase()
+  if (currency !== 'EUR') return { result: error(line.id, LINE_TEXT.currency(currency), 'currency') }
+
+  const vendors = vendorsOf(rules, yearLists)
+  const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists, ai)
+  const ov = (built.row.override ?? {}) as Record<string, string>
+  if (built.kind === 'expense') {
+    if ((built.row.booking_lines?.length ?? 0) === 1) return { result: error(line.id, LINE_TEXT.split, 'split') }
+    const choice = ruleChoiceReason(built.row, ov, vendors)
+    if (choice) return { result: error(line.id, choice, 'rule_choice') }
+  } else {
+    if (built.row.refund) return { result: { id: line.id, status: 'skipped', reason: refundNote(built.row.refund) } }
+    if (!resolveIncomeDefaults(built.row, ov, lineBankAccountId(tx, yearLists)).revenueAccountId) return { result: error(line.id, LINE_TEXT.noRevenueAccount, 'no_revenue_account') }
+  }
+
+  const ctx = { ...payloadContext(yearLists), csvBankId: lineBankAccountId(tx, yearLists) }
+  const payload = built.kind === 'expense' ? buildExpenseBookingPayload(built.row, ov, ctx) : buildIncomeBookingPayload(built.row, ov, ctx)
+  const problems = validatePayload(payload, ek, yearLists, { ...(built.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, ek) })
+  // What the page showed is what is booked, or nothing
+  if (entry.fingerprint && payloadFingerprint(payload) !== entry.fingerprint) return { result: error(line.id, LINE_TEXT.changed, 'changed') }
+
+  // Bookamat's bookings of this payment, as the page showed them
+  const checked = dup.rows.get(line.id)
+  if (dup.failed || !checked || checked.duplicate_check_failed) {
+    return { result: error(line.id, `${LINE_TEXT.checkFailed} (${dup.failed ?? checked?.duplicate_check_failed ?? '—'})`, 'duplicate_check_failed') }
+  }
+  // A booking Mado recorded on a document is that document's money, whatever the owner said
+  const docBooking = dup.documentMatches.get(line.id)
+  if (docBooking) return { result: error(line.id, LINE_TEXT.madoBooking(docBooking.title, docBooking.id), 'mado_booking') }
+  const match = checked.duplicate_of ?? null
+  if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
+  if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
+  // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
+  // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
+  // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt)
+  const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
+  if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
+    return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }
+  }
+  // The Beleg the safety net asks for goes with the booking or nothing is posted; a Buchungsregel's
+  // receipt is attached after the post as before (9b: as time allows, said in the result)
+  const beleg = receipt && built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, false)
+  return { payload, problems, year, kind, receipt, beleg, built, lists: yearLists }
+}
+
+// A line's dry run: what it would book, or why not — a booking Bookamat has of it is only said
+// (`wouldDuplicate`), as the page shows it. Nothing is claimed or written.
+export function dryRunLine(load: BookingLoad, line: StoredLine, entry: BookEntry): LineResult {
+  if (line.status === 'booked') return { id: line.id, status: 'skipped', reason: 'Bereits gebucht' }
+  if (line.status === 'skipped') return { id: line.id, status: 'skipped', reason: 'Übersprungen' }
+  const prep = prepareLine(load, line, entry)
+  if ('result' in prep) {
+    const r = prep.result
+    return r.status === 'duplicate'
+      ? { id: line.id, status: 'dry_run', payload: emptyPayload(), problems: [], wouldDuplicate: r.existing }
+      : r
+  }
+  return { id: line.id, status: 'dry_run', payload: prep.payload, problems: prep.problems, wouldDuplicate: null }
+}
+
+// A booking that must keep to what the owner approved (`pinned`: Claude's batch, 9d) takes each
+// line once, each with the fingerprint of the booking approved, at most MAX_BOOK: anything else
+// is refused before anything is read, claimed or posted. „N buchen“ takes a line sent twice once.
+export class EntryError extends Error {
+  constructor(readonly code: 'too_many' | 'repeated' | 'fingerprint_missing', message: string) {
+    super(message)
+  }
+}
+const FINGERPRINT = /^[0-9a-f]{8}$/
+
+// 1–MAX_BOOK lines, each once (a batch Claude prepares takes its lines so too)
+export function checkLineIds(ids: readonly string[]): void {
+  if (!ids.length || ids.length > MAX_BOOK) throw new EntryError('too_many', de('expenses.batch.tooMany', { max: MAX_BOOK }))
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (seen.has(id)) throw new EntryError('repeated', de('expenses.batch.repeated', { id }))
+    seen.add(id)
+  }
+}
+
+export function checkPinned(entries: readonly BookEntry[]): void {
+  checkLineIds(entries.map(e => e.id))
+  const bare = entries.find(e => !e.fingerprint || !FINGERPRINT.test(e.fingerprint))
+  if (bare) throw new EntryError('fingerprint_missing', de('expenses.batch.fingerprintMissing', { id: bare.id }))
+}
+
+export async function bookLines(
+  supabase: SupabaseClient,
+  settings: LineSettings,
+  entries: readonly BookEntry[],
+  // `heal`: a booking Bookamat refuses for a cause it names is corrected and posted again (the
+  // default, „N buchen“); false (Claude's batch, 9d, the owner's answer to Q9): not posted again —
+  // the line is not booked, its result says Bookamat's reason and the correction Mado would have
+  // made. `pinned`: every line once, each with its fingerprint (checkPinned).
+  opts: { dryRun?: boolean; deadline?: number; loadReceipt?: LoadReceipt; heal?: boolean; pinned?: boolean } = {},
+): Promise<LineResult[]> {
+  if (opts.pinned) checkPinned(entries)
+  // A preview (or a local server without BOOKAMAT_ALLOW_WRITES) writes nothing — no claim, no
+  // journal, no booking — as 8b's sync; a dry run only reads
+  if (!opts.dryRun) refuseOutsideProduction()
+  const heal = opts.heal ?? true
+  // One attempt per line, whatever the page sent twice
+  const wanted = [...new Map(entries.map(e => [e.id, e])).values()]
+  const load = await loadBooking(supabase, settings, wanted.map(e => e.id), { deadline: opts.deadline })
+  const { creds } = load
 
   const results: LineResult[] = []
   for (const entry of wanted) {
-    const line = byId.get(entry.id)
+    const line = load.lines.get(entry.id)
     if (!line) { results.push(error(entry.id, 'Kontozeile nicht gefunden', 'not_found')); continue }
     try {
       results.push(await bookLine(line, entry))
@@ -222,84 +386,9 @@ export async function bookLines(
   }
   return results
 
-  // Everything the booking checks before anything is posted: a refusal, or the payload. `receipt`:
-  // the line has a Beleg the booking attaches; `beleg`: that Beleg must be attached — the safety net
-  // of D15 (1) covers the line as the owner left it, or its Buchungsregel asks for a Beleg.
-  type Prepared = { result: LineResult } | { payload: BookingPayload; problems: BookingProblem[]; year: number; kind: BankBookingKind; receipt: boolean; beleg: boolean }
-  function prepare(line: StoredLine, entry: BookEntry): Prepared {
-    const kind = lineKind(line)
-    const ek = engineKind(kind)
-    const tx = lineTransaction(line)
-    const named = namedDocument(tx, madoNumbers)
-    if (named) return { result: { id: line.id, status: 'skipped', reason: madoDocumentText(named, kind === 'bank_income') } }
-    if (kind === 'bank_income' && invoicePaid.has(line.line_key)) return { result: { id: line.id, status: 'skipped', reason: LINE_TEXT.invoicePayment } }
-    // The switch-over: until the owner's date Bookmatic books the statement (D2)
-    if (!settings.expenses_from) return { result: error(line.id, LINE_TEXT.notSwitched, 'not_switched') }
-    if (String(line.booked_on) < settings.expenses_from) return { result: error(line.id, LINE_TEXT.beforeSwitch(settings.expenses_from), 'before_switch') }
-    const year = yearOf(line, tx)
-    const yearLists = listsOf(year)
-    if (!yearLists) return { result: error(line.id, LINE_TEXT.accounts(year), 'accounts') }
-    const iban = normIban(tx.raw?.col0)
-    if (!isBusinessAccount(iban, settings, yearLists)) return { result: error(line.id, LINE_TEXT.notBusiness(iban), 'not_business_account') }
-    const currency = (tx.currency || 'EUR').trim().toUpperCase()
-    if (currency !== 'EUR') return { result: error(line.id, LINE_TEXT.currency(currency), 'currency') }
-
-    const vendors = vendorsOf(rules, yearLists)
-    const built: LineRow = builtOf.get(line.id) ?? lineRow(line, vendors, yearLists, ai)
-    const ov = (built.row.override ?? {}) as Record<string, string>
-    if (built.kind === 'expense') {
-      if ((built.row.booking_lines?.length ?? 0) === 1) return { result: error(line.id, LINE_TEXT.split, 'split') }
-      const choice = ruleChoiceReason(built.row, ov, vendors)
-      if (choice) return { result: error(line.id, choice, 'rule_choice') }
-    } else {
-      if (built.row.refund) return { result: { id: line.id, status: 'skipped', reason: refundNote(built.row.refund) } }
-      if (!resolveIncomeDefaults(built.row, ov, lineBankAccountId(tx, yearLists)).revenueAccountId) return { result: error(line.id, LINE_TEXT.noRevenueAccount, 'no_revenue_account') }
-    }
-
-    const ctx = { ...payloadContext(yearLists), csvBankId: lineBankAccountId(tx, yearLists) }
-    const payload = built.kind === 'expense' ? buildExpenseBookingPayload(built.row, ov, ctx) : buildIncomeBookingPayload(built.row, ov, ctx)
-    const problems = validatePayload(payload, ek, yearLists, { ...(built.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, ek) })
-    // What the page showed is what is booked, or nothing
-    if (entry.fingerprint && payloadFingerprint(payload) !== entry.fingerprint) return { result: error(line.id, LINE_TEXT.changed, 'changed') }
-
-    // Bookamat's bookings of this payment, as the page showed them
-    const checked = dup.rows.get(line.id)
-    if (dup.failed || !checked || checked.duplicate_check_failed) {
-      return { result: error(line.id, `${LINE_TEXT.checkFailed} (${dup.failed ?? checked?.duplicate_check_failed ?? '—'})`, 'duplicate_check_failed') }
-    }
-    // A booking Mado recorded on a document is that document's money, whatever the owner said
-    const docBooking = dup.documentMatches.get(line.id)
-    if (docBooking) return { result: error(line.id, LINE_TEXT.madoBooking(docBooking.title, docBooking.id), 'mado_booking') }
-    const match = checked.duplicate_of ?? null
-    if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
-    if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
-    // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
-    // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
-    // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt)
-    const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
-    if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
-      return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }
-    }
-    // The Beleg the safety net asks for goes with the booking or nothing is posted; a Buchungsregel's
-    // receipt is attached after the post as before (9b: as time allows, said in the result)
-    const beleg = receipt && built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, false)
-    return { payload, problems, year, kind, receipt, beleg }
-  }
-
   async function bookLine(line: StoredLine, entry: BookEntry): Promise<LineResult> {
-    if (line.status === 'booked') return { id: line.id, status: 'skipped', reason: 'Bereits gebucht' }
-    if (line.status === 'skipped') return { id: line.id, status: 'skipped', reason: 'Übersprungen' }
-
-    if (opts.dryRun) {
-      const prep = prepare(line, entry)
-      if ('result' in prep) {
-        const r = prep.result
-        return r.status === 'duplicate'
-          ? { id: line.id, status: 'dry_run', payload: emptyPayload(), problems: [], wouldDuplicate: r.existing }
-          : r
-      }
-      return { id: line.id, status: 'dry_run', payload: prep.payload, problems: prep.problems, wouldDuplicate: null }
-    }
+    // A booked or skipped line is said as the dry run says it; a dry run books nothing
+    if (opts.dryRun || line.status === 'booked' || line.status === 'skipped') return dryRunLine(load, line, entry)
 
     // Nothing is claimed or sent in a run's last seconds
     if (opts.deadline && opts.deadline - Date.now() < MIN_POST_MS) return error(line.id, LINE_TEXT.noTime, 'timeout')
@@ -380,7 +469,7 @@ export async function bookLines(
       }
 
       // 3. The checks
-      const prep = prepare(line, entry)
+      const prep = prepareLine(load, line, entry)
       if ('result' in prep) return prep.result
 
       // A Beleg the line needs is loaded before anything is posted, with time left for the post
@@ -443,6 +532,13 @@ export async function bookLines(
           if (!healed) {
             await saveJournal(null)
             throw err
+          }
+          if (!heal) {
+            // Q9 (a): what the owner approved is what is booked, or nothing — the refusal books
+            // nothing, the journal goes, and the correction is only said
+            await saveJournal(null)
+            const said = (err as BookamatError).message
+            return { id: line.id, status: 'error', error: LINE_TEXT.notHealed(said, healed.notes), code: 'refused', reason: said, corrections: healed.notes }
           }
           corrections.push(...healed.notes)
           payload = healed.payload

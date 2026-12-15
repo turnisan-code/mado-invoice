@@ -2,13 +2,14 @@
 // Everything comes from the mcp_actions row the server wrote; text in it (client names, addresses,
 // subjects, bodies) is shown as text, never as markup.
 import { Fragment } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Eye, Paperclip } from 'lucide-react'
 import type { TFn, UiLang } from '@/lib/i18n'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { errorText, isWorded, word, type Worded } from '@/lib/mcp/actions/words'
 import type { ActionState } from '@/lib/mcp/confirm'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import type { McpAction } from '@/types'
+import AttachBeleg from './AttachBeleg'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {})
@@ -124,6 +125,220 @@ function Figures({ rows }: { rows: [string, string][] }) {
   )
 }
 
+// ─── A batch of statement lines (9d) ───────────────────────────────────────
+
+const accountName = (a: unknown) => {
+  const acc = obj(a)
+  return acc.id == null ? '' : `${text(acc.name) || '—'} (#${num(acc.id)})`
+}
+
+// The Beleg's mark on a line's compact row
+function belegMark(beleg: Obj, t: TFn): string {
+  if (beleg.state === 'attached') return t('mcp.approve.expenses.markReceipt')
+  if (beleg.state === 'owner_none') return t('mcp.approve.expenses.markOwnerNone')
+  return t('mcp.approve.expenses.markNotNeeded')
+}
+
+function sourceText(source: Obj, t: TFn, lang: UiLang): string {
+  switch (source.kind) {
+    case 'rule': {
+      const pick = source.pick === 'owner' ? t('mcp.approve.expenses.sourcePickOwner') : source.pick === 'address' ? t('mcp.approve.expenses.sourcePickAddress') : ''
+      return t('mcp.approve.expenses.sourceRule', { name: text(source.name) }) + (pick ? ` · ${pick}` : '')
+    }
+    case 'fixed':
+      return [t('mcp.approve.expenses.sourceFixed'), text(source.reasoning)].filter(Boolean).join(': ')
+    case 'ai': {
+      const about = [text(source.model), source.at ? formatDate(text(source.at).slice(0, 10), lang) : ''].filter(Boolean).join(', ')
+      return `${t('mcp.approve.expenses.sourceAi')}${about ? ` (${about})` : ''}${source.reasoning ? `: ${text(source.reasoning)}` : ''}`
+    }
+    default:
+      return t('mcp.approve.expenses.sourceOwner')
+  }
+}
+
+function BelegField({ id, beleg, t }: { id: string; beleg: Obj; t: TFn }) {
+  if (beleg.state !== 'attached') {
+    return <>{t(beleg.state === 'owner_none' ? 'mcp.approve.expenses.receiptOwnerNone' : 'mcp.approve.expenses.receiptNotNeeded')}</>
+  }
+  const name = text(beleg.name) || t('expenses.receipt')
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <Paperclip size={12} aria-hidden="true" /> <span className="break-all">{name}</span>
+      <span className={labelCls}>· {beleg.from === 'gmail' ? t('expenses.gmailTag') : t('mcp.approve.expenses.uploaded')}</span>
+      {/* The line's own Beleg, as „Ansehen“ on the bank page opens it (the owner's session) */}
+      <a href={`/api/bank-lines/${id}/receipt`} target="_blank" rel="noopener noreferrer"
+        aria-label={t('expenses.receiptViewOf', { file: name })}
+        className="inline-flex items-center gap-1 underline underline-offset-2">
+        <Eye size={12} aria-hidden="true" /> {t('expenses.receiptView')}
+      </a>
+      {beleg.required === true && <span className={'block w-full ' + labelCls}>{t('mcp.approve.expenses.receiptRequired')}</span>}
+    </span>
+  )
+}
+
+// One amount line as it will be posted: the accounts by name (and id), rate and business shares
+// Bookamat's percentages ('20.00') as the owner reads them (20 %)
+const percent = (v: unknown, lang: UiLang) => {
+  const n = Number(text(v))
+  return Number.isFinite(n) && text(v) !== '' ? `${n.toLocaleString(lang === 'de' ? 'de-AT' : 'en-GB', { maximumFractionDigits: 2 })} %` : text(v)
+}
+
+function AmountLine({ a, n, many, t, lang }: { a: Obj; n: number; many: boolean; t: TFn; lang: UiLang }) {
+  const share = (v: unknown) => (v == null || v === '' ? t('mcp.approve.expenses.accountDefault') : percent(v, lang))
+  const rows: [string, string][] = [
+    [many ? t('mcp.approve.expenses.amountLine', { n }) : t('mcp.approve.expenses.gross'), formatMoney(Math.abs(num(a.amount)), 'EUR', lang)],
+    [t('expenses.costAccount'), accountName(a.costAccount)],
+    [t('expenses.taxAccount'), a.taxAccount ? accountName(a.taxAccount) : t('mcp.approve.expenses.noTaxAccount')],
+    [t('mcp.approve.expenses.bankAccount'), accountName(a.bankAccount)],
+    [t('expenses.rate'), percent(a.rate, lang)],
+    [t('expenses.baAmount'), share(a.baAmount)],
+    [t('expenses.baTax'), share(a.baTax)],
+  ]
+  return <Figures rows={rows} />
+}
+
+// One line: a compact row for the phone (date, payee, amount, Steuerkonto, Beleg mark); tapped, the
+// booking as it will be posted (9d spec §3 „In Mado“). Everything is stored text, shown as text.
+function ExpenseLine({ line, t, lang }: { line: Obj; t: TFn; lang: UiLang }) {
+  const id = text(line.id)
+  const amounts = list(line.amounts).map(obj)
+  const first = obj(amounts[0]?.costAccount)
+  const beleg = obj(line.beleg)
+  const acknowledged = list(line.acknowledged).map(obj)
+  const notes = strings(line.notes)
+  const dates: [string, string][] = [
+    [t('expenses.title'), text(line.title)],
+    [t('expenses.bookingDate'), formatDate(text(line.bookingDate), lang)],
+    ...(line.invoiceDate ? [[t('expenses.invoiceDate'), formatDate(text(line.invoiceDate), lang)] as [string, string]] : []),
+    ...(line.deliveryDate ? [[t('expenses.deliveryDate'), formatDate(text(line.deliveryDate), lang)] as [string, string]] : []),
+    ...(text(line.description) ? [[t('expenses.description'), text(line.description)] as [string, string]] : []),
+    [t('mcp.approve.expenses.purpose'), text(line.purpose)],
+  ]
+  return (
+    <li>
+      <details className="group">
+        <summary className="flex items-center gap-2 py-2.5 min-h-11 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline justify-between gap-3 text-sm">
+              <span className="font-medium truncate">{text(line.payee) || '—'}</span>
+              <span className="tabular-nums whitespace-nowrap">{formatMoney(num(line.amount), 'EUR', lang)}</span>
+            </span>
+            <span className={labelCls + ' flex flex-wrap gap-x-1.5'}>
+              <span>{formatDate(text(line.date), lang)}</span>
+              <span className="truncate max-w-full">· {text(first.name) || `#${num(first.id)}`}{amounts.length > 1 ? ` +${amounts.length - 1}` : ''}</span>
+              <span className={beleg.state === 'attached' ? 'inline-flex items-center gap-0.5' : ''}>
+                · {beleg.state === 'attached' && <Paperclip size={10} aria-hidden="true" />}{belegMark(beleg, t)}
+              </span>
+            </span>
+          </span>
+          <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-neutral-500 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="pb-3 space-y-2">
+          <dl className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            {dates.map(([label, value]) => <Field key={label} label={label}>{value}</Field>)}
+          </dl>
+          {amounts.map((a, i) => (
+            <div key={i} className="rounded-lg border border-neutral-100 dark:border-neutral-800 px-3">
+              <AmountLine a={a} n={i + 1} many={amounts.length > 1} t={t} lang={lang} />
+            </div>
+          ))}
+          <dl className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            <Field label={t('expenses.country')}>{text(line.country) || '—'}</Field>
+            <Field label={t('expenses.vatin')}>{text(line.vatin) || '—'}</Field>
+            <Field label={t('mcp.approve.expenses.source')}>{sourceText(obj(line.source), t, lang)}</Field>
+            <Field label={t('expenses.receipt')}><BelegField id={id} beleg={beleg} t={t} /></Field>
+            {acknowledged.length > 0 && (
+              <Field label={t('mcp.approve.expenses.acknowledged')}>
+                <ul className="space-y-0.5">
+                  {acknowledged.map(b => (
+                    <li key={num(b.id)} className="tabular-nums">
+                      #{num(b.id)}
+                      {b.date ? ` · ${formatDate(text(b.date), lang)}` : ''}
+                      {b.amount != null ? ` · ${formatMoney(num(b.amount), 'EUR', lang)}` : ''}
+                      {b.title ? ` · ${text(b.title)}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </Field>
+            )}
+            {notes.length > 0 && (
+              <Field label={t('mcp.approve.expenses.notes')}>
+                <ul className="list-disc pl-4 space-y-0.5">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+              </Field>
+            )}
+          </dl>
+        </div>
+      </details>
+    </li>
+  )
+}
+
+function ExpenseBatch({ p, t, lang }: { p: Obj; t: TFn; lang: UiLang }) {
+  const lines = list(p.lines).map(obj)
+  const years = list(p.years).map(text).filter(Boolean)
+  return (
+    <>
+      <section className={cardCls + ' px-4 sm:px-5 py-2'}>
+        <Figures rows={[
+          [t('mcp.approve.expenses.lines'), String(lines.length)],
+          [t('mcp.approve.expenses.total'), formatMoney(num(p.total), 'EUR', lang)],
+          [t(years.length > 1 ? 'mcp.approve.expenses.years' : 'mcp.approve.expenses.year'), years.join(', ')],
+        ]} />
+      </section>
+      <section className={cardCls + ' px-4 sm:px-5 py-2'}>
+        <h3 className="text-sm font-semibold pt-2">{t('mcp.approve.expenses.lines')}</h3>
+        <p className={labelCls}>{t('mcp.approve.expenses.tapHint')}</p>
+        <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
+          {lines.map((line, i) => <ExpenseLine key={text(line.id) || i} line={line} t={t} lang={lang} />)}
+        </ul>
+      </section>
+    </>
+  )
+}
+
+// What came of each line of a batch, with the line as the card showed it
+function ExpenseOutcomes({ data, preview, t, lang }: { data: Obj; preview: Obj; t: TFn; lang: UiLang }) {
+  const shown = new Map(list(preview.lines).map(obj).map(l => [text(l.id), l]))
+  return (
+    <ul className="divide-y divide-green-200/70 dark:divide-green-900/70">
+      {list(data.lines).map(obj).map(o => {
+        const line = shown.get(text(o.id)) ?? {}
+        const booked = o.status === 'booked'
+        return (
+          <li key={text(o.id)} className="py-1.5">
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="truncate">{formatDate(text(line.date), lang)} · {text(line.payee) || text(o.id)}</span>
+              <span className="tabular-nums whitespace-nowrap">{line.amount != null ? formatMoney(num(line.amount), 'EUR', lang) : ''}</span>
+            </span>
+            {booked
+              ? (
+                <span className="block">
+                  {t('mcp.approve.expenses.booked', { id: text(o.booking_id), year: num(o.year) })}
+                  {o.recovered === true && <span className={labelCls}> · {t('mcp.approve.expenses.recovered')}</span>}
+                  {o.receipt_error ? <span className="block text-amber-800 dark:text-amber-300">{text(o.receipt_error)}</span> : null}
+                  {/* Its Beleg attached here: „Kontoauszug“ without the statement's file lists only open lines (9d review) */}
+                  {o.receipt_error ? <AttachBeleg lineId={text(o.id)} /> : null}
+                </span>
+              )
+              : o.status === 'unsettled'
+                // Bookamat may have it: never shown as not booked (UNSETTLED_CODES)
+                ? (
+                  <span className="block text-amber-800 dark:text-amber-300">
+                    {t('mcp.approve.expenses.unsettled')}: {text(o.reason)}
+                  </span>
+                )
+                : (
+                  <span className="block text-red-800 dark:text-red-300">
+                    {t('mcp.approve.expenses.notBooked')}: {text(o.reason)}
+                  </span>
+                )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 // What approving would do, per kind.
 export function ActionPreview({ row, t, lang }: { row: Pick<McpAction, 'kind' | 'preview'>; t: TFn; lang: UiLang }) {
   const p = obj(row.preview)
@@ -228,6 +443,8 @@ export function ActionPreview({ row, t, lang }: { row: Pick<McpAction, 'kind' | 
         </>
       )
     }
+    case 'book_expenses':
+      return <ExpenseBatch p={p} t={t} lang={lang} />
   }
 }
 
@@ -243,8 +460,9 @@ export function Notices({ items, t }: { items: string[]; t: TFn }) {
   )
 }
 
-// What came of it: the result lines in the owner's language, with links to what was made.
-export function ActionResult({ row, state, t, lang }: { row: Pick<McpAction, 'result' | 'error'>; state: ActionState; t: TFn; lang: UiLang }) {
+// What came of it: the result lines in the owner's language, with links to what was made (a
+// batch of statement lines: each line's outcome, and the statement page).
+export function ActionResult({ row, state, t, lang }: { row: Pick<McpAction, 'kind' | 'preview' | 'result' | 'error'>; state: ActionState; t: TFn; lang: UiLang }) {
   if (state === 'failed') {
     return (
       <section role="alert" className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-sm text-red-800 dark:text-red-300">
@@ -264,6 +482,14 @@ export function ActionResult({ row, state, t, lang }: { row: Pick<McpAction, 're
     <section className="rounded-xl border border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950/30 px-4 py-3 text-sm text-green-900 dark:text-green-200 space-y-2">
       <h3 className="font-medium">{t('mcp.approve.doneHeading')}</h3>
       <ul className="space-y-1">{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      {row.kind === 'book_expenses' && (
+        <>
+          <ExpenseOutcomes data={data} preview={obj(row.preview)} t={t} lang={lang} />
+          {data.statement_url ? (
+            <p><a href={text(data.statement_url)} className="underline underline-offset-2">{t('mcp.approve.expenses.statementLink')}</a></p>
+          ) : null}
+        </>
+      )}
       {links.length > 0 && (
         <p className="flex flex-wrap gap-x-4 gap-y-1">
           {links.map(l => (

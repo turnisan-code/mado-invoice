@@ -1,5 +1,6 @@
 // Read-only tools (scope mado:read), in the order tools/list shows them. They read through the
-// same services as the pages, so Claude sees the figures and statuses the owner sees.
+// same services as the pages, so Claude sees the figures and statuses the owner sees. Last comes
+// list_statement_lines (9d, scope mado:statement: the open debits of „Kontoauszug“, tools/expenses.ts).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { expectedNumber } from '@/components/forms/builder/model'
@@ -23,7 +24,8 @@ import { dashboardInvoiceTotals, loadClientStatement, loadDashboardFigures, load
 import type { CatalogueItem, InvoiceGrouping, Project, ProjectStatus, VatRate } from '@/types'
 import { ACTION_TTL, appUrl, clientUrl, documentPdfUrl, documentUrl, projectUrl } from '../config'
 import { McpToolError } from '../errors'
-import { ACTION_KINDS, defineTool, type AnyToolDef, type ToolContext } from '../types'
+import { approvalChannels, approvalCodes, defineTool, type AnyToolDef, type ToolContext } from '../types'
+import { listStatementLines } from './expenses'
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
 
@@ -101,8 +103,10 @@ const getContext = defineTool({
           client: ctx.grant.clientName,
           kind: ctx.grant.clientKind,
           scopes: ctx.grant.scopes,
-          approval: Object.fromEntries(ACTION_KINDS.map(kind => [kind, policy[kind] === 'chat' ? 'chat' : 'app'])),
-          approval_code_required: s.mcp_approval_totp !== false,
+          // The owner's policy; a batch of statement lines always 'app' (approvalChannels)
+          approval: approvalChannels(policy),
+          // Per kind, as approval: a batch of statement lines always with a code (approvalCodes)
+          approval_code_required: approvalCodes(s.mcp_approval_totp !== false),
           prepared_actions_expire_minutes: ACTION_TTL / 60,
         },
         app_url: appUrl('/dashboard'),
@@ -737,5 +741,6 @@ export const READ_TOOLS: readonly AnyToolDef[] = [
   getVatReport,
   getClientStatement,
   listRecurring,
+  listStatementLines,
 ]
 

@@ -46,3 +46,11 @@ export function fakeSupabase(answer: (op: Op) => Answer | undefined) {
 // Whether an op has the filter `name` on `column` (with `value`, when given).
 export const hasFilter = (op: Op, name: string, column: string, value?: unknown) =>
   op.filters.some(f => f[0] === name && f[1] === column && (value === undefined || f[2] === value))
+
+// The rows as a select returns them: only the columns `op.columns` names (all for '*' or none), so a
+// column the code under test does not select is missing here as it is from the database (9d review)
+export function selected<T extends object>(op: Op, rows: readonly T[]): Partial<T>[] {
+  const columns = (op.columns ?? '*').split(',').map(c => c.trim()).filter(Boolean)
+  if (columns.includes('*')) return [...rows]
+  return rows.map(row => Object.fromEntries(columns.filter(c => c in row).map(c => [c, (row as Record<string, unknown>)[c]])) as Partial<T>)
+}

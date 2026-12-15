@@ -691,12 +691,17 @@ export type InvoiceGrouping = 'entry' | 'description' | 'day'
 
 // ─── Claude connector (supabase/migrations/20261105_mcp.sql) ────────────────
 // The irreversible actions Claude can prepare; each runs only after the owner approved it.
-// 'issue_and_send' issues one draft and emails it with a single approval.
+// 'issue_and_send' issues one draft and emails it with a single approval. 'book_expenses' books a
+// batch of statement lines (9d, 20261215_mcp_expenses.sql): always approved in Mado with a fresh
+// authenticator code, never in the chat, and not in the owner's policy (ACTION_KINDS).
 export type McpActionKind =
-  | 'issue' | 'issue_and_send' | 'send_email' | 'send_reminder' | 'storno' | 'cancel' | 'delete' | 'bookamat_sync'
+  | 'issue' | 'issue_and_send' | 'send_email' | 'send_reminder' | 'storno' | 'cancel' | 'delete' | 'bookamat_sync' | 'book_expenses'
 // Where an action is approved: in Mado ('app', the default) or in the Claude app's own prompt ('chat').
 export type McpApproval = 'app' | 'chat'
-export type McpConfirmPolicy = Partial<Record<McpActionKind, McpApproval>>
+// The kinds the owner's policy sets (Account → Connected apps): every kind but a batch of statement
+// lines, which the database never lets Claude confirm (settings_mcp_confirm_policy_check).
+export type McpPolicyKind = Exclude<McpActionKind, 'book_expenses'>
+export type McpConfirmPolicy = Partial<Record<McpPolicyKind, McpApproval>>
 // claude.ai (web, desktop, mobile), Claude Code on the owner's computer, or the static client.
 export type McpClientKind = 'claude_ai' | 'claude_code' | 'static'
 // 'expired' is never stored: a pending action past expires_at.

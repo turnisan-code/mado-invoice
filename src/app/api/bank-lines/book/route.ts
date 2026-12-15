@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { apiError, invalidJson, readJsonObject, requireUser, settingsUnavailable } from '@/lib/auth'
 import { expenseError } from '@/lib/expenses/api'
 import { LINE_SETTINGS_COLUMNS, MAX_BOOK, parseBookEntries } from '@/lib/expenses/input'
-import { bookLines, type LineSettings, type LoadReceipt } from '@/lib/expenses/book'
+import { bookLines, type LineSettings } from '@/lib/expenses/book'
+import { bucketReceipt } from '@/lib/expenses/receipt-load'
 
 export const maxDuration = 60
 
@@ -21,12 +22,7 @@ export async function POST(req: NextRequest) {
   const { data: settings, error } = await supabase.from('settings').select(LINE_SETTINGS_COLUMNS).single()
   if (error || !settings) return settingsUnavailable(error)
 
-  const loadReceipt: LoadReceipt = async line => {
-    if (!line.receipt_path) return null
-    const { data, error: dlErr } = await supabase.storage.from('receipts').download(line.receipt_path)
-    if (dlErr || !data) return null
-    return { bytes: new Uint8Array(await data.arrayBuffer()), name: line.receipt_name }
-  }
+  const loadReceipt = bucketReceipt(supabase)
   try {
     const results = await bookLines(supabase, settings as unknown as LineSettings, entries, {
       dryRun: body.dryRun === true, deadline: Date.now() + 50_000, loadReceipt,

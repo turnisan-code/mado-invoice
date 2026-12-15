@@ -1,6 +1,7 @@
 // Irreversible work (scope mado:irreversible): the prepare_* tools, confirm_action and
 // get_action_status, in the order tools/list shows them; plus create_credit_note (mado:write),
-// which belongs with the Storno it is the gentle form of.
+// which belongs with the Storno it is the gentle form of. prepare_expense_booking (9d, a batch of
+// statement lines, always approved in Mado) is defined with its list in tools/expenses.ts.
 import { z } from 'zod'
 import { ACTION_KINDS, defineTool, type AnyToolDef, type ToolHints } from '../types'
 import { ACTION_HANDLE_PREFIX, documentUrl } from '../config'
@@ -12,6 +13,7 @@ import { resolveSendEmail } from '../actions/send-email'
 import { resolveSendReminder } from '../actions/send-reminder'
 import { MAX_BODY, MAX_COPIES, MAX_RECIPIENTS, MAX_SUBJECT } from '../actions/common'
 import { createCreditNote } from '@/lib/services/credit-notes'
+import { prepareExpenseBooking } from './expenses'
 
 // prepare_* only store an expiring row in mcp_actions; no business data changes.
 const PREPARE: ToolHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false }
@@ -140,6 +142,7 @@ export const IRREVERSIBLE_TOOLS: readonly AnyToolDef[] = [
     hints: PREPARE,
     run: (args, ctx) => prepareAction(ctx, 'bookamat_sync', args),
   }),
+  prepareExpenseBooking,
   defineTool({
     name: 'confirm_action',
     title: 'Confirm prepared action',

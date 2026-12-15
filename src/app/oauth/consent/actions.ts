@@ -14,8 +14,9 @@ import {
 
 export type ConsentState = { error: 'code' | 'expired' | 'used' | 'owner' | 'failed' } | null
 
-// Reading is always granted, whatever Claude asked for; the others only when Claude asked for them
-// and the owner kept them ticked.
+// Reading is always granted, whatever Claude asked for; the others — drafts, irreversible actions,
+// „Kontoauszug“ (9d) — only when Claude asked for them and the owner kept them ticked.
+// prepare_expense_booking needs both of the last two.
 function grantedScopes(requested: readonly McpScope[], ticked: FormDataEntryValue[]): McpScope[] {
   return MCP_SCOPES.filter(s => s === 'mado:read' || (requested.includes(s) && ticked.includes(s)))
 }

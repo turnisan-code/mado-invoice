@@ -17,9 +17,15 @@ export const REVOCATION_URL = `${APP_URL}/api/oauth/revoke`
 export const CONSENT_PATH = '/oauth/consent'
 export const APPROVE_PATH = '/mcp/approve'
 
-export const MCP_SCOPES = ['mado:read', 'mado:write', 'mado:irreversible'] as const
+// 'mado:statement' (9d, the owner's answer to Q5 (a)): „Kontoauszug“ — the open debits in the chat
+// (list_statement_lines) and, with 'mado:irreversible', batches of them to book once the owner
+// approved them in Mado (prepare_expense_booking). A connection made before has it once Claude is
+// reconnected and the owner keeps it ticked on the consent page.
+export const MCP_SCOPES = ['mado:read', 'mado:write', 'mado:irreversible', 'mado:statement'] as const
 export type McpScope = (typeof MCP_SCOPES)[number]
 export const OFFLINE_ACCESS = 'offline_access'
+
+export const STATEMENT_SCOPE: McpScope = 'mado:statement'
 
 export function isMcpScope(value: string): value is McpScope {
   return (MCP_SCOPES as readonly string[]).includes(value)

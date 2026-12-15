@@ -18,6 +18,8 @@ import { privateDepositKind } from './refunds'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
 export type AiLine = Pick<LineView, 'kind' | 'line' | 'madoDocument' | 'accountGate' | 'invoicePayment' | 'ai'>
+// What aiAskable reads of a line (a batch's line too, lib/expenses/line-state.ts)
+type AskLine = Pick<LineView, 'kind' | 'madoDocument' | 'accountGate' | 'invoicePayment'> & { line: Pick<LineView['line'], 'status' | 'bookamat_pending'> }
 
 /**
  * Whether Claude can be asked about the line („KI fragen“), as the classify route takes it: an
@@ -27,7 +29,7 @@ export type AiLine = Pick<LineView, 'kind' | 'line' | 'madoDocument' | 'accountG
  * rule books; a credit that pays no invoice and is neither a refund nor a Privateinlage. (An
  * anonymous card payment is the server's to refuse, with its words.)
  */
-export function aiAskable(v: AiLine, row: Row): boolean {
+export function aiAskable(v: AskLine, row: Row): boolean {
   if (v.line.status !== 'open' || v.line.bookamat_pending || v.madoDocument || v.accountGate) return false
   if (v.kind === 'expense') return noRuleDebit(row as MatchedTransaction)
   const credit = row as MatchedIncomeTransaction
@@ -67,7 +69,7 @@ export const askCapped = (ai: Pick<AiView, 'attempts'> | null | undefined): bool
 
 // Whether the booking attaches the line's Beleg (lib/expenses/lines.ts receiptKept, as the server
 // read the line): one it has and the row did not drop
-export const receiptAttached = (v: Pick<LineView, 'line' | 'receiptDropped'>): boolean =>
+export const receiptAttached = (v: Pick<LineView, 'receiptDropped'> & { line: Pick<LineView['line'], 'receipt_path'> }): boolean =>
   !!v.line.receipt_path && !v.receiptDropped
 
 /**

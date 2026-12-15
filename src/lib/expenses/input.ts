@@ -4,7 +4,7 @@
 import { BOOKAMAT_SETTINGS_COLUMNS } from '@/lib/bookamat'
 import type { BookingRule } from '@/types'
 import { type LineInput } from './statement'
-import { MAX_LINES } from './limits'
+import { MAX_BOOK, MAX_LINES } from './limits'
 
 export { parseReview } from './review'
 
@@ -66,7 +66,7 @@ export function parseRule(value: unknown): RuleInput | null {
 
 // The lines a booking takes ({ id, fingerprint }): the fingerprint of the booking the page showed
 // for each (lib/expenses/fingerprint.ts), required. At most 25 per request: the page sends them in turns.
-export const MAX_BOOK = 25
+export { MAX_BOOK }
 
 export function parseBookEntries(value: unknown): { id: string; fingerprint: string }[] | null {
   if (!Array.isArray(value) || !value.length || value.length > MAX_BOOK) return null

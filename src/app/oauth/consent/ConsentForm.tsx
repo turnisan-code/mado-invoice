@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useT } from '@/lib/i18n/client'
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/config'
-import type { McpActionKind, McpClientKind } from '@/types'
+import type { McpClientKind, McpPolicyKind } from '@/types'
 import FormError from '@/app/(auth)/_components/FormError'
 import { answerConsent, type ConsentState } from './actions'
 
@@ -15,6 +15,8 @@ const SCOPE_KEYS = {
   'mado:read': { label: 'mcp.consent.scopeRead', hint: 'mcp.consent.scopeReadHint' },
   'mado:write': { label: 'mcp.consent.scopeWrite', hint: 'mcp.consent.scopeWriteHint' },
   'mado:irreversible': { label: 'mcp.consent.scopeIrreversible', hint: 'mcp.consent.scopeIrreversibleHint' },
+  // 9d: „Kontoauszug“, offered and ticked as the others; its batches are always approved in Mado with a code
+  'mado:statement': { label: 'mcp.consent.scopeStatement', hint: 'mcp.consent.scopeStatementHint' },
 } as const
 
 const KIND_KEYS = {
@@ -38,7 +40,7 @@ export default function ConsentForm({ blob, clientName, clientKind, redirectHost
   redirectHost: string
   loopback: boolean
   requestedScopes: McpScope[]
-  chatKinds: McpActionKind[]
+  chatKinds: McpPolicyKind[]
   approvalCode: boolean
 }) {
   const { t } = useT()

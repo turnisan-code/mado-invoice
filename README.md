@@ -141,10 +141,12 @@ Setup:
    rotation and reuse detection on, and set no session time-box or inactivity timeout shorter
    than a Claude connection should last. Keep the Email provider enabled: each connection is a
    server-side magic-link session, no email is sent.
-2. Database: run `supabase/migrations/20261105_mcp.sql` and `20261105_mcp_drafts.sql`, then
-   `supabase/tests/mcp_guards.sql` and `supabase/tests/mcp_drafts_guards.sql`. Each test rolls
-   back on its own; the SQL editor shows the row `all MCP guard checks passed` (`all MCP draft
-   guard checks passed`), or the first failed check as an error (`FAIL …`). Where an earlier
+2. Database: run `supabase/migrations/20261105_mcp.sql`, `20261105_mcp_drafts.sql` and
+   `20261215_mcp_expenses.sql`, then `supabase/tests/mcp_guards.sql`,
+   `supabase/tests/mcp_drafts_guards.sql` and `supabase/tests/mcp_expenses_guards.sql`. Each test
+   rolls back on its own; the SQL editor shows the row `all MCP guard checks passed` (`all MCP
+   draft guard checks passed`, `all MCP expense guard checks passed`), or the first failed check
+   as an error (`FAIL …`). Where an earlier
    version of `20261105_mcp_drafts.sql` was applied (one without `clients.mcp_written_at`), the
    migration treats every client with an address Claude wrote, and every client created since the
    first Claude connection, as changed by Claude until the owner saves it. A change Claude made
@@ -185,7 +187,10 @@ is set to, these are always approved in Mado:
 - deleting the template of a recurring schedule. Claude cannot change what the template of any
   schedule bills (issuing automatically or creating drafts, active or paused alike: a schedule that
   creates drafts can be switched to issue them without the template being opened again); the
-  owner edits recurring templates in Mado.
+  owner edits recurring templates in Mado;
+- a batch of bank statement lines to book (`prepare_expense_booking`, 9d): it is not among the
+  kinds that can be switched, and it asks for a current authenticator code also with the approval
+  code off (`20261215_mcp_expenses.sql`).
 
 A client Claude created or changed (`create_client`, `update_client`, any field) also stays
 unconfirmed until the owner saves it in Mado, and its page says so: meanwhile the automatic
@@ -299,7 +304,9 @@ Disconnecting: Account → Connected apps → Revoke takes effect at once; what 
 prepared can then only be rejected. Signing out in the sidebar ends only this device's session;
 “Sign out everywhere” and removing the connector in Claude also disconnect Claude; so does a
 password change, on Claude's next request. Limits per connection: an access token lasts 1 hour; the connection ends after 30 days without
-use and after 90 days at most; 120 calls a minute and 3000 a day.
+use and after 90 days at most; 120 calls a minute and 3000 a day. An action a connection prepared
+(its preview included) is kept for 90 days at most: the daily reminders run deletes older ones of
+every connection.
 
 ## Reminders
 
@@ -349,8 +356,22 @@ directly):
 Expenses are booked from an easybank statement only: its lines are stored in Mado (`bank_lines`,
 one row per line, keyed by the line as the bank wrote it), so a line not booked today is still
 there tomorrow without the file, and what the owner sets on a line is saved as it changes. Only
-the owner books, from this page: there is no daily job for expenses, and Claude's connector has
-no tool for them.
+the owner books: from this page, or by approving in Mado a batch Claude prepared (9d). Claude may
+prepare batches of up to 25 lines the page ticks by itself („Bereit“: never a KI-Vorschlag, never
+a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“); the owner checks each batch in Mado and
+approves it with a current authenticator code, or rejects it, and Mado books it with this page's
+own code (`bookLines`), each line only as approved and without correcting a booking Bookamat
+refuses (`src/lib/expenses/batch.ts`). In
+the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
+its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
+stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
+Both need the connection's permission „Kontoauszug“ (`mado:statement`), the second also
+„Endgültige Aktionen vorbereiten“ (`mado:irreversible`); a connection made before has it once
+Claude is connected again and the owner keeps it ticked on the consent page. There is no daily
+job for expenses, and nothing is booked from the chat. A Buchungsregel's Beleg is attached after
+the post, as time allows: a rule's line without it, or with a Beleg from Gmail not
+proven, is never ticked by itself nor batched, but the owner may tick and book it. Only the „Ohne
+Beleg“ safety net (D15, below) makes the booking itself refuse a line without its Beleg.
 
 **Belege aus Gmail.** A debit's receipt is searched in Gmail on Mado's Google connection, as
 Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`):
