@@ -24,7 +24,7 @@ import { dashboardInvoiceTotals, loadClientStatement, loadDashboardFigures, load
 import type { CatalogueItem, InvoiceGrouping, Project, ProjectStatus, VatRate } from '@/types'
 import { ACTION_TTL, appUrl, clientUrl, documentPdfUrl, documentUrl, projectUrl } from '../config'
 import { McpToolError } from '../errors'
-import { approvalChannels, defineTool, type AnyToolDef, type ToolContext } from '../types'
+import { approvalChannels, approvalCodes, defineTool, type AnyToolDef, type ToolContext } from '../types'
 import { listStatementLines } from './expenses'
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
@@ -105,7 +105,8 @@ const getContext = defineTool({
           scopes: ctx.grant.scopes,
           // The owner's policy; a batch of statement lines always 'app' (approvalChannels)
           approval: approvalChannels(policy),
-          approval_code_required: s.mcp_approval_totp !== false,
+          // Per kind, as approval: a batch of statement lines always with a code (approvalCodes)
+          approval_code_required: approvalCodes(s.mcp_approval_totp !== false),
           prepared_actions_expire_minutes: ACTION_TTL / 60,
         },
         app_url: appUrl('/dashboard'),

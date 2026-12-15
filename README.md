@@ -304,7 +304,9 @@ Disconnecting: Account → Connected apps → Revoke takes effect at once; what 
 prepared can then only be rejected. Signing out in the sidebar ends only this device's session;
 “Sign out everywhere” and removing the connector in Claude also disconnect Claude; so does a
 password change, on Claude's next request. Limits per connection: an access token lasts 1 hour; the connection ends after 30 days without
-use and after 90 days at most; 120 calls a minute and 3000 a day.
+use and after 90 days at most; 120 calls a minute and 3000 a day. An action a connection prepared
+(its preview included) is kept for 90 days at most: the daily reminders run deletes older ones of
+every connection.
 
 ## Reminders
 

@@ -175,19 +175,70 @@ export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'p
 /**
  * The bank's text as the approval card shows it: its lines (easybank joins them with „|“) without
  * the account line's BIC and IBAN (the holder's name stays), and any other IBAN-like code cut to
- * its last four characters.
+ * its last four characters — also one the bank's line break split (cut before the lines are
+ * split, 9d review).
  */
 export function purposeOf(tx: Pick<EasybankTransaction, 'reference'>): string {
-  return (tx.reference ?? '').split('|').map(part => {
+  const parts = (tx.reference ?? '').split('|').map(part => {
     const account = bicIbanLine(part)
-    const text = account ? account.holder : part
-    return cutIbans(text).replace(/\s+/g, ' ').trim()
-  }).filter(Boolean).join(' | ')
+    return account ? account.holder : part
+  })
+  return cutIbans(parts.join('|')).split('|').map(part => part.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ')
+}
+
+// The length of an IBAN by its country (the IBAN registry: Europe and its neighbours)
+const IBAN_LENGTH: Readonly<Record<string, number>> = {
+  AD: 24, AL: 28, AT: 20, BA: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FO: 18,
+  FR: 27, GB: 22, GE: 22, GI: 23, GL: 18, GR: 27, HR: 21, HU: 28, IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21,
+  MC: 27, MD: 24, ME: 22, MK: 19, MT: 31, NL: 18, NO: 15, PL: 28, PT: 25, RO: 24, RS: 22, SE: 24, SI: 19, SK: 24, SM: 27,
+  TR: 26, UA: 29, VA: 22, XK: 20,
+}
+const ALNUM = /[A-Za-z0-9]/
+// An IBAN-like code of any country written as one word: 15 to 34 characters
+const IBAN_WORD = /^[A-Za-z]{2}\d{2}[A-Za-z0-9]{11,30}(?![A-Za-z0-9])/
+
+// The IBAN that starts at `start`, as [where it ends, its characters], or null. Written as one
+// word, in groups of four („AT61 1904 3002 3457 3201“), in any case, or split anywhere by
+// easybank's line break („|“): as many characters as the country's IBAN has, at least half of them
+// after the check digits digits (so words after an IBAN in groups stay); another country's as one
+// word only.
+function ibanAt(text: string, start: number): [number, string] | null {
+  if (!/[A-Za-z]/.test(text[start]) || (start > 0 && ALNUM.test(text[start - 1]))) return null
+  let code = ''
+  const ends: number[] = []
+  for (let i = start; i < text.length && code.length < 34;) {
+    if (ALNUM.test(text[i])) { code += text[i]; ends.push(++i); continue }
+    let j = i
+    while (j < text.length && (text[j] === ' ' || text[j] === '|')) j++
+    const sep = text.slice(i, j)
+    const spaces = sep.split(' ').length - 1
+    // One „|“ anywhere; one space only between groups of four
+    if (j === i || j >= text.length || !ALNUM.test(text[j]) || spaces > 1 || sep.split('|').length > 2 || (spaces && code.length % 4)) break
+    i = j
+  }
+  if (!/^[A-Za-z]{2}\d{2}/.test(code)) return null
+  const length = IBAN_LENGTH[code.slice(0, 2).toUpperCase()]
+  if (length && code.length >= length) {
+    const bban = code.slice(4, length)
+    if (bban.replace(/\D/g, '').length * 2 >= bban.length) return [ends[length - 1], code.slice(0, length)]
+  }
+  const word = IBAN_WORD.exec(text.slice(start))
+  return word ? [start + word[0].length, word[0]] : null
 }
 
 // Any IBAN-like code in a text, cut to its last four characters (the bank's text, a payee's name,
-// Claude's reasoning about the line, as Claude's list of the lines shows them: 9d)
-export const cutIbans = (text: string): string => text.replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g, code => `…${code.slice(-4)}`)
+// Claude's reasoning about the line, a line's reason, as Claude gets them: 9d)
+export function cutIbans(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length;) {
+    const iban = ibanAt(text, i)
+    if (iban) {
+      out += `…${iban[1].slice(-4)}`
+      i = iban[0]
+    } else out += text[i++]
+  }
+  return out
+}
 
 // The page's view of a line from the booking's loading (lib/expenses/statement.ts lineViewOf: as
 // analyseStored builds it for the page)

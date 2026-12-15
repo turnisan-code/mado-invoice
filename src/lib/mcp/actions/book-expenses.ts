@@ -170,20 +170,33 @@ export type LineOutcome =
   // `reason`: the booking's own words (German, as „N buchen“ shows them); `corrections`: what Mado
   // would have corrected of a booking Bookamat refused (Q9 (a))
   | { id: string; status: 'not_booked'; code: string; reason: string; corrections?: string[] }
+  // A booking Bookamat has or may have that the line does not record (UNSETTLED_CODES)
+  | { id: string; status: 'unsettled'; code: string; reason: string }
 
+// What the booking says after it sent the post (lib/expenses/book.ts bookLine): booked in Bookamat
+// but not recorded in Mado ('db_write': the line not marked, the booking not noted, or noted at
+// something else), or sent without Bookamat's answer ('unconfirmed'). Not „nicht gebucht“: the
+// line stays open with its attempt on „Kontoauszug“, where booking it again looks in Bookamat
+// first — booked again by hand it would be booked twice (9d review).
+export const UNSETTLED_CODES: readonly string[] = ['db_write', 'unconfirmed']
+
+// Every text of a line's outcome reaches Claude (get_action_status) with its IBANs cut, as
+// prepare's refusals and the list do: a line from an account that is not a business account names
+// that account (9d review)
 export function lineOutcome(r: LineResult): LineOutcome {
   switch (r.status) {
     case 'booked':
       return {
-        id: r.id, status: 'booked', booking_id: r.bookingId, year: r.year, date: r.date, title: r.title, receipt_error: r.receiptError,
-        ...(r.corrections.length ? { corrections: r.corrections } : {}), ...(r.recovered ? { recovered: true as const } : {}),
+        id: r.id, status: 'booked', booking_id: r.bookingId, year: r.year, date: r.date, title: r.title, receipt_error: r.receiptError === null ? null : cutIbans(r.receiptError),
+        ...(r.corrections.length ? { corrections: r.corrections.map(cutIbans) } : {}), ...(r.recovered ? { recovered: true as const } : {}),
       }
     case 'duplicate':
-      return { id: r.id, status: 'not_booked', code: r.existing.certain ? 'duplicate' : 'possible_duplicate', reason: dupText(r.existing) }
+      return { id: r.id, status: 'not_booked', code: r.existing.certain ? 'duplicate' : 'possible_duplicate', reason: cutIbans(dupText(r.existing)) }
     case 'skipped':
-      return { id: r.id, status: 'not_booked', code: 'skipped', reason: r.reason }
+      return { id: r.id, status: 'not_booked', code: 'skipped', reason: cutIbans(r.reason) }
     case 'error':
-      return { id: r.id, status: 'not_booked', code: r.code ?? 'error', reason: r.error, ...(r.corrections?.length ? { corrections: r.corrections } : {}) }
+      if (r.code && UNSETTLED_CODES.includes(r.code)) return { id: r.id, status: 'unsettled', code: r.code, reason: cutIbans(r.error) }
+      return { id: r.id, status: 'not_booked', code: r.code ?? 'error', reason: cutIbans(r.error), ...(r.corrections?.length ? { corrections: r.corrections.map(cutIbans) } : {}) }
     // A run books or says why not; a dry run's answer never comes back from it
     case 'dry_run':
       return { id: r.id, status: 'not_booked', code: 'not_run', reason: 'Nicht gebucht' }
@@ -192,22 +205,25 @@ export function lineOutcome(r: LineResult): LineOutcome {
 
 /**
  * What came of a run: done whatever each line's outcome, also when nothing was booked — „N von M
- * gebucht“, then each line booked (#id, year; a Beleg not attached said) or not booked with its
- * reason. English for Claude, the report in the owner's language on the approval page.
+ * gebucht“, then each line booked (#id, year; a Beleg not attached said), not booked with its
+ * reason, or not settled (Bookamat may have it: settled on „Kontoauszug“, never by hand). English
+ * for Claude, the report in the owner's language on the approval page.
  */
 export function batchOutcome(ctx: ServiceContext, results: readonly LineResult[]): ActionOutcome {
   const lines = results.map(lineOutcome)
   const booked = lines.filter(l => l.status === 'booked')
-  const notBooked = lines.length - booked.length
+  const notBooked = lines.filter(l => l.status === 'not_booked').length
+  const unsettled = lines.filter(l => l.status === 'unsettled').length
   const unattached = booked.filter(l => l.receipt_error).length
   const report: Worded[] = [notice('mcp.approve.result.expenses', { booked: booked.length, total: lines.length })]
   if (notBooked) report.push(notice(notBooked === 1 ? 'mcp.approve.result.expensesNotBookedOne' : 'mcp.approve.result.expensesNotBooked', { count: notBooked }))
   const warnings: Worded[] = []
+  if (unsettled) warnings.push(notice(unsettled === 1 ? 'mcp.approve.result.expensesUnsettledOne' : 'mcp.approve.result.expensesUnsettled', { count: unsettled }))
   if (unattached) warnings.push(notice(unattached === 1 ? 'mcp.approve.result.expensesBelegOne' : 'mcp.approve.result.expensesBeleg', { count: unattached }))
   report.push(...warnings)
   return {
     summary: report.map(w => word(ctx.t, 'en', w)).join(' '),
-    data: { booked: booked.length, total: lines.length, lines, report, statement_url: appUrl(STATEMENT_PATH) },
+    data: { booked: booked.length, total: lines.length, unsettled, lines, report, statement_url: appUrl(STATEMENT_PATH) },
     ...(warnings.length ? { warnings: warnings.map(w => word(ctx.t, 'en', w)) } : {}),
   }
 }

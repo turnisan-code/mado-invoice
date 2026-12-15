@@ -7,10 +7,10 @@ import './owner'
 // the page and the batch. Made-up accounts, names, IBANs, amounts and credentials only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
+import { fakeSupabase, hasFilter, selected, type Op } from '@/lib/__tests__/fake-supabase'
 import { resetGate } from '@/lib/bookamat-gate'
 import { bookLines, EntryError, LINE_TEXT, type LineSettings } from '../book'
-import { lineHold, pageHold, prepareBatch, purposeOf, readBatchState, type BatchLine } from '../batch'
+import { cutIbans, lineHold, pageHold, prepareBatch, purposeOf, readBatchState, type BatchLine } from '../batch'
 import { analyseStored, type LineView } from '../statement'
 import { fieldUnsure, lineOnPage, openUnsure, receiptUnsure, UNSURE_FIELDS, wholeUnsure, type UnsureField } from '../line-state'
 import { payloadFingerprint } from '../fingerprint'
@@ -136,12 +136,13 @@ function setup(world: World) {
   const db = fakeSupabase((op: Op) => {
     if (op.action !== 'select') return { error: null }
     if (op.table === 'bank_lines') {
+      // Only the columns selected: the batch's stamp is what the code reads (updated_at)
       const ids = inFilter(op, 'id')
-      if (ids) return { data: world.lines.filter(l => ids.includes(l.id)) }
-      if (hasFilter(op, 'eq', 'status', 'open')) return { data: world.lines.filter(l => l.status === 'open') }
-      return { data: world.lines }
+      if (ids) return { data: selected(op, world.lines.filter(l => ids.includes(l.id))) }
+      if (hasFilter(op, 'eq', 'status', 'open')) return { data: selected(op, world.lines.filter(l => l.status === 'open')) }
+      return { data: selected(op, world.lines) }
     }
-    if (op.table === 'booking_rules') return { data: RULES }
+    if (op.table === 'booking_rules') return { data: selected(op, RULES) }
     if (op.table === 'documents') return { data: world.documents ?? [] }
     if (op.table === 'payments') return { data: [] }
     if (op.table === 'bookamat_bookings') {
@@ -413,6 +414,24 @@ describe('9d: a batch takes only what the page ticks by itself and the booking t
       'Abbuchung Überweisung | Agentur Beispiel GmbH | Ref …3201 danke')
     assert.equal(purposeOf({ reference: 'Bezahlung Karte MC/900002086|MUSTER SOFTWARE DUBLIN' }), 'Bezahlung Karte MC/900002086 | MUSTER SOFTWARE DUBLIN')
     assert.equal(purposeOf({ reference: '' }), '')
+    // An IBAN the bank's 57-character lines split is cut whole; one that ends a line keeps the break
+    assert.equal(purposeOf({ reference: 'Abbuchung Konto AT6119043002|34573201 Rechnung 12' }), 'Abbuchung Konto …3201 Rechnung 12')
+    assert.equal(purposeOf({ reference: 'Abbuchung Konto AT611904300234573201|Miete Juni' }), 'Abbuchung Konto …3201 | Miete Juni')
+  })
+
+  test('an IBAN is cut however it is written: in groups of four, in lower case, as one word; ordinary words and references stay (9d review)', () => {
+    for (const [text, cut] of [
+      ['Umbuchung auf das andere Geschäftskonto AT99 0000 0000 0000 0777.', 'Umbuchung auf das andere Geschäftskonto …0777.'],
+      ['Lastschrift von at611904300234573201 laut Text', 'Lastschrift von …3201 laut Text'],
+      ['Konto AT000000000000000002 Testvermieter Max', 'Konto …0002 Testvermieter Max'],
+      ['GB29 NWBK 6016 1331 9268 19 London', '…6819 London'],
+      ['NL91 ABNA 0417 1643 00', '…4300'],
+      // As long as the country's IBAN, not the words after it
+      ['AT61 1904 3002 3457 3201 Bank Austria', '…3201 Bank Austria'],
+      ['KW12 Rechnung 2026 Miete Juni', 'KW12 Rechnung 2026 Miete Juni'],
+      ['Rechnung RE12 3456 7890 vom 15.06.', 'Rechnung RE12 3456 7890 vom 15.06.'],
+      ['Bezahlung Karte MC/900002086', 'Bezahlung Karte MC/900002086'],
+    ]) assert.equal(cutIbans(text), cut, text)
   })
 })
 

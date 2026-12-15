@@ -5,7 +5,8 @@
 -- Run it in the Supabase SQL editor (postgres role) after the migration, while no action runs (an
 -- action claimed in the last ten minutes refuses the approvals here, MI047, and the script stops on
 -- that error). The owner must be in app_users. Everything happens in one transaction that is rolled
--- back, so nothing stays behind (the owner's policy and approval-code setting included).
+-- back, so nothing stays behind (the owner's policy and its check, and the approval-code setting
+-- included).
 -- Sessions are simulated with `set local role` and request.jwt.claims, as in mcp_guards.sql:
 --   browser        the owner's browser at aal2, authenticator code entered a minute ago
 --   browser_stale  the same session, code entered an hour ago
@@ -98,7 +99,12 @@ do $$ begin
 end $$;
 
 -- ─── Preparing (Claude) ──────────────────────────────────────────────────────
+-- The checks below test mcp_create_action's and mcp_claim_action's own rule for a batch, not the
+-- policy's check (tested above): with that check dropped as the SQL editor's role, the policy says
+-- 'chat' for batches too, so the functions' generic branches would let one through (9d review).
 reset role;
+alter table public.settings drop constraint settings_mcp_confirm_policy_check;
+update public.settings set mcp_confirm_policy = '{"issue": "chat", "cancel": "chat", "book_expenses": "chat"}' where id is not null;
 select set_config('request.jwt.claims', current_setting('mcp_test.claude'), true);
 set local role authenticated;
 

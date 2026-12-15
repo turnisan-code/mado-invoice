@@ -9,7 +9,7 @@ import '@/lib/expenses/__tests__/owner'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
+import { fakeSupabase, hasFilter, selected, type Op } from '@/lib/__tests__/fake-supabase'
 import { resetGate } from '@/lib/bookamat-gate'
 import { LINE_TEXT, type LineSettings } from '@/lib/expenses/book'
 import { MAX_BOOK } from '@/lib/expenses/limits'
@@ -19,12 +19,13 @@ import {
   batchFingerprint, batchNotices, batchOutcome, bookExpensesAction, lineOutcome, pendingBatchLines, runDeadline, RUN_MS, STATEMENT_PATH,
   type CardLine,
 } from '@/lib/mcp/actions/book-expenses'
+import { notice } from '@/lib/mcp/actions/refuse'
 import { word, type Worded } from '@/lib/mcp/actions/words'
 import { appUrl } from '@/lib/mcp/config'
 import { McpToolError } from '@/lib/mcp/errors'
 import { READ_TOOLS } from '@/lib/mcp/tools/read'
 import {
-  ACTION_KINDS, APP_ONLY_KINDS, approvalChannels, codeAlways, isActionKind, preparedArgs,
+  ACTION_KINDS, APP_ONLY_KINDS, approvalChannels, approvalCode, codeAlways, isActionKind, preparedArgs,
   type ActionOutcome, type ServiceContext, type ToolContext,
 } from '@/lib/mcp/types'
 import type { BatchState } from '@/lib/expenses/batch'
@@ -101,6 +102,8 @@ type World = {
   linesFail?: boolean
   // Bookamat's lists of the year, where they differ from ACCOUNTS
   accounts?: Record<string, unknown[]>
+  // A line whose marking as booked fails, after its post and its record (a transient database error)
+  markFails?: string
 }
 
 let sent: string[] = []
@@ -121,20 +124,23 @@ function setup(world: World) {
   const db = fakeSupabase((op: Op) => {
     if (op.table === 'bank_lines' && op.action === 'select') {
       if (world.linesFail) return { error: { message: 'connection lost' } }
+      // Only the columns selected: the batch's stamp is what the code reads (updated_at)
       const ids = inFilter(op, 'id')
-      if (ids) return { data: world.lines.filter(l => ids.includes(l.id)) }
+      if (ids) return { data: selected(op, world.lines.filter(l => ids.includes(l.id))) }
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) {
-        return { data: world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2]) ?? null }
+        return { data: selected(op, world.lines.filter(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2]))[0] ?? null }
       }
-      if (hasFilter(op, 'eq', 'status', 'open')) return { data: world.lines.filter(l => l.status === 'open') }
-      return { data: world.lines }
+      if (hasFilter(op, 'eq', 'status', 'open')) return { data: selected(op, world.lines.filter(l => l.status === 'open')) }
+      return { data: selected(op, world.lines) }
     }
+    if (op.table === 'bank_lines' && op.action === 'update' && !op.returning && (op.values as { status?: string }).status === 'booked'
+      && world.markFails && hasFilter(op, 'eq', 'id', world.markFails)) return { error: { message: 'connection reset' } }
     if (op.table === 'bank_lines' && op.action === 'update' && op.returning) {
       const values = op.values as Record<string, unknown>
       if (values.bookamat_claim) return { data: [{ bookamat_pending: null }] }
       return { data: [{ id: 'x' }] }
     }
-    if (op.table === 'booking_rules') return { data: world.rules ?? RULES }
+    if (op.table === 'booking_rules') return { data: selected(op, world.rules ?? RULES) }
     if (op.table === 'mcp_actions' && op.action === 'select') return { data: (world.pending ?? []).map(args => ({ args })) }
     if (op.table === 'bookamat_bookings' && op.action === 'select') return { data: [] }
     if (op.action === 'select') return { data: [] }
@@ -404,7 +410,7 @@ describe('9d: the run books each line as pinned and reports each line', () => {
     const db = setup(world)
     return { db, outcome: await bookExpensesAction.execute(service(db, deadline), args) }
   }
-  type Data = { booked: number; total: number; lines: Record<string, unknown>[]; report: Worded[]; statement_url: string }
+  type Data = { booked: number; total: number; unsettled: number; lines: Record<string, unknown>[]; report: Worded[]; statement_url: string }
   const dataOf = (o: ActionOutcome) => o.data as Data
 
   test('every line booked: done, „2 von 2 gebucht“, each booking with its id and year', async () => {
@@ -505,13 +511,96 @@ describe('9d: the run books each line as pinned and reports each line', () => {
       { id: L_IN, status: 'error', error: 'Kaputt', code: 'unconfirmed' },
     ])
     const data = dataOf(outcome)
-    assert.deepEqual(data.lines.map(l => [l.status, l.code ?? null]), [['booked', null], ['not_booked', 'skipped'], ['not_booked', 'duplicate'], ['not_booked', 'unconfirmed']])
+    // An answer lost after the post: Bookamat may have the booking, so not „nicht gebucht“ (9d review)
+    assert.deepEqual(data.lines.map(l => [l.status, l.code ?? null]), [['booked', null], ['not_booked', 'skipped'], ['not_booked', 'duplicate'], ['unsettled', 'unconfirmed']])
+    assert.deepEqual([data.booked, data.unsettled, data.total], [1, 1, 4])
     assert.equal(data.lines[0].receipt_error, LINE_TEXT.receiptNotAttached)
     assert.match(String(data.lines[2].reason), /^Bereits gebucht: Bookamat hat „Software Abo 06\/2026“/)
-    assert.deepEqual(outcome.warnings, ['One booking has no receipt attached: attach it on its line on the bank statement page.'])
-    assert.equal(outcome.summary, '1 of 4 booked. 3 lines were not booked: each reason is given with its line. One booking has no receipt attached: attach it on its line on the bank statement page.')
+    const unsettled = 'One line’s booking is not settled: Bookamat may already have it. The line stays open on the bank statement page and is settled there as its reason says; do not book it by hand in Bookamat.'
+    assert.deepEqual(outcome.warnings, [unsettled, word(t, 'en', { key: 'mcp.approve.result.expensesBelegOne', vars: { count: 1 } })])
+    assert.equal(outcome.summary, `1 of 4 booked. 2 lines were not booked: each reason is given with its line. ${unsettled} ${outcome.warnings![1]}`)
     // A dry run's answer never comes back from a run; if it did, it is not booked
     assert.equal(lineOutcome({ id: L_RENT, status: 'dry_run' } as never).status, 'not_booked')
+  })
+})
+
+describe('9d review: a line Bookamat booked is never reported as not booked; IBANs in a run\'s reasons are cut', () => {
+  test('posted and recorded, but not marked as booked: „nicht abgeschlossen“ with its reason, not counted as booked nor as not booked', async () => {
+    const { args } = await prepared({ lines: [RENT, NET] }, [L_RENT, L_NET])
+    sent = []
+    const db = setup({ lines: [RENT, NET], markFails: L_RENT })
+    const outcome = await bookExpensesAction.execute(service(db), args)
+    const data = outcome.data as { booked: number; unsettled: number; total: number; lines: Record<string, unknown>[]; report: Worded[] }
+    assert.equal(posts(), 2)
+    // Both bookings are in Bookamat and in Mado's ledger
+    assert.equal(db.ops.filter(o => o.table === 'bookamat_bookings' && o.action === 'insert').length, 2)
+    const [rent, net] = data.lines
+    assert.deepEqual([rent.status, rent.code], ['unsettled', 'db_write'])
+    assert.match(String(rent.reason), /^In Bookamat gebucht \(#9001\) und vermerkt, die Zeile aber nicht als gebucht markiert/)
+    assert.equal(net.status, 'booked')
+    assert.deepEqual([data.booked, data.unsettled, data.total], [1, 1, 2])
+    assert.match(outcome.summary, /^1 of 2 booked\. One line’s booking is not settled: Bookamat may already have it\./)
+    assert.doesNotMatch(outcome.summary, /not booked/)
+    assert.deepEqual(data.report.map(w => word(makeT('de'), 'de', w)), [
+      '1 von 2 gebucht.',
+      'Bei einer Zeile ist die Buchung nicht abgeschlossen: Bookamat hat sie womöglich schon. Sie bleibt auf „Kontoauszug“ offen und wird dort geklärt, wie ihr Grund bei der Zeile sagt; nicht von Hand in Bookamat buchen.',
+    ])
+    // Two such lines: counted together
+    const two = batchOutcome(service(setup({ lines: [] })), [
+      { id: L_RENT, status: 'error', error: 'In Bookamat gebucht (#9001), in Mado aber nicht vermerkt (x) — erneut buchen vermerkt sie', code: 'db_write' },
+      { id: L_NET, status: 'error', error: LINE_TEXT.recordedElsewhere('9002'), code: 'db_write' },
+    ])
+    assert.match(two.summary, /^0 of 2 booked\. 2 lines’ bookings are not settled/)
+  })
+
+  test('a line the run refuses names its account\'s IBAN cut, as preparing does: Bookamat\'s account changed after preparing', async () => {
+    // A debit from an account that is a business account only as Bookamat's Zahlungsmittelkonto
+    const OTHER = 'AT480000000000000555'
+    const elsewhere = { ...NET, cells: [OTHER, ...NET.cells.slice(1)], statement_iban: OTHER }
+    const bank = (iban: string) => ({ ...ACCOUNTS, 'preferences/bankaccounts/': [{ id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }, { id: 42, name: 'Zweitkonto', iban }] })
+    const { args } = await prepared({ lines: [elsewhere], accounts: bank(OTHER) }, [L_NET])
+    sent = []
+    // Bookamat's Zahlungsmittelkonto now has another IBAN: the Mado state, and so the batch's fingerprint, is the same
+    const outcome = await bookExpensesAction.execute(service(setup({ lines: [elsewhere], accounts: bank('AT480000000000000556') })), args)
+    const [line] = (outcome.data as { lines: Record<string, unknown>[] }).lines
+    assert.deepEqual([line.status, line.code], ['not_booked', 'not_business_account'])
+    assert.equal(line.reason, LINE_TEXT.notBusiness('…0555'))
+    assert.ok(!JSON.stringify(outcome).includes(OTHER))
+    assert.equal(posts(), 0)
+  })
+})
+
+describe('9d review: a Beleg the run did not attach is attached on the approval card itself', () => {
+  test('the card offers „Beleg anhängen“ at each booked line without its Beleg, as „Kontoauszug“ does, and the texts send the owner there: without the statement\'s file „Kontoauszug“ lists only open lines', () => {
+    const keys = ['mcp.approve.result.expensesBelegOne', 'mcp.approve.result.expensesBeleg', 'mcp.approve.notices.expensesBelegAfter'] as const
+    for (const key of keys) {
+      assert.doesNotMatch(word(makeT('de'), 'de', notice(key, { count: 2 })), /Kontoauszug/, key)
+      assert.doesNotMatch(word(t, 'en', notice(key, { count: 2 })), /bank statement/, key)
+    }
+    assert.ok(word(makeT('de'), 'de', notice(keys[0])).includes(`„${makeT('de')('expenses.attach')}“`))
+    assert.ok(word(t, 'en', notice(keys[0])).includes(`“${t('expenses.attach')}”`))
+    // The card (React, read here): the button at each booked line with a Beleg not attached, posting
+    // to the route „Kontoauszug“'s own button posts to
+    const view = readFileSync(new URL('../../../app/mcp/approve/ActionView.tsx', import.meta.url), 'utf8')
+    assert.match(view, /\{o\.receipt_error \? <AttachBeleg lineId=\{text\(o\.id\)\} \/> : null\}/)
+    const button = readFileSync(new URL('../../../app/mcp/approve/AttachBeleg.tsx', import.meta.url), 'utf8')
+    assert.match(button, /fetch\(`\/api\/bank-lines\/\$\{lineId\}\/attach`, \{ method: 'POST' \}\)/)
+    assert.match(button, /t\('expenses\.attach'\)/)
+    const page = readFileSync(new URL('../../../components/bank/ExpenseLines.tsx', import.meta.url), 'utf8')
+    assert.match(page, /post\(`\/api\/bank-lines\/\$\{v\.line\.id\}\/attach`\)/)
+  })
+})
+
+describe('9d review: a batch whose run did not report back', () => {
+  test('the page says where its lines stand — no document to check — and links „Kontoauszug“, where a line caught mid-post is „Versuch offen“', () => {
+    const deT = makeT('de')
+    assert.match(deT('mcp.approve.unknownInfoExpenses'), new RegExp(`„Kontoauszug“ als „${deT('expenses.pill.pending')}“`))
+    assert.match(t('mcp.approve.unknownInfoExpenses'), new RegExp(`“${t('expenses.pill.pending')}” on the bank statement page`))
+    assert.doesNotMatch(deT('mcp.approve.unknownInfoExpenses'), /Beleg prüfen/)
+    // The page (React, read here)
+    const page = readFileSync(new URL('../../../app/mcp/approve/[id]/page.tsx', import.meta.url), 'utf8')
+    assert.match(page, /state === 'unknown' && \(row\.kind === 'book_expenses'\s*\?/)
+    assert.match(page, /\{t\('mcp\.approve\.unknownInfoExpenses'\)\}\{' '\}\s*<Link href=\{STATEMENT_PATH\}/)
   })
 })
 
@@ -537,9 +626,30 @@ describe('9d: a batch is always approved in Mado, with a code', () => {
     const getContext = READ_TOOLS.find(d => d.name === 'get_context')!
     const settings = { ...SETTINGS, mcp_confirm_policy: { issue: 'chat', book_expenses: 'chat' }, mcp_approval_totp: false }
     const { data } = await getContext.run({}, tool(setup({ lines: [] }), settings))
-    const connection = data.connection as { approval: Record<string, string>; approval_code_required: boolean }
+    const connection = data.connection as { approval: Record<string, string>; approval_code_required: Record<string, boolean> }
     assert.equal(connection.approval.book_expenses, 'app')
     assert.equal(connection.approval.issue, 'chat')
     assert.equal(connection.approval.send_email, 'app')
+    // The code per kind: the owner's setting (off here), and always for a batch (9d review)
+    assert.deepEqual(connection.approval_code_required, {
+      issue: false, issue_and_send: false, send_email: false, send_reminder: false, storno: false, cancel: false, delete: false, bookamat_sync: false, book_expenses: true,
+    })
+    const on = await getContext.run({}, tool(setup({ lines: [] }), { ...settings, mcp_approval_totp: true }))
+    assert.ok(Object.values((on.data.connection as { approval_code_required: Record<string, boolean> }).approval_code_required).every(Boolean))
+  })
+
+  test('approving a batch in Mado checks the code whatever the owner\'s setting: approveAction and the page ask approvalCode (9d review)', () => {
+    assert.equal(approvalCode('book_expenses', false), true)
+    assert.equal(approvalCode('book_expenses', true), true)
+    assert.equal(approvalCode('issue', false), false)
+    assert.equal(approvalCode('issue', true), true)
+    // confirm.ts and the page need the PDF renderer and React: read here. The code is checked
+    // before the claim, the only call of checkCode, whenever approvalCode asks for it
+    const confirm = readFileSync(new URL('../confirm.ts', import.meta.url), 'utf8')
+    assert.match(confirm, /if \(approvalCode\(row\.kind, requireCode\)\) \{\s*const check = await checkCode\(\)/)
+    assert.equal(confirm.match(/checkCode\(\)/g)?.length, 1)
+    assert.ok(confirm.indexOf('approvalCode(row.kind, requireCode)') < confirm.indexOf("rpc('mcp_approve_action'"))
+    const page = readFileSync(new URL('../../../app/mcp/approve/[id]/page.tsx', import.meta.url), 'utf8')
+    assert.match(page, /<ApproveForm id=\{row\.id\} requireCode=\{approvalCode\(row\.kind, settings\?\.mcp_approval_totp !== false\)\}/)
   })
 })

@@ -5,10 +5,11 @@ import { getT } from '@/lib/i18n/server'
 import { makeT } from '@/lib/i18n'
 import { isUuid } from '@/lib/auth'
 import { actionKind } from '@/lib/mcp/actions'
+import { STATEMENT_PATH } from '@/lib/mcp/actions/book-expenses'
 import { ownerHold, type OwnerHold } from '@/lib/mcp/actions/common'
 import { isWorded, word } from '@/lib/mcp/actions/words'
 import { actionState, readAction } from '@/lib/mcp/confirm'
-import { codeAlways, type ServiceContext } from '@/lib/mcp/types'
+import { approvalCode, type ServiceContext } from '@/lib/mcp/types'
 import type { Settings } from '@/types'
 import { ActionPreview, ActionResult, Notices, StateBadge, wordedList } from '../ActionView'
 import ApproveForm from './ApproveForm'
@@ -111,9 +112,17 @@ export default async function ApprovalPage({ params }: { params: Promise<{ id: s
           )
       )}
       {/* A batch of statement lines always takes a code (Q4 (a)), as approveAction and the database insist */}
-      {state === 'pending' && <ApproveForm id={row.id} requireCode={settings?.mcp_approval_totp !== false || codeAlways(row.kind)} canApprove={!changed && !revoked} />}
+      {state === 'pending' && <ApproveForm id={row.id} requireCode={approvalCode(row.kind, settings?.mcp_approval_totp !== false)} canApprove={!changed && !revoked} />}
       {state === 'running' && <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('mcp.approve.runningInfo')}</p>}
-      {state === 'unknown' && <p className="text-sm text-amber-700 dark:text-amber-400">{t('mcp.approve.unknownInfo')}</p>}
+      {/* A batch has no document to check: its lines say what came of it, on „Kontoauszug“ (9d review) */}
+      {state === 'unknown' && (row.kind === 'book_expenses'
+        ? (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            {t('mcp.approve.unknownInfoExpenses')}{' '}
+            <Link href={STATEMENT_PATH} className="font-medium underline underline-offset-2">{t('mcp.approve.expenses.statementLink')}</Link>
+          </p>
+        )
+        : <p className="text-sm text-amber-700 dark:text-amber-400">{t('mcp.approve.unknownInfo')}</p>)}
       {state === 'rejected' && <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('mcp.approve.rejectedInfo')}</p>}
       {state === 'expired' && <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('mcp.approve.expiredInfo')}</p>}
     </div>

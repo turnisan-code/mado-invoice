@@ -17,6 +17,7 @@ import { clearGoogleTokens, getAuthorizedGoogle, isGoogleAuthError } from '@/lib
 import { GOOGLE_REAUTH_CODE, GOOGLE_REAUTH_MESSAGE } from '@/lib/google/reauth'
 import { isBookamatConfigured, isGoogleExpired } from '@/lib/public-settings'
 import { autoSyncBookamat, type AutoSyncResult } from '@/lib/bookamat'
+import { pruneActions } from '@/lib/mcp/oauth/store'
 
 export const maxDuration = 60
 
@@ -63,6 +64,9 @@ export async function GET(req: NextRequest) {
 
   // Flip past-due invoices to 'overdue' first; reminders below only see that status.
   await markOverdueInvoices(supabase)
+
+  // What Claude prepared, kept 90 days at most for every connection (lib/mcp/oauth/store.ts)
+  await pruneActions(supabase).catch(err => console.error('[cron/reminders] pruning Claude\'s actions failed:', err?.code, err?.message))
 
   const { data: settingsRow } = await supabase.from('settings').select('*').single()
   const settings = settingsRow as Settings | null

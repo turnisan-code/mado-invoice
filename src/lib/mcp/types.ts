@@ -29,6 +29,11 @@ export const APP_ONLY_KINDS: readonly McpActionKind[] = ['book_expenses']
 
 export const codeAlways = (kind: McpActionKind): boolean => APP_ONLY_KINDS.includes(kind)
 
+// Whether approving `kind` in Mado asks for the authenticator code: the owner's setting
+// (mcp_approval_totp, `ownerCode`), and always for a batch of statement lines. What approveAction
+// checks, the approval page asks for and get_context tells Claude (9d review).
+export const approvalCode = (kind: McpActionKind, ownerCode: boolean): boolean => ownerCode || codeAlways(kind)
+
 // How each kind is approved, as get_context tells Claude: the owner's policy for the kinds it sets,
 // and 'app' for the rest.
 export function approvalChannels(policy: McpConfirmPolicy): Record<McpActionKind, McpApproval> {
@@ -36,6 +41,11 @@ export function approvalChannels(policy: McpConfirmPolicy): Record<McpActionKind
     ...Object.fromEntries(ACTION_KINDS.map(kind => [kind, policy[kind] === 'chat' ? 'chat' : 'app'])),
     ...Object.fromEntries(APP_ONLY_KINDS.map(kind => [kind, 'app'])),
   } as Record<McpActionKind, McpApproval>
+}
+
+// Per kind, whether approving it in Mado asks for the authenticator code (approvalCode)
+export function approvalCodes(ownerCode: boolean): Record<McpActionKind, boolean> {
+  return Object.fromEntries([...ACTION_KINDS, ...APP_ONLY_KINDS].map(kind => [kind, approvalCode(kind, ownerCode)])) as Record<McpActionKind, boolean>
 }
 
 // The connection a request came in on, as mcp_authenticate returned it. Never carries a token.

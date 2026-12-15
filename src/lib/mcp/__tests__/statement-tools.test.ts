@@ -22,6 +22,7 @@ import { answerLine, ANSWER_ACCOUNTS, STATEMENT_PATH, type CardLine } from '@/li
 import { appUrl, approveUrl, MAX_RESULT_CHARS, MCP_SCOPES, STATEMENT_SCOPE, type McpScope } from '@/lib/mcp/config'
 import { McpToolError, toToolError } from '@/lib/mcp/errors'
 import { protectedResourceMetadata, authorizationServerMetadata } from '@/lib/mcp/oauth/metadata'
+import { ACTION_KEEP_DAYS, pruneActions } from '@/lib/mcp/oauth/store'
 import { parseScopes } from '@/lib/mcp/oauth/request'
 import { englishPreview } from '@/lib/mcp/prepare'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
@@ -314,6 +315,20 @@ describe('9d: list_statement_lines pages in (booked_on, id) order, within a bank
     assert.match(result.summary, /none from offset 9/)
   })
 
+  test('a stored line whose cells no longer read is left out as on the page, and paging goes on after it, never back (9d review)', async () => {
+    const UNREADABLE = bankLine(uuid(0xf9), 'Abbuchung Lastschrift|MUSTER NETZ Rechnung', -10, { booked_on: '2026-06-20', cells: ['kaputt'] })
+    const lines = [dated(1, '2026-05-02'), UNREADABLE, dated(9, '2026-07-30')]
+    // A page of only that line: empty, and the next one goes on past it
+    const only = await list({ lines }, { offset: 1, limit: 1 })
+    assert.deepEqual([only.data.lines, only.data.next_offset], [[], 2])
+    assert.match(only.result.summary, /^3 open debits; showing 2–2\. /)
+    const last = await list({ lines }, { offset: only.data.next_offset!, limit: 1 })
+    assert.deepEqual([last.data.lines.map(l => l.date), last.data.next_offset], [['2026-07-30'], null])
+    // Within a page: the page counts it as taken
+    const first = await list({ lines }, { offset: 0, limit: 2 })
+    assert.deepEqual([first.data.lines.map(l => l.date), first.data.next_offset], [['2026-05-02'], 2])
+  })
+
   test('only a bank-date range: its lines, counted and paged on their own', async () => {
     const { data, result } = await list({ lines: LINES }, { date_from: '2026-06-01', date_to: '2026-06-30' })
     assert.deepEqual(data.lines.map(l => l.date), ['2026-06-01', '2026-06-01', '2026-06-10', '2026-06-20', '2026-06-30'])
@@ -561,5 +576,18 @@ describe('9d: the permission „Kontoauszug“ and tools/list', () => {
     assert.match(en.bankImport.privacy, /keeps its card .* with the action, for up to 90 days\.$/)
     assert.match(de.bankImport.privacy, /bekommt dein Claude-Chat \(Anthropic\) die offenen Abbuchungen/)
     assert.match(de.bankImport.privacy, /bis zu 90 Tage lang\.$/)
+  })
+
+  test('… and kept no longer: the daily cron prunes every connection\'s actions before 90 days (9d review)', async () => {
+    const db = fakeSupabase(() => ({ error: null }))
+    const now = Date.parse('2026-12-15T08:00:00Z')
+    await pruneActions(db.client, now)
+    assert.equal(ACTION_KEEP_DAYS, 90)
+    // Every connection's, not only one that still prepares
+    assert.deepEqual(db.ops.map(o => [o.table, o.action, o.filters]), [['mcp_actions', 'delete', [['lt', 'created_at', '2026-09-17T08:00:00.000Z']]]])
+    // Before anything that may end the daily run early; the run is daily
+    const cron = readFileSync(new URL('../../../app/api/cron/reminders/route.ts', import.meta.url), 'utf8')
+    assert.ok(cron.includes('await pruneActions(supabase)') && cron.indexOf('await pruneActions(supabase)') < cron.indexOf(".from('settings')"))
+    assert.match(readFileSync(new URL('../../../../vercel.json', import.meta.url), 'utf8'), /"path": "\/api\/cron\/reminders",\s*"schedule": "0 8 \* \* \*"/)
   })
 })

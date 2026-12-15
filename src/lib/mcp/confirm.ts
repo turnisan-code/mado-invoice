@@ -14,7 +14,7 @@ import { approveUrl } from './config'
 import { sha256Hex } from './crypto'
 import { McpToolError, toToolError, type ToolError } from './errors'
 import { argsHash, englishPreview, MAX_LABEL_CHARS, newActionHandle, prepareWith } from './prepare'
-import { codeAlways, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
+import { approvalCode, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
 
 // Preparing lives in prepare.ts (9d: a tool of one kind loads without the others); its helpers are
 // still found here.
@@ -166,7 +166,7 @@ export type ApproveResult =
 // The owner approved in Mado (cookie session, never a Claude one: the database refuses those).
 // The state is compared first, so a changed document is reported before a code is asked for;
 // then the authenticator code (`requireCode`: the owner's setting; a batch of statement lines asks
-// for it whatever the setting, codeAlways), the atomic claim, and the run with the owner's
+// for it whatever the setting, approvalCode), the atomic claim, and the run with the owner's
 // session. 'busy': another action runs (MI047, one at a time); nothing was claimed and this one can
 // be approved again once that one has finished.
 export async function approveAction(
@@ -194,7 +194,7 @@ export async function approveAction(
   }
   if (fingerprint !== row.fingerprint) return { ok: false, reason: 'state_changed' }
 
-  if (requireCode || codeAlways(row.kind)) {
+  if (approvalCode(row.kind, requireCode)) {
     const check = await checkCode()
     if (check !== 'ok') return { ok: false, reason: check === 'no_factor' ? 'no_factor' : 'invalid_code' }
   }

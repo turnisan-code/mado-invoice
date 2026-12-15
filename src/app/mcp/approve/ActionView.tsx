@@ -9,6 +9,7 @@ import { errorText, isWorded, word, type Worded } from '@/lib/mcp/actions/words'
 import type { ActionState } from '@/lib/mcp/confirm'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import type { McpAction } from '@/types'
+import AttachBeleg from './AttachBeleg'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {})
@@ -315,13 +316,22 @@ function ExpenseOutcomes({ data, preview, t, lang }: { data: Obj; preview: Obj; 
                   {t('mcp.approve.expenses.booked', { id: text(o.booking_id), year: num(o.year) })}
                   {o.recovered === true && <span className={labelCls}> · {t('mcp.approve.expenses.recovered')}</span>}
                   {o.receipt_error ? <span className="block text-amber-800 dark:text-amber-300">{text(o.receipt_error)}</span> : null}
+                  {/* Its Beleg attached here: „Kontoauszug“ without the statement's file lists only open lines (9d review) */}
+                  {o.receipt_error ? <AttachBeleg lineId={text(o.id)} /> : null}
                 </span>
               )
-              : (
-                <span className="block text-red-800 dark:text-red-300">
-                  {t('mcp.approve.expenses.notBooked')}: {text(o.reason)}
-                </span>
-              )}
+              : o.status === 'unsettled'
+                // Bookamat may have it: never shown as not booked (UNSETTLED_CODES)
+                ? (
+                  <span className="block text-amber-800 dark:text-amber-300">
+                    {t('mcp.approve.expenses.unsettled')}: {text(o.reason)}
+                  </span>
+                )
+                : (
+                  <span className="block text-red-800 dark:text-red-300">
+                    {t('mcp.approve.expenses.notBooked')}: {text(o.reason)}
+                  </span>
+                )}
           </li>
         )
       })}

@@ -209,18 +209,26 @@ const listStatementLines = defineTool({
       ? de('expenses.accountsMissing', { year, error: view.accountsErrors[year] }) : LINE_TEXT.accounts(year))
     const lines: StatementLine[] = []
     let chars = 0
+    // How many of the chosen lines this page takes: the analysis leaves out a stored line whose
+    // cells no longer read (as the page does), and the next page goes on after it, not before it
+    // (9d review)
+    const at = new Map(chosen.map((l, i) => [l.id, i]))
+    let taken = chosen.length
     for (const v of view.lines) {
       const p = lineOnPage(v, v.line.review ?? {}, year => view.accounts[year] ?? null, listsMissing)
       const line = statementLine(p, lineHold(v.line, now, inOtherBatch) ?? pageHold(p), view.acknowledged?.[v.line.id])
       chars += JSON.stringify(line).length + 1
-      if (lines.length && chars > LIST_BUDGET) break
+      if (lines.length && chars > LIST_BUDGET) {
+        taken = at.get(v.line.id) ?? lines.length
+        break
+      }
       lines.push(line)
     }
-    const end = args.offset + lines.length
+    const end = args.offset + taken
     const ready = lines.filter(l => l.may_prepare)
     const sum = ready.reduce((s, l) => s + Math.abs(l.amount), 0)
     return {
-      summary: `${inRange.length} open debits${range}${lines.length === inRange.length ? '' : `; showing ${args.offset + 1}–${end}`}. `
+      summary: `${inRange.length} open debits${range}${args.offset === 0 && end === inRange.length ? '' : `; showing ${args.offset + 1}–${end}`}. `
         + `${ready.length} of the ${lines.length} shown can be prepared (EUR ${sum.toFixed(2)}).`,
       data: {
         lines,
@@ -241,7 +249,7 @@ const PREPARE: ToolHints = { readOnlyHint: true, destructiveHint: false, idempot
 const prepareExpenseBooking = defineTool({
   name: 'prepare_expense_booking',
   title: 'Prepare: book bank statement lines',
-  description: `Prepare booking 1 to ${MAX_BOOK} open debits of the bank statement in Bookamat, each exactly as Mado's „N buchen“ would book it. Pass the ids of lines list_statement_lines shows with may_prepare: true („Bereit“), each once. Mado checks each line again with the booking's own dry run (Bookamat's accounts and bookings): if any line cannot be batched, nothing is prepared and each refused line comes with its reason in the owner's German (details.lines), Bookamat busy or at its limit included; prepare again without it, or let the owner settle it in Mado. Nothing is booked yet: it returns a confirmation_id, the label, an approve_url and a compact preview (per line its date, payee, amount, accounts and Beleg). Approval is always in Mado, with the owner's authenticator code, never in the chat: show the owner the label and the approve_url exactly as returned. Then read the outcome with get_action_status (per line: booked with its Bookamat id, or not booked with the reason); never call confirm_action for it. A batch expires after 15 minutes, and a line changed meanwhile stops the approval: list and prepare again. Needs the permission „Kontoauszug“ (mado:statement) besides this one. Claude changes nothing on a line.`,
+  description: `Prepare booking 1 to ${MAX_BOOK} open debits of the bank statement in Bookamat, each exactly as Mado's „N buchen“ would book it. Pass the ids of lines list_statement_lines shows with may_prepare: true („Bereit“), each once. Mado checks each line again with the booking's own dry run (Bookamat's accounts and bookings): if any line cannot be batched, nothing is prepared and each refused line comes with its reason in the owner's German (details.lines), Bookamat busy or at its limit included; prepare again without it, or let the owner settle it in Mado. Nothing is booked yet: it returns a confirmation_id, the label, an approve_url and a compact preview (per line its date, payee, amount, accounts and Beleg). Approval is always in Mado, with the owner's authenticator code, never in the chat: show the owner the label and the approve_url exactly as returned. Then read the outcome with get_action_status (per line: booked with its Bookamat id; not booked, with the reason; or unsettled: Bookamat may already have it, the owner settles it on the statement page and must not book it by hand); never call confirm_action for it. A batch expires after 15 minutes, and a line changed meanwhile stops the approval: list and prepare again. Needs the permission „Kontoauszug“ (mado:statement) besides this one. Claude changes nothing on a line.`,
   scope: 'mado:irreversible',
   inputSchema: z.object({
     line_ids: z.array(z.uuid()).min(1).max(MAX_BOOK).describe('Statement line ids from list_statement_lines (may_prepare: true), each once.'),
