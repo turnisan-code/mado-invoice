@@ -1,16 +1,17 @@
 // What the irreversible action kinds share: the long-run rule, refusals worded for Claude, the
 // email fields and the state rows their fingerprints hash.
 import { z } from 'zod'
-import type { DictKey, TFn, TranslateVars } from '@/lib/i18n'
+import type { DictKey, TFn } from '@/lib/i18n'
 import { clientAddresses } from '@/lib/services/email-compose'
 import { PRINTED_CLIENT_COLUMNS } from '@/lib/services/issue'
 import { isPlainAddress, parseEmailList } from '@/lib/templates'
 import { orderItems } from '@/lib/utils/document'
 import type { DocumentType, Settings } from '@/types'
 import { clientUrl, documentUrl, LONG_ACTION_DOCUMENTS, TOOL_DEADLINE_MS } from '../config'
-import { McpToolError, toToolError, type McpErrorCode } from '../errors'
+import { McpToolError, toToolError } from '../errors'
 import { cents, exact, fourDecimals } from '../fingerprint'
 import type { ServiceContext, ToolContext } from '../types'
+import { refuse, notice } from './refuse'
 import { isWorded, type StoredError, type Worded } from './words'
 
 // Claude Code gives up when no byte arrives within 60 s: what may take longer is approved and run
@@ -19,13 +20,8 @@ export function mayOutlastClient(ctx: ToolContext, { documents = 1, bookamat = f
   return TOOL_DEADLINE_MS[ctx.grant.clientKind] < 60_000 && (bookamat || documents > LONG_ACTION_DOCUMENTS)
 }
 
-// The refusal keeps its dictionary key (`worded`), so a failure stored with an action reads in the
-// owner's language on the approval page; Claude gets the English message.
-export function refuse(ctx: ServiceContext, key: DictKey, vars?: TranslateVars, code: McpErrorCode = 'invalid_input', details?: Record<string, unknown>): McpToolError {
-  return Object.assign(new McpToolError(code, { message: ctx.t(key, vars), ...(details ? { details } : {}) }), { worded: notice(key, vars) })
-}
-
-export const notice = (key: DictKey, vars?: Worded['vars']): Worded => ({ key, ...(vars ? { vars } : {}) })
+// A refusal worded for Claude and the approval page, and a notice (refuse.ts)
+export { notice, refuse }
 
 // A failure as it is stored with an action (its result or its error): the English ToolError, plus
 // the dictionary key of a refusal.

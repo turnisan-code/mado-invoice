@@ -2,6 +2,7 @@
 // approval page in Mado). A kind without an entry cannot be prepared.
 import type { McpActionKind } from '@/types'
 import type { AnyActionKind } from '../types'
+import { bookExpensesAction } from './book-expenses'
 import { bookamatSyncAction } from './bookamat-sync'
 import { cancelAction } from './cancel'
 import { deleteAction } from './delete'
@@ -20,6 +21,8 @@ export const ACTIONS: Partial<Record<McpActionKind, AnyActionKind>> = {
   cancel: cancelAction,
   delete: deleteAction,
   bookamat_sync: bookamatSyncAction,
+  // A batch of statement lines (9d): always approved in Mado, not in the owner's policy (ACTION_KINDS)
+  book_expenses: bookExpensesAction,
 }
 
 export function actionKind(kind: string): AnyActionKind | null {

@@ -147,10 +147,12 @@ create table settings (
   -- Claude connector (20261105_mcp.sql): per action kind 'app' (approve in Mado, also for a kind
   -- not listed) or 'chat' (Claude's own prompt), and whether approving in Mado asks for a current
   -- authenticator code. A Claude session can change neither, nor insert or delete this row
-  -- (settings_mcp_guard, MI040).
+  -- (settings_mcp_guard, MI040). A batch of statement lines ('book_expenses', 20261215_mcp_expenses.sql)
+  -- is never 'chat': it is always approved in Mado, with a current code.
   mcp_confirm_policy          jsonb not null default '{}' constraint settings_mcp_confirm_policy_check check (
                                 jsonb_typeof(mcp_confirm_policy) = 'object'
-                                and not jsonb_path_exists(mcp_confirm_policy, '$.* ? (@.type() != "string" || (@ != "app" && @ != "chat"))')),
+                                and not jsonb_path_exists(mcp_confirm_policy, '$.* ? (@.type() != "string" || (@ != "app" && @ != "chat"))')
+                                and (mcp_confirm_policy ->> 'book_expenses') is distinct from 'chat'),
   mcp_approval_totp           boolean not null default true
 );
 
@@ -1979,6 +1981,10 @@ create policy "owner" on project_expenses for all to authenticated using (is_app
 -- Mado (the default, with a current authenticator code unless settings.mcp_approval_totp is off)
 -- or in the Claude app when the owner set that kind to 'chat'. MI040–MI043 are worded by the app
 -- (lifecycleErrorMessage); 'rate_limited' and 'too_many_pending' are plain exceptions.
+-- 20261215_mcp_expenses.sql: a batch of statement lines Claude prepared ('book_expenses', 9d) is
+-- always approved in Mado, with a current authenticator code also while mcp_approval_totp is off;
+-- it is never stored as 'chat' nor claimed by Claude (mcp_create_action, mcp_claim_action,
+-- mcp_approve_action, settings_mcp_confirm_policy_check).
 
 -- ─── Grants, codes, tokens ───────────────────────────────────────────────────
 create table public.mcp_grants (
@@ -2046,7 +2052,8 @@ create table public.mcp_actions (
   handle_hash     text not null unique,
   grant_id        uuid not null references public.mcp_grants(id) on delete cascade,
   kind            text not null constraint mcp_actions_kind_check check (kind in (
-                    'issue', 'issue_and_send', 'send_email', 'send_reminder', 'storno', 'cancel', 'delete', 'bookamat_sync')),
+                    'issue', 'issue_and_send', 'send_email', 'send_reminder', 'storno', 'cancel', 'delete', 'bookamat_sync',
+                    'book_expenses')),
   args            jsonb not null,
   args_hash       text not null,
   -- The state the action depends on when it was prepared; re-checked before it runs.
@@ -2220,7 +2227,8 @@ $$;
 -- ─── Preparing and running actions ───────────────────────────────────────────
 -- Stores what Claude prepared. The channel comes from the owner's policy: 'chat' only when the
 -- kind is set to 'chat' and the app did not force approval in Mado (an address not on the client
--- record, an action Claude Code's timeout could cut short).
+-- record, an action Claude Code's timeout could cut short). A batch of statement lines
+-- ('book_expenses') is approved in Mado whatever the app and the policy say.
 create or replace function public.mcp_create_action(
   p_handle_hash text,
   p_kind        text,
@@ -2256,6 +2264,7 @@ begin
   end if;
 
   v_approval := case
+    when p_kind = 'book_expenses' then 'app'
     when coalesce(p_force_app, true) then 'app'
     when coalesce((select s.mcp_confirm_policy ->> p_kind from public.settings s limit 1), 'app') = 'chat' then 'chat'
     else 'app' end;
@@ -2272,7 +2281,8 @@ $$;
 -- and unexpired, and only while the owner's policy still lets Claude confirm its kind. A kind
 -- switched back to approval in Mado since moves the pending action there: its approval becomes
 -- 'app', nothing is claimed and no row is returned (raising would undo the move), so the app
--- answers with the approval link.
+-- answers with the approval link. A batch of statement lines ('book_expenses') is never claimed
+-- here: one found as 'chat' is moved to Mado the same way.
 create or replace function public.mcp_claim_action(p_handle_hash text)
 returns setof public.mcp_actions
 language plpgsql security definer
@@ -2286,12 +2296,14 @@ begin
     update public.mcp_actions a set approval = 'app'
     where a.handle_hash = p_handle_hash and a.grant_id = v_grant and a.approval = 'chat'
       and a.status = 'pending' and a.expires_at > now()
-      and coalesce((select s.mcp_confirm_policy ->> a.kind from public.settings s limit 1), 'app') <> 'chat';
+      and (a.kind = 'book_expenses'
+        or coalesce((select s.mcp_confirm_policy ->> a.kind from public.settings s limit 1), 'app') <> 'chat');
     if found then return; end if;
 
     update public.mcp_actions a set
       status = 'running', claimed_at = now(), claimed_via = 'chat', claimed_session = public.mcp_jwt_session_id()
     where a.handle_hash = p_handle_hash and a.grant_id = v_grant and a.approval = 'chat'
+      and a.kind <> 'book_expenses'
       and a.status = 'pending' and a.expires_at > now()
     returning * into v_row;
   end if;
@@ -2303,8 +2315,10 @@ end;
 $$;
 
 -- The owner approves in Mado: never from a Claude session, and with mcp_approval_totp on only
--- with an authenticator code entered in the last five minutes. What a revoked connection prepared
--- (refresh-token reuse revokes it as theft) can only be rejected.
+-- with an authenticator code entered in the last five minutes. A batch of statement lines
+-- ('book_expenses') needs that code also with mcp_approval_totp off: a click in the owner's
+-- signed-in browser alone, by the owner or by an agent acting there, books nothing. What a revoked
+-- connection prepared (refresh-token reuse revokes it as theft) can only be rejected.
 create or replace function public.mcp_approve_action(p_id uuid)
 returns setof public.mcp_actions
 language plpgsql security definer
@@ -2312,13 +2326,15 @@ set search_path = ''
 as $$
 declare
   v_claims jsonb := auth.jwt();
+  v_kind   text;
   v_row    public.mcp_actions%rowtype;
 begin
   if not public.is_app_user() or public.is_mcp_session() or public.mcp_jwt_session_id() is null then
     raise exception using errcode = 'MI041', message = 'The action is unknown, expired, already used or not executable here.';
   end if;
 
-  if coalesce((select s.mcp_approval_totp from public.settings s limit 1), true) and not exists (
+  select a.kind into v_kind from public.mcp_actions a where a.id = p_id;
+  if (v_kind = 'book_expenses' or coalesce((select s.mcp_approval_totp from public.settings s limit 1), true)) and not exists (
     select 1
     from jsonb_array_elements(case when jsonb_typeof(v_claims -> 'amr') = 'array' then v_claims -> 'amr' else '[]'::jsonb end) e
     where e ->> 'method' = 'totp'

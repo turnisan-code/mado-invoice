@@ -5,18 +5,37 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
 import type { TFn } from '@/lib/i18n'
-import type { McpActionKind, McpClientKind, Settings } from '@/types'
+import type { McpActionKind, McpApproval, McpClientKind, McpConfirmPolicy, McpPolicyKind, Settings } from '@/types'
 import type { McpScope } from './config'
 
 export type { McpScope }
 
-// The fixed order the irreversible kinds are listed in (Account → Connected apps, the policy editor).
-export const ACTION_KINDS: readonly McpActionKind[] = [
+// The fixed order the irreversible kinds are listed in (Account → Connected apps, the policy editor):
+// the owner's policy, and what confirm_action takes. A batch of statement lines is not among them
+// (APP_ONLY_KINDS).
+export const ACTION_KINDS: readonly McpPolicyKind[] = [
   'issue', 'issue_and_send', 'send_email', 'send_reminder', 'storno', 'cancel', 'delete', 'bookamat_sync',
 ]
 
-export function isActionKind(value: unknown): value is McpActionKind {
+export function isActionKind(value: unknown): value is McpPolicyKind {
   return typeof value === 'string' && (ACTION_KINDS as readonly string[]).includes(value)
+}
+
+// Kinds always approved in Mado, with a fresh authenticator code even while the owner has the code
+// switched off for other approvals: a batch of statement lines (9d, the owner's answer to Q4 (a)).
+// The database holds to this whatever the app sends (20261215_mcp_expenses.sql); the approval page
+// asks for the code (approveAction).
+export const APP_ONLY_KINDS: readonly McpActionKind[] = ['book_expenses']
+
+export const codeAlways = (kind: McpActionKind): boolean => APP_ONLY_KINDS.includes(kind)
+
+// How each kind is approved, as get_context tells Claude: the owner's policy for the kinds it sets,
+// and 'app' for the rest.
+export function approvalChannels(policy: McpConfirmPolicy): Record<McpActionKind, McpApproval> {
+  return {
+    ...Object.fromEntries(ACTION_KINDS.map(kind => [kind, policy[kind] === 'chat' ? 'chat' : 'app'])),
+    ...Object.fromEntries(APP_ONLY_KINDS.map(kind => [kind, 'app'])),
+  } as Record<McpActionKind, McpApproval>
 }
 
 // The connection a request came in on, as mcp_authenticate returned it. Never carries a token.
@@ -92,6 +111,10 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): AnyToolDef {
 // What prepare() found, before anything changes: the server stores it in mcp_actions with the
 // arguments. `label` and `preview` are the server's own words, shown verbatim to the owner.
 export interface ActionPreparation {
+  // The arguments to store and hash in place of the tool's, when prepare() settles them: a batch
+  // of statement lines stores each line with the fingerprint of the booking its dry run built, so
+  // the dry run runs once (book-expenses.ts). They must pass the kind's argsSchema.
+  args?: Record<string, unknown>
   label: string
   preview: Record<string, unknown>
   warnings: string[]
@@ -117,11 +140,14 @@ export interface ActionOutcome {
 // nothing is created); execute() runs after the owner approved, in Mado (cookie client, no
 // deadline) or in Claude's prompt (the grant's client, the tool deadline), always behind a fresh
 // fingerprint() that matches the stored one.
-export interface ActionKind<A extends Record<string, unknown> = Record<string, unknown>, S = unknown> {
+export interface ActionKind<A extends Record<string, unknown> = Record<string, unknown>, S = unknown, I extends Record<string, unknown> = A> {
   kind: McpActionKind
   // Validates the stored arguments again before they are used.
   argsSchema: z.ZodType<A>
-  prepare(ctx: ToolContext, args: A): Promise<ActionPreparation>
+  // What prepare() takes, where it differs from what is stored (prepare's `args`): a batch of
+  // statement lines takes the lines' ids and stores them with their fingerprints. Default: argsSchema.
+  inputSchema?: z.ZodType<I>
+  prepare(ctx: ToolContext, args: I): Promise<ActionPreparation>
   fingerprint(ctx: ServiceContext, args: A): Promise<string>
   // Optional: the fingerprint together with the state it was computed from. Before a run it takes
   // the place of fingerprint(), and execute() gets the state, to compare each document with it
@@ -133,8 +159,20 @@ export interface ActionKind<A extends Record<string, unknown> = Record<string, u
   execute(ctx: ServiceContext, args: A, approved?: S): Promise<ActionOutcome>
 }
 
-export type AnyActionKind = ActionKind<Record<string, unknown>, unknown>
+export type AnyActionKind = ActionKind<Record<string, unknown>, unknown, Record<string, unknown>>
 
-export function defineAction<A extends Record<string, unknown>, S = unknown>(def: ActionKind<A, S>): AnyActionKind {
+export function defineAction<A extends Record<string, unknown>, S = unknown, I extends Record<string, unknown> = A>(def: ActionKind<A, S, I>): AnyActionKind {
   return def as unknown as AnyActionKind
+}
+
+/**
+ * Prepares an action from a tool's arguments: what prepare() found, and the arguments to store and
+ * hash — the tool's as the kind parses them, or the ones prepare() settled (ActionPreparation.args),
+ * parsed by the kind's argsSchema as a run parses them again. A batch of statement lines' dry run
+ * thus runs once.
+ */
+export async function preparedArgs(def: AnyActionKind, ctx: ToolContext, rawArgs: Record<string, unknown>): Promise<{ prep: ActionPreparation; args: Record<string, unknown> }> {
+  const input = (def.inputSchema ?? def.argsSchema).parse(rawArgs)
+  const prep = await def.prepare(ctx, input)
+  return { prep, args: prep.args ? def.argsSchema.parse(prep.args) : input }
 }

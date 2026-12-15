@@ -141,10 +141,12 @@ Setup:
    rotation and reuse detection on, and set no session time-box or inactivity timeout shorter
    than a Claude connection should last. Keep the Email provider enabled: each connection is a
    server-side magic-link session, no email is sent.
-2. Database: run `supabase/migrations/20261105_mcp.sql` and `20261105_mcp_drafts.sql`, then
-   `supabase/tests/mcp_guards.sql` and `supabase/tests/mcp_drafts_guards.sql`. Each test rolls
-   back on its own; the SQL editor shows the row `all MCP guard checks passed` (`all MCP draft
-   guard checks passed`), or the first failed check as an error (`FAIL …`). Where an earlier
+2. Database: run `supabase/migrations/20261105_mcp.sql`, `20261105_mcp_drafts.sql` and
+   `20261215_mcp_expenses.sql`, then `supabase/tests/mcp_guards.sql`,
+   `supabase/tests/mcp_drafts_guards.sql` and `supabase/tests/mcp_expenses_guards.sql`. Each test
+   rolls back on its own; the SQL editor shows the row `all MCP guard checks passed` (`all MCP
+   draft guard checks passed`, `all MCP expense guard checks passed`), or the first failed check
+   as an error (`FAIL …`). Where an earlier
    version of `20261105_mcp_drafts.sql` was applied (one without `clients.mcp_written_at`), the
    migration treats every client with an address Claude wrote, and every client created since the
    first Claude connection, as changed by Claude until the owner saves it. A change Claude made

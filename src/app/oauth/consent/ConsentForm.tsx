@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useT } from '@/lib/i18n/client'
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/config'
-import type { McpActionKind, McpClientKind } from '@/types'
+import type { McpClientKind, McpPolicyKind } from '@/types'
 import FormError from '@/app/(auth)/_components/FormError'
 import { answerConsent, type ConsentState } from './actions'
 
@@ -38,7 +38,7 @@ export default function ConsentForm({ blob, clientName, clientKind, redirectHost
   redirectHost: string
   loopback: boolean
   requestedScopes: McpScope[]
-  chatKinds: McpActionKind[]
+  chatKinds: McpPolicyKind[]
   approvalCode: boolean
 }) {
   const { t } = useT()

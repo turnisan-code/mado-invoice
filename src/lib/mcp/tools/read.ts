@@ -23,7 +23,7 @@ import { dashboardInvoiceTotals, loadClientStatement, loadDashboardFigures, load
 import type { CatalogueItem, InvoiceGrouping, Project, ProjectStatus, VatRate } from '@/types'
 import { ACTION_TTL, appUrl, clientUrl, documentPdfUrl, documentUrl, projectUrl } from '../config'
 import { McpToolError } from '../errors'
-import { ACTION_KINDS, defineTool, type AnyToolDef, type ToolContext } from '../types'
+import { approvalChannels, defineTool, type AnyToolDef, type ToolContext } from '../types'
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
 
@@ -101,7 +101,8 @@ const getContext = defineTool({
           client: ctx.grant.clientName,
           kind: ctx.grant.clientKind,
           scopes: ctx.grant.scopes,
-          approval: Object.fromEntries(ACTION_KINDS.map(kind => [kind, policy[kind] === 'chat' ? 'chat' : 'app'])),
+          // The owner's policy; a batch of statement lines always 'app' (approvalChannels)
+          approval: approvalChannels(policy),
           approval_code_required: s.mcp_approval_totp !== false,
           prepared_actions_expire_minutes: ACTION_TTL / 60,
         },

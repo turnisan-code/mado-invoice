@@ -14,7 +14,7 @@ import { ACTION_HANDLE_PREFIX, approveUrl } from './config'
 import { randomToken, sha256Hex } from './crypto'
 import { McpToolError, toToolError, type ToolError } from './errors'
 import { canonicalJson } from './fingerprint'
-import type { ActionOutcome, ServiceContext, ToolContext, ToolResult } from './types'
+import { codeAlways, preparedArgs, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
 
 // A run that has not finished after this long most likely died with its function (a timeout):
 // its outcome is unknown and the document has to be checked.
@@ -97,11 +97,12 @@ export function describeAction(row: McpAction, t: TFn, handle?: string): ToolRes
 
 // ─── Prepare ─────────────────────────────────────────────────────────────────
 
+// What is stored and hashed are the arguments preparing settled (preparedArgs: a batch of statement
+// lines stores each line with its pinned fingerprint).
 export async function prepareAction(ctx: ToolContext, kind: McpActionKind, rawArgs: Record<string, unknown>): Promise<ToolResult> {
   const def = actionKind(kind)
   if (!def) throw new McpToolError('internal')
-  const args = def.argsSchema.parse(rawArgs)
-  const prep = await def.prepare(ctx, args)
+  const { prep, args } = await preparedArgs(def, ctx, rawArgs)
   if (prep.label.length > MAX_LABEL_CHARS) throw new McpToolError('internal')
   const { handle, hash } = newActionHandle()
   const { data, error } = await ctx.supabase.rpc('mcp_create_action', {
@@ -214,9 +215,10 @@ export type ApproveResult =
 
 // The owner approved in Mado (cookie session, never a Claude one: the database refuses those).
 // The state is compared first, so a changed document is reported before a code is asked for;
-// then the authenticator code, the atomic claim, and the run with the owner's session. 'busy':
-// another action runs (MI047, one at a time); nothing was claimed and this one can be approved
-// again once that one has finished.
+// then the authenticator code (`requireCode`: the owner's setting; a batch of statement lines asks
+// for it whatever the setting, codeAlways), the atomic claim, and the run with the owner's
+// session. 'busy': another action runs (MI047, one at a time); nothing was claimed and this one can
+// be approved again once that one has finished.
 export async function approveAction(
   ctx: ServiceContext,
   id: string,
@@ -242,7 +244,7 @@ export async function approveAction(
   }
   if (fingerprint !== row.fingerprint) return { ok: false, reason: 'state_changed' }
 
-  if (requireCode) {
+  if (requireCode || codeAlways(row.kind)) {
     const check = await checkCode()
     if (check !== 'ok') return { ok: false, reason: check === 'no_factor' ? 'no_factor' : 'invalid_code' }
   }

@@ -141,7 +141,8 @@ export function lineHold(line: HoldLine, now: number, inOtherBatch?: ReadonlySet
   return null
 }
 
-const dupText = (d: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'total' | 'certain'>) =>
+// A booking Bookamat has of the line, certain or possible, in the owner's words (also a run's result, 9d)
+export const dupText = (d: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'total' | 'certain'>) =>
   de(d.certain ? 'expenses.batch.duplicate' : 'expenses.batch.possible', { title: d.title, date: deDay(d.date), amount: formatMoney(d.total, 'EUR', 'de'), id: d.id })
 
 /**
