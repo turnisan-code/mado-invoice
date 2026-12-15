@@ -602,6 +602,16 @@ describe('9d review: a batch whose run did not report back', () => {
     assert.match(page, /state === 'unknown' && \(row\.kind === 'book_expenses'\s*\?/)
     assert.match(page, /\{t\('mcp\.approve\.unknownInfoExpenses'\)\}\{' '\}\s*<Link href=\{STATEMENT_PATH\}/)
   })
+
+  test('Claude is told the same: no document to check, a line caught mid-post is „Versuch offen“, never guessed', () => {
+    const deT = makeT('de')
+    assert.match(t('mcp.approve.status.unknownExpensesSummary', { label: 'L' }), new RegExp(`^Started but did not report back: L\\. .*“${t('expenses.pill.pending')}”`))
+    assert.match(deT('mcp.approve.status.unknownExpensesSummary', { label: 'L' }), new RegExp(`„Kontoauszug“ als „${deT('expenses.pill.pending')}“`))
+    assert.doesNotMatch(t('mcp.approve.status.unknownExpensesSummary', { label: 'L' }), /Check the document/)
+    // describeAction (its module needs the PDF renderer, so it is read here)
+    const source = readFileSync(new URL('../confirm.ts', import.meta.url), 'utf8')
+    assert.match(source, /state === 'unknown' && row\.kind === 'book_expenses' \? t\('mcp\.approve\.status\.unknownExpensesSummary', \{ label: row\.label \}\)/)
+  })
 })
 
 // ─── Always in Mado (Q4 (a)) ──────────────────────────────────────────────────

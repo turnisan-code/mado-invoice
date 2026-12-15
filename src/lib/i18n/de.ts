@@ -3261,6 +3261,7 @@ export const de = {
         expiredSummary: 'Ohne Freigabe abgelaufen: {label}. Neu vorbereiten, falls es noch gewünscht ist.',
         runningSummary: 'Läuft: {label}',
         unknownSummary: 'Gestartet, aber ohne Rückmeldung: {label}. Vor einem neuen Versuch den Beleg prüfen.',
+        unknownExpensesSummary: 'Gestartet, aber ohne Rückmeldung: {label}. Was gebucht wurde, ist an seiner Zeile vermerkt. Eine Zeile, deren Buchung gerade gesendet wurde, steht auf „Kontoauszug“ als „Versuch offen“: der Eigentümer bucht sie dort erneut, Mado sieht dann zuerst in Bookamat nach. Nicht neu vorbereiten und nicht raten, ob sie gebucht ist.',
         doneSummary: 'Erledigt: {label}',
         failedSummary: 'Fehlgeschlagen: {label}. {error}',
         rejectedSummary: 'Abgelehnt: {label}',

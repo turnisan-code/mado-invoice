@@ -3265,6 +3265,7 @@ export const en = {
         expiredSummary: 'Expired without approval: {label}. Prepare it again if it is still wanted.',
         runningSummary: 'Running: {label}',
         unknownSummary: 'Started but did not report back: {label}. Check the document before trying again.',
+        unknownExpensesSummary: 'Started but did not report back: {label}. What was booked is recorded on its line. A line whose booking was being sent shows as “Attempt open” on the bank statement page: the owner books it again there, and Mado checks Bookamat first. Do not prepare it again or guess whether it was booked.',
         doneSummary: 'Done: {label}',
         failedSummary: 'Failed: {label}. {error}',
         rejectedSummary: 'The owner rejected it: {label}',

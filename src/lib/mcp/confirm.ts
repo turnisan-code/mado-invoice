@@ -57,6 +57,8 @@ export function describeAction(row: McpAction, t: TFn, handle?: string): ToolRes
   const summary = state === 'done' && result?.summary ? String(result.summary)
     : state === 'failed' ? t('mcp.approve.status.failedSummary', { label: row.label, error: String(row.error?.message ?? '') })
     : state === 'pending' && row.approval === 'app' ? t('mcp.approve.prepared.app', { label: row.label, url })
+    // A batch has no document to check: its lines say what came of it (9d review)
+    : state === 'unknown' && row.kind === 'book_expenses' ? t('mcp.approve.status.unknownExpensesSummary', { label: row.label })
     : t(`mcp.approve.status.${state}Summary`, { label: row.label })
   return {
     summary,
