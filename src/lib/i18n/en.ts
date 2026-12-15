@@ -1912,6 +1912,8 @@ export const en = {
     splitAmount: 'Gross',
     receipt: 'Receipt',
     receiptRemove: 'Remove receipt',
+    receiptView: 'View',
+    receiptViewOf: 'View {file} (opens a new tab)',
     gmailSearch: 'Search Gmail',
     gmailSearchAgain: 'Search Gmail again',
     gmailSearching: 'Searching Gmail…',

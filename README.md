@@ -342,7 +342,9 @@ directly):
   Buchungsregeln recognise is booked on the rule's accounts; any other is filled in by hand
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
   UID, country, split lines). A Beleg can be uploaded per line (private `receipts` bucket) and is
-  attached to the booking.
+  attached to the booking. „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
+  (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
+  can be larger than the 4.5 MB a Vercel function may answer.
 
 Expenses are booked from an easybank statement only: its lines are stored in Mado (`bank_lines`,
 one row per line, keyed by the line as the bank wrote it), so a line not booked today is still
@@ -364,7 +366,7 @@ Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`)
   the foreign total on the card stamp), it carries no other line's invoice number, and it is no
   credit note, order confirmation or reminder. One attached without that proof shows „Beleg
   prüfen“ and is not ticked. What was found and not attached is listed under the line, with
-  „Vorschau“ and „Anhängen“.
+  „Vorschau“ and „Anhängen“; the one attached opens with „Ansehen“.
 - **One line per receipt:** `receipt_claims` holds each receipt by its Gmail part, its bytes and its
   sender's invoice number. A copy goes into the `receipts` bucket, and the booking attaches that
   copy. A line's receipt and its claims change in one step (`set_line_receipt`), only while the

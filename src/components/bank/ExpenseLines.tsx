@@ -8,7 +8,8 @@
 // line when it is booked: the server books it only as shown. Only „Bereit“ lines are ticked on
 // their own; the server checks every line again. A debit's receipt is searched in Gmail (PR 9b):
 // on „In Gmail suchen“, and by itself for the lines from the switch-over date on (decision D11);
-// what the search found and did not attach is listed with „Vorschau“ and „Anhängen“. A line no
+// what the search found and did not attach is listed with „Vorschau“ and „Anhängen“, and the Beleg a
+// line has (from Gmail or uploaded by hand) opens with „Ansehen“, as Mado keeps it. A line no
 // Buchungsregel books gets Claude's suggestion (PR 9c): on „KI fragen“, and for a debit by itself
 // once its Gmail search is over (decision D14); never ticked on its own. Both run by themselves
 // only after a statement was uploaded on this visit (`auto`), never on a plain visit, and never
@@ -1148,6 +1149,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               <Paperclip size={12} /> {v.line.receipt_name ?? t('expenses.receipt')}
               {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
               {v.receiptDropped && <span className="text-[10px] text-amber-700 dark:text-amber-400">· {t('expenses.receiptDropped')}</span>}
+              <a href={`/api/bank-lines/${v.line.id}/receipt`} target="_blank" rel="noopener noreferrer"
+                aria-label={t('expenses.receiptViewOf', { file: v.line.receipt_name ?? t('expenses.receipt') })}
+                className="ml-1 inline-flex items-center gap-1 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100">
+                <Eye size={12} aria-hidden /> {t('expenses.receiptView')}
+              </a>
               {!locked && <button type="button" aria-label={t('expenses.receiptRemove')} onClick={() => void removeReceipt(p)} className="ml-1 text-neutral-500 hover:text-red-600"><X size={12} /></button>}
             </span>
           ) : !locked && (
