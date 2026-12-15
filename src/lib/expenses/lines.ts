@@ -237,7 +237,13 @@ export type DuplicateCheck = {
   // The lines whose booking — as if the owner had said nothing about it — is one Mado recorded on
   // a document: that document's money, never booked from the line
   documentMatches: Map<string, DuplicateInfo>
+  // The bookings each given line's owner said are not its payment („Trotzdem buchen“), as the
+  // window read has them (one Bookamat no longer has, or outside the window, is not there): what
+  // Claude's batch shows on its card (9d)
+  acknowledged: Map<string, BookingLite[]>
   failed: string | null
+  // The failure's code (a BookamatError's: 'busy', 'rate_limited' …), null when none or unknown
+  failedCode: string | null
 }
 
 const dayBefore = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
@@ -264,7 +270,7 @@ export async function checkDuplicates(
   const w0 = duplicateWindow(given.map(g => toAnalysed(g.line, g.built)))
   if (!w0) {
     for (const g of given) rows.set(g.line.id, g.built.row)
-    return { rows, documentMatches: new Map(), failed: null }
+    return { rows, documentMatches: new Map(), acknowledged: new Map(), failed: null, failedCode: null }
   }
   try {
     // The other open lines whose own window meets this one (5 days of card lag, the month back
@@ -291,17 +297,21 @@ export async function checkDuplicates(
     // The same assignment without what the owner said: a document's booking stays its own
     const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
     const documentMatches = new Map<string, DuplicateInfo>()
+    const acknowledged = new Map<string, BookingLite[]>()
+    const byId = new Map(bookings.map(b => [b.id, b]))
     all.forEach((a, k) => {
       if (!ids.has(a.line.id)) return
       rows.set(a.line.id, checked[k])
       const m = bare[k].duplicate_of
       if (m && recorded.onDocuments.has(m.id)) documentMatches.set(a.line.id, m)
+      const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
+      if (acked.length) acknowledged.set(a.line.id, acked)
     })
-    return { rows, documentMatches, failed: null }
+    return { rows, documentMatches, acknowledged, failed: null, failedCode: null }
   } catch (err) {
     const failed = err instanceof Error ? err.message : String(err)
     for (const g of given) rows.set(g.line.id, { ...g.built.row, duplicate_check_failed: failed })
-    return { rows, documentMatches: new Map(), failed }
+    return { rows, documentMatches: new Map(), acknowledged: new Map(), failed, failedCode: err instanceof BookamatError ? err.code : null }
   }
 }
 

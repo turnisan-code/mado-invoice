@@ -349,8 +349,15 @@ directly):
 Expenses are booked from an easybank statement only: its lines are stored in Mado (`bank_lines`,
 one row per line, keyed by the line as the bank wrote it), so a line not booked today is still
 there tomorrow without the file, and what the owner sets on a line is saved as it changes. Only
-the owner books, from this page: there is no daily job for expenses, and Claude's connector has
-no tool for them.
+the owner books: from this page, or by approving in Mado a batch Claude prepared (9d). Claude may
+prepare batches of up to 25 lines the page ticks by itself („Bereit“: never a KI-Vorschlag, never
+a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“); the owner checks each batch in Mado and
+approves or rejects it, and Mado books it with this page's own code (`bookLines`), each line only
+as approved and without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). There
+is no daily job for expenses, and nothing is booked from the chat. A Buchungsregel's Beleg is
+attached after the post, as time allows: a rule's line without it, or with a Beleg from Gmail not
+proven, is never ticked by itself nor batched, but the owner may tick and book it. Only the „Ohne
+Beleg“ safety net (D15, below) makes the booking itself refuse a line without its Beleg.
 
 **Belege aus Gmail.** A debit's receipt is searched in Gmail on Mado's Google connection, as
 Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`):
