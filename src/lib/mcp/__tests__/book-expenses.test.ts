@@ -16,7 +16,8 @@ import { MAX_BOOK } from '@/lib/expenses/limits'
 import { makeT } from '@/lib/i18n'
 import { formatMoney } from '@/lib/utils/document'
 import {
-  batchFingerprint, batchOutcome, bookExpensesAction, lineOutcome, pendingBatchLines, runDeadline, RUN_MS, STATEMENT_PATH,
+  batchFingerprint, batchNotices, batchOutcome, bookExpensesAction, lineOutcome, pendingBatchLines, runDeadline, RUN_MS, STATEMENT_PATH,
+  type CardLine,
 } from '@/lib/mcp/actions/book-expenses'
 import { word, type Worded } from '@/lib/mcp/actions/words'
 import { appUrl } from '@/lib/mcp/config'
@@ -98,6 +99,8 @@ type World = {
   pending?: unknown[]
   // The lines cannot be read
   linesFail?: boolean
+  // Bookamat's lists of the year, where they differ from ACCOUNTS
+  accounts?: Record<string, unknown[]>
 }
 
 let sent: string[] = []
@@ -146,7 +149,7 @@ function setup(world: World) {
     if (method === 'GET' && path.startsWith('preferences/') && world.limited) {
       return new Response('{"detail": "Request was throttled."}', { status: 429, headers: { 'Retry-After': '600' } })
     }
-    for (const [prefix, list] of Object.entries(ACCOUNTS)) if (path.startsWith(prefix)) return json({ results: list, next: null })
+    for (const [prefix, list] of Object.entries(world.accounts ?? ACCOUNTS)) if (path.startsWith(prefix)) return json({ results: list, next: null })
     if (method === 'GET' && path.startsWith('bookings/?date_from=')) return json({ results: [], next: null })
     if (method === 'GET' && path.startsWith('bookings/?title=')) return json({ count: 0, next: null, results: [] })
     if (method === 'POST' && path === 'bookings/') {
@@ -284,6 +287,17 @@ describe('9d: preparing a batch', () => {
     assert.ok(hasFilter(op, 'gt', 'expires_at', new Date(now).toISOString()))
   })
 
+  test('a refusal goes to Claude with any IBAN in its reason cut, as Claude\'s list of the lines shows them', async () => {
+    // A debit from an account that is not a business account: its refusal names that account
+    const OTHER = 'AT480000000000000555'
+    const elsewhere = { ...NET, cells: [OTHER, ...NET.cells.slice(1)], statement_iban: OTHER }
+    const err = await refusal({ lines: [elsewhere] }, [L_NET])
+    const [line] = err.details?.lines as { id: string; code: string; reason: string }[]
+    assert.deepEqual([line.id, line.code], [L_NET, 'not_business_account'])
+    assert.equal(line.reason, LINE_TEXT.notBusiness('…0555'))
+    assert.ok(!JSON.stringify({ message: err.message, details: err.details }).includes(OTHER))
+  })
+
   test('Bookamat at its limit: refused for now, said first, with each line', async () => {
     const err = await refusal({ lines: [RENT], limited: true }, [L_RENT])
     assert.equal(err.worded?.key, 'mcp.approve.refusals.expensesRateLimited')
@@ -296,6 +310,37 @@ describe('9d: preparing a batch', () => {
     await assert.rejects(preparedArgs(bookExpensesAction, tool(db), { line_ids: [L_RENT, L_RENT] }))
     await assert.rejects(preparedArgs(bookExpensesAction, tool(db), { lines: [{ id: L_RENT, fingerprint: '0a1b2c3d' }] }))
     assert.deepEqual(db.ops, [])
+  })
+
+  test('every kind of Claude connection gets a batch approved in Mado (forceApp; the database stores it as \'app\' anyway)', async () => {
+    for (const clientKind of ['claude_ai', 'claude_code', 'static'] as const) {
+      const db = setup({ lines: [RENT] })
+      const ctx = tool(db)
+      const { prep } = await preparedArgs(bookExpensesAction, { ...ctx, grant: { ...ctx.grant, clientKind } }, { line_ids: [L_RENT] })
+      assert.equal(prep.forceApp, true, clientKind)
+    }
+  })
+
+  test('what the card says before approving: no correction of Bookamat\'s refusals (Q9 (a)); a Buchungsregel\'s Beleg attached after the post; bookings set aside with „Trotzdem buchen“', async () => {
+    const NO_HEAL = 'mcp.approve.notices.expensesNoHeal'
+    const card = (o: Partial<CardLine>) => ({ beleg: { state: 'not_needed' }, acknowledged: [], ...o }) as CardLine
+    const attached = (required: boolean): CardLine['beleg'] => ({ state: 'attached', name: 'beleg.pdf', from: 'hand', required })
+    const setAside = { id: 7001, title: 'Internet Studio 06/2026', date: '2026-06-15', amount: 49.9 }
+    const keys = (lines: CardLine[]) => batchNotices(lines).map(n => n.key)
+    assert.deepEqual(keys([card({}), card({ beleg: { state: 'owner_none' } })]), [NO_HEAL])
+    // The Beleg D15 (1) asks for goes with the post, or nothing is posted: nothing to say
+    assert.deepEqual(keys([card({ beleg: attached(true) })]), [NO_HEAL])
+    assert.deepEqual(keys([card({ beleg: attached(false) }), card({ beleg: attached(true) })]), [NO_HEAL, 'mcp.approve.notices.expensesBelegAfter'])
+    assert.deepEqual(keys([card({ acknowledged: [setAside] }), card({})]), [NO_HEAL, 'mcp.approve.notices.expensesAcknowledgedOne'])
+    const two = batchNotices([card({ acknowledged: [setAside] }), card({ acknowledged: [setAside, { id: 7002, title: null, date: null, amount: null }] })])
+    assert.deepEqual(two.map(n => n.key), [NO_HEAL, 'mcp.approve.notices.expensesAcknowledged'])
+    assert.equal(word(makeT('de'), 'de', two[1]), 'Bei 2 Zeilen wurde „Trotzdem buchen“ gewählt, obwohl Bookamat eine ähnliche Buchung hat: Sie werden trotzdem gebucht.')
+    // Prepared: a Buchungsregel's line with a Beleg uploaded by hand is booked without waiting for it
+    const { prep } = await prepared({ lines: [{ ...RENT, receipt_path: 'receipts/beleg.pdf', receipt_name: 'beleg.pdf' }, NET] }, [L_RENT, L_NET])
+    const preview = prep.preview as { notices: Worded[]; lines: CardLine[] }
+    assert.deepEqual(preview.lines[0].beleg, attached(false))
+    assert.deepEqual(preview.notices.map(n => n.key), [NO_HEAL, 'mcp.approve.notices.expensesBelegAfter'])
+    assert.equal(prep.warnings[1], word(t, 'en', preview.notices[1]))
   })
 })
 
@@ -419,6 +464,22 @@ describe('9d: the run books each line as pinned and reports each line', () => {
     const outcome = await bookExpensesAction.execute(service(db), args)
     const data = dataOf(outcome)
     assert.deepEqual(data.lines.map(l => [l.id, l.status]), [[L_RENT, 'booked'], [L_NET, 'not_booked']])
+    assert.equal(posts(), 1)
+  })
+
+  test('an account changed in Bookamat since preparing stops that line only: the Mado state is the same, the booking pinned is not', async () => {
+    const { prep, args } = await prepared({ lines: [RENT, NET] }, [L_RENT, L_NET])
+    // Bookamat now lists „Internet“ under another id: the Internet line would go to another account
+    const costs = ACCOUNTS['preferences/costaccounts/?group=2'] as { id: number; name: string }[]
+    const accounts = { ...ACCOUNTS, 'preferences/costaccounts/?group=2': costs.map(a => (a.name === 'Internet' ? { ...a, id: 15 } : a)) }
+    const db = setup({ lines: [RENT, NET], accounts })
+    sent = []
+    // Viewing and approving read no Bookamat: the batch can still be approved
+    assert.equal(await bookExpensesAction.fingerprint(service(db), args), prep.fingerprint)
+    assert.deepEqual(sent, [])
+    const data = dataOf(await bookExpensesAction.execute(service(db), args))
+    assert.deepEqual(data.lines.map(l => [l.id, l.status, l.code ?? null]), [[L_RENT, 'booked', null], [L_NET, 'not_booked', 'changed']])
+    assert.equal(data.lines[1].reason, LINE_TEXT.changed)
     assert.equal(posts(), 1)
   })
 

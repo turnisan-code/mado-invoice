@@ -187,7 +187,10 @@ is set to, these are always approved in Mado:
 - deleting the template of a recurring schedule. Claude cannot change what the template of any
   schedule bills (issuing automatically or creating drafts, active or paused alike: a schedule that
   creates drafts can be switched to issue them without the template being opened again); the
-  owner edits recurring templates in Mado.
+  owner edits recurring templates in Mado;
+- a batch of bank statement lines to book (`prepare_expense_booking`, 9d): it is not among the
+  kinds that can be switched, and it asks for a current authenticator code also with the approval
+  code off (`20261215_mcp_expenses.sql`).
 
 A client Claude created or changed (`create_client`, `update_client`, any field) also stays
 unconfirmed until the owner saves it in Mado, and its page says so: meanwhile the automatic
@@ -354,8 +357,9 @@ there tomorrow without the file, and what the owner sets on a line is saved as i
 the owner books: from this page, or by approving in Mado a batch Claude prepared (9d). Claude may
 prepare batches of up to 25 lines the page ticks by itself („Bereit“: never a KI-Vorschlag, never
 a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“); the owner checks each batch in Mado and
-approves or rejects it, and Mado books it with this page's own code (`bookLines`), each line only
-as approved and without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In
+approves it with a current authenticator code, or rejects it, and Mado books it with this page's
+own code (`bookLines`), each line only as approved and without correcting a booking Bookamat
+refuses (`src/lib/expenses/batch.ts`). In
 the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
 its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
 stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).

@@ -92,8 +92,10 @@ type ReadyLine = Extract<BatchLine, { ok: true }>
 export type CardLine = BatchPreview & { id: string }
 
 // Nothing is prepared while a line is refused: each refusal, in the owner's German as Mado shows
-// it, goes to Claude with the line's id (as prepare_issue lists an incomplete draft's problems).
-// Bookamat busy or at its limit is said first: preparing again later helps.
+// it, goes to Claude with the line's id (as prepare_issue lists an incomplete draft's problems),
+// any IBAN in it cut to its last four characters as in Claude's list of the lines (a line from an
+// account that is not a business account names that account). Bookamat busy or at its limit is
+// said first: preparing again later helps.
 function refusedBatch(ctx: ServiceContext, batch: Batch): McpToolError {
   const refused = batch.lines.filter((l): l is Extract<BatchLine, { ok: false }> => !l.ok)
   const vars = { count: refused.length, total: batch.lines.length }
@@ -101,7 +103,7 @@ function refusedBatch(ctx: ServiceContext, batch: Batch): McpToolError {
     : batch.refusedForNow === 'busy' ? 'mcp.approve.refusals.expensesBusy'
     : refused.length === 1 ? 'mcp.approve.refusals.expenseLineOne' : 'mcp.approve.refusals.expenseLines'
   return refuse(ctx, key, vars, 'invalid_input', {
-    lines: refused.map(l => ({ id: l.id, code: l.code, reason: l.reason, ...(l.pill ? { state: l.pill } : {}) })),
+    lines: refused.map(l => ({ id: l.id, code: l.code, reason: cutIbans(l.reason), ...(l.pill ? { state: l.pill } : {}) })),
     ...(batch.refusedForNow ? { bookamat: batch.refusedForNow } : {}),
     statement_url: appUrl(STATEMENT_PATH),
   })
