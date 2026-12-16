@@ -615,3 +615,29 @@ function pageBefore9d(v: LineView, typed: BankLineReview, accounts: Record<numbe
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
   return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, ticked: pill === 'ready' && bookable }
 }
+
+describe('D24: the Lieferdatum up front — the page and the booking build the same', () => {
+  test('an IG Erwerb the owner filled in, its Beleg by hand read: the page shows the invoice date as Lieferdatum, and the booking\'s fingerprint is the page\'s', async () => {
+    const path = 'l-ig/hand-0001-beleg.pdf'
+    const ig = bankLine('l-ig', AI_TEXT, -49.9, {
+      review: { override: { cost_account_id: '11', purchasetax_account_id: '22', tax_percent: '20', vatin: 'IE0000000W', country: 'IE' } },
+      receipt_path: path, receipt_name: 'beleg.pdf',
+      receipt_search: {
+        at: '2026-06-20T08:00:00Z', chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand',
+        hand: {
+          path, sha256: 'e'.repeat(64), at: '2026-06-20T08:00:00Z', via: 'upload', pages: 1, text: 'Invoice INV-0042',
+          read: { amount: 49.9, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: 'INV-0042', date: '2026-06-02', vatin: 'IE0000000W', document_type: 'invoice' },
+          unread: null,
+        },
+      } as unknown as BankLine['receipt_search'],
+    })
+    const page = await pageOf([ig])
+    const shown = page.byId.get('l-ig')!
+    assert.deepEqual([shown.payload.date_invoice, shown.payload.date_delivery], ['2026-06-02', '2026-06-02'])
+    const fingerprint = payloadFingerprint(shown.payload)
+    const [dry] = await bookLines(setup({ lines: [ig] }).client, SETTINGS, [{ id: 'l-ig', fingerprint }], { dryRun: true })
+    assert.equal(dry.status, 'dry_run')
+    assert.equal(dry.status === 'dry_run' && payloadFingerprint(dry.payload), fingerprint)
+    assert.equal(dry.status === 'dry_run' && dry.payload.date_delivery, '2026-06-02')
+  })
+})

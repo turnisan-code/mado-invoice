@@ -797,3 +797,54 @@ test('D22: the booking takes the SVS, the Finanzamt and rent not paid by card wi
   assert.ok(isError((await book(db, ['l-ai']))[0], 'receipt_required'))
   assert.equal(posted.length, 0)
 })
+
+// D24: an IG Erwerb the owner filled in (made-up supplier UID), its Beleg uploaded by hand and read
+const IG_REVIEW = { override: { cost_account_id: '11', purchasetax_account_id: '22', tax_percent: '20', vatin: 'IE0000000W', country: 'IE' } }
+const handRead = (path: string, date: string | null) => ({
+  at: '2026-06-20T08:00:00Z', chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand' as const,
+  hand: {
+    path, sha256: 'e'.repeat(64), at: '2026-06-20T08:00:00Z', via: 'upload' as const, pages: 1, text: 'Invoice INV-0042',
+    read: { amount: 49.9, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: 'INV-0042', date, vatin: 'IE0000000W', document_type: 'invoice' },
+    unread: null,
+  },
+})
+const igLine = (date: string | null) => aiLine('l-ig', null, {
+  review: IG_REVIEW, receipt_path: 'l-ig/hand-0001-beleg.pdf', receipt_name: 'beleg.pdf', receipt_search: handRead('l-ig/hand-0001-beleg.pdf', date) as unknown as BankLine['receipt_search'],
+})
+
+test('D24: an IG Erwerb is posted once, with its Lieferdatum — the invoice date read from its Beleg by hand, else the Buchungsdatum; nothing healed', async () => {
+  let db = setup({ lines: [igLine('2026-06-02')] })
+  let [r] = await book(db, ['l-ig'], SETTINGS, { loadReceipt: async () => PDF })
+  assert.ok(r.status === 'booked')
+  assert.deepEqual(r.status === 'booked' && r.corrections, [])
+  assert.equal(log.filter(l => l === 'http POST bookings/').length, 1)
+  assert.deepEqual([posted[0].amounts[0].purchasetaxaccount, (posted[0] as { date_invoice?: string }).date_invoice, (posted[0] as { date_delivery?: string }).date_delivery], [22, '2026-06-02', '2026-06-02'])
+  assert.equal(attachments(), 1)
+  // Without an invoice date: the Buchungsdatum
+  posted = []
+  log = []
+  db = setup({ lines: [igLine(null)] })
+  ;[r] = await book(db, ['l-ig'], SETTINGS, { loadReceipt: async () => PDF })
+  assert.ok(r.status === 'booked')
+  assert.equal((posted[0] as { date_delivery?: string }).date_delivery, '2026-06-15')
+})
+
+test('D24: the heal stays for any other account Bookamat asks for a Lieferdatum', async () => {
+  const db = setup({ lines: [RENT], posts: [{ non_field_errors: ['Date delivery is required because of the selected purchasetax account.'] }, 'ok'] })
+  const [r] = await book(db, ['l-rent'])
+  assert.ok(r.status === 'booked')
+  assert.deepEqual(r.status === 'booked' && r.corrections, ['Lieferdatum fehlte — Zahlungsdatum 2026-06-15 eingesetzt, bitte prüfen'])
+  assert.equal((posted[0] as { date_delivery?: string }).date_delivery, '2026-06-15')
+})
+
+test('D24: a booking approved with the fingerprint of before (no Lieferdatum) is refused as changed, never booked otherwise', async () => {
+  const db = setup({ lines: [igLine('2026-06-02')] })
+  const [dry] = await book(db, ['l-ig'], SETTINGS, { dryRun: true, loadReceipt: async () => PDF })
+  assert.ok(dry.status === 'dry_run')
+  const payload = dry.status === 'dry_run' ? dry.payload : null
+  assert.equal(payload?.date_delivery, '2026-06-02')
+  const before = payloadFingerprint({ ...payload!, date_delivery: null })
+  const [r] = await bookLines(setup({ lines: [igLine('2026-06-02')] }).client, SETTINGS, [{ id: 'l-ig', fingerprint: before }], { pinned: true, heal: false, loadReceipt: async () => PDF })
+  assert.ok(isError(r, 'changed'))
+  assert.equal(posted.length, 0)
+})

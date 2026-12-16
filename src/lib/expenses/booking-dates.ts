@@ -175,6 +175,11 @@ export type FifteenDayHint = { message: string; moveTo: string | null }
 type PayloadLike = { date: string; date_invoice: string | null; amounts: { purchasetaxaccount?: number; tax_percent: string }[] }
 // Reverse charge: a purchase-side „IG Erwerb …“ / „Drittland Erwerb …“ account
 const RC = /^(ig|drittland)\s*erwerb/i
+// Whether a Vorsteuerkonto is one of reverse charge (RC, on the purchase side: never a sales-side
+// account of the name). The 15-day question and, D24, the Lieferdatum the booking sends up front
+// (lib/expenses/booking-payload.ts) ask the same.
+export const isReverseChargeAccount = (acc: TaxAccountLike | null | undefined): boolean =>
+  !!acc && taxAccountSide(acc) === 'purchase' && RC.test(acc.name.trim())
 
 // The 15-day question for an expense paid 01.–15.01., or null. A row with domestic tax is
 // asked only for a December invoice, and never moved here. A row of reverse charge or 0 %
@@ -198,7 +203,7 @@ export function fifteenDayHint(
   const early = !inv || (inv >= `${y}-01-01` && inv <= paid)
   const kinds = p.amounts.map(a => {
     const acc = taxAccount(Number(a.purchasetaxaccount) || 0)
-    if (acc && taxAccountSide(acc) === 'purchase' && RC.test(acc.name.trim())) return 'rc'
+    if (isReverseChargeAccount(acc)) return 'rc'
     if (Number(a.tax_percent) === 0) return 'zero'
     return 'domestic'
   })
