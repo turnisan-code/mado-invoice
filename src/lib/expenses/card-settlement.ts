@@ -13,7 +13,7 @@
 import type { AiSuggestion, BookamatAccounts, EasybankTransaction, MatchedTransaction } from '@/lib/expenses/types'
 import { CARD_ISSUERS, cardIssuerOf } from './card-issuers'
 import { CARD_TRANSACTION, PROCESSOR_PURCHASE } from './refunds'
-import { findCounterpartyAccount, ownerNameWithExtras, ownTransfer } from './own-transfer'
+import { accountLine, findCounterpartyAccount, ownerNameWithExtras, ownTransfer } from './own-transfer'
 import { normName } from './rule-accounts'
 import { keineVorsteuerOf, purchasePool } from './tax-accounts'
 import { csvBankAccountId } from './bank-account'
@@ -69,6 +69,34 @@ const TEXT_MONTH = /\b(0[1-9]|1[0-2])\/(20\d{2})\b/
 // An easybank card purchase („Bezahlung Karte … MC/…“); CARD_TRANSACTION covers the
 // „MC/…|E-COMM“ and „MC/…|POS“ forms
 const CARD_PAYMENT = /^\s*bezahlung\s+karte\b/i
+// easybank's card stamp on a line of its own: „POS 23,90 0001 K002 …“, „E-COMM X7Y2Z9 K002 …“
+// (its next word holds a digit, as lib/own-transfer.ts reads it; „POS Media GmbH“ is a name)
+const CARD_STAMP_LINE = /^\s*(?:POS|E-COMM)(?:\s+\S*\d|\s*$)/
+// A shop purchase a payment processor collects by Lastschrift (D22): PayPal („PayPal Europe S.a
+// r.l. et Cie S.C.A“, its mandate „PP.1234.PP“), Klarna („Klarna Bank AB“), „Ihr Einkauf bei …“
+const PROCESSOR_DEBIT = /paypal\s*\(?\s*europe|klarna\s+bank|(?:^|[^a-z0-9])pp\.\d+\.pp(?![a-z0-9])|ihr\s+einkauf\s+bei/i
+
+/**
+ * D22: a debit paid by card — easybank's card purchase („Bezahlung Karte …“, „MC/…|POS“,
+ * „MC/…|E-COMM“, a POS or E-COMM line on a row that prints no account: a transfer's purpose „POS 2
+ * Miete …“ is none), or a purchase through a payment processor („PAYPAL *X“, „KLARNA*X“, or its
+ * Lastschrift: PROCESSOR_DEBIT) — read from the bank text (column 1, else the reference) and the
+ * counterparty. Rent paid so (gear hired in a shop) needs its Beleg. Never throws.
+ */
+export function cardPayment(tx: Pick<SettlementTx, 'counterparty' | 'reference' | 'raw'> | null | undefined): boolean {
+  try {
+    if (!tx) return false
+    const col1 = tx.raw?.col1
+    const bankText = typeof col1 === 'string' ? col1 : (typeof tx.reference === 'string' ? tx.reference : '')
+    const counterparty = typeof tx.counterparty === 'string' ? tx.counterparty : ''
+    const lines = bankText.split('|')
+    const noAccount = !lines.some(l => accountLine(l))
+    return CARD_TRANSACTION.test(bankText) || lines.some(l => CARD_PAYMENT.test(l) || (noAccount && CARD_STAMP_LINE.test(l)))
+      || [counterparty, bankText].some(t => PROCESSOR_PURCHASE.test(t) || PROCESSOR_DEBIT.test(t))
+  } catch {
+    return false
+  }
+}
 // A holder field that is the payment's text, not a bank's name (findCounterpartyAccount
 // takes the last line when nothing follows the IBAN)
 const NOT_A_BANK_NAME = /kart|abrechnung/i

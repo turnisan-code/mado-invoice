@@ -312,6 +312,58 @@ export function authorityCredit(tx: CreditText): Authority | null {
   if (reading.printed) return reading.payer && !payerUncertain(tx) ? authorityOfHolder(reading.payer) : null
   return authorityNamedIn(tx.counterparty || '')
 }
+
+// The Finanzamt's own payment reference (the expense prompt's rule 3, D22): JJMM/MM, „+“, the
+// amount in cents, E (Einkommensteuer) or U (Umsatzsteuer) — „2601/03+10000E“,
+// „2607/09+48210U“. The whole token, its months real: never any slash-number text.
+export const FINANZAMT_REFERENCE = /^\d{2}(?:0[1-9]|1[0-2])\/(?:0[1-9]|1[0-2])\+\d{1,10}[EU]$/
+// That reference as the counterparty, or as the reference's leading token (another bank's
+// export: its Verwendungszweck)
+const financeOfficeReference = (tx: CreditText): boolean =>
+  FINANZAMT_REFERENCE.test((tx.counterparty || '').trim()) || FINANZAMT_REFERENCE.test((tx.reference || '').trim().split(/[\s|]+/)[0])
+// The SVS's acronym at a payee's start, and what parts it from the rest (D22)
+const SVS_ACRONYM_START = /^(?:svs|wgkk|ögk|oegk)(?![a-z0-9äöüß])[^a-z0-9äöüß]*/i
+/**
+ * D22: the authority a debit's payee is, read from the payee's start, never from a word further on:
+ * the Finanzamt by its reference („2607/09+48210U“), its account („Wien 3/6/7/11/15 Schwechat
+ * Gerasd“) or its name („Finanzamt Österreich“, „Abgabenkonto …“); the SVS by its name
+ * („Sozialvers.Anstalt d. Selbstaendige“) or its acronym alone or before that name („SVS“, „ÖGK“).
+ * A firm with the acronym in its name („SVS Mustertech GmbH“, „SVS-Musterbau GmbH“) and a purpose
+ * that names them („Honorar abzgl. Sozialversicherung“, „Beitrag Finanzamt Seminar“) are none.
+ */
+function authorityPayee(name: string): Authority | null {
+  const n = name.trim()
+  if (!n) return null
+  if (FINANZAMT_REFERENCE.test(n) || FINANZAMT_HOLDER.test(n) || /^(?:finanzamt|abgabenkonto)/i.test(n)) return 'Finanzamt'
+  const rest = n.replace(SVS_ACRONYM_START, '')
+  return !rest || /^sozialvers/i.test(rest) ? 'Sozialversicherung' : null
+}
+// A counterparty that names someone: not „Unknown“ (the header path's), a legal form alone or no name
+const counterpartyName = (named: string): string =>
+  isHolderName(named) && named !== 'Unknown' && !LEGAL_FORM_ALONE.test(named) ? named : ''
+/**
+ * Decision D22: the Sozialversicherung or the Finanzamt this debit pays, or null — authorityCredit's
+ * twin, stricter: who is paid decides (authorityPayee), never a purpose line someone else wrote (a
+ * Steuerberater's „Vertretung Finanzamt“ or „Abgabenkonto“, a client's „abzgl. Sozialversicherung“).
+ * - With an account printed: the text where its holder stands — the payee read after its IBAN
+ *   (payerReadingOf reads the other side's holder: a debit's payee), else the text after the IBAN,
+ *   else the next line („…|BIC IBAN|Sozialvers.Anstalt d. Selbstaendige|Vorschreib. …“). Anyone
+ *   else is none, whatever the text says;
+ * - with none printed (another bank's export, a draft's hand-built row): the counterparty, when it
+ *   names someone;
+ * - only when no payee can be read (none stands there, or it was read past easybank's own line that
+ *   only PR „SEPA-Zahlung“ reads as one: payerUncertain): „Abgabenkonto“ in the bank text, or the
+ *   Finanzamt's reference (FINANZAMT_REFERENCE) as the counterparty or the reference's leading token.
+ * A card row is never asked here: belegFree (lib/expenses/ai-answer.ts) asks a card payment for its
+ * Beleg first — the two are never paid by card.
+ */
+export function authorityDebit(tx: CreditText): Authority | null {
+  const reading = payerReadingOf(tx)
+  const payee = !reading.printed ? counterpartyName((tx.counterparty || '').trim())
+    : payerUncertain(tx) ? '' : (reading.payer || reading.holderText || reading.next)
+  if (payee) return authorityPayee(payee)
+  return /abgabenkonto/i.test(tx.reference || '') || financeOfficeReference(tx) ? 'Finanzamt' : null
+}
 // Who paid a credit that is not the Sozialversicherung's or the Finanzamt's, as the bank
 // names him: the printed holder — the text after the account line's IBAN even when the name
 // test rejects it („12345 Media GmbH“), as the Buchungsregel check reads it —; with no account
@@ -321,8 +373,7 @@ function otherPayer(tx: CreditText): string {
   if (authorityCredit(tx)) return ''
   const reading = payerReadingOf(tx)
   if (reading.printed) return reading.payer || reading.holderText
-  const named = reading.payer
-  return isHolderName(named) && named !== 'Unknown' && !LEGAL_FORM_ALONE.test(named) ? named : ''
+  return counterpartyName(reading.payer)
 }
 
 /**

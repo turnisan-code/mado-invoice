@@ -224,6 +224,14 @@ describe('expense prompt — private only by purpose (audit P1-12)', () => {
     assert.match(rule, /U = Umsatzsteuer → cost_account_id = Aufwandskonto "Umsatzsteuer laufendes Jahr" \(ein Aufwandskonto, kein Vorsteuerkonto\)/)
     assert.match(rule, /in beiden Fällen purchasetax_account_id = "Keine Vorsteuer", tax_percent 0/)
   })
+  test('D22: rule 4 is rent and Pacht only — by card it needs a Beleg, and so does any other recurring payment (the Wirtschaftskammer)', () => {
+    const rule = section(p(), '4. MIETE', '5. PAYMENT')
+    assert.match(rule, /^4\. MIETE \/ PACHT \(requires_invoice: false\):/)
+    assert.match(rule, /per Überweisung, Dauerauftrag oder Lastschrift/)
+    assert.match(rule, /Miete per Karte \(z\.B\. Geräte in einem Geschäft gemietet\) braucht einen Beleg: requires_invoice = true\./)
+    assert.match(rule, /Nur Miete\/Pacht, Sozialversicherung \(Regel 2\) und Finanzamt \(Regel 3\) brauchen keinen Beleg; jede andere laufende Betriebsausgabe \(z\.B\. Wirtschaftskammer, Abos, Telefon\) schon: requires_invoice = true\./)
+    assert.doesNotMatch(p(), /DAUERLEISTUNG/)
+  })
   test('a private guess without a clearly private purpose is uncertain', () => {
     assert.match(section(p(), '"uncertain": {', '"skip":'), /"private": <true, wenn unsicher ist, ob die Zahlung privat oder betrieblich ist: du stufst sie als privat ein, ohne dass ihr Zweck eindeutig privat ist/)
   })

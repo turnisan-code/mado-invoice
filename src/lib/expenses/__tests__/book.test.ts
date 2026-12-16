@@ -90,6 +90,8 @@ const ACCOUNTS: Record<string, unknown[]> = {
     { id: 12, name: 'Miete und Pacht', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 14, name: 'Internet', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 13, name: 'Privatentnahmen (allgemein)', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }], deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
+    { id: 15, name: 'Sozialversicherung', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
+    { id: 16, name: 'Umsatzsteuer laufendes Jahr', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
   ],
   'preferences/costaccounts/?group=1': [
     { id: 31, name: 'Privateinlagen (allgemein)', group: '1', deductibility_tax_percent: '0.00', deductibility_amount_percent: '0.00' },
@@ -750,4 +752,48 @@ test('D20: a Buchungsregel’s row with a fact note is booked as the rule says �
   assert.equal(r.status, 'booked')
   // The owner's own UID is never booked as the supplier's (lib/expenses/row-defaults.ts)
   assert.deepEqual(posted.map(p => [p.amounts.map(a => [a.costaccount, a.purchasetaxaccount]), (p as { vatin?: string }).vatin]), [[[[12, 21]], '']])
+})
+
+// Decision D22: the Finanzamt, the Sozialversicherung and rent need no Beleg (lib/expenses/ai-answer.ts
+// belegFree) — the booking asks the same, whatever the page showed. Made-up texts in easybank's shapes.
+test('D22: the booking takes the SVS, the Finanzamt and rent not paid by card without a Beleg — and still refuses a purchase without one', async () => {
+  const svsAnswer = { ...BUSINESS, cost_account_id: 15, purchasetax_account_id: 23, tax_percent: 0, title: 'Sozialversicherung 2/2026', category: 'SVS', requires_invoice: false }
+  const aiOn = (id: string, text: string, answer: Record<string, unknown>, o: Partial<BankLine> = {}): BankLine => {
+    const line = bankLine(id, text, -480, o)
+    return { ...line, ai_answer: { kind: 'expense', model: 'claude-opus-5-5', at: '2026-11-20T08:00:00Z', answer, error: null, inputs: aiInputsHash(lineAiInputs(line, 'expense', 2026)) } }
+  }
+  const svs = aiOn('l-svs', 'Abbuchung SEPA-Lastschrift OG/900003001|Vorschreib. 2. Quartal 2026 KV PV|BKAUATWWXXX AT000000000000000031|Sozialvers.Anstalt d. Selbstaendige', svsAnswer)
+  // Claude saying a Beleg is needed changes nothing: the payee decides
+  const svsAsks = aiOn('l-svs2', 'Abbuchung SEPA-Lastschrift OG/900003016|Vorschreib. 2. Quartal 2026 UV|BKAUATWWXXX AT000000000000000031|Sozialvers.Anstalt d. Selbstaendige', { ...svsAnswer, requires_invoice: true })
+  const fa = aiOn('l-fa', 'Abbuchung Onlinebanking BG/900003002|AT000000000000000041 Wien 3/6/7/11/15 Schwechat Gerasd|2604/06+48210U', { ...svsAnswer, cost_account_id: 16, title: 'Umsatzsteuer 04–06/2026', category: 'Finanzamt' })
+  // Rent without a Buchungsregel, the owner's own entry, by Dauerauftrag
+  const rent = bankLine('l-rent2', 'Abbuchung Dauerauftrag BG/000000123|BKAUATWWXXX AT000000000000000045 Muster Vermieter|Miete für Büro', -480, {
+    review: { override: { cost_account_id: '12', purchasetax_account_id: '21', tax_percent: '20', title: 'Miete Büro 06/2026' } },
+  })
+  for (const line of [svs, svsAsks, fa, rent]) {
+    posted = []
+    const db = setup({ lines: [line] })
+    const [r] = await book(db, [line.id])
+    assert.equal(r.status, 'booked', `${line.id}: ${JSON.stringify(r)}`)
+    assert.equal(posted.length, 1)
+  }
+  assert.deepEqual(posted[0].amounts.map(a => [a.costaccount, a.purchasetaxaccount, a.bankaccount, a.amount]), [[12, 21, 41, '480.00']])
+  // A Beleg the owner attached anyway is still attached, after the post as a Buchungsregel's
+  posted = []
+  const withBeleg = { ...svs, receipt_path: 'l-svs/beleg.pdf', receipt_name: 'beleg.pdf' }
+  let db = setup({ lines: [withBeleg] })
+  const [attached] = await book(db, ['l-svs'], SETTINGS, { loadReceipt: async () => PDF })
+  assert.ok(attached.status === 'booked' && attached.receiptError === null, JSON.stringify(attached))
+  assert.deepEqual([posted.length, attachments()], [1, 1])
+  // Rent by card on „Miete und Pacht“ (gear hired in a shop): refused without its Beleg
+  posted = []
+  const card = bankLine('l-card', 'Bezahlung Karte MC/900003007|POS 120,00 0001 K002 12.06. 10:15|MUSTER VERLEIH WIEN', -120, {
+    review: { override: { cost_account_id: '12', purchasetax_account_id: '21', tax_percent: '20', title: 'Verleih Juni' } },
+  })
+  db = setup({ lines: [card] })
+  assert.ok(isError((await book(db, ['l-card']))[0], 'receipt_required'))
+  // A purchase without a Beleg: refused as before
+  db = setup({ lines: [aiLine('l-ai', BUSINESS)] })
+  assert.ok(isError((await book(db, ['l-ai']))[0], 'receipt_required'))
+  assert.equal(posted.length, 0)
 })
