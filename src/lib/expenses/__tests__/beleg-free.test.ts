@@ -248,6 +248,145 @@ describe('D22: rent — a rent Steuerkonto, not paid by card', () => {
   })
 })
 
+// D22 review: a purchase stays a purchase — the payee's name at its start decides, never a word
+// further on or the acronym inside a firm's name; „Abgabenkonto“ only where no payee can be read;
+// nothing paid by card is Beleg-free. Made-up firms only.
+const PURCHASE = answer({ cost_account_id: 11, purchasetax_account_id: 21, tax_percent: 20, title: 'Muster Audio', category: 'Sonstiges', reasoning: 'Gerät.', requires_invoice: true })
+const OWN_PURCHASE = { review: { override: { cost_account_id: '11', purchasetax_account_id: '21', tax_percent: '20' } } }
+
+describe('D22 review: the authorities by the payee’s name, never by card', () => {
+  test('a card purchase at a merchant with „SVS“ or „Finanzamt“ in its name still needs its Beleg — even one named „SVS“ alone', () => {
+    const cards = [
+      'Bezahlung Karte MC/900003020|E-COMM 899,00 X7Y2Z9 K002 12.11. 10:15|SVS MUSTER AUDIO\\BERLIN',
+      'Bezahlung Karte MC/900003021|POS 480,00 0001 K002 12.11. 10:15|SVS MUSTERTECH GMBH\\WIEN',
+      'Bezahlung Karte MC/900003022|POS 12,00 0001 K002 12.11. 10:15|CAFE AM FINANZAMT\\WIEN',
+    ]
+    for (const text of cards) {
+      assert.equal(authorityDebit(tx(text)), null, text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), PURCHASE)), true, text)
+      assert.equal(needsBeleg(bankLine(text, OWN_PURCHASE)), true, text)
+    }
+    // The acronym alone names the SVS, but the SVS is never paid by card: belegFree asks first
+    const alone = 'Bezahlung Karte MC/900003023|E-COMM 899,00 X7Y2Z9 K002 12.11. 10:15|SVS'
+    assert.deepEqual([authorityDebit(tx(alone)), cardPayment(tx(alone))], ['Sozialversicherung', true])
+    assert.equal(belegFree(rowOf(withAnswer(bankLine(alone), PURCHASE)), {}, LISTS), false)
+    assert.equal(needsBeleg(withAnswer(bankLine(alone), PURCHASE)), true)
+  })
+
+  test('a firm with the acronym in its name is none: „SVS Mustertech GmbH“, „SVS-Musterbau GmbH“ — the SVS by its name or its acronym alone', () => {
+    for (const text of [
+      'Abbuchung Onlinebanking BG/900003020|BKAUATWWXXX AT000000000000000050 SVS Mustertech GmbH|Rechnung 2026-117',
+      'Abbuchung SEPA-Lastschrift OG/900003021|BKAUATWWXXX AT000000000000000050 SVS Mustertech GmbH|Kundennr 4711',
+      'Abbuchung Onlinebanking BG/900003022|BKAUATWWXXX AT000000000000000060 SVS-Musterbau GmbH|Rechnung 117',
+      'Abbuchung Onlinebanking BG/900003023|BKAUATWWXXX AT000000000000000061 OEGK Mustershop|Rechnung 118',
+    ]) {
+      assert.equal(authorityDebit(tx(text)), null, text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), PURCHASE)), true, text)
+      assert.equal(needsBeleg(bankLine(text, OWN_PURCHASE)), true, text)
+    }
+    for (const text of [
+      'Abbuchung SEPA-Lastschrift OG/900003024|Vorschreib. 4. Quartal 2026 KV PV|BKAUATWWXXX AT000000000000000031|SVS',
+      'Abbuchung SEPA-Lastschrift OG/900003025|Vorschreib. 4. Quartal 2026 KV PV|BKAUATWWXXX AT000000000000000031|ÖGK',
+      'Abbuchung SEPA-Lastschrift OG/900003026|BKAUATWWXXX AT000000000000000031 SVS - Sozialversicherung der Selbstaendigen|Beitrag',
+    ]) assert.equal(authorityDebit(tx(text)), 'Sozialversicherung', text)
+  })
+
+  test('a purpose that names an authority after a bare account line is no payee: „Honorar abzgl. Sozialversicherung“, „Beitrag Finanzamt Seminar“, „Re … Vertretung Finanzamt“', () => {
+    for (const text of [
+      'Abbuchung Onlinebanking BG/900003030|BKAUATWWXXX AT000000000000000043|Re 2026-123 Vertretung Finanzamt',
+      'Abbuchung Onlinebanking BG/900003031|BKAUATWWXXX AT000000000000000043|Honorar abzgl. Sozialversicherung',
+      'Abbuchung Onlinebanking BG/900003032|BKAUATWWXXX AT000000000000000043|Beitrag Finanzamt Seminar',
+    ]) {
+      assert.equal(authorityDebit(tx(text)), null, text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), ADVISER)), true, text)
+    }
+    // A holder the name test rejects („12345 Muster Media GmbH“) still stands there: the purpose after it names no one
+    const media = 'Abbuchung Onlinebanking BG/900003045|BKAUATWWXXX AT000000000000000062 12345 Muster Media GmbH|Sozialversicherungsbeitrag lt. Vereinbarung'
+    assert.equal(authorityDebit(tx(media)), null)
+    // The SVS's name standing on its own line after a bare account, a purpose after it: the SVS
+    const own = 'Abbuchung Onlinebanking BG/900003033|BKAUATWWXXX AT000000000000000031|Sozialvers.Anstalt d. Selbstaendige|Vorschreib. 4. Quartal 2026'
+    assert.equal(authorityDebit(tx(own)), 'Sozialversicherung')
+    assert.equal(needsBeleg(withAnswer(bankLine(own), SVS)), false)
+    // Someone else's name there: the Finanzamt's reference after it names no one
+    const shop = 'Abbuchung Onlinebanking BG/900003034|BKAUATWWXXX AT000000000000000052|Muster Shop GmbH|2607/09+48210U'
+    assert.equal(tx(shop).counterparty, '2607/09+48210U')
+    assert.equal(authorityDebit(tx(shop)), null)
+    assert.equal(needsBeleg(withAnswer(bankLine(shop), PURCHASE)), true)
+  })
+
+  test('„Abgabenkonto“ decides only where no payee can be read: a Steuerberater’s purpose naming it still needs a Beleg', () => {
+    for (const text of [
+      'Abbuchung Onlinebanking BG/900003035|BKAUATWWXXX AT000000000000000050 Muster Steuerberatung GmbH|Honorar Abgabenkonto 2026',
+      'Abbuchung SEPA-Lastschrift OG/900003036|BKAUATWWXXX AT000000000000000043 Muster Steuerberatung GmbH|Honorarnote 2026/117 Abgabenkonto-Betreuung',
+      'Abbuchung SEPA-Lastschrift OG/900003037|Honorarnote 2026-12 Abgabenkonto 03 000/0000|BKAUATWWXXX AT000000000000000043|Muster Steuerberatung GmbH',
+    ]) {
+      assert.equal(authorityDebit(tx(text)), null, text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), ADVISER)), true, text)
+    }
+    assert.equal(authorityDebit({ counterparty: 'Muster Steuerberatung GmbH', reference: 'Honorar Abgabenkonto 2026', raw: null }), null)
+    // Nothing after the account: the Abgabenkonto names the Finanzamt
+    const last = 'Abbuchung SEPA-Lastschrift OG/900003038|Abgabenkonto 03 000/0000|BKAUATWWXXX AT000000000000000042'
+    assert.equal(authorityDebit(tx(last)), 'Finanzamt')
+    assert.equal(needsBeleg(withAnswer(bankLine(last), FA_E)), false)
+  })
+
+  test('no account printed: the counterparty by its name’s start; a payer read past easybank’s new „SEPA-Zahlung“ line decides nothing', () => {
+    assert.equal(authorityDebit({ counterparty: 'Sozialversicherungsanstalt der Selbständigen', reference: 'Beitrag 4/2026', raw: null }), 'Sozialversicherung')
+    assert.equal(authorityDebit({ counterparty: 'Finanzamt Österreich', reference: 'USt 3. Quartal 2026', raw: null }), 'Finanzamt')
+    assert.equal(authorityDebit({ counterparty: 'SVS Mustertech GmbH', reference: 'Rechnung 2026-117', raw: null }), null)
+    assert.equal(authorityDebit({ counterparty: 'Muster Verein', reference: 'Seminar Finanzamt', raw: null }), null)
+    const past = 'Abbuchung Onlinebanking BG/900003039|BKAUATWWXXX AT000000000000000049|Abbuchung SEPA-Zahlung (EU-Raum)|BKAUATWWXXX AT000000000000000031 Sozialvers.Anstalt d. Selbstaendige'
+    assert.equal(authorityDebit(tx(past)), null)
+  })
+})
+
+describe('D22 review: what is paid by card, which Steuerkonto is rent', () => {
+  test('each sign of a card payment counts alone: „Bezahlung Karte“, „MC/…|E-COMM“, a stamp line on a row without an account, a processor’s purchase', () => {
+    const draft = (reference: string, counterparty = 'MUSTERSHOP') => ({ counterparty, reference, raw: null })
+    const signs = [
+      tx('Bezahlung Karte MC/900002086|MUSTER VERLEIH WIEN'),
+      draft('MC/900003016|E-COMM MUSTERSHOP'),
+      draft('POS 23,90 0001 K002 12.11. 10:15|MUSTER VERLEIH'),
+      draft('Miete Dezember', 'PAYPAL *MUSTERVERLEIH'),
+    ]
+    for (const t of signs) assert.ok(cardPayment(t), t.reference)
+    // On „Miete und Pacht“ the „Bezahlung Karte“ row alone still needs its Beleg
+    assert.equal(needsBeleg(bankLine('Bezahlung Karte MC/900002086|MUSTER VERLEIH WIEN', { review: { override: { cost_account_id: '12' } } })), true)
+  })
+
+  test('a shop purchase PayPal or Klarna collect by Lastschrift is by card too: rent on it still needs its Beleg', () => {
+    for (const text of [
+      'Abbuchung SEPA-Lastschrift OG/900003040|DEUTDEFFXXX DE89370400440532013000 PayPal Europe S.a r.l. et Cie S.C.A|1040123456789 PP.1234.PP . MUSTERVERLEIH, Ihr Einkauf bei MUSTERVERLEIH',
+      'Abbuchung SEPA-Lastschrift OG/900003041|PPLXLULLXXX LU280019400644750000 PayPal Europe|1040123456789 PP.1234.PP . MUSTERVERLEIH',
+      'Abbuchung SEPA-Lastschrift OG/900003042|ESSESESSXXX DE89370400440532013000 Klarna Bank AB (publ)|Ihr Einkauf bei Muster Backline',
+    ]) {
+      assert.ok(cardPayment(tx(text)), text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), { ...RENT, requires_invoice: true })), true, text)
+      assert.equal(needsBeleg(bankLine(text, { review: { override: { cost_account_id: '12' } } })), true, text)
+    }
+  })
+
+  test('a transfer’s purpose starting „POS 2“ or „E-COMM 2026“ is no card stamp: that rent needs none', () => {
+    for (const text of [
+      'Abbuchung Dauerauftrag BG/000000124|BKAUATWWXXX AT000000000000000045 Muster Vermieter|POS 2 Geschäftslokal Miete 12/2026',
+      'Abbuchung SEPA-Lastschrift OG/900003043|BKAUATWWXXX AT000000000000000047 Muster Kassen GmbH|POS 1234 Terminalmiete 12/2026',
+      'Abbuchung Onlinebanking BG/900003044|BKAUATWWXXX AT000000000000000045 Muster Vermieter|E-COMM 2026 Shopmiete',
+    ]) {
+      assert.ok(!cardPayment(tx(text)), text)
+      assert.equal(needsBeleg(withAnswer(bankLine(text), RENT)), false, text)
+    }
+  })
+
+  test('a vehicle’s or a lease’s account with „Miete“ in its name is no rent', () => {
+    for (const name of ['Miete/Leasing', 'Miete und Leasing', 'Leasing und Miete', 'Kfz-Miete', 'Pkw-Miete', 'Miete Kfz', 'Wagenmiete', 'Miet-, Pacht- und Leasingaufwand']) {
+      assert.ok(!isRentAccountName(name), name)
+    }
+    const lists: BookamatAccounts = { ...LISTS, cost_accounts: [...LISTS.cost_accounts, { id: 30, name: 'Kfz-Miete', purchasetaxaccounts: [VST, KEINE] }] }
+    const row = rowOf(withAnswer(bankLine(RENT_DEBIT_TEXT), { ...RENT, cost_account_id: 12 }))
+    assert.equal(belegFree(row, { override: { cost_account_id: '30' } } as BankLineReview, lists), false)
+  })
+})
+
 describe('D22: what stays as it was', () => {
   test('a Buchungsregel that asks for a receipt keeps asking — on the SVS line too; one that does not, does not', () => {
     const asks = rule({ id: 'r-svs', name: 'SVS Beitrag', match_strings: ['SOZIALVERS.ANSTALT'], skip_receipt: false })

@@ -463,15 +463,19 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   Buchungsregel is never „Beleg fehlt“. Neither the safety net nor Claude's answer
   (`requires_invoice`) asks for one, the „Ohne Beleg“ box is not shown, and the booking takes it
   without a Beleg (`src/lib/expenses/ai-answer.ts` `belegFree`).
+  - Never paid by card: a card purchase, or a shop purchase PayPal or Klarna collect by Lastschrift
+    („Ihr Einkauf bei …“), needs its Beleg, whoever the merchant.
   - Finanzamt and SVS: who is paid decides, never a purpose line. That is the account holder in the
-    bank text (the SVS by its name, the Finanzamt by its name or its account „Wien 3/6/7/11/15
-    Schwechat Gerasd“), „Abgabenkonto“, or the Finanzamt's payment reference („2607/09+48210U“,
-    U or E at the end). A Steuerberater's „Vertretung Finanzamt“ still needs its Beleg.
+    bank text, read from its start: the SVS by its name („Sozialvers…“) or its acronym alone, the
+    Finanzamt by its name, its account „Wien 3/6/7/11/15 Schwechat Gerasd“ or its payment reference
+    („2607/09+48210U“, U or E at the end). „Abgabenkonto“ or the reference elsewhere in the text
+    count only where no payee can be read. A Steuerberater's „Vertretung Finanzamt“ or „Honorar
+    Abgabenkonto“ and a firm like „SVS Mustertech GmbH“ still need their Beleg.
   - Rent: every Steuerkonto the line books, each split line's too, is a rent account („Miete“ as a
     word or at the end of a compound, or „Pacht“: „Miete und Pacht“, „Büromiete“; not
-    „Mietwagen“, „Mietkauf“, „Leasing“) or a private one. It is paid by transfer, Dauerauftrag or
-    Lastschrift. Rent paid by card (gear hired in a shop) needs its Beleg, and so does a split with
-    any other business line.
+    „Mietwagen“, „Mietkauf“, „Leasing“, „Kfz-Miete“) or a private one. It is paid by transfer,
+    Dauerauftrag or Lastschrift. Rent paid by card (gear hired in a shop) needs its Beleg, and so
+    does a split with any other business line.
   - Only these three: a Wirtschaftskammer payment needs its Beleg. A Buchungsregel's row follows
     its own receipt setting, and a fixed rule's row (own transfer, card settlement) its own. A Beleg
     already attached is still attached, after the post as a rule's.

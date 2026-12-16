@@ -12,8 +12,8 @@
 //   rule's row too, once the owner moved it off the Steuerkonto the rule set. The row engine marks
 //   such a row „Beleg fehlt“, and the booking route refuses it with the same function: the page's
 //   state is never trusted;
-// - decision D22: a debit that pays the Finanzamt or the Sozialversicherung, or rent not paid by
-//   card, needs no Beleg (belegFree) — neither the safety net nor Claude's requires_invoice asks;
+// - decision D22: a debit not paid by card that pays the Finanzamt or the Sozialversicherung, or
+//   rent, needs no Beleg (belegFree) — neither the safety net nor Claude's requires_invoice asks;
 // - how often the page's automatic run asks a line whose asks failed (autoAskAllowed).
 //
 // Pure and client-safe: no Anthropic SDK, no Supabase, no node module. The page and the server
@@ -276,20 +276,24 @@ export function belegRequired(
 // ─── D22: the Finanzamt, the Sozialversicherung and rent ─────────────────────────
 
 // A rent Steuerkonto (D22): „Miete“ as a word or ending a compound, or „Pacht“ — „Miete und Pacht“,
-// „Büromiete“, „Raummiete“, „Pachtzins“; never „Mietwagen“, „Mietkauf“ or „Leasing“. No u flag.
+// „Büromiete“, „Raummiete“, „Pachtzins“; never „Mietwagen“, „Mietkauf“ or „Leasing“ — nor a
+// vehicle's or a lease's account with „Miete“ in it („Kfz-Miete“, „Miete/Leasing“). No u flag.
 const RENT_ACCOUNT = /miete(?![a-zäöüß])|(?:^|[^a-zäöüß])pacht|pacht(?![a-zäöüß])/i
-export const isRentAccountName = (name: string | null | undefined): boolean => RENT_ACCOUNT.test((name ?? '').trim())
+const NOT_RENT_ACCOUNT = /leasing|kfz|pkw|lkw|fahrzeug|wagen|auto/i
+export const isRentAccountName = (name: string | null | undefined): boolean =>
+  RENT_ACCOUNT.test((name ?? '').trim()) && !NOT_RENT_ACCOUNT.test(name ?? '')
 
 /**
  * Decision D22 (16 Dec 2026, the owner: „things like finanzamt, svs and rent doent need a beleg, so
  * dont ask for it“ — only these three: the Wirtschaftskammer needs one): a debit no Buchungsregel
- * and no fixed rule books (noRuleDebit) that needs no Beleg —
+ * and no fixed rule books (noRuleDebit), not paid by card (lib/expenses/card-settlement.ts
+ * cardPayment: the two authorities are never paid so, and rent paid so is gear hired in a shop),
+ * that needs no Beleg —
  * - it pays the Finanzamt or the Sozialversicherung (lib/expenses/refunds.ts authorityDebit: who is
  *   paid decides, never a purpose line), whatever Steuerkonto it books;
  * - rent: every Steuerkonto it books (bookedCostAccountIds, each split line's) is a rent account
- *   (isRentAccountName) or a private one, one at least rent, and it is not paid by card
- *   (lib/expenses/card-settlement.ts cardPayment: gear hired in a shop needs its Beleg) — a
- *   transfer, a Dauerauftrag or a Lastschrift. A split with any other business line needs one.
+ *   (isRentAccountName) or a private one, one at least rent — paid by transfer, Dauerauftrag or
+ *   Lastschrift. A split with any other business line needs one.
  * Then neither the safety net of D15 (1) (belegNetCovers) nor Claude's requires_invoice
  * (lib/expenses/analyse.ts withStoredAnswer) asks for a Beleg. A Buchungsregel's row follows its
  * rule's receipt setting, a fixed rule's row its own handling; a Beleg attached stays attached.
@@ -299,8 +303,8 @@ export function belegFree(
   review: Pick<BankLineReview, 'override' | 'lines'> | null | undefined,
   lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
 ): boolean {
-  if (!noRuleDebit(row)) return false
+  if (!noRuleDebit(row) || cardPayment(row.transaction)) return false
   if (authorityDebit(row.transaction)) return true
   const names = bookedCostAccountIds(row, review).map(id => accountName(lists, id))
-  return names.some(isRentAccountName) && names.every(n => isRentAccountName(n) || isPrivateAccountName(n)) && !cardPayment(row.transaction)
+  return names.some(isRentAccountName) && names.every(n => isRentAccountName(n) || isPrivateAccountName(n))
 }
