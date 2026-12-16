@@ -456,9 +456,25 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   It is booked only once the owner ticks it. „Als Buchungsregel speichern“ makes a rule from the
   row (its accounts, rate, BA, country, UID and the receipt's sender), editable before saving.
 - **„Ohne Beleg“ safety net (D15):** a debit without a Buchungsregel that books a business
-  Steuerkonto needs a Beleg, or the owner's „Ohne Beleg buchen“. Otherwise the booking refuses it,
-  and it is posted only together with its Beleg. The fact guards check Buchungsregel rows too, as
-  notes (D20).
+  Steuerkonto needs a Beleg, or the owner's „Ohne Beleg buchen“, unless it pays the Finanzamt, the
+  Sozialversicherung or rent (D22, below). Otherwise the booking refuses it, and it is posted only
+  together with its Beleg. The fact guards check Buchungsregel rows too, as notes (D20).
+- **No Beleg for the Finanzamt, the Sozialversicherung and rent (D22):** such a debit without a
+  Buchungsregel is never „Beleg fehlt“. Neither the safety net nor Claude's answer
+  (`requires_invoice`) asks for one, the „Ohne Beleg“ box is not shown, and the booking takes it
+  without a Beleg (`src/lib/expenses/ai-answer.ts` `belegFree`).
+  - Finanzamt and SVS: who is paid decides, never a purpose line. That is the account holder in the
+    bank text (the SVS by its name, the Finanzamt by its name or its account „Wien 3/6/7/11/15
+    Schwechat Gerasd“), „Abgabenkonto“, or the Finanzamt's payment reference („2607/09+48210U“,
+    U or E at the end). A Steuerberater's „Vertretung Finanzamt“ still needs its Beleg.
+  - Rent: every Steuerkonto the line books, each split line's too, is a rent account („Miete“ as a
+    word or at the end of a compound, or „Pacht“: „Miete und Pacht“, „Büromiete“; not
+    „Mietwagen“, „Mietkauf“, „Leasing“) or a private one. It is paid by transfer, Dauerauftrag or
+    Lastschrift. Rent paid by card (gear hired in a shop) needs its Beleg, and so does a split with
+    any other business line.
+  - Only these three: a Wirtschaftskammer payment needs its Beleg. A Buchungsregel's row follows
+    its own receipt setting, and a fixed rule's row (own transfer, card settlement) its own. A Beleg
+    already attached is still attached, after the post as a rule's.
 - **Restaurants (D21):** a payment at a restaurant, café, bar or Imbiss (eaten or drunk there; not
   a supermarket or a delivery) is a business meal: „Besprechungskosten“, BA Betrag 50 %, BA USt
   100 %, Beleg needed, never a Privatentnahme. Claude is told so, and this rests on Claude: Mado

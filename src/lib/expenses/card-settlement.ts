@@ -69,6 +69,28 @@ const TEXT_MONTH = /\b(0[1-9]|1[0-2])\/(20\d{2})\b/
 // An easybank card purchase („Bezahlung Karte … MC/…“); CARD_TRANSACTION covers the
 // „MC/…|E-COMM“ and „MC/…|POS“ forms
 const CARD_PAYMENT = /^\s*bezahlung\s+karte\b/i
+// easybank's card stamp on a line of its own: „POS 23,90 0001 K002 …“, „E-COMM X7Y2Z9 K002 …“
+// (its next word holds a digit, as lib/own-transfer.ts reads it; „POS Media GmbH“ is a name)
+const CARD_STAMP_LINE = /^\s*(?:POS|E-COMM)(?:\s+\S*\d|\s*$)/
+
+/**
+ * D22: a debit paid by card — easybank's card purchase („Bezahlung Karte …“, „MC/…|POS“,
+ * „MC/…|E-COMM“, a POS or E-COMM line), or a purchase through a payment processor („PAYPAL *X“,
+ * „KLARNA*X“) — read from the bank text (column 1, else the reference) and the counterparty.
+ * Rent paid so (gear hired in a shop) needs its Beleg. Never throws.
+ */
+export function cardPayment(tx: Pick<SettlementTx, 'counterparty' | 'reference' | 'raw'> | null | undefined): boolean {
+  try {
+    if (!tx) return false
+    const col1 = tx.raw?.col1
+    const bankText = typeof col1 === 'string' ? col1 : (typeof tx.reference === 'string' ? tx.reference : '')
+    const counterparty = typeof tx.counterparty === 'string' ? tx.counterparty : ''
+    return CARD_TRANSACTION.test(bankText) || bankText.split('|').some(l => CARD_PAYMENT.test(l) || CARD_STAMP_LINE.test(l))
+      || PROCESSOR_PURCHASE.test(counterparty) || PROCESSOR_PURCHASE.test(bankText)
+  } catch {
+    return false
+  }
+}
 // A holder field that is the payment's text, not a bank's name (findCounterpartyAccount
 // takes the last line when nothing follows the IBAN)
 const NOT_A_BANK_NAME = /kart|abrechnung/i

@@ -339,7 +339,8 @@ function answerSection(owner: PromptOwner): string {
 // The rules, Bookmatic's KLASSIFIZIERUNGSREGELN 1–8 with REGEL 0–0d, and the answer's fields.
 // Mado's own: rule 7's GESCHÄFTSESSEN and rule 1's restaurant sentence (D21, 16 Dec 2026: a
 // restaurant paid from the business account is a Besprechung, never guessed private; rule 7's tax
-// part stays Bookmatic's)
+// part stays Bookmatic's), and rule 4 as D22 has it (16 Dec 2026: no Beleg only for the
+// Finanzamt, the Sozialversicherung and rent; rent by card needs one, other recurring payments too)
 function rulesBlock(owner: PromptOwner, vendorHintsBlock: string): string {
   const holder = owner.name ? ` (Inhaber des Gegenkontos: ${owner.name})` : ''
   const businessAccounts = owner.businessIbans.length
@@ -374,9 +375,11 @@ KLASSIFIZIERUNGSREGELN:
      · in beiden Fällen purchasetax_account_id = "Keine Vorsteuer", tax_percent 0
    - → USt-Zahlung oder Steuervorauszahlung, Konto aus meiner History, 0% USt
 
-4. MIETE / DAUERLEISTUNGEN (requires_invoice: false):
-   - Laufende Mietzahlungen, Pacht
+4. MIETE / PACHT (requires_invoice: false):
+   - Laufende Miet- und Pachtzahlungen per Überweisung, Dauerauftrag oder Lastschrift
    - → Miete, Konto aus History, 20% USt, keine Einzelrechnung nötig
+   - Miete per Karte (z.B. Geräte in einem Geschäft gemietet) braucht einen Beleg: requires_invoice = true.
+   - Nur Miete/Pacht, Sozialversicherung (Regel 2) und Finanzamt (Regel 3) brauchen keinen Beleg; jede andere laufende Betriebsausgabe (z.B. Wirtschaftskammer, Abos, Telefon) schon: requires_invoice = true.
 
 5. PAYMENT-PROCESSOR-PRÄFIXE (echter Lieferant steht nach dem *):
 ${vendorHintsBlock}

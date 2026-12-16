@@ -38,7 +38,7 @@ import { classifierFacts, type VendorHint } from './classifier-guards'
 import { incomeOutcomeOf, incomeUncertainParts, unsuggestedIncomeNote } from './income-guards'
 import { ruleFactNotes } from './rule-facts'
 import {
-  belegRequired, fixedRuleDebit, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
+  belegFree, belegRequired, fixedRuleDebit, noRuleDebit, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE,
   type LineReceipt,
 } from './ai-answer'
 
@@ -272,7 +272,8 @@ const noteParts = (note: string | null | undefined) => (note || '').split(' · '
  *   (the guards say it in the reasoning);
  * - never „Bereit“ — only the owner ticks it: „Beleg fehlt“ without a Beleg when it needs one
  *   (requires_invoice) or books a business Steuerkonto (D15 (1), lib/expenses/ai-answer.ts
- *   belegRequired) and the owner did not say „ohne Beleg“; else „Prüfen“.
+ *   belegRequired) and the owner did not say „ohne Beleg“; else „Prüfen“. Neither on a debit that
+ *   needs no Beleg (D22, belegFree: the Finanzamt, the Sozialversicherung, rent not paid by card).
  * A failed answer is the row's ai_error; a skip leaves it the owner's, with a note. Without the
  * year's lists nothing unchecked is shown — but its title, Claude's, which no guard reads: the
  * duplicate check reads a row's title (a „Privatentnahme“), and builds other years' lines without
@@ -312,18 +313,21 @@ export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccount
   const withAi = suggestion ? { ...row, ai_suggested: suggestion } : row
   const net = belegRequired(withAi, review, lists, receipt.attached)
   if (!stored && !net && !outdated) return row
+  // D22: the Finanzamt, the Sozialversicherung, rent not paid by card — no Beleg, whatever
+  // Claude's requires_invoice says
+  const free = belegFree(withAi, review, lists)
 
   // The receipt's notes: said plainly on a row that needs no Beleg; an account of the owner's
   // is in the suggestion's reasoning
   let note = row.match_note ?? ''
-  if (suggestion && !suggestion.requires_invoice && receipt.note && receipt.plainNote) note = note.replace(receipt.note, receipt.plainNote)
+  if (suggestion && (!suggestion.requires_invoice || free) && receipt.note && receipt.plainNote) note = note.replace(receipt.note, receipt.plainNote)
   const own = suggestion ? ownAccountNoteOf(tx) : null
   const parts = noteParts(note).filter(p => p !== own)
   const unread = suggestion && receipt.attached
     ? (receipt.kind === 'hand' ? HAND_RECEIPT_AI_NOTE : !receipt.text ? RECEIPT_NO_TEXT_NOTE : null)
     : null
 
-  const needsBeleg = !receipt.attached && !review.no_receipt && (net || !!suggestion?.requires_invoice)
+  const needsBeleg = !receipt.attached && !review.no_receipt && (net || (!!suggestion?.requires_invoice && !free))
   const out: MatchedTransaction = {
     ...withAi,
     title,

@@ -302,7 +302,8 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
   // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
   // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
-  // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt)
+  // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt) — not
+  // one that pays the Finanzamt or the Sozialversicherung, nor rent not paid by card (D22)
   const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
   if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
     return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }

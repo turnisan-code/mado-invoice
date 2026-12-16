@@ -103,12 +103,14 @@ const ACCOUNTS: Record<string, unknown[]> = {
     { id: 11, name: 'Lizenzgebühren', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 12, name: 'Miete und Pacht', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 14, name: 'Internet', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
+    { id: 15, name: 'Sozialversicherung', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
   ],
   'preferences/costaccounts/?group=1': [
     { id: 32, name: 'Erlöse 20 %', group: '1', purchasetaxaccounts: [{ id: 25, name: 'Umsatzsteuer Inland' }] },
   ],
   'preferences/purchasetaxaccounts/': [
     { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00'] }, { id: 25, name: 'Umsatzsteuer Inland', group: '1', tax_values: ['20.00'] },
+    { id: 23, name: 'Keine Vorsteuer', group: '2', tax_values: ['0.00'] },
   ],
   'preferences/bankaccounts/': [{ id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
 }
@@ -283,6 +285,22 @@ describe('9d: list_statement_lines shows the open debits as the page does, in it
     const { data: dup } = await list({ lines: [RENT], window })
     assert.deepEqual([dup.lines[0].state, dup.lines[0].state_label, dup.lines[0].not_preparable?.code], ['duplicate', 'Bereits gebucht', 'duplicate'])
     assert.match(dup.lines[0].not_preparable!.reason, /\(#7001\)/)
+  })
+
+  test('D22: the SVS quarter and rent without a Buchungsregel need no Beleg — „none“, never „missing“; a purchase still „missing“', async () => {
+    const svsText = 'Abbuchung SEPA-Lastschrift OG/900003001|Vorschreib. 2. Quartal 2026 KV PV|BKAUATWWXXX AT000000000000000031|Sozialvers.Anstalt d. Selbstaendige'
+    const svsLine = bankLine(uuid(0xf1), svsText, -480)
+    const svsAnswer = { ...AI_ANSWER, cost_account_id: 15, purchasetax_account_id: 23, tax_percent: 0, title: 'Sozialversicherung 2/2026', category: 'SVS', requires_invoice: true, reasoning: 'Sozialversicherung.' }
+    const svs: BankLine = { ...svsLine, ai_answer: { kind: 'expense', model: 'test-model', at: '2026-11-20T08:00:00Z', answer: svsAnswer, error: null, inputs: aiInputsHash(lineAiInputs(svsLine, 'expense', 2026)) } }
+    const rent = bankLine(uuid(0xf2), 'Abbuchung Dauerauftrag BG/000000123|BKAUATWWXXX AT000000000000000045 Muster Vermieter|Miete für Büro', -480, {
+      review: { override: { cost_account_id: '12', purchasetax_account_id: '21', tax_percent: '20', title: 'Miete Büro 06/2026' } },
+    })
+    const { data } = await list({ lines: [svs, rent, AI] })
+    const lines = byId(data)
+    assert.deepEqual([lines.get(svs.id)!.payee, lines.get(svs.id)!.state, lines.get(svs.id)!.state_label, lines.get(svs.id)!.beleg], ['Sozialvers.Anstalt d. Selbstaendige', 'review', 'Prüfen', { state: 'none' }])
+    assert.deepEqual(lines.get(rent.id)!.beleg, { state: 'none' })
+    assert.notEqual(lines.get(rent.id)!.state, 'receipt')
+    assert.deepEqual([lines.get(AI.id)!.state, lines.get(AI.id)!.beleg], ['receipt', { state: 'missing' }])
   })
 })
 

@@ -78,7 +78,8 @@ export const receiptAttached = (v: Pick<LineView, 'receiptDropped'> & { line: Pi
  * the rule set), no Beleg attached — whatever the owner said about a Beleg (`applies`: the „ohne
  * Beleg“ box is shown), and whether it keeps the line from being booked (`required`: neither a
  * Beleg nor „ohne Beleg“). The booking route asks the same (lib/expenses/ai-answer.ts
- * belegRequired).
+ * belegRequired). Neither on a debit that needs no Beleg (D22: the Finanzamt, the
+ * Sozialversicherung, rent not paid by card): the box is not shown.
  */
 export function receiptNet(
   row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices' | 'ai_suggested'>,
