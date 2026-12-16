@@ -227,14 +227,16 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
     assert.equal(businessMealVerdict(privateGuess(), without(BESPRECHUNG.id, REPRAESENTATION), read()), null)
   })
   const meal = (over: Partial<AiSuggestion> = {}) => s({ cost_account_id: BEWIRTUNG_K.id, category: 'Bewirtung', title: 'Musterwirt', deductibility_amount_percent: 50, deductible_share: 0.5, ...over })
-  const MOVE = '⚠ Bewirtung als Besprechung gebucht (D21): Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“.'
+  // A suggestion on a line not booked yet: „vorgeschlagen“, never „gebucht“ (Bookamat's), and how to undo it (D21 review)
+  const MOVE = '⚠ Bewirtung als Besprechung vorgeschlagen (D21): Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“. War es privat? Dann „Privatentnahmen (allgemein)“ wählen.'
   test('(b) Claude’s own meal on another Bewirtung Steuerkonto → „Besprechungskosten“ where the books have it, with or without the reader’s restaurant (BA Betrag left to the Bewirtung check); kept where they don’t', () => {
     for (const facts of [none, read()]) {
       assert.deepEqual(businessMealVerdict(meal(), withCost(BEWIRTUNG_K), facts), {
         kind: 'meal', wrong: false, note: MOVE, patch: { cost_account_id: BESPRECHUNG.id },
       })
     }
-    assert.equal(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten'), MOVE)
+    assert.equal(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten', 'Privatentnahmen (allgemein)'), MOVE)
+    assert.doesNotMatch(MOVE, /gebucht/)
     // Claude's „Bewirtung“ on „Repräsentationsaufwand“, and Claude's other category on „Bewirtungskosten“
     assert.equal(businessMealVerdict(meal({ cost_account_id: REPRAESENTATION.id }), withCost(REPRAESENTATION), none)?.patch?.cost_account_id, BESPRECHUNG.id)
     assert.equal(businessMealVerdict(meal({ category: 'Sonstiges' }), withCost(BEWIRTUNG_K), none)?.patch?.cost_account_id, BESPRECHUNG.id)
@@ -247,6 +249,17 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
     assert.equal(businessMealVerdict(meal({ cost_account_id: REISE.id }), lists, read()), null)
     const INTERN = { id: 28217, name: 'Bewirtung & Besprechung intern', purchasetaxaccounts: link(VST_INLAND, KEINE_VST) }
     assert.equal(businessMealVerdict(meal({ cost_account_id: INTERN.id }), withCost(INTERN), read()), null)
+  })
+  test('(b) only onto „Besprechungskosten“ itself: books with another „Besprechung…“ Steuerkonto („Besprechungsraum Miete“) and none of that name keep Claude’s „Bewirtungskosten“ (rule 7’s fallback)', () => {
+    const RAUM = { id: 28300, name: 'Besprechungsraum Miete', purchasetaxaccounts: link(VST_INLAND, KEINE_VST) }
+    for (const facts of [none, read()]) {
+      assert.equal(businessMealVerdict(meal(), without(BESPRECHUNG.id, BEWIRTUNG_K, RAUM), facts), null)
+      const kept = applyGuards(meal(), without(BESPRECHUNG.id, BEWIRTUNG_K, RAUM), facts)
+      assert.equal(kept.cost_account_id, BEWIRTUNG_K.id)
+      assert.doesNotMatch(kept.reasoning, /Besprechungsraum/)
+    }
+    // With „Besprechungskosten“ beside it: that one, whatever the order
+    assert.equal(businessMealVerdict(meal(), { cost_accounts: [RAUM, ...withCost(BEWIRTUNG_K).cost_accounts], purchasetax_accounts: PT }, none)?.patch?.cost_account_id, BESPRECHUNG.id)
   })
   test('(b) Claude’s meal as the Probelauf answered one (28215 „Bewirtungskosten“, „Bewirtung“, 50 %), nothing read: moved, the note naming a Bewirtung — never a restaurant (it may be catering or a supermarket’s)', () => {
     for (const facts of [none, at('MUSTERMARKT 1234\\WIEN', { receipt: 'none' }), read({ isRestaurant: false })]) {

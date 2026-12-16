@@ -466,9 +466,10 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   names the meal (category „Bewirtung“ or a Bewirtung Steuerkonto) but books it private into the
   business meal. Claude's plain „Privatentnahme“ stays one, with the private note. A meal Claude
   books on another Bewirtung Steuerkonto (category „Bewirtung“ or e.g. „Bewirtungskosten“; not
-  „Repräsentation“ alone, which holds gifts too) moves to „Besprechungskosten“, with a note that
-  says only that („Bewirtung als Besprechung gebucht“). A Steuerkonto the owner set stays. If it
-  was private, pick „Privatentnahmen (allgemein)“ by hand.
+  „Repräsentation“ alone, which holds gifts too) moves to „Besprechungskosten“ (only an account of
+  that name; without one it stays), with a note that says only that („Bewirtung als Besprechung
+  vorgeschlagen“) and how to undo it. A Steuerkonto the owner set stays. If it was private, pick
+  „Privatentnahmen (allgemein)“ by hand.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7

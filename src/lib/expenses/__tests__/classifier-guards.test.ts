@@ -1044,7 +1044,7 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
   })
   test('D21: Claude’s meal on „Bewirtungskosten“ → „Besprechungskosten“ where the year’s books have it, with or without the reader’s restaurant, BA USt 100; kept where they don’t', () => {
     const row = meal({ cost_account_id: BEWIRTUNG_K.id, tax_percent: 10, deductibility_amount_percent: 50, deductible_share: 0.5 })
-    const MOVE = besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')
+    const MOVE = besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten', 'Privatentnahmen (allgemein)')
     for (const receipt of [readReceipt({ isRestaurant: true, vatLines: [{ vat_percent: 10 }, { vat_percent: 20 }] }), readReceipt({ vatLines: [{ vat_percent: 10 }, { vat_percent: 20 }] })]) {
       const facts = classifierFacts({ transaction: wirtTx, invoiceText: null, receipt })
       const r = applyGuards(row, withBewirtung, facts)
@@ -1062,13 +1062,13 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
     const row = meal({ cost_account_id: BEWIRTUNG_K.id, title: 'Musterwirt', deductibility_amount_percent: 50, deductible_share: 0.5 })
     const r = applyGuards(row, withBewirtung, classifierFacts({ transaction: wirtTx, invoiceText: null, receipt: lineReceiptOf({ receipt_path: null }).facts }))
     assert.deepEqual([r.cost_account_id, r.purchasetax_account_id, r.tax_percent, r.deductibility_amount_percent, r.requires_invoice], [BESPRECHUNG.id, KEINE_VST.id, 0, 50, true])
-    assert.equal(r.reasoning, `${RESTAURANT_NO_RECEIPT_NOTE} ${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')} ${MODEL}`)
-    assert.equal(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten'), '⚠ Bewirtung als Besprechung gebucht (D21): Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“.')
+    assert.equal(r.reasoning, `${RESTAURANT_NO_RECEIPT_NOTE} ${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten', 'Privatentnahmen (allgemein)')} ${MODEL}`)
+    assert.equal(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten', 'Privatentnahmen (allgemein)'), '⚠ Bewirtung als Besprechung vorgeschlagen (D21): Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“. War es privat? Dann „Privatentnahmen (allgemein)“ wählen.')
     // A supermarket's food for a meeting, as Claude booked it: moved, nothing calls it a restaurant
     const MARKT = 'MUSTERMARKT 1234\\WIEN'
     const markt = applyGuards(meal({ cost_account_id: BEWIRTUNG_K.id, title: 'Mustermarkt – Besprechung', deductibility_amount_percent: 50, deductible_share: 0.5 }), withBewirtung,
       classifierFacts({ transaction: debit(MARKT, cardText(MARKT, '24,00'), 24), invoiceText: 'Mustermarkt\nBrötchen 20,00 €\nUSt 10 % 2,00 €\nSumme 24,00 €', receipt: readReceipt({ vatLines: [{ vat_percent: 10 }] }) }))
-    assert.deepEqual([markt.cost_account_id, markt.reasoning], [BESPRECHUNG.id, `${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')} ${MODEL}`])
+    assert.deepEqual([markt.cost_account_id, markt.reasoning], [BESPRECHUNG.id, `${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten', 'Privatentnahmen (allgemein)')} ${MODEL}`])
     // A supermarket's non-meal: unchanged
     const paper = ai({ title: 'Mustermarkt – Druckerpapier', category: 'Büro' })
     const office = applyGuards(paper, withBewirtung, classifierFacts({ transaction: debit(MARKT, cardText(MARKT, '24,00'), 24), invoiceText: null, receipt: { state: 'none' } }))
@@ -1122,6 +1122,17 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
     // Claude's own Privatentnahme with nothing that says restaurant: still the private checks'
     const shop = guard(privateMeal({ title: 'Privatentnahme – Muster Spielwaren' }), debit('MUSTER SPIELWAREN\\WIEN', cardText('MUSTER SPIELWAREN\\WIEN', '36,00'), 36), null, { state: 'none' })
     assert.deepEqual([shop.cost_account_id, shop.reasoning], [PRIVAT.id, `${PRIVATE_GUESS_NOTE} ${MODEL}`])
+  })
+  test('D21 (b) leaves the owner’s own accounts alone too: Claude’s business „Bewirtung“ on „Bewirtungskosten“ paid to an account in the owner’s name, or an own transfer, is not moved to „Besprechungskosten“', () => {
+    const row = meal({ cost_account_id: BEWIRTUNG_K.id, deductibility_amount_percent: 50, deductible_share: 0.5 })
+    const toFirm = 'Abbuchung Echtzeitüberweisung FE/900001034|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann e.U.|Private Auszahlung'
+    const own = applyGuards(row, withBewirtung, { bankText: toFirm })
+    assert.deepEqual([own.cost_account_id, own.reasoning], [BEWIRTUNG_K.id, `${ownAccountNote('Konrad Testmann e.U.')} ${MODEL}`])
+    const transfer = applyGuards(row, withBewirtung, { bankText: wirtTx.reference, ownTransfer: true })
+    assert.equal(transfer.cost_account_id, BEWIRTUNG_K.id)
+    assert.doesNotMatch(transfer.reasoning, /Besprechung|D21/)
+    // The same row to the Musterwirt: moved
+    assert.equal(applyGuards(row, withBewirtung, { bankText: wirtTx.reference }).cost_account_id, BESPRECHUNG.id)
   })
 
   // „PAYPAL *INTERNETBS“ 40,65 = 39,27 for the domain + 1,38 bank SPESEN
