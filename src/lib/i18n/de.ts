@@ -2087,6 +2087,9 @@ export const de = {
     bookOne: '{count} Zeile in Bookamat buchen',
     bookOther: '{count} Zeilen in Bookamat buchen',
     bookHint: 'Jede Zeile wird vor dem Buchen erneut geprüft — auch auf eine vorhandene Buchung in Bookamat.',
+    // D24: „N buchen“ sends the lines a request had no time for again by itself
+    bookContinueOne: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrige Zeile in einem neuen…',
+    bookContinueOther: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrigen {count} Zeilen in einem neuen…',
     resultTitle: 'Ergebnis',
     resultBooked: 'gebucht (#{id})',
     resultReceiptUnavailable: 'Der Beleg lässt sich nicht anhängen — nichts gebucht: Beleg neu anhängen, dann buchen.',

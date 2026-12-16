@@ -1,9 +1,10 @@
 // What the „Kontoauszug“ page keeps of its own while the owner and its automatic runs work on the
 // lines (src/components/bank/ExpenseLines.tsx): a tick that holds only for the Claude answer it was
 // given under, the owner's own copy of a line's review until the lines are read again after it was
-// saved, an automatic Gmail search an earlier drawing of the list sent and never saw end, and the
-// asks to Claude a list did not live to see end. The server decides again on every request: this
-// only keeps the page from showing, ticking or asking with what is out of date.
+// saved, an automatic Gmail search an earlier drawing of the list sent and never saw end, the
+// asks to Claude a list did not live to see end, and „N buchen“ going on by itself with the lines a
+// request had no time for (D24). The server decides again on every request: this only keeps the
+// page from showing, ticking or asking with what is out of date.
 //
 // Pure and client-safe.
 import type { BankLineReview } from '@/types'
@@ -139,4 +140,63 @@ export function orphanAsks(timers: {
       return () => { readers.delete(reader) }
     },
   }
+}
+
+/**
+ * D24: the results of a booking request that sent nothing for a line for want of time in its run
+ * (lib/expenses/book.ts): 'timeout' — not claimed, or a lookup of an earlier attempt that ran out
+ * of time, nothing posted —, and 'receipt_no_time' — a line that needs its Beleg, not posted
+ * without the time to attach it. Its claim released and its journal cleared, the line is sent
+ * again as the owner would book it again; any other result ('unconfirmed', 'in_progress',
+ * 'changed' …) is the line's answer and never sent again by itself.
+ */
+export const OUT_OF_TIME_CODES: ReadonlySet<string> = new Set(['timeout', 'receipt_no_time'])
+
+/**
+ * D24: further requests per turn of „N buchen“ at most. A request has 50 s; a line that needs its
+ * Beleg is posted with 18 s left, so a request books far more than one line (the owner's 14 lines
+ * on 16 Dec 2026: 11, the 3 left need one more). Three more cover a turn of 15 even when Bookamat
+ * answers slowly (about 4 lines a request: 4 + 4 + 4 + 3) and keep a turn under 4 × 60 s;
+ * anything slower is said („Keine Zeit mehr …“), and the owner books again.
+ */
+export const MAX_CONTINUES = 3
+
+type BookResultLike = { id: string; status: string; code?: string }
+const outOfTime = (r: BookResultLike | undefined): boolean => !!r && r.status === 'error' && !!r.code && OUT_OF_TIME_CODES.has(r.code)
+
+/**
+ * D24: „N buchen“ in turns of `chunk` lines, each line with the fingerprint the page showed; the
+ * lines a request had no time for (OUT_OF_TIME_CODES) are sent again, with the same fingerprints,
+ * in further requests of their own — only while the request before settled at least one line,
+ * and at most `maxContinues` times a turn. `send`: one request, its results, null when it failed
+ * (the page says so: nothing more is sent, and the lines it carried have no result — their
+ * outcome is not known). `onContinue`: before each further request, with its number of lines.
+ * The results: each line's last, in the order the lines first had one.
+ */
+export async function bookInTurns<E extends { id: string }, R extends BookResultLike>(
+  entries: readonly E[],
+  send: (entries: E[]) => Promise<readonly R[] | null>,
+  opts: { chunk: number; maxContinues?: number; onContinue?: (count: number) => void },
+): Promise<{ items: R[]; failed: boolean }> {
+  const max = opts.maxContinues ?? MAX_CONTINUES
+  const last = new Map<string, R>()
+  for (let i = 0; i < entries.length; i += opts.chunk) {
+    let batch = entries.slice(i, i + opts.chunk)
+    for (let further = 0; ; further++) {
+      const got = await send(batch)
+      if (!got) {
+        for (const e of batch) last.delete(e.id)
+        return { items: [...last.values()], failed: true }
+      }
+      for (const r of got) last.set(r.id, r)
+      const byId = new Map(got.map(r => [r.id, r]))
+      const left = batch.filter(e => outOfTime(byId.get(e.id)))
+      // No progress (nothing settled), or the turn's further requests spent: the lines left
+      // keep their „Keine Zeit mehr …“
+      if (!left.length || !got.some(r => !outOfTime(r)) || further >= max) break
+      opts.onContinue?.(left.length)
+      batch = left
+    }
+  }
+  return { items: [...last.values()], failed: false }
 }

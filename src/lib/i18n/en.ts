@@ -2088,6 +2088,9 @@ export const en = {
     bookOne: 'Book {count} line in Bookamat',
     bookOther: 'Book {count} lines in Bookamat',
     bookHint: 'Every line is checked again before it is booked — also for a booking Bookamat already has.',
+    // D24: „N buchen“ sends the lines a request had no time for again by itself
+    bookContinueOne: 'No time left in this run — Mado books the line left in a new one…',
+    bookContinueOther: 'No time left in this run — Mado books the {count} lines left in a new one…',
     resultTitle: 'Result',
     resultBooked: 'booked (#{id})',
     resultReceiptUnavailable: 'The receipt cannot be attached — nothing booked: attach the receipt again, then book.',

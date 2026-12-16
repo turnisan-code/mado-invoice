@@ -1,13 +1,16 @@
 // What the „Kontoauszug“ page keeps of its own (lib/expenses/statement-page.ts): a tick that holds
 // only for the Claude answer it was given under, the owner's copy of a line's review until the
 // lines come back as saved, an automatic Gmail search an earlier drawing of the list never saw end,
-// and the asks a list did not live to see end. Made-up times only.
+// the asks a list did not live to see end, and „N buchen“ going on with the lines a request had no
+// time for (D24). Made-up times, ids and fingerprints only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS } from '../statement-page'
+import {
+  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, MAX_CONTINUES, OUT_OF_TIME_CODES,
+} from '../statement-page'
 import { SEARCH_MAX_DURATION_S } from '../receipts'
 import { CLASSIFY_MAX_DURATION_S } from '../classify'
 
@@ -183,5 +186,120 @@ describe('D23 review: a Beleg uploaded on a line is removed again only when the 
     assert.match(upload, /if \(!attached && copyRefused\(res\)\) await bucket\.remove\(\[path\]\)\n\s+else await onChanged\(\)/)
     // no other removal of the new copy
     assert.equal(upload.split('bucket.remove([path])').length - 1, 2)
+  })
+})
+
+describe('D24: „N buchen“ sends the lines a request had no time for again by itself', () => {
+  type Entry = { id: string; fingerprint: string }
+  type Result = { id: string; status: string; code?: string; error?: string }
+  const entry = (id: string): Entry => ({ id, fingerprint: `f-${id}` })
+  const booked = (id: string): Result => ({ id, status: 'booked' })
+  const noTime = (id: string): Result => ({ id, status: 'error', code: 'timeout', error: 'Keine Zeit mehr in diesem Durchgang — nichts gesendet, erneut buchen' })
+  const receiptNoTime = (id: string): Result => ({ id, status: 'error', code: 'receipt_no_time', error: 'Keine Zeit mehr, um zu buchen und den Beleg anzuhängen — nichts gesendet, erneut buchen' })
+  // A stand-in for the booking route: each request's answer from the script, in order; what was sent
+  const server = (script: ((lines: Entry[]) => Result[] | null)[]) => {
+    const sent: Entry[][] = []
+    const send = async (lines: Entry[]) => {
+      sent.push(lines)
+      const answer = script[sent.length - 1]
+      if (!answer) throw new Error(`request ${sent.length} not expected`)
+      return answer(lines)
+    }
+    return { sent, send }
+  }
+  const ids = (lines: Entry[][]) => lines.map(l => l.map(e => e.id))
+
+  test('the owner\'s batch: 14 lines, 11 booked and 3 with a Beleg out of time — the 3 go again, with their fingerprints, and are booked', async () => {
+    const lines = Array.from({ length: 14 }, (_, k) => entry(`l${k + 1}`))
+    const late = new Set(['l12', 'l13', 'l14'])
+    const s = server([
+      ls => ls.map(e => (late.has(e.id) ? receiptNoTime(e.id) : booked(e.id))),
+      ls => ls.map(e => booked(e.id)),
+    ])
+    const again: number[] = []
+    const { items, failed } = await bookInTurns(lines, s.send, { chunk: 15, onContinue: n => again.push(n) })
+    assert.equal(failed, false)
+    assert.deepEqual(ids(s.sent), [lines.map(e => e.id), ['l12', 'l13', 'l14']])
+    assert.deepEqual(s.sent[1], [entry('l12'), entry('l13'), entry('l14')])
+    assert.deepEqual(again, [3])
+    // One result per line, its last, in the lines' order
+    assert.deepEqual(items.map(r => [r.id, r.status]), lines.map(e => [e.id, 'booked']))
+  })
+
+  test('only „Keine Zeit mehr“ goes again: an open outcome, a line held by another attempt, a changed line, a duplicate, a refusal never', async () => {
+    const answers: Result[] = [
+      noTime('a'), receiptNoTime('b'),
+      { id: 'c', status: 'error', code: 'unconfirmed' }, { id: 'd', status: 'error', code: 'in_progress' },
+      { id: 'e', status: 'error', code: 'changed' }, { id: 'f', status: 'duplicate' }, { id: 'g', status: 'error', code: 'refused' },
+      { id: 'h', status: 'error' }, { id: 'i', status: 'skipped' }, booked('j'),
+    ]
+    const s = server([() => answers, ls => ls.map(e => booked(e.id))])
+    const { items } = await bookInTurns(answers.map(r => entry(r.id)), s.send, { chunk: 15 })
+    assert.deepEqual(ids(s.sent)[1], ['a', 'b'])
+    assert.deepEqual(items.map(r => `${r.id}:${r.status}`), ['a:booked', 'b:booked', 'c:error', 'd:error', 'e:error', 'f:duplicate', 'g:error', 'h:error', 'i:skipped', 'j:booked'])
+    assert.deepEqual([...OUT_OF_TIME_CODES].sort(), ['receipt_no_time', 'timeout'])
+  })
+
+  test('a request that settled nothing ends it: the lines keep their „Keine Zeit mehr …“', async () => {
+    // The first request settles one, the second none: no third
+    const s = server([
+      ls => [booked(ls[0].id), ...ls.slice(1).map(e => receiptNoTime(e.id))],
+      ls => ls.map(e => receiptNoTime(e.id)),
+    ])
+    const { items } = await bookInTurns(['a', 'b', 'c'].map(entry), s.send, { chunk: 15 })
+    assert.equal(s.sent.length, 2)
+    assert.deepEqual(items.map(r => `${r.id}:${r.code ?? r.status}`), ['a:booked', 'b:receipt_no_time', 'c:receipt_no_time'])
+    // Nothing settled by the first request: nothing sent again
+    const none = server([ls => ls.map(e => noTime(e.id))])
+    const first = await bookInTurns(['a', 'b'].map(entry), none.send, { chunk: 15 })
+    assert.equal(none.sent.length, 1)
+    assert.deepEqual(first.items.map(r => r.code), ['timeout', 'timeout'])
+  })
+
+  test('at most MAX_CONTINUES further requests a turn, each settling a line: the rest keep their „Keine Zeit mehr …“', async () => {
+    assert.equal(MAX_CONTINUES, 3)
+    // Each request books its first line only
+    const slow = (ls: Entry[]) => [booked(ls[0].id), ...ls.slice(1).map(e => noTime(e.id))]
+    const s = server(Array.from({ length: 10 }, () => slow))
+    const lines = ['a', 'b', 'c', 'd', 'e', 'f'].map(entry)
+    const { items } = await bookInTurns(lines, s.send, { chunk: 15 })
+    assert.equal(s.sent.length, 1 + MAX_CONTINUES)
+    assert.deepEqual(ids(s.sent), [['a', 'b', 'c', 'd', 'e', 'f'], ['b', 'c', 'd', 'e', 'f'], ['c', 'd', 'e', 'f'], ['d', 'e', 'f']])
+    assert.deepEqual(items.map(r => `${r.id}:${r.code ?? r.status}`), ['a:booked', 'b:booked', 'c:booked', 'd:booked', 'e:timeout', 'f:timeout'])
+    // The cap is per turn: the next turn of lines is sent, and goes on by itself again
+    const t = server(Array.from({ length: 10 }, () => slow))
+    const two = await bookInTurns(['a', 'b', 'c', 'd'].map(entry), t.send, { chunk: 2 })
+    assert.deepEqual(ids(t.sent), [['a', 'b'], ['b'], ['c', 'd'], ['d']])
+    assert.deepEqual(two.items.map(r => r.status), ['booked', 'booked', 'booked', 'booked'])
+  })
+
+  test('a request that fails ends the booking: its lines have no result (their outcome is not known), the turns after it are not sent', async () => {
+    const s = server([
+      ls => [booked(ls[0].id), noTime(ls[1].id)],
+      () => null,
+    ])
+    const { items, failed } = await bookInTurns(['a', 'b', 'c'].map(entry), s.send, { chunk: 2 })
+    assert.equal(failed, true)
+    assert.deepEqual(ids(s.sent), [['a', 'b'], ['b']])
+    assert.deepEqual(items.map(r => `${r.id}:${r.status}`), ['a:booked'])
+    // The first request failing: nothing
+    const f = server([() => null])
+    assert.deepEqual(await bookInTurns(['a'].map(entry), f.send, { chunk: 15 }), { items: [], failed: true })
+  })
+
+  test('the codes are the booking\'s own for „nothing sent, no time“', () => {
+    const book = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'book.ts'), 'utf8')
+    assert.match(book, /return error\(line\.id, LINE_TEXT\.noTime, 'timeout'\)/)
+    assert.match(book, /error\(line\.id, LINE_TEXT\.receiptNoTime, 'receipt_no_time'\) : error\(line\.id, LINE_TEXT\.noTime, 'timeout'\)/)
+  })
+
+  test('the page: book() sends its lines only through bookInTurns, in turns of BOOK_CHUNK, and says while it goes on', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    const book = page.slice(page.indexOf('async function book('), page.indexOf('async function forgetBooking('))
+    assert.match(book, /await bookInTurns\(entries, async lines => \{/)
+    assert.match(book, /\{ chunk: BOOK_CHUNK, onContinue: setContinuing \}\)/)
+    assert.equal(book.split("fetch('/api/bank-lines/book'").length - 1, 1)
+    assert.doesNotMatch(book, /for \(let i = 0; i < entries\.length/)
+    assert.match(page, /busy && continuing \? plural\(continuing, 'expenses\.bookContinueOne', 'expenses\.bookContinueOther'\)/)
   })
 })

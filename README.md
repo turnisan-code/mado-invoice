@@ -572,6 +572,13 @@ nothing else is corrected: the line says
 Bookamat's own words, and nothing is booked. A booking of more than 10 lines (Bookamat takes 10)
 is blocked before it is sent.
 
+- **„N buchen“ goes on by itself (D24):** a request has 50 s; a line it has no time left for
+  („Keine Zeit mehr …“: nothing sent, its claim and journal cleared) is sent again in a new
+  request, with the fingerprint the page showed, until none is left. Only while the request
+  before settled a line, and at most three more requests per 15 lines; a line still without time
+  keeps its „Keine Zeit mehr …“. An open outcome, a changed line or any other answer is never
+  sent again by itself. Claude's batches are not affected: they run with 4 minutes.
+
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each
 year's books, so nothing is picked again in January —, rate, BA Betrag and BA USt, title and
