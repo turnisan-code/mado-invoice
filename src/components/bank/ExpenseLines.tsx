@@ -24,9 +24,11 @@
 // Redesign (2/5): the lines stand in „Braucht dich“, „Bereit zum Buchen“ and „Erledigt“ as
 // lib/expenses/line-place.ts places them, under a summary; a row Gmail, Claude or a Beleg read works
 // on, and the row open, keep their place until that is over (pinning); the tab's badge gets the counts.
+// Redesign (4/5): „N buchen“ in a bar at the bottom while a line is ticked or a booking runs; the
+// booking's outcome in the Ergebnis card (BookResult) under the summary.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, BookmarkPlus, Check, CheckCircle2, ChevronRight, Eye, FileSearch, Info, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, Check, ChevronRight, Eye, FileSearch, Info, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,6 +38,7 @@ import RuleFromRowPanel from './RuleFromRowPanel'
 import ReceiptDrop from './ReceiptDrop'
 import ExpenseRow from './ExpenseRow'
 import LinesSummary from './LinesSummary'
+import BookResult from './BookResult'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
@@ -63,9 +66,9 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, okayOf, placeOf, problemField, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, okayOf, placeOf, problemField, resultHead, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
-  type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type TodoItem,
+  type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
 
 interface Props {
@@ -335,9 +338,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const [open, setOpen] = useState<string | null>(null)
   const openRef = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // „N buchen“ running (book() only): its button says „Buchen…“, and the bar stays while it runs
+  const [booking, setBooking] = useState(false)
   // The last booking's results; `reloaded`: the lines were read again after it, `seen`: each line's
-  // updated_at as read then — a line edited since no longer stands as „Nicht gebucht“ (line-place.ts)
-  const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, string>; reloaded: boolean; seen: Record<string, string> | null } | null>(null)
+  // updated_at as read then — a line edited since no longer stands as „Nicht gebucht“ (line-place.ts);
+  // `closed`: its card hidden (✕, or the next booking running), the rows keep their place
+  const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, ResultLabel>; reloaded: boolean; seen: Record<string, string> | null; closed: boolean } | null>(null)
   // D24: how many lines „N buchen“ sends again by itself right now (a request had no time for them)
   const [continuing, setContinuing] = useState<number | null>(null)
   const [saving, setSaving] = useState<Record<string, 'saving' | 'saved' | 'failed'>>({})
@@ -453,6 +459,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const next = open === id ? null : id
     openRef.current = next
     setOpen(next)
+  }
+  // A row opened from elsewhere (the Ergebnis card): kept as toggleOpen keeps it (D14 leaves it alone)
+  const openLine = (id: string) => {
+    openRef.current = id
+    setOpen(id)
   }
 
   const setReview = (id: string, review: BankLineReview) => {
@@ -614,10 +625,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const now = chosen
     if (!now.length) return
     // What the results name, as it is now: the lines leave the list once booked
-    const labels = Object.fromEntries(now.map(p => [p.v.line.id, `${formatDate(p.v.line.booked_on, lang)} · ${money(Number(p.v.line.amount))} · ${p.payload.title || p.row.transaction.counterparty || '—'}`]))
+    const labels = Object.fromEntries(now.map(p => [p.v.line.id, { date: p.v.line.booked_on, amount: Number(p.v.line.amount), title: p.payload.title || p.row.transaction.counterparty || '—' }]))
     setBusy(true)
-    setResults(null)
-    if (!await saved(now.map(p => p.v.line.id))) { setBusy(false); return }
+    setBooking(true)
+    // The last card goes; its lines keep their place until the new results are there
+    setResults(r => r && { ...r, closed: true })
+    if (!await saved(now.map(p => p.v.line.id))) { setBusy(false); setBooking(false); return }
     const entries = now.map(p => ({ id: p.v.line.id, fingerprint: payloadFingerprint(p.payload) }))
     // D24: the lines a request had no time for go again by themselves (bookInTurns), each line's
     // last result shown
@@ -631,11 +644,19 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       return body?.results ?? []
     }, { chunk: BOOK_CHUNK, onContinue: setContinuing })
     setContinuing(null)
-    setResults({ items, labels, reloaded: false, seen: null })
+    setResults({ items, labels, reloaded: false, seen: null, closed: false })
+    // The card mounts with its words: a screen reader hears the outcome here
+    if (items.length) setAnnouncement(resultHead(items).parts.map(x => say(t, x)).join(' · '))
     setSelection({})
     await onChanged()
     setResults(r => r && { ...r, reloaded: true })
     setBusy(false)
+    setBooking(false)
+    // The card in view, its head focused (the bar and its button are gone when nothing is ticked)
+    requestAnimationFrame(() => {
+      document.getElementById(`book-result-${kind}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      document.getElementById(`book-result-${kind}-head`)?.focus({ preventScroll: true })
+    })
   }
 
   async function forgetBooking(v: LineView) {
@@ -2007,28 +2028,31 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     return own.why && r.reason ? t(own.why, { reason: r.reason }) : t(own.text)
   }
 
-  const resultList = results && results.items.length > 0 && (
-    <div className="mx-4 sm:mx-6 my-3 rounded-md border border-neutral-200 dark:border-neutral-700 px-3 py-2 space-y-1">
-      <p className="text-xs font-medium flex items-center gap-1.5"><CheckCircle2 size={13} className="text-green-600" /> {t('expenses.resultTitle')}</p>
-      <ul className="text-xs space-y-1">
-        {results.items.map(r => (
-          <li key={r.id}>
-            {results.labels[r.id] ?? r.id}{' — '}
-            {r.status === 'booked' && <span className="text-green-700 dark:text-green-400">{t('expenses.resultBooked', { id: r.bookingId })}{r.corrections.length ? ` · ${r.corrections.join(' · ')}` : ''}{r.receiptError ? ` · ${r.receiptError}` : ''}</span>}
-            {r.status === 'duplicate' && (
-              <span className="text-amber-700 dark:text-amber-400">
-                {t(r.existing.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', { title: r.existing.title, date: formatDate(r.existing.date, lang), id: r.existing.id })}{' '}
-                {lines.some(l => l.line.id === r.id) && (
-                  <button type="button" className="underline underline-offset-2 disabled:opacity-50" disabled={busy || lineBusy(r.id)} onClick={() => ackDuplicate(r.id, r.existing.id)}>{t('expenses.bookAnyway')}</button>
-                )}
-              </span>
-            )}
-            {r.status === 'skipped' && <span className="text-neutral-500">{r.reason}</span>}
-            {r.status === 'error' && <span className="text-red-600 dark:text-red-400 whitespace-pre-line">{resultError(r)}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
+  // The last booking's Ergebnis card (redesign 4/5), until ✕ or the next booking: a line in it opens
+  // its row (held there while open), „Die n wieder ankreuzen“ ticks the lines out of time again
+  const resultCard = results && results.items.length > 0 && !results.closed && (
+    <BookResult id={`book-result-${kind}`} items={results.items} labels={results.labels} worded={resultError}
+      now={id => { const p = byId.get(id); return p ? { bookable: p.bookable, checked: isChecked(p) } : null }}
+      kindOf={id => { const p = byId.get(id); return p ? { kind: p.v.kind, year: p.year } : null }}
+      present={id => lines.some(l => l.line.id === id)} busy={busy} lineBusy={lineBusy}
+      onOpen={id => {
+        openLine(id)
+        requestAnimationFrame(() => {
+          document.getElementById(`line-${id}`)?.scrollIntoView({ block: 'center' })
+          document.getElementById(`line-${id}-toggle`)?.focus({ preventScroll: true })
+        })
+      }}
+      onRetick={ids => {
+        tickLines(true, lines.filter(l => ids.includes(l.line.id)))
+        // The button goes with the ticks: the focus to „N buchen“, which the ticks bring
+        requestAnimationFrame(() => document.getElementById(`book-${kind}`)?.focus())
+      }}
+      onBookAnyway={ackDuplicate}
+      onClose={() => {
+        setResults(r => r && { ...r, closed: true })
+        // The focus to „Braucht dich“ (a credits list without one: its first group)
+        requestAnimationFrame(() => (document.getElementById(`group-needs-${kind}`) ?? document.getElementById(`group-ready-${kind}`) ?? document.getElementById(`done-${kind}`))?.focus())
+      }} />
   )
 
   const dialogs = (
@@ -2088,7 +2112,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <>
         {summaryBlock}
         {notices}
-        {resultList}
+        {resultCard}
         {drop}
         {/* The debits' summary says it already */}
         {kind !== 'expense' && <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t('expenses.noOtherCredits')}</p>}
@@ -2187,7 +2211,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       {Object.entries(accountsErrors).map(([year, error]) => (
         <p key={year} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.accountsMissing', { year, error })}</p>
       ))}
-      {resultList}
+      {resultCard}
 
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border-y border-neutral-100 dark:border-neutral-800">
         {(kind === 'expense' || needsRows.length > 0) && (
@@ -2275,15 +2299,22 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 px-4 sm:px-6 pb-2">
-        <Button type="button" disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4">
-          {busy ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
-        </Button>
-        {/* D24: while „N buchen“ goes on by itself with the lines a request had no time for */}
-        <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
-          {busy && continuing ? plural(continuing, 'expenses.bookContinueOne', 'expenses.bookContinueOther') : t('expenses.bookHint')}
-        </p>
-      </div>
+      {/* The book bar (redesign 4/5): while a line is ticked or a booking runs, at the bottom of the
+          screen (above a phone's tab bar) until the list ends; in it D24's status while „N buchen“
+          goes on by itself with the lines a request had no time for */}
+      {(chosen.length > 0 || booking) && (
+        <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-px px-4 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center gap-3">
+          <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
+            {booking ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
+          </Button>
+          <span className="text-sm tabular-nums">{money(Math.round(chosen.reduce((s, p) => s + Number(p.v.line.amount), 0) * 100) / 100)}</span>
+          <span title={t('expenses.bookHint')} aria-hidden className="text-neutral-400 dark:text-neutral-500"><Info size={14} aria-hidden /></span>
+          <span id={`book-hint-${kind}`} className="sr-only">{t('expenses.bookHint')}</span>
+          <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
+            {busy && continuing ? plural(continuing, 'expenses.bookContinueOne', 'expenses.bookContinueOther') : null}
+          </p>
+        </div>
+      )}
 
       {dialogs}
     </div>

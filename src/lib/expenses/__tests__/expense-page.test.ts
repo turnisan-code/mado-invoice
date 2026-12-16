@@ -2,7 +2,8 @@
 // stands is lib/expenses/line-place.ts, tested in line-place.test.ts): the lines placed by placeOf
 // with the last booking's results, a tick still gated by what can be booked, „alle“ for the „Bereit“
 // group only, the tab's badge given and taken back, pinning kept in state, „Alle überspringen…“ as
-// one save, one PATCH per line and one reload, and the switch-over date for both lists.
+// one save, one PATCH per line and one reload, and the switch-over date for both lists. The open
+// row (3/5); the book bar and the Ergebnis card (4/5).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -57,7 +58,7 @@ describe('the Ausgaben list (redesign 2/5)', () => {
   test('the result is seen once the lines are read again', () => {
     assert.match(page, /if \(results\?\.reloaded && !results\.seen\)/)
     const book = page.slice(page.indexOf('async function book('), page.indexOf('async function forgetBooking('))
-    assert.match(book, /setResults\(\{ items, labels, reloaded: false, seen: null \}\)/)
+    assert.match(book, /setResults\(\{ items, labels, reloaded: false, seen: null, closed: false \}\)/)
     assert.match(book, /await onChanged\(\)\n\s+setResults\(r => r && \{ \.\.\.r, reloaded: true \}\)/)
   })
 
@@ -177,5 +178,84 @@ describe('the open row (redesign 3/5)', () => {
     const notes = slice('function notes(p: Prepared, { todo }', '\n  }\n')
     assert.match(notes, /pr\.line == null && problemField\(pr\.code, v\.kind\)/)
     assert.match(notes, /inTodo\.has\(pr\)/)
+  })
+})
+
+describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
+  const page = read('ExpenseLines.tsx')
+  const statement = read('StatementPage.tsx')
+  const card = read('BookResult.tsx')
+  const book = page.slice(page.indexOf('async function book('), page.indexOf('async function forgetBooking('))
+
+  test('„Buchen…“ only while book() runs', () => {
+    assert.match(page, /\{booking \? t\('expenses\.booking'\) : plural\(chosen\.length, 'expenses\.bookOne', 'expenses\.bookOther'\)\}/)
+    assert.doesNotMatch(page, /\{busy \? t\('expenses\.booking'\)/)
+  })
+
+  test('book() clears booking on every way out', () => {
+    assert.equal(count(book, 'setBooking(true)'), 1)
+    assert.ok(count(book, 'setBusy(false)') >= 2)
+    assert.equal(count(book, 'setBooking(false)'), count(book, 'setBusy(false)'))
+    assert.match(book, /\{ setBusy\(false\); setBooking\(false\); return \}/)
+  })
+
+  test('the bar sticks: both sections clip, none hides', () => {
+    assert.equal(count(statement, 'overflow-clip'), 2)
+    assert.doesNotMatch(statement, /overflow-hidden/)
+    // above a phone's tab bar, at the bottom from md up; while a line is ticked or a booking runs
+    assert.match(page, /\{\(chosen\.length > 0 \|\| booking\) && \(\n\s+<div className="sticky bottom-\[calc\(3\.5rem_\+_env\(safe-area-inset-bottom\)\)\] md:bottom-0 /)
+  })
+
+  test('the bar says the re-check to a screen reader as well', () => {
+    assert.match(page, /aria-describedby=\{`book-hint-\$\{kind\}`\}/)
+    assert.match(page, /<span id=\{`book-hint-\$\{kind\}`\} className="sr-only">\{t\('expenses\.bookHint'\)\}<\/span>/)
+  })
+
+  test('the Ergebnis card words errors with ExpenseLines\' resultError', () => {
+    assert.match(page, /worded=\{resultError\}/)
+    assert.doesNotMatch(card, /RESULT_TEXT|resultReceipt/)
+  })
+
+  test('book() keeps date, amount and title per line', () => {
+    assert.match(book, /\[p\.v\.line\.id, \{ date: p\.v\.line\.booked_on, amount: Number\(p\.v\.line\.amount\), title:/)
+  })
+
+  test('a new booking hides the last card; its rows keep their place until the new results are there', () => {
+    assert.match(book, /setResults\(r => r && \{ \.\.\.r, closed: true \}\)/)
+    assert.doesNotMatch(book, /setResults\(null\)/)
+    assert.match(page, /const resultCard = results && results\.items\.length > 0 && !results\.closed && \(/)
+  })
+
+  test('the outcome is said to a screen reader, the card is no live region, its head takes the focus', () => {
+    assert.match(book, /setAnnouncement\(resultHead\(items\)\.parts\.map\(x => say\(t, x\)\)\.join\(' · '\)\)/)
+    assert.doesNotMatch(card, /role="status"/)
+    assert.match(card, /<section id=\{id\} aria-labelledby=\{`\$\{id\}-head`\}/)
+    assert.match(card, /<h3 id=\{`\$\{id\}-head`\} tabIndex=\{-1\}/)
+    assert.match(book, /document\.getElementById\(`book-result-\$\{kind\}-head`\)\?\.focus\(\{ preventScroll: true \}\)/)
+  })
+
+  test('✕ hides the card only and gives the focus to „Braucht dich“', () => {
+    const at = page.indexOf('onClose={() => {')
+    assert.ok(at > 0)
+    const close = page.slice(at, page.indexOf('}} />', at))
+    assert.match(close, /setResults\(r => r && \{ \.\.\.r, closed: true \}\)/)
+    assert.match(close, /requestAnimationFrame\(\(\) => \(document\.getElementById\(`group-needs-\$\{kind\}`\) \?\? [^\n]*\)\?\.focus\(\)\)/)
+    // the rows still read the last results (a closed card included)
+    assert.match(page, /const lastResults = useMemo\(\(\) => results \? new Map\(results\.items\.map/)
+  })
+
+  test('a line in the card opens its row as toggleOpen does (G32)', () => {
+    assert.match(page, /const openLine = \(id: string\) => \{\n\s+openRef\.current = id\n\s+setOpen\(id\)\n\s+\}/)
+    assert.match(page, /onOpen=\{id => \{\n\s+openLine\(id\)/)
+    assert.match(card, /onClick=\{\(\) => onOpen\(lineId\)\}/)
+  })
+
+  test('„Die n wieder ankreuzen“ ticks what groupFailures offers; „Trotzdem buchen“ as before', () => {
+    assert.match(card, /groupFailures\(items, worded, now, kindOf\)/)
+    assert.match(card, /onClick=\{\(\) => onRetick\(g\.retick\)\}/)
+    assert.match(page, /onRetick=\{ids => \{\n\s+tickLines\(true, lines\.filter\(l => ids\.includes\(l\.line\.id\)\)\)/)
+    assert.match(card, /\{present\(r\.id\) && \(/)
+    assert.match(card, /disabled=\{busy \|\| lineBusy\(r\.id\)\} onClick=\{\(\) => onBookAnyway\(r\.id, r\.existing\.id\)\}/)
+    assert.match(page, /onBookAnyway=\{ackDuplicate\}/)
   })
 })

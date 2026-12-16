@@ -613,6 +613,15 @@ is blocked before it is sent.
   whose Beleg is missing in Bookamat („Gebucht, Beleg fehlt in Bookamat“) shows only with a
   statement file: without one the page lists the open debits of earlier statements, which never
   include a booked line.
+- **The book bar and the Ergebnis card:** while a line is ticked or a booking runs, „N Zeilen in
+  Bookamat buchen“ sits in a bar at the bottom of the screen (above a phone's tab bar) with the
+  sum of the ticked lines — „Buchen…“ only while the booking runs, „Keine Zeit mehr in diesem
+  Durchgang — …“ between its requests, the re-check behind ⓘ. After a booking the Ergebnis card
+  under the summary says the outcome (✓ all booked, ⚠ some not, ⊗ none) and, in this order, the
+  lines not booked by reason (each opens its row; „Die n wieder ankreuzen“ for those out of time),
+  the ones to look up in Bookamat, the duplicates with „Trotzdem buchen“, the lines left out, each
+  correction once with its lines, and the bookings folded. ✕ hides it; a line not booked keeps its
+  „Nicht gebucht: …“ until it is edited or booked again.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each

@@ -190,7 +190,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           closedInvoices={closedInvoices}
         />
         {statement && easybank && bookamatConfigured && (
-          <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-hidden">
+          <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-clip">
             <div className="p-4 sm:p-6 pb-3 sm:pb-3">
               <h2 className="text-sm font-semibold">{t('statement.otherCreditsTitle')}</h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('statement.otherCreditsHint')}</p>
@@ -207,7 +207,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
       </div>
 
       <div hidden={tab !== 'expenses'}>
-        <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-hidden">
+        <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-clip">
           <div className="p-4 sm:p-6 pb-3 sm:pb-3">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-sm font-semibold">{t('statement.expensesTitle')}</h2>

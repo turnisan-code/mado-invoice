@@ -2276,6 +2276,17 @@ export const de = {
       none: 'Nichts gebucht · {count} Zeilen',
       noTime: 'Keine Zeit mehr — nichts gesendet: erneut buchen',
       openPart: '{count} offen',
+      // The Ergebnis card (redesign 4/5): its parts, „Die … wieder ankreuzen“ (lines out of time, bookable
+      // now and not ticked), the fold with the bookings, ✕
+      back: 'Nicht gebucht — stehen wieder unter „Braucht dich“:',
+      openTitle: 'Offen — in Bookamat nachsehen:',
+      dupTitle: 'Schon in Bookamat — nicht gebucht:',
+      skippedTitle: 'Ausgelassen:',
+      retickOne: 'Die Zeile wieder ankreuzen',
+      retickOther: 'Die {count} wieder ankreuzen',
+      bookedFold: '{count} gebucht · #{first}–#{last}',
+      bookedFoldSome: '{count} gebucht',
+      close: 'Ergebnis schließen',
     },
     // 9d: the batches Claude prepares for the owner's approval in Mado (lib/expenses/batch.ts),
     // and a refusal of Bookamat's that such a batch does not correct (lib/expenses/book.ts heal)
