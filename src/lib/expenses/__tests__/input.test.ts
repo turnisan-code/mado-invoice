@@ -3,7 +3,7 @@ import './owner'
 // (never from what the page says it is). Made-up values only.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseBookEntries, parseLineInputs, parseReview, parseRule, receiptPathOk } from '../input'
+import { dropPathOk, parseBookEntries, parseLineInputs, parseReview, parseRule, receiptPathOk } from '../input'
 import { MAX_LINES } from '../limits'
 import { lineRecord } from '../statement'
 
@@ -52,6 +52,20 @@ test('a Beleg\'s path is in the line\'s own folder', () => {
   assert.equal(receiptPathOk(LINE_ID, `${LINE_ID}/../x.pdf`), false)
   assert.equal(receiptPathOk(LINE_ID, `${LINE_ID}/a/b.pdf`), false)
   assert.equal(receiptPathOk(LINE_ID, 'other/x.pdf'), false)
+})
+
+// D23: a PDF dropped on „Kontoauszug“ („Belege ablegen“): one file in the inbox
+test('a dropped PDF\'s path is one file in the inbox: never a name of dots, a read\'s sidecar or a line\'s folder', () => {
+  assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf'), true)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-Rechnung_05_2026.pdf'), true)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-..'), false)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf.read.json'), false)
+  assert.equal(dropPathOk('inbox/../x.pdf'), false)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-../x.pdf'), false)
+  assert.equal(dropPathOk(`${LINE_ID}/x.pdf`), false)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-a/b.pdf'), false)
+  assert.equal(dropPathOk('inbox/0123456789abcde-x.pdf'), false)
+  assert.equal(dropPathOk(42), false)
 })
 
 test('a Buchungsregel: its name, its texts, its rates and its range', () => {

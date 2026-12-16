@@ -3,7 +3,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { findGmailReceipt, searchWindow, MAX_READS_PER_ROW, type GmailReceiptDeps, type GmailPath } from '../gmail-receipt'
+import { findGmailReceipt, referenceWindow, searchWindow, MAX_READS_PER_ROW, type GmailReceiptDeps, type GmailPath } from '../gmail-receipt'
 import { newAnalyseRun, type PdfText } from '../analyse-run'
 import { readMessages, type GmailCalls, type GmailMessage, type GmailPdf } from '../gmail'
 import type { PdfInvoiceData } from '../pdf-reader'
@@ -28,6 +28,7 @@ const NOTHING: PdfInvoiceData = { date: null, invoice_number: null, amount: null
 type World = {
   senders?: Record<string, GmailMessage[] | Error>
   keyword?: GmailMessage[] | Error
+  reference?: GmailMessage[] | Error
   texts?: Record<string, PdfText>
   reads?: Record<string, Partial<PdfInvoiceData> | Error>
 }
@@ -49,6 +50,13 @@ function standIn(world: World) {
       log.gmailOptions.push(opts)
       if (world.keyword instanceof Error) throw world.keyword
       return world.keyword ?? []
+    },
+    searchInvoicesByReference: async (params, opts) => {
+      log.searches.push(`ref:${params.references.join(',')}`)
+      log.params.push(params)
+      log.gmailOptions.push(opts)
+      if (world.reference instanceof Error) throw world.reference
+      return world.reference ?? []
     },
     pdfText: async base64 => world.texts?.[labelOf(base64)] ?? { text: '', pages: 1 },
     readPdf: async (base64, opts) => {
@@ -464,6 +472,7 @@ describe('findGmailReceipt — through the Gmail layer (lib/gmail.ts readMessage
     const deps: GmailReceiptDeps = {
       searchInvoices: async params => readMessages(calls, ['msg-k1'], params.invoiceNumber),
       searchInvoicesByKeyword: async () => [],
+      searchInvoicesByReference: async () => [],
       pdfText: async b64 => ({ text: isInvoice(b64) ? 'Rechnung\nGesamt 23,45 €' : 'AGB', pages: 1 }),
       readPdf: async b64 => {
         reads.push(isInvoice(b64) ? 'Rechnung' : 'AGB')
@@ -474,6 +483,129 @@ describe('findGmailReceipt — through the Gmail layer (lib/gmail.ts readMessage
     const found = await findGmailReceipt(debit('x'), { paths: SENDER, run, row: 0 }, deps)
     assert.deepEqual([found.pick.check, found.pick.chosen?.partId, found.pick.chosen?.fileName, reads], ['amount', '1', 'Rechnung.pdf', ['Rechnung']])
     assert.equal(found.chosenBase64, RECHNUNG.toString('base64'))
+  })
+})
+
+// D23: an Amazon debit's order number and Zahlungsreferenz (lib/expenses/amazon-ref.ts). Made-up
+// orders, references and amounts in easybank's shape („|“ a line break).
+const ORDER_A = '303-1111111-2222222'
+const ORDER_B = '303-3333333-4444444'
+const amazonDebit = (order: string, amount: number, payRef = '1ABCDE2FGHIJ3KLM', counterparty = 'AMAZON PAYMENTS EUROPE S.C.A') =>
+  debit(`${order} AMZN Mktp DE ${payRef}|OG/000000685|${counterparty}`, { counterparty, amount })
+const REFERENCE = (order = ORDER_A, payRef = '1ABCDE2FGHIJ3KLM'): GmailPath[] =>
+  [{ kind: 'reference', refs: [order, payRef] }, { kind: 'keyword', name: 'AMAZON PAYMENTS' }]
+const amazonMail = (id: string, day: number) => msg(id, 'Ihre Rechnung', [pdf('1', 'Rechnung.pdf', id)], { from: 'Muster Versand <rechnung@muster.example>', date: DAY(day) })
+
+describe('findGmailReceipt — an Amazon debit by its order number (D23)', () => {
+  test('(a) two PDFs of the debit’s amount, one showing the order: that one, proven, „Bestellnr.“ said — without the order „ambiguous“; the name search not run', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const world = (orderText: string): World => ({
+      reference: [amazonMail('z1', 10), amazonMail('z2', 15)],
+      texts: { z1: { text: `Rechnung ${orderText} Gesamt 95,40 €`, pages: 1 }, z2: { text: 'Rechnung Gesamt 95,40 €', pages: 1 } },
+      reads: { z1: { amount: 95.4 }, z2: { amount: 95.4 } },
+    })
+    const { deps, log } = standIn(world(`Bestellnummer ${ORDER_A}`))
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, deps)
+    assert.deepEqual([found.pick.check, found.pick.chosen?.messageId], ['amount', 'z1'])
+    assert.equal(found.pick.note, `Gmail-Suche nach „${ORDER_A}“ · Betrag 95,40 € stimmt · Bestellnr. ${ORDER_A}`)
+    assert.deepEqual(log.searches, [`ref:${ORDER_A},1ABCDE2FGHIJ3KLM`])
+    // the PDF that shows the order read first
+    assert.equal(log.reads[0], 'z1')
+    // no order on it: two PDFs of the amount, the nearer attached, in doubt
+    const plain = standIn(world(''))
+    const doubt = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, plain.deps)
+    assert.deepEqual([doubt.pick.check, doubt.pick.chosen?.messageId], ['ambiguous', 'z2'])
+  })
+  test('(b) „Invoice # DE-<the order’s digits>-2026-…“ in the PDF’s text counts as the order', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const { deps } = standIn({
+      reference: [amazonMail('z1', 10), amazonMail('z2', 15)],
+      texts: { z1: { text: 'Invoice # DE-30311111112222222-2026-1234 Gesamt 95,40 €', pages: 1 }, z2: { text: 'Rechnung Gesamt 95,40 €', pages: 1 } },
+      reads: { z1: { amount: 95.4, invoice_number: 'DE-30311111112222222-2026-1234' }, z2: { amount: 95.4 } },
+    })
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, deps)
+    assert.deepEqual([found.pick.check, found.pick.chosen?.messageId], ['amount', 'z1'])
+    assert.match(found.pick.note ?? '', /· Bestellnr\. 303-1111111-2222222$/)
+  })
+  test('(c) a PDF of the amount that shows another row’s order is that row’s: not attached, said with its label — alone in the run, attached', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const other = amazonDebit(ORDER_B, 95.4, '9ZYXWV8UTSRQ7PON', 'AMAZON BUSINESS EU SARL')
+    const world: World = {
+      reference: [amazonMail('z3', 15)],
+      texts: { z3: { text: `Bestellnummer ${ORDER_B} Gesamt 95,40 €`, pages: 1 } },
+      reads: { z3: { amount: 95.4 } },
+    }
+    const run = newAnalyseRun([tx, other], { maxDurationS: 60 })
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run, row: 0 }, standIn(world).deps)
+    assert.equal(found.pick.chosen, null)
+    const label = rowLabel(other)
+    assert.equal(label, `16.07.2026 AMAZON BUSINESS EU SARL 95,40 € · Bestellnr. ${ORDER_B}`)
+    assert.equal(found.pick.note, `⚠ Beleg „Rechnung.pdf“ (95,40 €) passt, ist aber schon der Zeile „${label.replace(' · ', ' - ')}“ zugeordnet — nicht doppelt angehängt, Beleg prüfen`)
+    assert.deepEqual(found.pick.candidates.map(c => [c.message_id, c.why, c.claimed_by]), [['z3', 'claimed', label]])
+    const alone = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, standIn(world).deps)
+    assert.deepEqual([alone.pick.check, alone.pick.chosen?.messageId], ['amount', 'z3'])
+  })
+  test('a PDF that shows the row’s order is its own, even when it also shows a number another row’s bank text names', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const telekom = debit('Muster Telekom|Rechnung 910000000123 vom 10.07.2026')
+    const { deps } = standIn({
+      reference: [amazonMail('z8', 15)],
+      texts: { z8: { text: `Bestellnummer ${ORDER_A} Kundennummer 910000000123 Gesamt 95,40 €`, pages: 1 } },
+      reads: { z8: { amount: 95.4 } },
+    })
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx, telekom], { maxDurationS: 60 }), row: 0 }, deps)
+    assert.deepEqual([found.pick.check, found.pick.chosen?.messageId], ['amount', 'z8'])
+  })
+  test('(d) two debits of one order (a split shipment), each its amount: each row its own PDF', async () => {
+    const one = amazonDebit(ORDER_A, 60)
+    const two = amazonDebit(ORDER_A, 35.4, '9ZYXWV8UTSRQ7PON')
+    const run = newAnalyseRun([one, two], { maxDurationS: 60 })
+    const { deps } = standIn({
+      reference: [amazonMail('z4', 14), amazonMail('z5', 15)],
+      texts: { z4: { text: `Bestellnummer ${ORDER_A} Gesamt 60,00 €`, pages: 1 }, z5: { text: `Bestellnummer ${ORDER_A} Gesamt 35,40 €`, pages: 1 } },
+      reads: { z4: { amount: 60 }, z5: { amount: 35.4 } },
+    })
+    const [a, b] = await Promise.all([
+      findGmailReceipt(one, { paths: REFERENCE(), run, row: 0 }, deps),
+      findGmailReceipt(two, { paths: REFERENCE(ORDER_A, '9ZYXWV8UTSRQ7PON'), run, row: 1 }, deps),
+    ])
+    assert.deepEqual([a.pick.check, a.pick.chosen?.messageId, b.pick.check, b.pick.chosen?.messageId], ['amount', 'z4', 'amount', 'z5'])
+    for (const f of [a, b]) assert.match(f.pick.note ?? '', new RegExp(`· Bestellnr\\. ${ORDER_A}$`))
+  })
+  test('(e) the order without the amount: not attached (split shipments), and nothing throws', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const { deps } = standIn({
+      reference: [amazonMail('z6', 15)],
+      texts: { z6: { text: `Bestellnummer ${ORDER_A} Gesamt 12,00 €`, pages: 1 } },
+      reads: { z6: { amount: 12 } },
+    })
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, deps)
+    assert.deepEqual([found.pick.chosen, found.pick.check], [null, null])
+    assert.deepEqual(found.pick.candidates.map(c => [c.message_id, c.why]), [['z6', 'amount']])
+  })
+  test('(f) the reference search finds nothing: the name search runs after it', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const { deps, log } = standIn({
+      reference: [],
+      keyword: [amazonMail('z7', 15)],
+      texts: { z7: { text: 'Rechnung Gesamt 95,40 €', pages: 1 } },
+      reads: { z7: { amount: 95.4 } },
+    })
+    const found = await findGmailReceipt(tx, { paths: REFERENCE(), run: newAnalyseRun([tx], { maxDurationS: 60 }), row: 0 }, deps)
+    assert.deepEqual(log.searches, [`ref:${ORDER_A},1ABCDE2FGHIJ3KLM`, 'name:AMAZON PAYMENTS'])
+    assert.deepEqual([found.pick.check, found.pick.chosen?.messageId], ['amount', 'z7'])
+  })
+  test('(g) the reference search’s window: the day of payment less 45 days to the bank date plus 90; with the run’s limiter and signal', async () => {
+    const tx = amazonDebit(ORDER_A, 95.4)
+    const run = newAnalyseRun([tx], { maxDurationS: 60 })
+    const { deps, log } = standIn({})
+    await findGmailReceipt(tx, { paths: REFERENCE(), run, row: 0 }, deps)
+    const p = log.params[0] as { references: string[]; dateFrom: Date; dateTo: Date }
+    assert.deepEqual([p.references, ymd(p.dateFrom), ymd(p.dateTo)], [[ORDER_A, '1ABCDE2FGHIJ3KLM'], '2026-06-01', '2026-10-14'])
+    assert.deepEqual(log.gmailOptions[0], { limit: run.gmailLimit, signal: run.signal })
+    // a card payment of 29.12. posted on 04.01.: from the day of payment
+    const card = referenceWindow({ date: '2027-01-04', reference: '', raw: { col1: 'Bezahlung Karte                              MC/900002086|POS          45,00 0001 K002 29.12. 18:05|AMAZON.DE' } })
+    assert.deepEqual([ymd(card.dateFrom), ymd(card.dateTo)], ['2026-11-14', '2027-04-04'])
   })
 })
 
@@ -490,7 +622,8 @@ describe('wiring: the search of one line', () => {
   test('gmail-receipt.ts: every search with the run’s limiter and signal; the pick claimed with no await between them', () => {
     const src = code(readFileSync(join(DIR, 'gmail-receipt.ts'), 'utf8'))
     assert.match(src, /const gmail: GmailCallOptions = \{ limit: run\.gmailLimit, signal: run\.signal \}/)
-    assert.equal(count(src, ', gmail))'), 3)
+    // the sender's, the processor's, the name's and the reference search (D23)
+    assert.equal(count(src, ', gmail))'), 4)
     const pick = src.slice(src.indexOf('const pickAndClaim = (): ReceiptPick => {'), src.indexOf('let pick: ReceiptPick | null = null'))
     assert.doesNotMatch(pick, /\bawait\b/)
     assert.match(pick, /let pick = pickGmailReceipt\(cands, withoutPdf, ctx\)\s*if \(pick\.chosen && !run\.claims\.claim\(pick\.claimKeys, row, label\)\)/)

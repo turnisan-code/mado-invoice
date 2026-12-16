@@ -13,6 +13,8 @@ import {
 } from './analyse'
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './rule-match'
 import { withGmailCandidate } from './gmail-attach'
+import { handReadOf } from './receipt-state'
+import { rowWithHandRead } from './hand-receipt'
 import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -96,6 +98,9 @@ export function lineRow(
       row = recheckRuleChoice(row, addressesOnReceipt(fromList.text, ruleChoiceAddresses(row))).row
     }
     row = applyRulePick(row, review.rule_id, hand)
+    // D23: what Mado read of a Beleg by hand — its fields, and a note when it speaks against it
+    const handRead = hand ? handReadOf(line) : null
+    if (handRead) row = rowWithHandRead(row, handRead)
     // Claude's answer once the receipt is settled (a row no rule takes), then D20's notes on a
     // Buchungsregel's row with the receipt it keeps (lib/expenses/analyse.ts) — last, so no later
     // step makes such a row „Bereit“ again
@@ -131,9 +136,10 @@ export function lineRow(
   }
 }
 
-// A line's stored search as the row reads it (lib/expenses/analyse.ts StoredGmailFind)
+// A line's stored search as the row reads it (lib/expenses/analyse.ts StoredGmailFind); D23: one
+// kept only for a hand read is no search
 export function storedFind(search: BankLineReceiptSearch | null): StoredGmailFind | null {
-  if (!search) return null
+  if (!search || search.origin === 'hand') return null
   const c = search.chosen
   return {
     chosen: c ? { messageId: c.message_id, partId: c.part_id, fileName: c.file_name, subject: c.subject, date: c.date, via: c.via, bodyText: c.body_text ?? '' } : null,

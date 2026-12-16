@@ -15,6 +15,7 @@ import {
 } from './ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from './receipt-match'
 import { privateDepositKind } from './refunds'
+import { amazonRefOf } from './amazon-ref'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
 export type AiLine = Pick<LineView, 'kind' | 'line' | 'madoDocument' | 'accountGate' | 'invoicePayment' | 'ai'>
@@ -36,16 +37,42 @@ export function aiAskable(v: AskLine, row: Row): boolean {
   return !v.invoicePayment && !credit.refund && !privateDepositKind(credit.transaction)
 }
 
+// A debit D14 would ask about, its Beleg aside
+const autoAskable = (v: AiLine, row: Row, switchFrom: string | null | undefined): boolean =>
+  v.kind === 'expense' && !!switchFrom && String(v.line.booked_on) >= switchFrom
+    && (!v.ai || (!!v.ai.error && v.ai.autoAsk !== false)) && aiAskable(v, row)
+
+// D23 (owner decision 10): an Amazon debit without its Beleg waits for it — asked by itself once
+// one is attached (dropped, uploaded, found in Gmail; the re-ask after a read), or on „KI fragen“:
+// one paid ask, not one without the Beleg and one again with it
+const waitsForBeleg = (v: AiLine, row: Row): boolean =>
+  v.kind === 'expense' && !v.line.receipt_path && !!amazonRefOf((row as MatchedTransaction).transaction)
+
 /**
  * D14: whether the page asks Claude about the line by itself — a debit Claude can be asked about,
  * from the switch-over date on, never asked or whose last attempt failed, and not failed so often
  * that only „Erneut fragen“ asks again (the server's `ai.autoAsk`, lib/expenses/ai-answer.ts
  * autoAskAllowed: the route's `auto` takes no other). A credit only on a click. None without a
- * switch-over date.
+ * switch-over date. D23: not an Amazon debit without its Beleg (waitsForBeleg).
  */
 export function autoAskDue(v: AiLine, row: Row, switchFrom: string | null | undefined): boolean {
-  return v.kind === 'expense' && !!switchFrom && String(v.line.booked_on) >= switchFrom
-    && (!v.ai || (!!v.ai.error && v.ai.autoAsk !== false)) && aiAskable(v, row)
+  return autoAskable(v, row, switchFrom) && !waitsForBeleg(v, row)
+}
+
+// D23: an Amazon debit D14 leaves until its Beleg is there (the drop's note counts them)
+export const amazonWaiting = (v: AiLine, row: Row, switchFrom: string | null | undefined): boolean =>
+  autoAskable(v, row, switchFrom) && waitsForBeleg(v, row)
+
+/**
+ * D23: whether the page asks Claude again about a line whose Beleg Mado read on this visit (owner
+ * decision 1): one Claude can be asked about, with a Beleg, never answered, answered before the
+ * read (outdated), or whose last ask failed and may be asked again by itself. A normal ask: the
+ * route's `auto` takes only lines without an answer. D23 review: from the switch-over date on, as
+ * D14 — before it (or with none) Claude is asked only on „KI fragen“, as the route says.
+ */
+export function rereadDue(v: AiLine, row: Row, switchFrom: string | null | undefined): boolean {
+  return aiAskable(v, row) && !!switchFrom && String(v.line.booked_on) >= switchFrom && !!v.line.receipt_path
+    && (!v.ai || v.ai.outdated || (!!v.ai.error && v.ai.autoAsk !== false))
 }
 
 /**

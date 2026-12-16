@@ -80,6 +80,14 @@ export function gmailHeld(flight: GmailFlight | undefined, searchAt: string | nu
   return !!flight && (searchAt ?? null) === flight.from && now < flight.until
 }
 
+/**
+ * D23 review: whether a Beleg the page uploaded on a line is surely not the line's after its PATCH
+ * failed — only a refusal (4xx) says so. No answer, or a 5xx, may come after the line was set to
+ * it: the copy stays (receipts.ts thrownStep: an unused copy harms nothing, a line whose copy is
+ * gone loses its Beleg).
+ */
+export const copyRefused = (res: { status: number } | null): boolean => !!res && res.status >= 400 && res.status < 500
+
 // How long an ask may run: the classify route's maxDuration (60 s) and a margin
 export const ASK_FLIGHT_MS = 70_000
 

@@ -11,7 +11,7 @@ import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { gmailApiOf, gmailSearches } from './gmail'
 import { gmailReceiptDeps, pdfTextOf, type GmailReceiptDeps } from './gmail-receipt'
 import { pdfReaderConfigured, readPdfInvoice, ReceiptUnreadableError } from './pdf-reader'
-import type { AccountGate, AttachDeps } from './receipts'
+import { READER_MISSING, type AccountGate, type AttachDeps, type HandReadDeps } from './receipts'
 import { accountGate } from './statement'
 import { readBankAccounts } from './accounts'
 import { credentialsOf } from '@/lib/bookamat'
@@ -21,7 +21,7 @@ export const RECEIPT_SETTINGS_COLUMNS = 'id, gmail_email, gmail_access_token, gm
 export type ReceiptSettings = Pick<Settings, 'id' | 'gmail_email' | 'gmail_access_token' | 'gmail_refresh_token' | 'gmail_token_expiry' | 'gmail_scopes' | 'uid_number' | 'owner_name' | 'iban' | 'bookamat_username' | 'bookamat_api_key' | 'bookamat_country'>
   & { own_ibans?: string[] | null; expenses_from?: string | null }
 
-export const READER_MISSING = 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY fehlt) — Beleg nicht gelesen'
+export { READER_MISSING }
 // „Anhängen“'s read: 20 s, one retry (both within the route's 50 s with the Gmail fetch)
 const ATTACH_READ = { timeoutMs: 20_000, maxRetries: 1 }
 // What „Anhängen“ may take in all (maxDuration 60 s: the copy is stored after)
@@ -60,6 +60,21 @@ export function attachDeps(settings: ReceiptSettings, supabase: SupabaseClient, 
     fetchPdf: (messageId, partId) => searches.getPdfAttachment(messageId, partId, { signal }),
     pdfText: pdfTextOf,
     readPdf: async base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : null),
+  }
+}
+
+// D23: a Beleg by hand read — its copy from the private bucket (as lib/expenses/receipt-load.ts
+// loads it), its text, Claude's read as „Anhängen“ reads (none without the key: the read says so),
+// all within `signal` (the route's 50 s). Gmail is not needed.
+export function handDeps(settings: Pick<ReceiptSettings, 'uid_number'>, supabase: SupabaseClient, signal: AbortSignal): HandReadDeps {
+  return {
+    load: async path => {
+      const { data, error } = await supabase.storage.from('receipts').download(path)
+      if (error || !data) return null
+      return new Uint8Array(await data.arrayBuffer())
+    },
+    pdfText: pdfTextOf,
+    readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : Promise.resolve(null)),
   }
 }
 

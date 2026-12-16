@@ -2,15 +2,17 @@ import './owner'
 // Claude's suggestions as the „Kontoauszug“ page shows and asks for them (PR 9c,
 // lib/expenses/ai-page.ts): which lines „KI fragen“ can ask about (as the classify route takes
 // them), which the page asks about by itself after an upload (decision D14: debits from the
-// switch-over date on, never asked or failed), the safety net of D15 (1) as the line's editor shows
-// it („ohne Beleg“), the notes the page words itself, and the page's modules staying client-safe.
+// switch-over date on, never asked or failed; D23: asked again once a Beleg read on this visit
+// outdates the answer; an Amazon debit only once its Beleg is there; „Belege ablegen“ holding
+// „N buchen“), the safety net of D15 (1) as the line's editor shows it („ohne Beleg“), the
+// notes the page words itself, and the page's modules staying client-safe.
 // Made-up accounts, names, IBANs and UIDs only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { aiAskable, aiSuggestionOf, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, type AiLine } from '../ai-page'
+import { aiAskable, aiSuggestionOf, amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, rereadDue, type AiLine } from '../ai-page'
 import { autoAskAllowed, AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
@@ -138,6 +140,99 @@ describe('D14: the lines the page asks Claude about by itself', () => {
   })
 })
 
+describe('D23: an Amazon debit is asked about by itself only once its Beleg is there', () => {
+  const FROM = '2026-07-01'
+  const AMAZON = tx('303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A', -95.4)
+  const BELEG = { receipt_path: '11111111-1111-4111-8111-111111111111/drop-0000aaaa-1234abcd-Rechnung.pdf', receipt_name: 'Rechnung.pdf' }
+  test('none without its Beleg (counted as waiting); with one, and any other debit, as before', () => {
+    assert.equal(autoAskDue(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON), FROM), false)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON), FROM), true)
+    assert.equal(autoAskDue(view('expense', { line: { amount: -95.4, ...BELEG } }), debitRow(AMAZON), FROM), true)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4, ...BELEG } }), debitRow(AMAZON), FROM), false)
+    assert.equal(autoAskDue(view('expense'), debitRow(), FROM), true)
+    assert.equal(amazonWaiting(view('expense'), debitRow(), FROM), false)
+    // not waiting where D14 would not ask anyway: before the switch-over date, answered, „KI fragen“ always may
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4, booked_on: '2026-06-30' } }), debitRow(AMAZON), FROM), false)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4 }, ai: { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false } }), debitRow(AMAZON), FROM), false)
+    assert.equal(aiAskable(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON)), true)
+  })
+  test('the page: „Belege ablegen“ holds „N buchen“ while PDFs are assigned; the lines a drop attached to count as read on this visit', () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
+    const page = readFileSync(join(dir, 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping\}/)
+    assert.match(page, /onRunning=\{setDropping\} onDone=\{dropDone\}/)
+    assert.match(page, /for \(const id of attached\) readThisVisit\.current\.add\(id\)\n\s+if \(!alive\.current\.signal\.aborted\) await onChanged\(\)/)
+    assert.match(page, /prepared\.filter\(p => amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length/)
+    const drop = readFileSync(join(dir, 'ReceiptDrop.tsx'), 'utf8')
+    // two at a time; a line changed meanwhile asked once more; „N buchen“ held until the run is over
+    assert.match(drop, /const DROPS_AT_ONCE = 2\n/)
+    assert.match(drop, /first\.result\.status === 'open' && first\.result\.reason === 'changed' \? once\(\) : first/)
+    assert.match(drop, /onRunning\(true\)[\s\S]*\} finally \{\n\s+runningRef\.current = false\n\s+setRunning\(false\)\n\s+onRunning\(false\)/)
+    // a phone: no drag and drop, the button; long labels wrap
+    assert.match(drop, /className="hidden pointer-fine:block /)
+    assert.match(drop, /className="pointer-fine:hidden /)
+    assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
+    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: 'application\/pdf' \}\)/)
+  })
+  test('D23 review: the inbox is listed page by page, and also without the reader or the switch-over date, to discard', () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
+    const page = readFileSync(join(dir, 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /const drop = kind === 'expense' && \(\n\s+<div className="px-4 sm:px-6 empty:hidden">\n\s+<ReceiptDrop reader=\{!!gmail\?\.reader\} switchFrom=\{switchFrom\}/)
+    const drop = readFileSync(join(dir, 'ReceiptDrop.tsx'), 'utf8')
+    assert.match(drop, /list\('inbox', \{ limit: INBOX_PAGE, offset, sortBy: \{ column: 'created_at', order: 'asc' \} \}\)/)
+    assert.match(drop, /useEffect\(\(\) => \{\n\s+let live = true\n\s+void inboxPaths\(\)\.then\(paths => \{ if \(live && paths\) setInbox\(paths\) \}\)\n\s+return \(\) => \{ live = false \}\n\s+\}, \[\]\)/)
+    assert.match(drop, /if \(!reader\) \{\n\s+return leftoverList \? \(/)
+    assert.match(drop, /\{t\('statement\.rulesLink'\)\}<\/Link>\n\s+<\/p>\n\s+\{leftoverList\}/)
+    // „Erneut zuordnen“ only where it can assign
+    assert.match(drop, /\{reader && switchFrom && \(\n\s+<Button [^\n]+onClick=\{\(\) => retryInbox\(leftovers\)\}>/)
+  })
+  test('D23 review: a PDF whose line is taken („taken“) can be assigned again once the line’s Beleg is removed or its booking is over', () => {
+    const drop = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ReceiptDrop.tsx'), 'utf8')
+    assert.match(drop, /const RETRY = new Set<DropOpen\['reason'\]>\(\['changed', 'booking', 'unreadable', 'taken'\]\)/)
+    assert.match(drop, /\(item\.error \|\| \(r\?\.status === 'open' && RETRY\.has\(r\.reason\)\)\) && \(/)
+  })
+})
+
+describe('D23: a line whose Beleg Mado read on this visit is asked again', () => {
+  const HAND = { receipt_path: '11111111-1111-4111-8111-111111111111/hand-0000aaaa-Beleg.pdf', receipt_name: 'Beleg.pdf' }
+  const FROM = '2026-07-01'
+  const answer = (o: Partial<NonNullable<AiLine['ai']>> = {}): AiLine['ai'] => ({ kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false, ...o })
+  test('with a Beleg: never asked, answered before the read (outdated), or its last ask failed and may be asked again by itself', () => {
+    assert.equal(rereadDue(view('expense', { line: HAND }), debitRow(), FROM), true)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ outdated: true }) }), debitRow(), FROM), true)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', autoAsk: true }) }), debitRow(), FROM), true)
+    assert.equal(rereadDue(view('expense', { line: { ...HAND, booked_on: FROM } }), debitRow(), FROM), true)
+  })
+  test('not an answer that stands, one failed too often, a line without a Beleg, a Buchungsregel’s row or a line not open', () => {
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer() }), debitRow(), FROM), false)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', attempts: 3, autoAsk: false }) }), debitRow(), FROM), false)
+    assert.equal(rereadDue(view('expense'), debitRow(), FROM), false)
+    assert.equal(rereadDue(view('expense', { line: HAND }), debitRow(SOFT, { vendor: vendorOf(rule({ id: 'r-1', name: 'Muster Software' }), LISTS) }), FROM), false)
+    assert.equal(rereadDue(view('expense', { line: { ...HAND, status: 'booked' } }), debitRow(), FROM), false)
+  })
+  test('D23 review: not before the switch-over date, nor without one — Claude is asked there only on „KI fragen“', () => {
+    assert.equal(rereadDue(view('expense', { line: { ...HAND, booked_on: '2026-06-30' } }), debitRow(), FROM), false)
+    assert.equal(rereadDue(view('expense', { line: HAND }), debitRow(), null), false)
+    // „KI fragen“ may ask it all the same
+    assert.equal(aiAskable(view('expense', { line: { ...HAND, booked_on: '2026-06-30' } }), debitRow()), true)
+  })
+  test('the page: D14 leaves a line whose Beleg is being read; the re-ask runs as a normal ask, once per read', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /const due = prepared\.filter\(p => autoAskDue\(p\.v, p\.row, switchFrom\) && !AUTO_ASKED\.has\(p\.v\.line\.id\)\n\s+&& !searching\[p\.v\.line\.id\] && !asking\[p\.v\.line\.id\] && !reading\[p\.v\.line\.id\] &&/)
+    assert.match(page, /if \(ownersLine\(id\) \|\| readingRef\.current\.has\(id\)\) \{/)
+    assert.match(page, /const lineBusy = \(id: string\) => !!searching\[id\] \|\| !!asking\[id\] \|\| !!reading\[id\]/)
+    assert.match(page, /readThisVisit\.current\.has\(p\.v\.line\.id\) && rereadDue\(p\.v, p\.row, switchFrom\) && !REREAD_ASKED\.has\(rereadKey\(p\.v\)\)/)
+    assert.match(page, /const res = await askLine\(id, !again\)/)
+    assert.match(page, /fetch\(`\/api\/bank-lines\/\$\{id\}\/receipt\/read`, \{ method: 'POST' \}\)/)
+    // D23 review: the button and the chip ask receipt-state (a PDF named without „.pdf“, the account and Mado gates), not the name
+    assert.match(page, /const canRead = handReadable\(v\) && !!gmail\?\.reader\n/)
+    assert.match(page, /: !handPdfLike\(v\.line\) \? t\('expenses\.receiptPhoto'\) : null\n/)
+    assert.doesNotMatch(page, /\\\.pdf\$\/i\.test\(v\.line\.receipt_name/)
+    // the read after an upload: never a line booked on a Privatentnahme only
+    assert.match(page, /&& !bookedPrivately\(p\.row as MatchedTransaction, p\.typed, p\.lists\)\) void readReceipt\(id, \{ auto: true \}\)/)
+  })
+})
+
 describe('D14 asks Claude by itself only where the owner has not decided yet', () => {
   test('not a line the owner ticked, set a field of by hand, split, or said „ohne Beleg“ for', () => {
     assert.equal(ownerDecided({}, false), false)
@@ -236,7 +331,7 @@ describe('what the page shows of a row', () => {
 })
 
 describe('the page’s modules stay client-safe', () => {
-  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts and everything they load import no package, no node module and no server module', () => {
+  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts, drop-match.ts and everything they load import no package, no node module and no server module', () => {
     const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
     const find = (base: string) => ['', '.ts', '/index.ts'].map(s => base + s).find(f => existsSync(f) && statSync(f).isFile())
     const seen = new Set<string>()
@@ -255,9 +350,10 @@ describe('the page’s modules stay client-safe', () => {
         else outside.push(`${spec} (${file.slice(src.length)})`)
       }
     }
-    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts']) walk(join(src, 'lib/expenses', f))
+    // D23: drop-match.ts, „Belege ablegen“'s
+    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts', 'drop-match.ts']) walk(join(src, 'lib/expenses', f))
     assert.deepEqual(outside, [])
-    for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts']) {
+    for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts', 'receipts.ts', 'receipt-drop.ts']) {
       assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)
     }
   })

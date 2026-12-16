@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { gmail_v1 } from 'googleapis'
 import {
-  gmailCalls, keywordQueries, keywordSearch, readMessages, readPdfPart, GMAIL_CALL_TIMEOUT_MS, MAX_PDF_BYTES, MAX_PDF_BYTES_PER_SEARCH, MAX_PDFS_PER_SEARCH,
+  gmailCalls, keywordQueries, keywordSearch, readMessages, readPdfPart, referenceQueries, referenceSearch, GMAIL_CALL_TIMEOUT_MS, MAX_PDF_BYTES, MAX_PDF_BYTES_PER_SEARCH, MAX_PDFS_PER_SEARCH,
   type GmailCalls, type GmailLimit, type GmailPayload,
 } from '../gmail'
 import type { GmailPart } from '../gmail-parts'
@@ -332,6 +332,42 @@ describe('keywordQueries — the keyword search’s queries, as before', () => {
     // no query: nothing asked of Gmail
     const none = fakeGmail(messages, bytes, lists)
     assert.deepEqual(await keywordSearch(none.calls, { ...params, keyword: 'AB CD' }), [])
+    assert.deepEqual(none.log, [])
+  })
+})
+
+// D23: an Amazon debit's order number and Zahlungsreferenz (made-up)
+describe('referenceQueries / referenceSearch — Gmail by an Amazon order number and Zahlungsreferenz (D23)', () => {
+  const dateFrom = new Date('2026-06-01T00:00:00Z')
+  const dateTo = new Date('2026-10-14T00:00:00Z')
+  const after = Math.floor(dateFrom.getTime() / 1000)
+  const before = Math.floor(dateTo.getTime() / 1000)
+  const ORDER = '303-1111111-2222222'
+  const PAYREF = '1ABCDE2FGHIJ3KLM'
+
+  test('each reference quoted, with an attachment, in the window, never a bank statement („kontoauszug“ in the file name or subject)', () => {
+    assert.deepEqual(referenceQueries({ references: [ORDER, PAYREF], dateFrom, dateTo }), [
+      `"${ORDER}" has:attachment after:${after} before:${before} -filename:kontoauszug -subject:kontoauszug`,
+      `"${PAYREF}" has:attachment after:${after} before:${before} -filename:kontoauszug -subject:kontoauszug`,
+    ])
+  })
+  test('a reference with a quote, a space or another character, or under 10 or over 24 characters: not searched', () => {
+    assert.deepEqual(referenceQueries({ references: ['303-1111111" OR "x', '303 1111111 2222222', '1ABCDE2F:HIJ', '6ABCDEFGH', 'A'.repeat(25)], dateFrom, dateTo }), [])
+  })
+  test('referenceSearch: each query’s first 3 e-mails, each once, 5 at most; the PDFs named by the order downloaded first; no reference, no call', async () => {
+    const SECOND = '303-3333333-4444444'
+    const [qOrder, qRef, qSecond] = referenceQueries({ references: [ORDER, PAYREF, SECOND], dateFrom, dateTo })
+    const ids = ['msg-r1', 'msg-r2', 'msg-r3', 'msg-r4', 'msg-r5', 'msg-r6', 'msg-r7']
+    const messages = Object.fromEntries(ids.map(id => [id, mail('Ihre Rechnung', pdfPart('1', `Rechnung-${id}.pdf`, `att-${id}`))]))
+    messages['msg-r3'] = mail('Ihre Bestellung', pdfPart('1', 'Anhang.pdf', 'att-x1'), pdfPart('2', `Rechnung_${ORDER}.pdf`, 'att-x2'))
+    const bytes = Object.fromEntries(Object.values(messages).flatMap(m => m.parts!.map(p => [p.body!.attachmentId!, pdfBytes(p.filename!)])))
+    const g = fakeGmail(messages, bytes, { [qOrder]: ['msg-r1', 'msg-r2', 'msg-r3'], [qRef]: ['msg-r2', 'msg-r4', 'msg-r5'], [qSecond]: ['msg-r5', 'msg-r6', 'msg-r7'] })
+    const out = await referenceSearch(g.calls, { references: [ORDER, PAYREF, SECOND], dateFrom, dateTo })
+    assert.deepEqual(out.map(m => m.messageId), ['msg-r1', 'msg-r2', 'msg-r3', 'msg-r4', 'msg-r5'])
+    assert.deepEqual(g.log.filter(l => l.startsWith('list ')), [`list ${qOrder} 3`, `list ${qRef} 3`, `list ${qSecond} 3`])
+    assert.equal(g.downloads()[0], 'attachment msg-r3 att-x2')
+    const none = fakeGmail(messages, bytes)
+    assert.deepEqual(await referenceSearch(none.calls, { references: ['303 1111111'], dateFrom, dateTo }), [])
     assert.deepEqual(none.log, [])
   })
 })

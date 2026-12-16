@@ -26,7 +26,7 @@ import {
   generateTitle, matchRules, otherRuleBookedNote, otherRuleBooking, ownRuleOverride, pickRule, receiptRuleIds, ruleChoiceStatus,
   ruleOutcome, ruleRowStatus, tiedRuleBookings,
 } from './rule-match'
-import { authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
+import { amazonRefundOf, authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
 import { assignDuplicates, bankRows, nearBankDate, windowFor, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -268,7 +268,7 @@ const noteParts = (note: string | null | undefined) => (note || '').split(' · '
  *   the statement's own Zahlungsmittelkonto; then „niedrig“ for a Gmail receipt attached without
  *   amount proof, or when the one rule that fit lost by its invoice address;
  * - its title the AI's; its notes: the safety net's, the receipt's (said plainly when it needs no
- *   Beleg), a scan or a hand upload Claude did not read; a note of an account of the owner's goes
+ *   Beleg), a scan, or a hand upload Mado did not read (D23); a note of an account of the owner's goes
  *   (the guards say it in the reasoning);
  * - never „Bereit“ — only the owner ticks it: „Beleg fehlt“ without a Beleg when it needs one
  *   (requires_invoice) or books a business Steuerkonto (D15 (1), lib/expenses/ai-answer.ts
@@ -278,8 +278,9 @@ const noteParts = (note: string | null | undefined) => (note || '').split(' · '
  * year's lists nothing unchecked is shown — but its title, Claude's, which no guard reads: the
  * duplicate check reads a row's title (a „Privatentnahme“), and builds other years' lines without
  * their lists (lib/expenses/lines.ts checkDuplicates). An answer the line has outgrown (its cells,
- * the receipt text Claude read or its year changed: `outdated`; a hand upload since does not, as
- * Claude reads none) is not used at all — no suggestion, no title, no
+ * the receipt text Claude read or its year changed: `outdated`; a hand upload Claude did not read
+ * does not outdate it, one Mado read (D23) does, like a Gmail receipt) is not used at all — no
+ * suggestion, no title, no
  * failure —, the row says so („KI-Vorschlag veraltet — erneut fragen“) and is the owner's. A row
  * without an answer is the owner's: „Beleg fehlt“ only once the owner set a business Steuerkonto
  * for it, without a Beleg (D15 (1)). A fixed rule's row takes no answer; the safety net applies to
@@ -323,8 +324,9 @@ export function withStoredAnswer(row: MatchedTransaction, lists: BookamatAccount
   if (suggestion && (!suggestion.requires_invoice || free) && receipt.note && receipt.plainNote) note = note.replace(receipt.note, receipt.plainNote)
   const own = suggestion ? ownAccountNoteOf(tx) : null
   const parts = noteParts(note).filter(p => p !== own)
+  // D23: a hand upload Mado read with its text is read; read without one, a scan
   const unread = suggestion && receipt.attached
-    ? (receipt.kind === 'hand' ? HAND_RECEIPT_AI_NOTE : !receipt.text ? RECEIPT_NO_TEXT_NOTE : null)
+    ? (receipt.kind === 'hand' && !receipt.text ? (receipt.hand?.scan ? RECEIPT_NO_TEXT_NOTE : HAND_RECEIPT_AI_NOTE) : !receipt.text ? RECEIPT_NO_TEXT_NOTE : null)
     : null
 
   const needsBeleg = !receipt.attached && !review.no_receipt && (net || (!!suggestion?.requires_invoice && !free))
@@ -395,7 +397,10 @@ export function analyseCredit(
   }
   const refund = refundReason(tx, [...vendors])
   if (refund) {
-    return { ...base, title: `Erstattung ${cleanCounterparty(tx.counterparty)}`.slice(0, 50), status: 'unknown', refund, match_note: refundNote(refund) }
+    // D23: an Amazon refund by its order — the counterparty may be the bank's „303-… AMZN Mktp DE“ line
+    const order = amazonRefundOf(refund)
+    const title = order ? `Amazon-Erstattung ${order}` : `Erstattung ${cleanCounterparty(tx.counterparty)}`
+    return { ...base, title: title.slice(0, 50), status: 'unknown', refund, match_note: refundNote(refund) }
   }
   const deposit = privateDepositKind(tx)
   if (deposit) {

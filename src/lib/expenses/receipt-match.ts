@@ -13,8 +13,9 @@
  * Also here: the run's claims and limiter, the doubt the page and the booking route test,
  * a draft's Gmail receipts from before the update, and every text of P2-11.
  *
- * Pure and client-safe: imports only ./money, ./booking-dates, ./invoice-parsing and types
- * (lib/import-drafts.ts reaches it through lib/rule-match.ts; the import page uses it).
+ * Pure and client-safe: imports only ./money, ./booking-dates, ./invoice-parsing, ./amazon-ref
+ * (D23, a pure leaf) and types (lib/import-drafts.ts reaches it through lib/rule-match.ts; the
+ * import page uses it).
  */
 
 import type { EasybankTransaction, GmailCandidate, MatchedTransaction, ReceiptCheck } from './types'
@@ -22,6 +23,7 @@ import type { PdfInvoiceData } from './pdf-reader'
 import { amountIn, amountMatchesTransaction, amountsInText, cents, eur } from './money'
 import { cardForeignAmount, deDate, payDay } from './booking-dates'
 import { cleanCounterparty, emailDateToIso, invoiceNumberInText, RECEIPT_UNREADABLE_NOTE } from './invoice-parsing'
+import { amazonRefOf } from './amazon-ref'
 
 type TxLike = Pick<EasybankTransaction, 'date' | 'amount' | 'counterparty' | 'reference' | 'raw'> & Partial<Pick<EasybankTransaction, 'fee' | 'net_amount'>>
 
@@ -118,7 +120,7 @@ export type EmailWithoutPdf = { messageId: string; subject: string; from: string
 
 // A candidate's claim key, and the ones its copies share
 export const partKey = (messageId: string, partId: string | null) => `gmail:${messageId}:${partId ?? ''}`
-const shaKey = (sha: string) => `sha:${sha}`
+export const shaKey = (sha: string) => `sha:${sha}`
 const invKey = (domain: string, no: string) => `inv:${domain}:${no}`
 // A candidate's own claim keys: its part, its bytes, its sender domain with the invoice
 // number read (≥ 6 characters)
@@ -178,6 +180,14 @@ export function debitInText(text: string | null | undefined, tx: TxLike): boolea
 const numberEvidence = (c: PdfCandidate, key: string | null) =>
   !!key && ([c.subject, c.fileName, c.text].some(d => numberOnDocument(key, d)) || sameInvoiceNumber(key, c.read?.invoice_number))
 
+// D23: an Amazon debit's order (lib/expenses/amazon-ref.ts): `number` as the bank text writes it,
+// `keys` normalised. A soft key: it ranks and tells PDFs of the amount apart, never proves alone.
+export type OrderRef = { number: string; keys: string[] }
+// The order on one of the documents, or read as the invoice number („Invoice # DE-<order>-…“ too)
+const orderOn = (order: OrderRef | null | undefined, docs: readonly (string | null | undefined)[], readNo: string | null | undefined) =>
+  !!order && order.keys.some(k => docs.some(d => numberOnDocument(k, d)) || numberOnDocument(k, readNo))
+const orderEvidence = (c: PdfCandidate, order: OrderRef | null | undefined) => orderOn(order, [c.subject, c.fileName, c.text], c.read?.invoice_number)
+
 const DAY = 86_400_000
 // Days between an e-mail's date and the day of payment; unknown dates last
 function daysFrom(date: string | null | undefined, payRef: string): number {
@@ -192,16 +202,17 @@ const payRefOf = (tx: TxLike) => payDay(tx).payDate ?? tx.date
 export const noTextLayer = (text: string | null | undefined): boolean => text != null && !text.trim()
 
 /**
- * The order Analyse reads candidates in: the bank's number on it, then the debit (gross, net
- * or foreign) among the amounts its text shows, then no text layer (a scan may be it; a text
- * without the debit hardly is), then the e-mail nearest the day of payment, then Gmail's
- * order. A PDF whose bytes are not here comes last.
+ * The order Analyse reads candidates in: the bank's number on it, then an Amazon debit's order
+ * (D23), then the debit (gross, net or foreign) among the amounts its text shows, then no text
+ * layer (a scan may be it; a text without the debit hardly is), then the e-mail nearest the day
+ * of payment, then Gmail's order. A PDF whose bytes are not here comes last.
  */
-export function rankCandidates<C extends PdfCandidate>(cands: readonly C[], ctx: { tx: TxLike; bank: BankInvoice | null }): C[] {
+export function rankCandidates<C extends PdfCandidate>(cands: readonly C[], ctx: { tx: TxLike; bank: BankInvoice | null; order?: OrderRef | null }): C[] {
   const payRef = payRefOf(ctx.tx)
   const score = (c: C): number[] => [
     c.downloaded ? 0 : 1,
     numberEvidence(c, ctx.bank?.key ?? null) ? 0 : 1,
+    orderEvidence(c, ctx.order) ? 0 : 1,
     debitInText(c.text, ctx.tx) ? 0 : 1,
     noTextLayer(c.text) ? 0 : 1,
     daysFrom(c.date, payRef),
@@ -221,6 +232,7 @@ export type PickContext = {
   label: string                                        // this row's (rowLabel)
   claimedBy: (key: string) => string | null            // the label of another row owning a claim key
   otherNumbers: readonly { key: string; label: string }[]  // invoice numbers other rows' bank texts name, this row's not
+  order?: OrderRef | null                              // D23: an Amazon debit's order
 }
 
 export type ReceiptPick = {
@@ -235,7 +247,7 @@ export type ReceiptPick = {
 }
 
 // The documents a reader never attaches
-const NOT_INVOICE = ['order_confirmation', 'reminder', 'delivery_note', 'quote']
+export const NOT_INVOICE = ['order_confirmation', 'reminder', 'delivery_note', 'quote']
 // A file name that looks like an invoice: the copy attached of several
 const INVOICE_NAME = /rechnung|invoice|receipt|beleg|quittung|bill/i
 // An e-mail without PDF whose subject names a receipt: said also on the name search
@@ -247,6 +259,7 @@ type Facts = {
   domain: string
   readNo: string | null
   number: boolean
+  order: boolean               // D23: the Amazon debit's order on it
   amount: MatchedOn | null
   excluded: 'number' | 'credit_note' | 'not_invoice' | 'too_large' | null
   claimedBy: string | null
@@ -256,11 +269,12 @@ type Group = {
   rep: Facts
   matched: Facts | null        // the member whose amount matched
   number: boolean
+  order: boolean
   claimedBy: string | null
   keys: string[]
 }
 
-const isNegative = (r: ReceiptRead | null | undefined) =>
+export const isNegative = (r: ReceiptRead | null | undefined) =>
   !!r && ((r.amount ?? 0) < 0 || (r.amount_due ?? 0) < 0 || (r.foreign_total ?? 0) < 0)
 
 // What speaks for a part as its own: its subject only when it is its e-mail's only PDF, its
@@ -277,6 +291,8 @@ function factsOf(c: PdfCandidate, ctx: PickContext): Facts {
   const domain = senderDomain(c.from)
   const readNo = normInvoiceNo(read?.invoice_number)
   const onDoc = !!key && ownDocuments(c).some(d => numberOnDocument(key, d))
+  // D23: never a conflict — an Amazon invoice's number is not its order
+  const order = orderOn(ctx.order, ownDocuments(c), read?.invoice_number)
   const conflict = !!key && !!readNo && !sameInvoiceNumber(key, read?.invoice_number) && !onDoc
   const docType = read?.document_type ?? null
   const excluded = conflict ? 'number'
@@ -286,11 +302,12 @@ function factsOf(c: PdfCandidate, ctx: PickContext): Facts {
     : null
   const keys = ownClaimKeys(c)
   // Another row's: claimed, or carrying a number another row's bank text names — never one
-  // read with this row's own number (an invoice that prints the one before it is its own)
-  const carried = sameInvoiceNumber(key, read?.invoice_number) ? undefined
+  // read with this row's own number (an invoice that prints the one before it is its own), nor
+  // one that shows this row's order (D23)
+  const carried = sameInvoiceNumber(key, read?.invoice_number) || order ? undefined
     : ctx.otherNumbers.find(o => sameInvoiceNumber(o.key, read?.invoice_number) || ownDocuments(c).some(d => numberOnDocument(o.key, d)))
   const claimedBy = keys.map(k => ctx.claimedBy(k)).find((l): l is string => !!l) ?? carried?.label ?? null
-  return { c, keys, domain, readNo, number: onDoc || sameInvoiceNumber(key, read?.invoice_number), amount: amountEvidence(read, ctx.tx), excluded, claimedBy }
+  return { c, keys, domain, readNo, number: onDoc || sameInvoiceNumber(key, read?.invoice_number), order, amount: amountEvidence(read, ctx.tx), excluded, claimedBy }
 }
 
 // Whether a candidate, as far as it was read, proves itself by the debit's amount and could
@@ -334,6 +351,7 @@ function copyGroups(list: Facts[]): Group[] {
       rep,
       matched: rep.amount ? rep : null,
       number: members.some(m => m.number),
+      order: members.some(m => m.order),
       claimedBy: members.map(m => m.claimedBy).find((l): l is string => !!l) ?? null,
       keys: Array.from(new Set(members.flatMap(m => m.keys))),
     }
@@ -355,11 +373,14 @@ function matchedAmountText(on: MatchedOn, r: ReceiptRead): string {
 export const noteSafe = (s: string | null | undefined): string => String(s ?? '').replace(/ · /g, ' - ')
 
 // A row as other rows' notes name it: „TT.MM.JJJJ Name Betrag“, with the bank text's invoice
-// number when it has one (two debits of one day and amount differ by it)
+// number when it has one (two debits of one day and amount differ by it), else an Amazon
+// debit's order (D23)
 export function rowLabel(tx: TxLike): string {
   const bank = bankInvoice(tx)
   const base = `${deDate(tx.date)} ${cleanCounterparty(tx.counterparty)} ${eur(tx.amount)}`
-  return bank ? `${base} · Rechnungsnr. ${bank.number}` : base
+  if (bank) return `${base} · Rechnungsnr. ${bank.number}`
+  const amazon = amazonRefOf(tx)
+  return amazon ? `${base} · Bestellnr. ${amazon.order}` : base
 }
 
 const belege = (n: number) => `${n} ${n === 1 ? 'Beleg' : 'Belege'}`
@@ -476,7 +497,7 @@ export const gmailPreviewable = (c: Pick<GmailCandidate, 'part_id' | 'why' | 'si
 export const gmailAttachable = (c: Pick<GmailCandidate, 'part_id' | 'why'>): boolean => gmailHasPdf(c) && c.why !== 'too_large'
 // The collapsed row's chip of a doubtful Gmail receipt
 export const RECEIPT_DOUBT_CHIP = 'Beleg prüfen'
-const NOT_INVOICE_KIND: Record<string, string> = {
+export const NOT_INVOICE_KIND: Record<string, string> = {
   order_confirmation: 'Bestellbestätigung', reminder: 'Mahnung', delivery_note: 'Lieferschein', quote: 'Angebot',
 }
 // Why a candidate is listed, as its line says it. One whose amount was compared with the
@@ -516,7 +537,7 @@ export const gmailCandidateLine = (c: GmailCandidate, tx: TxLike, bankNumber?: s
 export function isGmailReceiptNote(part: string): boolean {
   return part.startsWith('Gmail: ') || part.startsWith('Gmail-Suche nach ') || / im E-Mail-Text$/.test(part)
     || /^(?:Betrag|Zahlbetrag) .+ stimmt(?: \(Kartenumsatz\))?$/.test(part)
-    || part.startsWith('Rechnungsnr. ') || part === RECEIPT_UNREADABLE_NOTE
+    || part.startsWith('Rechnungsnr. ') || part.startsWith('Bestellnr. ') || part === RECEIPT_UNREADABLE_NOTE
     || part.startsWith('⚠ Beleg über Rechnungsnr. ') || /^⚠ \d+ Belege mit Betrag /.test(part) || part.startsWith('⚠ Beleg von ')
     || part.startsWith('⚠ In derselben E-Mail „')
 }
@@ -656,7 +677,10 @@ export function pickGmailReceipt(cands: readonly PdfCandidate[], withoutPdf: rea
     chosen: null, read: null, check: null, matchedOn: null, claimKeys: [],
     note: w ? warned(w) : null, plainNote: w ? plainly(w) : null, candidates: list(null),
   })
-  const numberPart = (g: Group) => (g.number && ctx.bank ? [`Rechnungsnr. ${ctx.bank.number}`] : [])
+  const numberPart = (g: Group) => [
+    ...(g.number && ctx.bank ? [`Rechnungsnr. ${ctx.bank.number}`] : []),
+    ...(g.order && ctx.order ? [`Bestellnr. ${ctx.order.number}`] : []),
+  ]
   const proven = (g: Group, check: 'amount' | 'ambiguous', k = 0, said: string | null = null): ReceiptPick => {
     const m = g.matched!
     const read = m.c.read!
@@ -681,8 +705,9 @@ export function pickGmailReceipt(cands: readonly PdfCandidate[], withoutPdf: rea
   const free = matching.filter(g => !g.claimedBy)
   if (matching.length) {
     // With the bank's number as well: the one read with it, of several; only one is proof —
-    // two that the number speaks for alike are two documents of the amount
-    const numbered = free.filter(g => g.number)
+    // two that the number speaks for alike are two documents of the amount. D23: an Amazon
+    // debit's order speaks for one as the number does (never without the amount: step 3)
+    const numbered = free.filter(g => g.number || g.order)
     const byRead = numbered.filter(g => readWithBankNumber(g, ctx.bank?.key))
     const proof = byRead.length ? byRead : numbered
     if (proof.length === 1) return onlyOne(proof[0])

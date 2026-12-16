@@ -7,9 +7,12 @@ import {
   SVS_TERMS, SVS_PATTERN, FINANZAMT_TERMS, FINANZAMT_PATTERN, FINANZAMT_HOLDER, FINANZAMT_CREDIT_NOTE, SVS_CREDIT_NOTE,
   CARD_TRANSACTION, PAYMENT_PROCESSORS, PROCESSOR_PURCHASE, processorPurchaseOf,
   authorityCredit, authorityMention, authorityMentionNote, authorityMentionNoteOf, flagAuthorityMention, refundQuestion,
+  amazonRefundOrder, AMAZON_REFUND_NOTE,
 } from '../refunds'
 import { OWN_BUSINESS_IBANS, OWNER_NAME, ownTransfer } from '../own-transfer'
-import { parseEasybankCsv } from '../csv-parser'
+import { parseEasybankCsv, transactionOfCells } from '../csv-parser'
+import { analyseCredit } from '../analyse'
+import { lineOnPage } from '../line-state'
 import type { EasybankTransaction, Vendor } from '@/lib/expenses/types'
 
 const credit = (counterparty: string, reference: string, amount = 10) =>
@@ -616,5 +619,78 @@ describe('CARD_TRANSACTION — easybank’s card rows (MC/…|E-COMM, MC/…|POS
   test('refundReason gives a card purchase back through it, as before', () => {
     const tx = credit('HERTZ UK\\LONDON\\GB', 'Gutschrift Überweisung MC/900001016|E-COMM 12,40 620 K002 20.07. 00:00|HERTZ UK\\LONDON\\GB|SPESEN: 0,00', 12.4)
     assert.equal(refundReason(tx, []), 'Kartenzahlung bei HERTZ UK zurück')
+  })
+})
+
+// D23: Amazon pays back for one of its orders — not booked here, never „Einnahmen“. Made-up orders,
+// references and IBANs in easybank's shapes; the CSV's own account is the test owner's business one.
+describe('refundReason — an Amazon refund (D23)', () => {
+  const amazonCredit = (col1: string) => transactionOfCells(['AT990000000000000777', col1, '20.12.2026', '20.12.2026', '95,40', 'EUR'])!
+  const ORDER = '303-1111111-2222222'
+  const reason = (col1: string) => refundReason(amazonCredit(col1), [])
+  // (a)–(m) of the plan
+  const A = '303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000700|AMAZON PAYMENTS EUROPE S.C.A'
+  const D = 'Gutschrift SEPA-Überweisung FE/000000123|TUBDDEDDXXX DE89370400440532013000|AMAZON PAYMENTS EUROPE S.C.A|303-1111111-2222222 AMZN Mktp DE'
+
+  test('Amazon as the counterparty, the order in the bank\'s own line: Mktp and AMZNBusiness', () => {
+    assert.equal(reason(A), `Amazon-Bestellung ${ORDER}`)
+    assert.equal(reason('303-3333333-4444444 AMZNBusiness 9ZYXWV8UTSRQ7PON|OG/000000701|AMAZON BUSINESS EU SARL'), 'Amazon-Bestellung 303-3333333-4444444')
+  })
+  test('Amazon as the printed payer: after the IBAN, or on the line after the account line', () => {
+    assert.equal(reason('Gutschrift|TUBDDEDDXXX DE89370400440532013000 AMAZON PAYMENTS EUROPE S.C.A|303-1111111-2222222 AMZN Mktp DE'), `Amazon-Bestellung ${ORDER}`)
+    // the counterparty is the bank's Amazon line; Amazon is the account line's next line
+    assert.equal(amazonCredit(D).counterparty, '303-1111111-2222222 AMZN Mktp DE')
+    assert.equal(reason(D), `Amazon-Bestellung ${ORDER}`)
+  })
+  test('no name at all: the bank\'s own Amazon line is the counterparty and every other line a reference', () => {
+    assert.equal(reason('303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000700'), `Amazon-Bestellung ${ORDER}`)
+  })
+  test('someone else pays: a client passing an Amazon purchase on is revenue, asked as before', () => {
+    for (const text of [
+      'Gutschrift|GIBAATWWXXX AT611904300234573201 Muster Studio GmbH|303-1111111-2222222 AMZN Mktp DE',
+      // an account without a name: its next line is the Amazon text, not Amazon paying
+      'Gutschrift|GIBAATWWXXX AT611904300234573201|303-1111111-2222222 AMZN Mktp DE',
+      'Weiterverrechnung 303-1111111-2222222 AMZN Mktp DE|Muster Studio GmbH',
+      // no account printed: the counterparty is the Amazon line, but another line names someone
+      'Muster Studio GmbH|303-1111111-2222222 AMZN Mktp DE',
+      'Gutschrift SEPA-Überweisung FE/000000123|GIBAATWWXXX AT611904300234573201|Muster Studio GmbH|Weiterverrechnung 303-1111111-2222222 AMZN Mktp DE',
+      // D23 review: a purpose that starts with „Amazon“ and names the order is no payer — after a
+      // nameless account, or read as the counterparty with none printed
+      'Gutschrift|GIBAATWWXXX AT611904300234573201|Amazon Bestellung 303-1111111-2222222 weiterverrechnet',
+      'Muster Studio GmbH|Amazon 303-1111111-2222222 weiterverrechnet',
+      // „Amazonas …“ is not Amazon
+      'Gutschrift|GIBAATWWXXX AT611904300234573201 Amazonas Reisen GmbH|Storno Buchung 303-1111111-2222222',
+    ]) {
+      assert.equal(reason(text), null, text)
+      assert.equal(amazonRefundOrder(amazonCredit(text)), null, text)
+    }
+  })
+  test('none without an order, for one of the owner\'s invoices (checked first), or from Amazon Web Services', () => {
+    assert.equal(reason('Gutschrift|TUBDDEDDXXX DE89370400440532013000 AMAZON PAYMENTS EUROPE S.C.A|Settlement 12345678901'), null)
+    const rn = 'Gutschrift|TUBDDEDDXXX DE89370400440532013000 AMAZON EU S.A R.L.|Erstattung 303-1111111-2222222 RN-202612001'
+    assert.equal(amazonRefundOrder(amazonCredit(rn)), ORDER)
+    assert.equal(reason(rn), null)
+    assert.equal(reason('Gutschrift|TUBDDEDDXXX DE89370400440532013000 AMAZON WEB SERVICES EMEA SARL|303-1111111-2222222'), null)
+    // a card row given back stays the card's refund
+    assert.match(reason('MC/000000123|E-COMM 12,00 EUR AMAZON.DE*AB12CD34 303-1111111-2222222') ?? '', /^Kartenzahlung bei /)
+  })
+  test('refundNote: not booked here, no revenue — a reduction of the order\'s expense in bookamat', () => {
+    const note = refundNote(reason(A)!)
+    assert.equal(note, AMAZON_REFUND_NOTE(ORDER))
+    assert.match(note, /nicht hier buchen/)
+    assert.match(note, /keine Einnahme/)
+    assert.match(note, /Aufwandsminderung/)
+  })
+  test('analyseCredit: „Amazon-Erstattung <order>“, not the misread counterparty; status unknown, the refund set', () => {
+    const row = analyseCredit(amazonCredit(D), [], null)
+    assert.deepEqual([row.title, row.status, row.refund, row.match_note],
+      [`Amazon-Erstattung ${ORDER}`, 'unknown', `Amazon-Bestellung ${ORDER}`, AMAZON_REFUND_NOTE(ORDER)])
+  })
+  test('on the page: „Nicht hier buchen“ (blocked), not bookable, Claude never asked', () => {
+    const p = lineOnPage({
+      kind: 'bank_income', year: 2026, row: analyseCredit(amazonCredit(A), [], null), madoDocument: null, gate: null, accountGate: null,
+      invoicePayment: false, receiptDropped: false, line: { status: 'open', bookamat_pending: null, receipt_path: null },
+    }, {}, () => null, year => `Konten ${year} fehlen`)
+    assert.deepEqual([p.pill, p.bookable, p.askable, p.refund], ['blocked', false, false, `Amazon-Bestellung ${ORDER}`])
   })
 })

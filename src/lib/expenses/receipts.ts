@@ -4,7 +4,8 @@
 //
 // A line is searched on the paths Bookmatic's Analyse took (lib/matcher.ts enrichExpense): a
 // Buchungsregel's senders (the rule that fits, or every rule that ties), else a payment
-// processor's domain and the vendor's name. Never an own transfer, a card issuer's settlement (its
+// processor's domain and the vendor's name; an Amazon debit by its order number and
+// Zahlungsreferenz too (D23). Never an own transfer, a card issuer's settlement (its
 // statement lies in the issuer's portal), a credit, a line that names a Mado document, a line
 // booked, skipped or with a booking attempt open, nor one whose receipt the owner attached.
 //
@@ -18,23 +19,32 @@
 // an earlier search attached. A dry run („Probelauf“) searches and reads as a search does and
 // keeps nothing.
 //
+// D23: a Beleg uploaded by hand is read as a Gmail receipt is (readHandReceipt): its text layer
+// and the PDF reader's read are kept on the line (receipt_search.hand, no migration), and its
+// bytes are claimed unless another line holds them. A PDF dropped on „Kontoauszug“ becomes a
+// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts).
+//
 // Gmail is only read. Server only: the route passes the Gmail API and the reader (deps).
 import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BankLine, BankLineGmailReceipt, BankLineReceiptSearch, BookingRule } from '@/types'
+import type { BankLine, BankLineGmailReceipt, BankLineHandRead, BankLineReceiptSearch, BookingRule } from '@/types'
 import { BookamatError } from '@/lib/bookamat'
 import { newAnalyseRun } from './analyse-run'
-import { findGmailReceipt, type GmailPath, type GmailReceiptDeps } from './gmail-receipt'
+import { findGmailReceipt, readOf, MAX_PAGES_TO_READ, type GmailPath, type GmailReceiptDeps } from './gmail-receipt'
 import { cleanCounterparty } from './invoice-parsing'
 import { lineKind, lineTransaction, LINE_COLUMNS, type StoredLine } from './lines'
 import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
 import { cardSettlement } from './card-settlement'
+import { amazonRefOf } from './amazon-ref'
 import { ownTransfer } from './own-transfer'
-import { gmailAttachable, ownClaimKeys, rowLabel, type ReceiptRead } from './receipt-match'
+import { gmailAttachable, noTextLayer, ownClaimKeys, rowLabel, shaKey, type ReceiptRead } from './receipt-match'
 import { matchRules } from './rule-match'
 import { vendorsOf } from './rules'
 import { sniffAttachmentType } from './attachment'
-import { handReceipt, onlyFailed, receiptSearchForPage } from './receipt-state'
+import { handReadOf, handReceipt, onlyFailed, receiptSearchForPage } from './receipt-state'
+import { PDF_MAX_BYTES } from './limits'
+import { storedName } from './drop-match'
+import type { PdfInvoiceData } from './pdf-reader'
 import type { EasybankTransaction, GmailCandidate, Vendor } from './types'
 
 // The route's time (src/app/api/bank-lines/[id]/receipts/*)
@@ -57,9 +67,8 @@ const cap = (s: string | null | undefined, max: number): string | null => (s ? s
 // (a PDF's text, a header, a file name): each string without NUL, a lone surrogate as U+FFFD
 const dbSafe = <T>(v: T): T => (v == null ? v
   : JSON.parse(JSON.stringify(v), (_k, x: unknown) => (typeof x === 'string' ? x.replace(/\u0000/g, '').toWellFormed() : x)) as T)
-// The name a receipt is stored under: its file name, safe for a storage path, as the page names an
-// upload (lib/expenses/input.ts receiptPathOk)
-export const storedName = (name: string) => name.replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'beleg.pdf'
+// The name a receipt is stored under (D23: client-safe, the drop's inbox names it too)
+export { storedName }
 
 // Bookmatic's payment processors (lib/matcher.ts): they send every shop's receipts from their own
 // domain
@@ -88,12 +97,24 @@ export const RECEIPT_TEXT = {
   claimed: (label: string) => `Dieser Beleg hängt schon an ${label} — dort entfernen, dann hier anhängen`,
   changed: 'Die Zeile hat sich inzwischen geändert (gebucht, ein Buchungsversuch läuft, oder ihr Beleg ist ein anderer) — Seite neu laden',
 } as const
+// D23: why a Beleg by hand is not read (receiptRefusal's first three; the rest as a search's)
+export const READ_TEXT = { notDebit: 'Nur Ausgaben bekommen einen Beleg', notOpen: 'Diese Zeile ist nicht offen', pending: 'Ein Buchungsversuch ist offen' } as const
+export const HAND_TEXT = {
+  notHand: 'Nur ein von Hand hochgeladener Beleg wird hier gelesen',
+  gone: 'Der Beleg ist nicht mehr da — Seite neu laden',
+} as const
+export const READER_MISSING = 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY fehlt) — Beleg nicht gelesen'
 
 // What a receipt route answers when the owner's step can't be done: the line changed meanwhile,
 // a receipt another line holds, a PDF that is none, Gmail not connected (src/lib/expenses/api.ts)
 export class ReceiptError extends Error {
   // Codes of their own: the page shows the server's words for them (never a generic text)
-  constructor(readonly code: 'line_changed' | 'not_searchable' | 'not_attachable' | 'claimed' | 'not_listed', message: string, readonly status: number) {
+  constructor(
+    readonly code: 'line_changed' | 'not_searchable' | 'not_attachable' | 'claimed' | 'not_listed'
+      // D23: a Beleg by hand not read, a reader not set up, a copy gone; the drop's (receipt-drop.ts)
+      | 'not_readable' | 'not_hand' | 'reader_missing' | 'receipt_gone' | 'no_switch' | 'not_candidate' | 'has_receipt',
+    message: string, readonly status: number,
+  ) {
     super(message)
     this.name = 'ReceiptError'
     Object.setPrototypeOf(this, ReceiptError.prototype)
@@ -125,15 +146,19 @@ export const bucketStorage = (supabase: SupabaseClient): ReceiptStorage => ({
   },
 })
 
-// The paths a line's receipt is searched on (Bookmatic lib/matcher.ts enrichExpense), or why none
+// The paths a line's receipt is searched on (Bookmatic lib/matcher.ts enrichExpense), or why none.
+// D23: an Amazon debit's order number and Zahlungsreferenz after a rule's senders (tied rules are
+// still told apart by the sender), else first; the paths after it only while nothing is picked
 export function searchPaths(tx: EasybankTransaction, vendors: readonly Vendor[]): { paths: GmailPath[] } | { reason: string } {
   if (ownTransfer(tx)) return { reason: RECEIPT_TEXT.ownTransfer }
   if (cardSettlement(tx)) return { reason: RECEIPT_TEXT.cardSettlement }
+  const amazon = amazonRefOf(tx)
+  const ref: GmailPath[] = amazon ? [{ kind: 'reference', refs: [amazon.order, ...(amazon.payRef ? [amazon.payRef] : [])] }] : []
   const fast = matchRules(tx, [...vendors])
-  if (fast.rule || fast.tie.length) return { paths: [{ kind: 'sender', rules: fast.rule ? [fast.rule] : fast.tie }] }
+  if (fast.rule || fast.tie.length) return { paths: [{ kind: 'sender', rules: fast.rule ? [fast.rule] : fast.tie }, ...ref] }
   const name = cleanCounterparty(tx.counterparty)
   const domain = Object.entries(PROCESSOR_DOMAINS).find(([prefix]) => tx.counterparty.toUpperCase().includes(prefix))?.[1]
-  return { paths: domain ? [{ kind: 'processor', domain, name }, { kind: 'keyword', name }] : [{ kind: 'keyword', name }] }
+  return { paths: domain ? [...ref, { kind: 'processor', domain, name }, { kind: 'keyword', name }] : [...ref, { kind: 'keyword', name }] }
 }
 
 // A receipt the owner attached: by hand, or from the list
@@ -152,11 +177,15 @@ async function loadLine(supabase: SupabaseClient, lineId: string): Promise<Store
 export type AccountGate = (tx: EasybankTransaction, year: number) => Promise<string | null>
 
 // Why a line is not searched, or null: a credit, a line booked, skipped or held, one on an
-// account Mado never books or in another currency, one that names a Mado document
-async function refusal(supabase: SupabaseClient, line: StoredLine, tx: EasybankTransaction, gate?: AccountGate): Promise<string | null> {
-  if (lineKind(line) !== 'expense') return RECEIPT_TEXT.notDebit
-  if (line.status !== 'open') return RECEIPT_TEXT.notOpen
-  if (line.bookamat_pending) return RECEIPT_TEXT.pending
+// account Mado never books or in another currency, one that names a Mado document (D23: and not
+// read, with `texts` READ_TEXT)
+export async function receiptRefusal(
+  supabase: SupabaseClient, line: StoredLine, tx: EasybankTransaction, gate?: AccountGate,
+  texts: { notDebit: string; notOpen: string; pending: string } = RECEIPT_TEXT,
+): Promise<string | null> {
+  if (lineKind(line) !== 'expense') return texts.notDebit
+  if (line.status !== 'open') return texts.notOpen
+  if (line.bookamat_pending) return texts.pending
   const account = gate ? await gate(tx, Number(String(line.booked_on).slice(0, 4))) : null
   if (account) return account
   const named = namedDocument(tx, await readMadoNumbers(supabase))
@@ -246,15 +275,26 @@ async function dropCopyUnlessKept(supabase: SupabaseClient, storage: ReceiptStor
   if (error || (data as { receipt_path: string | null } | null)?.receipt_path === path) return
   await storage.remove([path])
 }
-const thrownStep = (supabase: SupabaseClient, storage: ReceiptStorage, lineId: string, path: string) => async (err: unknown): Promise<never> => {
+export const thrownStep = (supabase: SupabaseClient, storage: ReceiptStorage, lineId: string, path: string) => async (err: unknown): Promise<never> => {
   await dropCopyUnlessKept(supabase, storage, lineId, path).catch(() => undefined)
   throw err
 }
 
 // A search with no receipt of its own (a Beleg by hand in its place, or none): its list and notes
-// stay, the receipt it attached and what was said of it go
+// stay, the receipt it attached and what was said of it go — D23: and a hand read; one kept only
+// for a hand read (no Gmail search made) goes whole, so the line is searched by itself again
 export const withoutChosen = (s: BankLineReceiptSearch | null): BankLineReceiptSearch | null =>
-  s ? { ...s, chosen: null, check: null, read: null, text: null, note: null, plain_note: null } : null
+  !s || s.origin === 'hand' ? null : { ...s, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, hand: null }
+
+// D23: the line's search with a hand read (a search's list and failures stay); a new `at`, so a
+// booking claimed before (lib/expenses/book.ts) and every step against the line as loaded see it
+export const searchWithHand = (s: BankLineReceiptSearch | null, hand: BankLineHandRead): BankLineReceiptSearch => ({
+  ...(withoutChosen(s) ?? {
+    at: hand.at, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand' as const,
+  }),
+  at: hand.at,
+  hand,
+})
 
 /**
  * Searches line `lineId`'s receipt in Gmail and keeps what it found (a dry run keeps nothing).
@@ -273,13 +313,13 @@ export async function searchLineReceipt(
   const started = opts.startedAt ?? Date.now()
   const line = await loadLine(supabase, lineId)
   const tx = lineTransaction(line)
-  const refused = await refusal(supabase, line, tx, opts.accountGate)
+  const refused = await receiptRefusal(supabase, line, tx, opts.accountGate)
   if (refused) return { status: 'not_searched', reason: refused }
   if (ownReceipt(line)) return { status: 'not_searched', reason: RECEIPT_TEXT.ownReceipt }
   if (opts.auto && (!opts.expensesFrom || String(line.booked_on) < opts.expensesFrom)) return { status: 'not_searched', reason: RECEIPT_TEXT.beforeSwitch }
   // By itself only once: a line searched before is searched again on the owner's „Erneut“, or
   // when its search only failed
-  if (opts.auto && line.receipt_search && !onlyFailed(line.receipt_search)) return { status: 'not_searched', reason: RECEIPT_TEXT.searchedBefore }
+  if (opts.auto && line.receipt_search && line.receipt_search.origin !== 'hand' && !onlyFailed(line.receipt_search)) return { status: 'not_searched', reason: RECEIPT_TEXT.searchedBefore }
 
   const { data: ruleData, error: ruleErr } = await supabase.from('booking_rules').select('*').order('name').order('id')
   if (ruleErr) throw new BookamatError('database', ruleErr.message)
@@ -349,7 +389,7 @@ export async function attachGmailCandidate(
 ): Promise<{ path: string; name: string }> {
   const line = await loadLine(supabase, lineId)
   const tx = lineTransaction(line)
-  const refused = await refusal(supabase, line, tx, opts.accountGate)
+  const refused = await receiptRefusal(supabase, line, tx, opts.accountGate)
   if (refused) throw new ReceiptError('not_searchable', refused, 409)
   if (handReceipt(line)) throw new ReceiptError('not_attachable', RECEIPT_TEXT.handReceipt, 409)
   const c = listed(line, messageId, partId)
@@ -397,3 +437,95 @@ export async function setHandReceipt(
   })
 }
 
+
+// ─── D23: a Beleg uploaded by hand, read ─────────────────────────────────────
+
+// The line that holds a claim key, or null
+export async function claimHolder(supabase: SupabaseClient, key: string): Promise<{ bank_line_id: string; label: string } | null> {
+  const { data, error } = await supabase.from('receipt_claims').select('key, bank_line_id, label').in('key', [key]).limit(1)
+  if (error) throw new BookamatError('database', error.message)
+  const row = ((data ?? []) as { bank_line_id: string; label: string }[])[0]
+  return row ? { bank_line_id: row.bank_line_id, label: row.label ?? '' } : null
+}
+
+// What a hand read reads with (tests pass stand-ins): the copy from the bucket, the text layer,
+// the PDF reader (null: none set up)
+export type HandReadDeps = {
+  load: (path: string) => Promise<Uint8Array | null>
+  pdfText: GmailReceiptDeps['pdfText']
+  readPdf: (base64: string) => Promise<PdfInvoiceData | null>
+}
+export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read' | 'unread'>
+
+/**
+ * A PDF's bytes read as a Gmail receipt's are: no PDF or over 10 MB is not read at all; more than
+ * MAX_PAGES_TO_READ pages keeps its text only; else the reader reads it (a throw: 'failed', the
+ * text kept). No reader set up throws 503 'reader_missing'. The drop (receipt-drop.ts) reads the same.
+ */
+export async function readHandPdf(bytes: Uint8Array, deps: Pick<HandReadDeps, 'pdfText' | 'readPdf'>): Promise<HandPdf> {
+  const buf = Buffer.from(bytes)
+  const sha256 = createHash('sha256').update(buf).digest('hex')
+  if (sniffAttachmentType(buf) !== 'pdf') return { sha256, pages: null, text: null, read: null, unread: 'not_pdf' }
+  if (buf.length > PDF_MAX_BYTES) return { sha256, pages: null, text: null, read: null, unread: 'too_large' }
+  const base64 = buf.toString('base64')
+  const parsed = await deps.pdfText(base64).catch(() => ({ text: '', pages: null }))
+  // A scan has no text layer: none kept
+  const text = noTextLayer(parsed.text) ? null : cap(parsed.text, RECEIPT_TEXT_MAX)
+  const pages = parsed.pages ?? null
+  if (pages != null && pages > MAX_PAGES_TO_READ) return { sha256, pages, text, read: null, unread: 'pages' }
+  let data: PdfInvoiceData | null
+  try {
+    data = await deps.readPdf(base64)
+  } catch (err) {
+    console.error('[receipts] hand read failed:', err instanceof Error ? err.message : String(err))
+    return { sha256, pages, text, read: null, unread: 'failed' }
+  }
+  if (!data) throw new ReceiptError('reader_missing', READER_MISSING, 503)
+  return { sha256, pages, text, read: readOf(data), unread: null }
+}
+
+export type HandReadResult = { hand: BankLineHandRead; alsoOn: string | null }
+
+/**
+ * „Beleg lesen“, and the page's read after an upload (D23): the line's Beleg by hand read once
+ * (again only when its read failed) and kept on the line with its bytes claimed — unless another
+ * line holds them (`alsoOn`: its label; the PDF stays, unclaimed). Never a Gmail receipt, nor a
+ * line that is not open or names a Mado document. A read that lost a race to another (another
+ * tab) gives that one.
+ */
+export async function readHandReceipt(
+  supabase: SupabaseClient, lineId: string, deps: HandReadDeps, opts: { accountGate?: AccountGate; now?: () => number } = {},
+): Promise<HandReadResult> {
+  const line = await loadLine(supabase, lineId)
+  const tx = lineTransaction(line)
+  const refused = await receiptRefusal(supabase, line, tx, opts.accountGate, READ_TEXT)
+  if (refused) throw new ReceiptError('not_readable', refused, 409)
+  if (!handReceipt(line)) throw new ReceiptError('not_hand', HAND_TEXT.notHand, 409)
+  const done = handReadOf(line)
+  if (done && done.unread !== 'failed') return { hand: done, alsoOn: null }
+
+  const path = line.receipt_path!
+  const bytes = await deps.load(path)
+  if (!bytes) throw new ReceiptError('receipt_gone', HAND_TEXT.gone, 404)
+  const pdf = await readHandPdf(bytes, deps)
+  const hand: BankLineHandRead = { path, via: done?.via ?? 'upload', at: new Date((opts.now ?? Date.now)()).toISOString(), ...pdf }
+  const key = shaKey(pdf.sha256)
+  const holder = await claimHolder(supabase, key)
+  let alsoOn = holder && holder.bank_line_id !== line.id ? holder.label || 'einer anderen Zeile' : null
+  const step = (keys: string[] | null) => setLineReceipt(supabase, line, {
+    keys, label: rowLabel(tx), path, name: line.receipt_name, search: searchWithHand(line.receipt_search, hand), gmail: null,
+  })
+  let result = await step(alsoOn ? null : [key])
+  // Claimed by another line just now: kept unclaimed
+  if (result.status === 'held') {
+    alsoOn = result.label || 'einer anderen Zeile'
+    result = await step(null)
+  }
+  if (result.status === 'ok') return { hand, alsoOn }
+  if (result.status === 'not_found') throw new BookamatError('not_found', 'Kontozeile nicht gefunden', 404)
+  // Changed meanwhile: another read of the same Beleg (another tab) is this one's answer
+  const now = await loadLine(supabase, lineId).catch(() => null)
+  const theirs = now ? handReadOf(now) : null
+  if (theirs && theirs.path === line.receipt_path) return { hand: theirs, alsoOn: null }
+  throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
+}

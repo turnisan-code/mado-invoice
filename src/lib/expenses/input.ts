@@ -33,6 +33,10 @@ export function parseLineInputs(value: unknown): LineInput[] | null {
 export const receiptPathOk = (lineId: string, path: unknown): path is string =>
   typeof path === 'string' && path.startsWith(`${lineId}/`) && /^[0-9a-f-]{36}\/[^/\\]{1,150}$/i.test(path)
 
+// D23: a PDF dropped on „Kontoauszug“ („Belege ablegen“): one file in the inbox
+// (lib/expenses/drop-match.ts, client-safe: the page lists the inbox with it)
+export { dropPathOk } from './drop-match'
+
 const TEXTS = 200
 const textList = (v: unknown, max = 20) => Array.isArray(v) && v.length <= max && v.every(s => str(s, TEXTS))
 

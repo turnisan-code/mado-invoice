@@ -502,6 +502,20 @@ export interface BankLineReceiptSearch {
   plain_note: string | null
   candidates: GmailCandidate[]
   failed: string[]
+  // D23: 'hand': kept only for a Beleg by hand Mado read (no Gmail search made); its removal
+  // forgets it all (lib/expenses/receipts.ts withoutChosen)
+  origin?: 'hand'
+  // D23: what Mado read of the line's Beleg by hand (lib/expenses/receipt-state.ts handReadOf)
+  hand?: BankLineHandRead | null
+}
+// A Beleg uploaded by hand or dropped on „Kontoauszug“ (D23), as Mado read it: valid only while `path` is the
+// line's receipt_path and the line has no Gmail receipt
+export interface BankLineHandRead {
+  path: string; sha256: string; at: string; via: 'upload' | 'drop'
+  pages: number | null
+  text: string | null            // text layer, capped (RECEIPT_TEXT_MAX); null: none
+  read: ReceiptRead | null       // the PDF reader's read
+  unread: 'not_pdf' | 'too_large' | 'pages' | 'failed' | null
 }
 // A PDF of that list the owner attached („Anhängen“), with what was read of it
 // (lib/expenses/gmail-attach.ts withGmailCandidate)

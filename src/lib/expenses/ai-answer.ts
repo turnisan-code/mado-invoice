@@ -18,7 +18,7 @@
 //
 // Pure and client-safe: no Anthropic SDK, no Supabase, no node module. The page and the server
 // compute the same.
-import type { BankLine, BankLineAiAnswer, BankLineReview } from '@/types'
+import type { BankLine, BankLineAiAnswer, BankLineHandRead, BankLineReview } from '@/types'
 import type { BookamatAccounts, MatchedTransaction } from './types'
 import type { VendorHint } from './classifier-guards'
 import type { ReceiptFacts } from './receipt-facts'
@@ -27,6 +27,7 @@ import { isOpenRuleChoice } from './rule-match'
 import { ownTransfer } from './own-transfer'
 import { cardPayment, cardSettlement } from './card-settlement'
 import { authorityDebit } from './refunds'
+import { handReadOf } from './receipt-state'
 
 // ─── What the row engine is given besides the line ───────────────────────────────
 
@@ -58,7 +59,8 @@ export const AI_UNREADABLE_NOTE = 'KI-Vorschlag nicht lesbar — erneut fragen'
 export const AI_SKIPPED_NOTE = 'KI: kein passendes Konto gefunden — Konten selbst wählen'
 // An answer the year's lists could not check: never shown unchecked
 export const AI_LISTS_MISSING_NOTE = 'Konten von bookamat nicht ladbar — KI-Vorschlag nicht geprüft: Seite neu laden'
-// A Beleg the owner uploaded by hand: Mado does not read it, so Claude did not see it
+// A Beleg the owner uploaded by hand that Mado did not read (D23: not yet, no PDF, over 10 MB, its
+// read failed), so Claude did not see it
 export const HAND_RECEIPT_AI_NOTE = '⚠ Beleg von Hand angehängt — von der KI nicht gelesen: Konten und USt mit dem Beleg prüfen'
 // D15 (1) on the row: every field to check is named (Bookmatic's audit, a private guess on a
 // payment whose purpose Claude could not read: the notes said only „Titel ändern“, never the
@@ -73,10 +75,13 @@ export const BELEG_REQUIRED_TEXT = 'Betriebsausgabe ohne Buchungsregel und ohne 
 // - kind: the Gmail search's ('search'), one the owner attached from its list ('list'), one
 //   uploaded by hand ('hand'), or none;
 // - attached: the line has a Beleg the booking attaches (its copy in the bucket);
-// - text: the PDF's text layer as the line keeps it (none for a scan or a hand upload);
-// - facts: 'read' with a text, 'unread' for a receipt without one (Mado reads no hand upload),
-//   'none' without a receipt; the seller's UID as the PDF reader read it (the search's receipt);
-// - the search's note and its plain form (said plainly on a row that needs no Beleg).
+// - text: the PDF's text layer as the line keeps it (none for a scan or a hand upload Mado did
+//   not read);
+// - facts: 'read' with a text, 'unread' for a receipt without one, 'none' without a receipt; the
+//   seller's UID as the PDF reader read it (the search's receipt, D23: a hand read's);
+// - the search's note and its plain form (said plainly on a row that needs no Beleg);
+// - D23, a hand upload Mado read: why it was not read (unread), or that it was read and has no
+//   text layer (scan).
 export type LineReceipt = {
   kind: 'search' | 'list' | 'hand' | null
   attached: boolean
@@ -84,6 +89,7 @@ export type LineReceipt = {
   facts: ReceiptFacts
   note: string | null
   plainNote: string | null
+  hand?: { unread: BankLineHandRead['unread']; scan: boolean } | null
 }
 
 type ReceiptLine = Pick<BankLine, 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail'>>
@@ -101,7 +107,16 @@ export function lineReceiptOf(line: ReceiptLine): LineReceipt {
     const text = withText(search.text)
     return { kind: 'search', attached, text, facts: { state: text ? 'read' : 'unread', vatin: search.read?.vatin ?? null }, ...notes }
   }
-  if (line.receipt_path) return { kind: 'hand', attached, text: null, facts: { state: 'unread' }, ...notes }
+  if (line.receipt_path) {
+    // D23: read by Mado (receipt_search.hand); one not read keeps the facts it always had
+    const h = handReadOf(line)
+    if (!h) return { kind: 'hand', attached, text: null, facts: { state: 'unread' }, ...notes }
+    const text = withText(h.text)
+    return {
+      kind: 'hand', attached, text, facts: { state: text ? 'read' : 'unread', vatin: h.read?.vatin ?? null }, ...notes,
+      hand: { unread: h.unread, scan: !text && !h.unread },
+    }
+  }
   return { kind: null, attached: false, text: null, facts: { state: 'none' }, ...notes }
 }
 
@@ -109,7 +124,7 @@ export function lineReceiptOf(line: ReceiptLine): LineReceipt {
 export const NO_RECEIPT: LineReceipt = { kind: null, attached: false, text: null, facts: { state: 'none' }, note: null, plainNote: null }
 
 // Which receipt it is: the Gmail message, part and bytes (never the copy's path, which a new
-// search names afresh); a hand upload by its path
+// search names afresh); a hand upload by its path (D23: and its bytes, once read)
 export function receiptIdentity(line: ReceiptLine): string | null {
   if (line.receipt_gmail) {
     const c = line.receipt_gmail.candidate
@@ -117,7 +132,9 @@ export function receiptIdentity(line: ReceiptLine): string | null {
   }
   const chosen = line.receipt_search?.chosen
   if (chosen) return `gmail:${chosen.message_id}:${chosen.part_id ?? ''}:${chosen.sha256 ?? ''}`
-  return line.receipt_path ? `hand:${line.receipt_path}` : null
+  if (!line.receipt_path) return null
+  const h = handReadOf(line)
+  return h ? `hand:${line.receipt_path}:${h.sha256}` : `hand:${line.receipt_path}`
 }
 
 // ─── The answer's inputs ─────────────────────────────────────────────────────────
@@ -137,9 +154,10 @@ export function lineAiInputs(
   line: Pick<BankLine, 'cells'> & ReceiptLine, kind: BankLineAiAnswer['kind'], year: number,
 ): AiInputs {
   if (kind !== 'expense') return { kind, cells: line.cells, year }
-  // Only a receipt whose text Claude reads: a hand upload or a PDF without text tells Claude no
-  // more than that one is attached, so attaching the Beleg the safety net asks for keeps the
-  // answer (the guards read the receipt again on every build)
+  // Only a receipt whose text Claude reads: a hand upload Mado did not read or a PDF without text
+  // tells Claude no more than that one is attached, so attaching the Beleg the safety net asks
+  // for keeps the answer (the guards read the receipt again on every build); D23: a hand upload
+  // read with its text outdates it, as a Gmail receipt does
   return { kind, cells: line.cells, year, receipt: lineReceiptOf(line).text != null ? receiptIdentity(line) : null }
 }
 
@@ -231,6 +249,20 @@ export function bookedOnBusinessAccount(
   lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
 ): boolean {
   return bookedCostAccountIds(row, review).some(id => !privateAccount(lists, id))
+}
+
+/**
+ * D23: whether a debit books a private Steuerkonto only (bookedCostAccountIds, each a
+ * „Privatentnahmen …“ account; none set: not): its Beleg by hand is not sent to Claude by itself
+ * (the owner's „Beleg lesen“ still is).
+ */
+export function bookedPrivately(
+  row: Pick<MatchedTransaction, 'vendor' | 'ai_suggested'>,
+  review: Pick<BankLineReview, 'override' | 'lines'> | null | undefined,
+  lists: Pick<BookamatAccounts, 'cost_accounts'> | null | undefined,
+): boolean {
+  const ids = bookedCostAccountIds(row, review)
+  return ids.length > 0 && ids.every(id => privateAccount(lists, id))
 }
 
 // The Steuerkonto a fixed rule set on its row (an own transfer's „Privatentnahmen (allgemein)“, a

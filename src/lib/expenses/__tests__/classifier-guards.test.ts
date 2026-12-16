@@ -733,7 +733,6 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
   // The notes as the verdicts write them
   const U1 = (from: string, uid: string, extra = '') =>
     `⚠ Österreichische USt (20 %) mit ATU-Nummer ${uid} auf dem Beleg — Inlandsumsatz, kein Reverse Charge: ${from} → „Vorsteuer Inland“, Land Österreich.${extra}`
-  const AMAZON_TIP = ' Tipp: ein Amazon-Business-Konto mit deiner UID — dann kommen diese Rechnungen ohne USt.'
   const OSS = (uid: string) => `⚠ Österreichische USt eines EU-Händlers ohne ATU-Nummer (UID ${uid}) — als Unternehmer nicht als Vorsteuer abziehbar: 0 %, „Keine Vorsteuer“. Künftig deine UID beim Marktplatz hinterlegen, dann kommt die Rechnung ohne USt (IG Erwerb).`
   const U4 = (from: string, to: string, uid: string) => `⚠ Land „${from}“ → „${to}“ laut UID des Lieferanten (${uid}).`
   const KM1 = '⚠ Kfz-Kosten fürs eigene Auto — mit dem Kilometergeld abgegolten, keine Betriebsausgabe: als Privatentnahme vorgeschlagen („Privatentnahmen (allgemein)“, „Keine Vorsteuer“, 0 %). Mietwagen oder Carsharing auf Geschäftsreise? Dann ein betriebliches Steuerkonto (z. B. „Reisekosten (Fahrtkosten)“) mit „Keine Vorsteuer“, 0 % (§ 12 Abs 2 Z 2 lit b UStG).'
@@ -754,17 +753,17 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
   const amazonRow = (over: Partial<AiSuggestion> = {}) =>
     ai({ country: 'LU', supplier_region: 'EU', vatin: 'LU12345678', title: 'Amazon – USB-Kabel', category: 'Hardware', ...over })
 
-  test('Amazon on IG Erwerb with its ATU number and 20 % on the receipt → „Vorsteuer Inland“ 20 %, Austria, the ATU: U1 with the Amazon tip and no other note', () => {
+  test('Amazon on IG Erwerb with its ATU number and 20 % on the receipt → „Vorsteuer Inland“ 20 %, Austria, the ATU: U1 and no other note, no Amazon Business tip (D23)', () => {
     const r = guard(amazonRow({ purchasetax_account_id: IG_ERWERB_LIEF.id }), amazonTx, amazonInvoice, { vatin: 'ATU73569248', state: 'read' }, 'LU')
     assert.deepEqual(
       [r.purchasetax_account_id, r.tax_percent, r.country, r.supplier_region, r.vatin, r.certainty],
       [VST_INLAND.id, 20, '', 'AT', 'ATU73569248', 'niedrig'])
     // No region „Widerspruch“, no foreign-VAT advice, no missing UID, no hint flag (a LU hint)
-    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248', AMAZON_TIP)} ${MODEL}`)
+    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248')} ${MODEL}`)
     // The ATU number from the receipt text alone, when the reader gave the owner's own UID
     const own = guard(amazonRow({ purchasetax_account_id: IG_ERWERB_LIEF.id, vatin: OWN_VATIN }), amazonTx, amazonInvoice, { vatin: OWN_VATIN, state: 'read' })
     assert.equal(own.vatin, 'ATU73569248')
-    assert.equal(own.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248', AMAZON_TIP)} ${MODEL}`)
+    assert.equal(own.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248')} ${MODEL}`)
   })
   test('Amazon already on „Vorsteuer Inland“ with LU: region, country and UID set right silently — no Widerspruch, still hoch', () => {
     const r = guard(amazonRow(), amazonTx, amazonInvoice, { vatin: 'ATU73569248', state: 'read' })
@@ -799,13 +798,13 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
     assert.equal(r.reasoning, `⚠ Ausländischer Beleg (FR) — ausländische USt ist hier nicht abziehbar, kein Reverse Charge: 0 %, „Keine Vorsteuer“. ${MODEL}`)
     assert.doesNotMatch(r.reasoning, /Marktplatz|EU-Händler/)
   })
-  test('TAX-03: Amazon found by Analyse’s keyword search (no reader UID), the model reading a LU number → U1 with the LU number said both ways and the Amazon tip, no „ausländische USt“ advice; on „Keine Vorsteuer“ asked both ways (U2)', () => {
+  test('TAX-03: Amazon found by Analyse’s keyword search (no reader UID), the model reading a LU number → U1 with the LU number said both ways, no „ausländische USt“ advice; on „Keine Vorsteuer“ asked both ways (U2)', () => {
     const footer = `${amazonInvoice}\nAmazon EU S.à r.l., L-1234 Luxembourg, USt-IdNr. LU87654321`
     const CAVEAT_LU = ' Gelesen wurde aber die UID LU87654321: gehört die ATU-Nummer z. B. dem Marktplatz, nicht dem Verkäufer, dann „Keine Vorsteuer“ mit 0 %, Land LU und UID LU87654321.'
     const r = guard(amazonRow({ purchasetax_account_id: IG_ERWERB_LIEF.id, vatin: 'LU87654321' }), amazonTx, footer, { vatin: null, state: 'read' })
     assert.deepEqual([r.purchasetax_account_id, r.tax_percent, r.country, r.supplier_region, r.vatin, r.certainty],
       [VST_INLAND.id, 20, '', 'AT', 'ATU73569248', 'niedrig'])
-    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248', CAVEAT_LU + AMAZON_TIP)} ${MODEL}`)
+    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248', CAVEAT_LU)} ${MODEL}`)
     assert.doesNotMatch(r.reasoning, /der Beleg weist ausländische USt aus/)
     const kv = guard(amazonRow({ purchasetax_account_id: KEINE_VST.id, tax_percent: 0, vatin: 'LU87654321' }), amazonTx, footer, { vatin: null, state: 'read' })
     assert.deepEqual([kv.purchasetax_account_id, kv.tax_percent, kv.certainty], [KEINE_VST.id, 0, 'niedrig'])
@@ -820,13 +819,13 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
     assert.equal(r.reasoning, `⚠ UID PL1234567890 gelesen, auf dem Beleg steht aber auch die ATU-Nummer ATU73569248: als Inlandsumsatz vorgeschlagen (Land Österreich, UID ATU73569248), falls die ATU-Nummer dem Verkäufer gehört. Gehört sie z. B. dem Marktplatz? Dann „Keine Vorsteuer“ mit 0 %, Land PL und UID PL1234567890. ${MODEL}`)
   })
 
-  test('Amazon Business EU’s own invoice as it is printed (the ATU as the seller’s, no other VAT number), the model on IG Erwerb → U1 with the Amazon tip, nothing else said; a LU number read beside a text-only ATU is said, never silent', () => {
+  test('Amazon Business EU’s own invoice as it is printed (the ATU as the seller’s, no other VAT number), the model on IG Erwerb → U1, nothing else said (no Amazon Business tip, D23); a LU number read beside a text-only ATU is said, never silent', () => {
     const own = ['Verkauft von Amazon Business EU S.à.r.l', 'USt-IDNr. ATU73569248', `Geschäftsadresse … USt-IDNr. ${OWN_VATIN}`,
       'Muster Kabeltasche 15,03 € 20.0%', 'USt Gesamt 18,04 € 3,01 €', 'Amazon Business EU S.à r.l. · Musterstraße 1, L-1234 Luxembourg'].join('\n')
     const reader = { vatin: 'ATU73569248', vatLines: [{ vat_percent: 20 }], state: 'read' as const }
     const r = guard(amazonRow({ purchasetax_account_id: IG_ERWERB_LIEF.id, vatin: 'ATU73569248' }), amazonTx, own, reader)
     assert.deepEqual([r.purchasetax_account_id, r.tax_percent, r.country, r.vatin], [VST_INLAND.id, 20, '', 'ATU73569248'])
-    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248', AMAZON_TIP)} ${MODEL}`)
+    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248')} ${MODEL}`)
     // Already on „Vorsteuer Inland“ with the ATU: nothing to say, „hoch“ kept
     const vi = guard(amazonRow({ purchasetax_account_id: VST_INLAND.id, vatin: 'ATU73569248', country: '', supplier_region: 'AT' }), amazonTx, own, reader)
     assert.deepEqual([vi.purchasetax_account_id, vi.certainty, vi.reasoning], [VST_INLAND.id, 'hoch', MODEL])
@@ -835,6 +834,26 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
       `${amazonInvoice}\nAmazon EU S.à r.l., L-1234 Luxembourg, USt-IdNr. LU87654321`, { state: 'read' })
     assert.equal(lu.certainty, 'niedrig')
     assert.match(lu.reasoning, /^⚠ UID LU87654321 gelesen, auf dem Beleg steht aber auch die ATU-Nummer ATU73569248: .* Land LU und UID LU87654321\. /)
+  })
+
+  // D23: the owner already buys through Amazon Business; its invoices charge Austrian VAT all the same
+  test('D23: an AMZNBusiness debit with Amazon Business EU’s invoice (ATU73569248, 20 %), the model on IG Erwerb → „Vorsteuer Inland“ 20 %, Austria, the ATU: U1, no Amazon Business tip', () => {
+    const tx = debit('AMAZON BUSINESS EU SARL', '303-3333333-4444444 AMZNBusiness 9ZYXWV8UTSRQ7PON|OG/000000689|AMAZON BUSINESS EU SARL', 18.04)
+    const text = ['Verkauft von Amazon Business EU S.à r.l.', 'USt-IDNr. ATU73569248', `Rechnung an: Muster, USt-IdNr. ${OWN_VATIN}`,
+      'Muster Kabeltasche 15,03 €', 'USt 20 % 3,01 €', 'Gesamt 18,04 €'].join('\n')
+    const r = guard(amazonRow({ purchasetax_account_id: IG_ERWERB_LIEF.id, title: 'Amazon Business – Kabeltasche' }), tx, text,
+      { vatin: 'ATU73569248', vatLines: [{ vat_percent: 20 }], state: 'read' })
+    assert.deepEqual([r.purchasetax_account_id, r.tax_percent, r.country, r.vatin], [VST_INLAND.id, 20, '', 'ATU73569248'])
+    assert.equal(r.reasoning, `${U1('„IG Erwerb von Lieferungen“', 'ATU73569248')} ${MODEL}`)
+    assert.doesNotMatch(r.reasoning, /Amazon-Business/)
+  })
+  test('D23 regression: a marketplace seller from Hong Kong with a CZ UID at 0 % and „Steuerfrei – Innergemeinschaftliche Lieferung“ → IG Erwerb von Lieferungen 20 %, CZ, nothing said', () => {
+    const text = ['Verkauft von Muster Trading Ltd., Hong Kong', 'USt-IdNr. CZ12345678', `Rechnung an: Muster, USt-IdNr. ${OWN_VATIN}`,
+      'Muster Ladegerät 24,90 €', 'USt 0 % 0,00 €', 'Steuerfrei – Innergemeinschaftliche Lieferung', 'Gesamt 24,90 €'].join('\n')
+    const r = guard(ai({ purchasetax_account_id: IG_ERWERB_LIEF.id, country: 'CZ', supplier_region: 'EU', vatin: 'CZ12345678', title: 'Muster Trading – Ladegerät', category: 'Hardware' }),
+      amazonTx, text, { vatin: 'CZ12345678', vatLines: [{ vat_percent: 0 }], state: 'read' })
+    assert.deepEqual([r.purchasetax_account_id, r.tax_percent, r.country, r.supplier_region, r.vatin], [IG_ERWERB_LIEF.id, 20, 'CZ', 'EU', 'CZ12345678'])
+    assert.equal(r.reasoning, MODEL)
   })
 
   // GAP-1: a Graz shop that prints only a German UID, 20 % VAT, no vendor hint — attached

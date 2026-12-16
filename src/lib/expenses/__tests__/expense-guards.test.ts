@@ -127,7 +127,9 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
       kind: 'restaurant', wrong: true, note: RESTAURANT_NO_RECEIPT_NOTE,
       patch: { purchasetax_account_id: KEINE_VST.id, tax_percent: 0, requires_invoice: true },
     })
-    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung anhängen (Foto oder PDF), dann werden Steuersätze und Trinkgeld übernommen. Schon mit dem Handy gebucht? Dann hier nicht buchen.')
+    // D23: Mado reads a PDF uploaded by hand, never a photo
+    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen (ein Foto liest Mado nicht). Schon mit dem Handy gebucht? Dann hier nicht buchen.')
+    assert.doesNotMatch(RESTAURANT_NO_RECEIPT_NOTE, /Foto oder PDF/)
     const r = applyVerdict(meal(), v)
     assert.equal(r.certainty, 'niedrig')
     assert.ok(r.reasoning.startsWith(RESTAURANT_NO_RECEIPT_NOTE))
@@ -147,7 +149,8 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
   })
   test('an unreadable receipt: R2; a read receipt without any VAT line: R3', () => {
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'unread' }))?.note, RESTAURANT_UNREADABLE_NOTE)
-    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg hier hochladen (dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
+    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg als PDF hier hochladen (ein Foto liest Mado nicht; dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
+    assert.doesNotMatch(RESTAURANT_UNREADABLE_NOTE, /Foto oder PDF|Beleg hier hochladen/)
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'read', vatShown: false }))?.note, RESTAURANT_NO_VAT_NOTE)
     assert.equal(RESTAURANT_NO_VAT_NOTE, '⚠ Restaurant, aber auf dem Beleg keine USt gefunden — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Richtiger Beleg? Dann die Steuersätze als Zeilen eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
   })
@@ -722,16 +725,16 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
   })
   const U1 = (from: string, rate = '20', extra = '') =>
     `⚠ Österreichische USt (${rate} %) mit ATU-Nummer ATU73569248 auf dem Beleg — Inlandsumsatz, kein Reverse Charge: ${from} → „Vorsteuer Inland“, Land Österreich.${extra}`
-  const TIP = ' Tipp: ein Amazon-Business-Konto mit deiner UID — dann kommen diese Rechnungen ohne USt.'
   const domestic = { purchasetax_account_id: VST_INLAND.id, supplier_region: 'AT', country: '', vatin: 'ATU73569248' }
 
-  test('Amazon EU shape: IG Erwerb von Lieferungen, LU, the reader’s ATU, 20 % → „Vorsteuer Inland“ 20 %, Austria (booked as an empty country), the ATU; U1 with the Amazon tip; wrong', () => {
+  test('Amazon EU shape: IG Erwerb von Lieferungen, LU, the reader’s ATU, 20 % → „Vorsteuer Inland“ 20 %, Austria (booked as an empty country), the ATU; U1, no Amazon Business tip (D23); wrong', () => {
     const r = supplierVerdict(amazon(), lists, amazonFacts)
     assert.equal(r.atuDomestic, true)
     assert.deepEqual(r.verdict, {
-      kind: 'atu', wrong: true, note: U1('„IG Erwerb von Lieferungen“', '20', TIP),
+      kind: 'atu', wrong: true, note: U1('„IG Erwerb von Lieferungen“'),
       patch: { ...domestic, tax_percent: 20 },
     })
+    assert.doesNotMatch(r.verdict?.note ?? '', /Amazon-Business-Konto/)
   })
   test('the ATU from the model, from the reader, or the only one in the text when neither gave an Austrian one; never the owner’s own', () => {
     const noAmazon = { ...amazonFacts, bankText: 'MUSTER HANDEL', counterparty: 'MUSTER HANDEL' }
@@ -753,19 +756,19 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     // The owner's own UID alone: nothing
     assert.equal(supplierVerdict(amazon({ ...plain, vatin: OWN_VATIN }), lists, { ...noAmazon, receiptVatin: null }).atuDomestic, false)
   })
-  test('TAX-03: Amazon read with a LU number, its ATU only in the text, 20 % → U1 with the Amazon tip, the LU number said both ways (TAX-03 b); on „Keine Vorsteuer“ asked both ways', () => {
+  test('TAX-03: Amazon read with a LU number, its ATU only in the text, 20 % → U1, the LU number said both ways (TAX-03 b); on „Keine Vorsteuer“ asked both ways', () => {
     const keyword = { ...amazonFacts, receiptVatin: null, textAtu: 'ATU73569248' }
     const lu = amazon({ vatin: 'LU87654321', country: 'LU', supplier_region: 'EU' })
     const CAVEAT_LU = ' Gelesen wurde aber die UID LU87654321: gehört die ATU-Nummer z. B. dem Marktplatz, nicht dem Verkäufer, dann „Keine Vorsteuer“ mit 0 %, Land LU und UID LU87654321.'
     assert.deepEqual(supplierVerdict(lu, lists, keyword), {
       atuDomestic: true,
       verdict: {
-        kind: 'atu', wrong: true, note: U1('„IG Erwerb von Lieferungen“', '20', CAVEAT_LU + TIP),
+        kind: 'atu', wrong: true, note: U1('„IG Erwerb von Lieferungen“', '20', CAVEAT_LU),
         patch: { purchasetax_account_id: VST_INLAND.id, tax_percent: 20, supplier_region: 'AT', country: '', vatin: 'ATU73569248' },
       },
     })
     // The reader's LU number alike
-    assert.equal(supplierVerdict(amazon({ vatin: '' }), lists, { ...keyword, receiptVatin: 'LU87654321' }).verdict?.note, U1('„IG Erwerb von Lieferungen“', '20', CAVEAT_LU + TIP))
+    assert.equal(supplierVerdict(amazon({ vatin: '' }), lists, { ...keyword, receiptVatin: 'LU87654321' }).verdict?.note, U1('„IG Erwerb von Lieferungen“', '20', CAVEAT_LU))
     const kv = supplierVerdict({ ...lu, purchasetax_account_id: KEINE_VST.id, tax_percent: 0 }, lists, keyword).verdict
     assert.equal(kv?.wrong, false)
     assert.ok(kv?.note?.startsWith('⚠ Österreichische USt (20 %) und die ATU-Nummer ATU73569248 auf dem Beleg, gelesen wurde aber die UID LU87654321:'), kv?.note)
@@ -807,9 +810,9 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     const u1 = supplierVerdict(ig, lists, keyword).verdict
     assert.equal(u1?.note, U1('„IG Erwerb von Lieferungen“', '20', CAVEAT))
     assert.equal(u1?.patch?.purchasetax_account_id, VST_INLAND.id)
-    // On Amazon's marketplace: the caveat, then the Amazon tip
+    // On Amazon's marketplace the same: no Amazon Business tip after the caveat (D23)
     assert.equal(supplierVerdict(ig, lists, { ...keyword, bankText: amazonFacts.bankText, counterparty: amazonFacts.counterparty }).verdict?.note,
-      U1('„IG Erwerb von Lieferungen“', '20', CAVEAT + TIP))
+      U1('„IG Erwerb von Lieferungen“', '20', CAVEAT))
     const kv = supplierVerdict({ ...ig, purchasetax_account_id: KEINE_VST.id, tax_percent: 0 }, lists, keyword).verdict
     assert.deepEqual(kv, { kind: 'atu', wrong: false,
       note: '⚠ Österreichische USt (20 %) und die ATU-Nummer ATU73569248 auf dem Beleg, gelesen wurde aber die UID PL1234567890: gehört die ATU-Nummer dem Verkäufer, dann „Vorsteuer Inland“ mit 20 %, Land Österreich und UID ATU73569248 wählen; gehört sie z. B. dem Marktplatz, „Keine Vorsteuer“ mit 0 %, Land PL und UID PL1234567890.' })
@@ -820,18 +823,21 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     // A vendor hint stating an Austrian seat: plain U1
     assert.equal(supplierVerdict(ig, lists, { ...keyword, hintCountry: '' }).verdict?.note, U1('„IG Erwerb von Lieferungen“'))
   })
-  test('AWS is not Amazon’s shop: no Amazon Business tip — by the bank’s text or the payee, never by the AI’s title alone', () => {
+  test('D23: no Amazon Business tip — Amazon Business EU charges Austrian VAT to businesses too: Mktp, AMZNBusiness and AWS get the same U1', () => {
+    const business = { ...amazonFacts, bankText: '303-3333333-4444444 AMZNBusiness 9ZYXWV8UTSRQ7PON|OG/000000689|AMAZON BUSINESS EU SARL', counterparty: 'AMAZON BUSINESS EU SARL' }
     const aws = { ...amazonFacts, receiptVatin: 'ATU73569248', bankText: 'AWS EMEA|AMAZON WEB SERVICES EMEA SARL', counterparty: 'AMAZON WEB SERVICES EMEA SARL' }
-    assert.equal(supplierVerdict(amazon({ title: 'AWS – EC2 10/2026' }), lists, aws).verdict?.note, U1('„IG Erwerb von Lieferungen“'))
-    // A book about AWS bought in Amazon's shop keeps the tip
-    assert.equal(supplierVerdict(amazon({ title: 'Amazon – AWS Lehrbuch' }), lists, amazonFacts).verdict?.note, U1('„IG Erwerb von Lieferungen“', '20', TIP))
+    for (const [facts, title] of [[amazonFacts, 'Amazon – Kabel'], [business, 'Amazon Business – Kabel'], [aws, 'AWS – EC2 10/2026'], [amazonFacts, 'Amazon – AWS Lehrbuch']] as const) {
+      const note = supplierVerdict(amazon({ title }), lists, facts).verdict?.note ?? ''
+      assert.equal(note, U1('„IG Erwerb von Lieferungen“'), title)
+      assert.doesNotMatch(note, /Amazon-Business-Konto/, title)
+    }
   })
   test('only with VAT shown at Austrian rates: 19 % or no VAT → no verdict; 4,9 % is Austrian (H1)', () => {
     assert.equal(supplierVerdict(amazon(), lists, { ...amazonFacts, vatRates: [19] }).verdict, null)
     assert.equal(supplierVerdict(amazon(), lists, { ...amazonFacts, vatShown: false }).verdict, null)
     assert.equal(supplierVerdict(amazon(), lists, { ...amazonFacts, vatShown: undefined }).atuDomestic, false)
     const v = supplierVerdict(amazon(), lists, { ...amazonFacts, vatRates: [4.9] }).verdict
-    assert.equal(v?.note, U1('„IG Erwerb von Lieferungen“', '4,9', TIP))
+    assert.equal(v?.note, U1('„IG Erwerb von Lieferungen“', '4,9'))
     assert.equal(v?.patch?.tax_percent, 4.9)
   })
   test('the year’s „Vorsteuer Inland“ rates decide which are Austrian (its tax_values), AT_VAT_RATES without them', () => {
@@ -844,13 +850,13 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     const split = ' Mehrere Steuersätze (10 %, 20 %) — Zeilen nach Steuersatz aufteilen.'
     const v10 = supplierVerdict(amazon({ tax_percent: 10 }), lists, { ...amazonFacts, vatRates: [20, 10] }).verdict
     assert.equal(v10?.patch?.tax_percent, 10)
-    assert.equal(v10?.note, U1('„IG Erwerb von Lieferungen“', '10', split + TIP))
+    assert.equal(v10?.note, U1('„IG Erwerb von Lieferungen“', '10', split))
     assert.equal(supplierVerdict(amazon({ tax_percent: 13 }), lists, { ...amazonFacts, vatRates: [10, 20] }).verdict?.patch?.tax_percent, 20)
   })
   test('VAT shown, no rate readable: the model’s Austrian rate, else 20 %; „Steuersatz am Beleg prüfen“', () => {
     const v13 = supplierVerdict(amazon({ tax_percent: 13 }), lists, { ...amazonFacts, vatRates: [] }).verdict
     assert.equal(v13?.patch?.tax_percent, 13)
-    assert.equal(v13?.note, U1('„IG Erwerb von Lieferungen“', '13', ' Steuersatz am Beleg prüfen.' + TIP))
+    assert.equal(v13?.note, U1('„IG Erwerb von Lieferungen“', '13', ' Steuersatz am Beleg prüfen.'))
     assert.equal(supplierVerdict(amazon({ tax_percent: 0 }), lists, { ...amazonFacts, vatRates: undefined }).verdict?.patch?.tax_percent, 20)
   })
   test('M3: every account that is neither „Vorsteuer Inland“ nor „Keine Vorsteuer“ is switched — refund, sales side, Einfuhr, an unknown id, none', () => {
@@ -860,7 +866,7 @@ describe('supplierVerdict — the Austrian UID (Amazon) and the UID’s country'
     ]
     for (const [id, from] of cases) {
       const v = supplierVerdict(amazon({ purchasetax_account_id: id }), lists, amazonFacts).verdict
-      assert.equal(v?.note, U1(from, '20', TIP), from)
+      assert.equal(v?.note, U1(from), from)
       assert.equal(v?.patch?.purchasetax_account_id, VST_INLAND.id, from)
       assert.equal(v?.wrong, true, from)
     }
