@@ -3,7 +3,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAX_AMOUNTS, blockingProblems, bookingYearProblem, ruleBlockText, ruleProblems, validatePayload, type ValidationLists } from '../booking-validation'
+import { MAX_AMOUNTS, blockingProblems, bookingYearProblem, ruleBlockText, ruleProblems, validatePayload, type ProblemCode, type ValidationLists } from '../booking-validation'
 import type { PayDay } from '../booking-dates'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from '../booking-payload'
 import { lineDefaults, resolveExpenseDefaults, resolveIncomeDefaults } from '../row-defaults'
@@ -236,7 +236,7 @@ describe('the year by direction and by the day of payment (PR 4b)', () => {
   })
   test('validatePayload checks the year by the day of payment', () => {
     const out = validatePayload(payload({ date: '2027-01-04' }), 'expense', LISTS, { year: 2026, pay: card() })
-    assert.deepEqual(out, [{ line: undefined, blocking: true, message: 'Kartenzahlung vom 30.12.2026 gehört ins Jahr 2026 — Buchungsdatum 04.01.2027 liegt in 2027: Buchungsdatum auf 30.12.2026 setzen' }])
+    assert.deepEqual(out, [{ line: undefined, blocking: true, message: 'Kartenzahlung vom 30.12.2026 gehört ins Jahr 2026 — Buchungsdatum 04.01.2027 liegt in 2027: Buchungsdatum auf 30.12.2026 setzen', code: 'year' }])
     assert.deepEqual(validatePayload(payload({ date: '2026-12-30' }), 'expense', LISTS, { year: 2026, pay: card() }), [])
   })
   test('an MC row with an unreadable stamp: exactly one line, not blocking (expenses only)', () => {
@@ -537,7 +537,7 @@ describe('the USt-Satz by the rates bookamat lists for each tax account (H1)', (
     const p = payload({ country: 'IE', vatin: 'IE6388047V' }, [line({ purchasetaxaccount: 6594, tax_percent: '4.90' })])
     const out = validatePayload(p, 'expense', LISTS_RATES)
     assert.deepEqual(out, [{ line: undefined, blocking: true,
-      message: '„IG Erwerb von Leistungen“ wird mit 20, 13 oder 10 % gebucht, nicht mit 4,9 % — USt-Satz ändern oder ein anderes Vorsteuerkonto wählen' }])
+      message: '„IG Erwerb von Leistungen“ wird mit 20, 13 oder 10 % gebucht, nicht mit 4,9 % — USt-Satz ändern oder ein anderes Vorsteuerkonto wählen', code: 'rate' }])
     // Goods may be 4,9 %: bookamat takes it on „IG Erwerb von Lieferungen“
     assert.deepEqual(ratesMessages(payload({ country: 'DE', vatin: 'DE123456789' }, [line({ costaccount: 28290, purchasetaxaccount: 6593, tax_percent: '4.90' })])), [])
     // Without the list (an older cached one): today's rule, which knows Austria's rates only
@@ -678,7 +678,7 @@ describe('a UID without its whole number counts as none on IG Erwerb (blocking)'
         assert.deepEqual(check(payload({ country: 'IE', vatin }, [line({ purchasetaxaccount: 6594 })])), [NEEDS('IG Erwerb von Leistungen')], `${how}: ${vatin}`)
       }
       const goods = validatePayload(payload({ country: 'DE', vatin }, [line({ costaccount: 28290, purchasetaxaccount: 6593 })]), 'expense', LISTS_RATES)
-      assert.deepEqual(goods, [{ line: undefined, message: NEEDS('IG Erwerb von Lieferungen'), blocking: true }], vatin)
+      assert.deepEqual(goods, [{ line: undefined, message: NEEDS('IG Erwerb von Lieferungen'), blocking: true, code: 'vatin_missing' }], vatin)
     }
   })
   test('an Austrian UID is ATU and exactly 8 digits: without the U or with a ninth digit it is none either', () => {
@@ -843,5 +843,157 @@ describe('client-safe (the import page and the Belege form run it in the browser
     const src = readFileSync(join(import.meta.dirname, '..', 'booking-validation.ts'), 'utf8')
     const runtime = Array.from(src.matchAll(/^import\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]/gm)).map(m => m[1]).sort()
     assert.deepEqual(runtime, ['./account-locks', './money', './tax-accounts', './vat-origin', './vatin'])
+  })
+})
+
+// Redesign („Kontoauszug“ → Ausgaben): the page says a problem short by its code
+// (lib/expenses/line-place.ts); the server ignores it. Made-up bookings only.
+describe('redesign: problem codes', () => {
+  const mp = (patch: Partial<BookingPayload> = {}, amounts = [line()]) =>
+    payload({ title: 'Cloudspeicher Muster 12/2026', date: '2026-12-08', date_invoice: '2026-12-07', ...patch }, amounts)
+  const Y = { year: 2026 }
+  const cardOf = (stampUnreadable: boolean, payDate: string | null = null): PayDay =>
+    ({ bankDate: '2027-01-04', payDate, source: payDate ? 'card' : null, card: true, stampUnreadable })
+  const income = (patch: Partial<BookingPayload['amounts'][number]>, p: Partial<BookingPayload> = {}) =>
+    validatePayload(mp(p, [line({ costaccount: 28180, purchasetaxaccount: 6588, ...patch })]), 'income', LISTS, Y)
+  const expense = (patch: Partial<BookingPayload['amounts'][number]>, p: Partial<BookingPayload> = {}, opts: Parameters<typeof validatePayload>[3] = Y) =>
+    validatePayload(mp(p, [line(patch)]), 'expense', LISTS, opts)
+
+  // Every call site of validatePayload: [name, the problems, the code of each]
+  const CASES: [string, () => ReturnType<typeof validatePayload>, (ProblemCode | undefined)[]][] = [
+    // uncoded
+    ['title', () => expense({}, { title: ' ' }), [undefined]],
+    ['date', () => expense({}, { date: '08.12.2026' }), [undefined]],
+    ['card date unreadable', () => expense({}, {}, { year: 2026, pay: cardOf(true) }), [undefined]],
+    ['no amounts', () => validatePayload(mp({}, []), 'expense', LISTS, Y), [undefined]],
+    ['more than 10 lines', () => validatePayload(mp({}, Array.from({ length: 11 }, () => line({ amount: '1.00' }))), 'expense', LISTS, Y), [undefined]],
+    ['bank account missing', () => expense({ bankaccount: 0 }), [undefined]],
+    ['revenue account on an expense', () => expense({ costaccount: 28180 }), [undefined]],
+    ['cost account on a credit', () => income({ costaccount: 28213 }), [undefined]],
+    ['sales side: Drittland Leistungen on an expense', () => expense({ purchasetaxaccount: 6596 }, { country: 'US' }), [undefined]],
+    ['sales side: Umsatzsteuer Inland on an expense', () => expense({ purchasetaxaccount: 6588 }), [undefined]],
+    ['purchase side on a credit', () => income({ purchasetaxaccount: 6589 }), [undefined]],
+    ['tax account not allowed with the cost account', () => expense({ costaccount: 28209, purchasetaxaccount: 6594 }, { vatin: 'DE123456789', country: 'DE' }), [undefined]],
+    ['amount missing', () => expense({ amount: '0' }), [undefined]],
+    ['IG sale: the own UID', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { vatin: 'ATU12345675', country: 'DE' }), [undefined]],
+    ['IG sale: an Austrian UID', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { vatin: 'ATU99999990', country: 'DE' }), [undefined]],
+    ['IG sale: no country code', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { vatin: '123456789', country: 'DE' }), [undefined]],
+    ['IG sale: outside the EU', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { vatin: 'CHE123456789', country: 'CH' }), [undefined]],
+    ['IG sale: another Kundenland', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { vatin: 'DE123456789', country: 'FR' }), [undefined]],
+    ['V2: the own UID on reverse charge', () => expense({ purchasetaxaccount: 6594 }, { vatin: 'ATU12345675', country: 'IE' }), [undefined]],
+    ['V2: an Austrian UID on reverse charge', () => expense({ purchasetaxaccount: 6594 }, { vatin: 'ATU99999990', country: 'IE' }), [undefined]],
+    ['V1: a foreign country on Vorsteuer Inland', () => expense({}, { country: 'DE' }), [undefined]],
+    ['credit: UID missing on IG Leistungen', () => income({ purchasetaxaccount: 6592, tax_percent: '0.00' }, { country: 'DE' }), [undefined]],
+    // coded
+    ['year', () => expense({}, { date: '2027-01-04', date_invoice: '2027-01-02' }), ['year']],
+    ['year by the card payment', () => expense({}, { date: '2027-01-04', date_invoice: '2026-12-29' }, { year: 2026, pay: cardOf(false, '2026-12-30') }), ['year']],
+    ['bank account of another year', () => expense({ bankaccount: 9999 }), ['account_gone']],
+    ['cost account missing', () => expense({ costaccount: 0 }), ['cost_account_missing']],
+    ['credit: revenue account missing', () => income({ costaccount: 0 }), ['cost_account_missing']],
+    ['cost account of another year', () => expense({ costaccount: 99999 }), ['account_gone']],
+    ['credit: tax account missing', () => income({ purchasetaxaccount: undefined }), ['tax_account_missing']],
+    ['credit: tax account missing, 0 % abroad', () => income({ purchasetaxaccount: undefined, tax_percent: '0.00' }, { country: 'DE' }), ['tax_account_missing']],
+    ['credit: tax account missing, 0 % at home', () => income({ purchasetaxaccount: undefined, tax_percent: '0.00' }), ['tax_account_missing']],
+    ['tax account missing, 0 % abroad', () => expense({ purchasetaxaccount: undefined, tax_percent: '0.00' }, { country: 'DE' }), ['tax_account_missing']],
+    ['tax account missing, 0 % at home', () => expense({ purchasetaxaccount: undefined, tax_percent: '0.00' }), ['tax_account_missing']],
+    ['tax account missing', () => expense({ purchasetaxaccount: undefined }), ['tax_account_missing']],
+    ['tax account of another year', () => expense({ purchasetaxaccount: 9999 }), ['account_gone']],
+    ['rate the account does not take', () => expense({ tax_percent: '19.00' }), ['rate']],
+    ['rate invalid', () => expense({ tax_percent: 'x' }), ['rate']],
+    ['BA Betrag invalid', () => expense({ deductibility_amount_percent: '150' }), ['ba']],
+    ['BA USt invalid', () => expense({ deductibility_tax_percent: '150' }), ['ba_tax']],
+    ['BA Betrag other than the lock', () => expense({ costaccount: 28188, purchasetaxaccount: 6598 }), ['ba']],
+    ['BA USt other than the lock', () => expense({ costaccount: 28184, purchasetaxaccount: 6601, tax_percent: '0.00' }), ['ba_tax']],
+    ['UID missing on IG Erwerb', () => expense({ purchasetaxaccount: 6594 }, { country: 'IE' }), ['vatin_missing']],
+    ['Rechnungsdatum missing on IG Erwerb', () => expense({ purchasetaxaccount: 6594 }, { vatin: 'DE123456789', country: 'DE', date_invoice: '' }), ['invoice_date_missing']],
+    ['split does not add up', () => validatePayload(mp({}, [line({ amount: '10.00' }), line({ amount: '5.00' })]), 'expense', LISTS, { ...Y, expectedTotal: 20 }), ['split_sum']],
+    ['split: the same problem on every line', () => validatePayload(mp({}, [line({ purchasetaxaccount: undefined }), line({ purchasetaxaccount: undefined, amount: '5.00' })]), 'expense', LISTS, Y), ['tax_account_missing']],
+    ['split: one line’s problem', () => validatePayload(mp({}, [line(), line({ tax_percent: '19.00', amount: '5.00' })]), 'expense', LISTS, Y), ['rate']],
+  ]
+
+  // Recorded from validatePayload before the codes (keys but `code`, line, message, blocking)
+  const MESSAGES: Record<string, [string, number | null, string, boolean][]> = {
+    'title': [["blocking,line,message",null,"Buchungstitel fehlt",true]],
+    'date': [["blocking,line,message",null,"Buchungsdatum fehlt oder ist ungültig",true]],
+    'card date unreadable': [["blocking,line,message",null,"Kartenzahlung ohne lesbares Kartendatum — Buchungsdatum prüfen: bezahlt ist am Tag der Kartenzahlung, nicht am Bankdatum",false]],
+    'no amounts': [["blocking,line,message",null,"Keine Buchungszeile",true]],
+    'more than 10 lines': [["blocking,line,message",null,"Bookamat nimmt höchstens 10 Zeilen je Buchung — die Aufteilung auf 10 Zeilen kürzen",true]],
+    'bank account missing': [["blocking,line,message",null,"Zahlungsmittelkonto fehlt",true]],
+    'revenue account on an expense': [["blocking,line,message",null,"„Einnahmen“ ist ein Ertragskonto — für eine Ausgabe ein Steuerkonto wählen",true]],
+    'cost account on a credit': [["blocking,line,message",null,"„Lizenzgebühren“ ist ein Aufwandskonto — für eine Einnahme ein Ertragskonto wählen",true]],
+    'sales side: Drittland Leistungen on an expense': [["blocking,line,message",null,"„Drittland Leistungen“ ist ein Konto für eigene Verkäufe, nicht für eine Ausgabe — „Drittland Erwerb von Leistungen“ wählen (Reverse Charge, Rechnung ohne USt) oder „Keine Vorsteuer“ mit 0 % (ausländische USt verrechnet, Leistung im Ausland verbraucht)",true]],
+    'sales side: Umsatzsteuer Inland on an expense': [["blocking,line,message",null,"„Umsatzsteuer Inland“ ist ein Konto für eigene Verkäufe, nicht für eine Ausgabe — „Vorsteuer Inland“ wählen",true]],
+    'purchase side on a credit': [["blocking,line,message",null,"„Vorsteuer Inland“ ist ein Vorsteuerkonto, nicht für eine Einnahme — „Umsatzsteuer Inland“ wählen",true]],
+    'tax account not allowed with the cost account': [["blocking,line,message",null,"„IG Erwerb von Leistungen“ ist mit dem Steuerkonto „Internet“ nicht erlaubt — erlaubt: Vorsteuer Inland, Keine Vorsteuer",true]],
+    'amount missing': [["blocking,line,message",null,"Betrag fehlt",true]],
+    'IG sale: the own UID': [["blocking,line,message",null,"ATU12345675 ist deine eigene UID — die UID des Kunden eintragen.",true]],
+    'IG sale: an Austrian UID': [["blocking,line,message",null,"„IG Leistungen“ mit der österreichischen UID ATU99999990 — ein Kunde in Österreich ist keine IG Leistung: „Umsatzsteuer Inland“ mit dem österreichischen Satz wählen.",true]],
+    'IG sale: no country code': [["blocking,line,message",null,"„IG Leistungen“: die UID 123456789 hat keinen Ländercode — die UID des Kunden mit Ländercode eintragen (z. B. DE123456789).",true]],
+    'IG sale: outside the EU': [["blocking,line,message",null,"„IG Leistungen“ mit der UID CHE123456789 — der Kunde sitzt nicht in einem anderen EU-Staat: „Drittland Leistungen“ wählen.",true]],
+    'IG sale: another Kundenland': [["blocking,line,message",null,"Kundenland FR, die UID DE123456789 ist aus DE — Kundenland auf DE setzen.",false]],
+    'V2: the own UID on reverse charge': [["blocking,line,message",null,"ATU12345675 ist deine eigene UID — die UID des Lieferanten (steht auf der Rechnung) eintragen.",true]],
+    'V2: an Austrian UID on reverse charge': [["blocking,line,message",null,"„IG Erwerb von Leistungen“ mit der österreichischen UID ATU99999990 — ein österreichischer Lieferant ist kein Reverse Charge: weist der Beleg österreichische USt aus, „Vorsteuer Inland“ mit dem Satz vom Beleg wählen; sonst die ausländische UID des Lieferanten eintragen.",true]],
+    'V1: a foreign country on Vorsteuer Inland': [["blocking,line,message",null,"Herkunftsland DE mit „Vorsteuer Inland“ — ausländische USt ist hier nicht abziehbar: „Keine Vorsteuer“ mit 0 % wählen. Verrechnet der Lieferant österreichische USt, seine UID (ATU…) eintragen.",false]],
+    'credit: UID missing on IG Leistungen': [["blocking,line,message",null,"„IG Leistungen“ braucht die UID des Kunden — UID eintragen oder ein anderes Umsatzsteuerkonto wählen",true]],
+    'year': [["blocking,line,message",null,"Buchungsdatum 04.01.2027 liegt nicht im Buchungsjahr 2026 — erst nach der Umstellung auf 2027 hier buchen (Einstellungen → Buchungsjahr)",true]],
+    'year by the card payment': [["blocking,line,message",null,"Kartenzahlung vom 30.12.2026 gehört ins Jahr 2026 — Buchungsdatum 04.01.2027 liegt in 2027: Buchungsdatum auf 30.12.2026 setzen",true]],
+    'bank account of another year': [["blocking,line,message",null,"Zahlungsmittelkonto #9999 gibt es in 2026 nicht — neu wählen",true]],
+    'cost account missing': [["blocking,line,message",null,"Steuerkonto fehlt",true]],
+    'credit: revenue account missing': [["blocking,line,message",null,"Ertragskonto fehlt",true]],
+    'cost account of another year': [["blocking,line,message",null,"Steuerkonto #99999 gibt es in 2026 nicht — neu wählen",true]],
+    'credit: tax account missing': [["blocking,line,message",null,"Umsatzsteuerkonto fehlt",true]],
+    'credit: tax account missing, 0 % abroad': [["blocking,line,message",null,"Umsatzsteuerkonto fehlt — Kunde in der EU mit UID: „IG Leistungen“ (UID eintragen); außerhalb der EU: „Drittland Leistungen“",true]],
+    'credit: tax account missing, 0 % at home': [["blocking,line,message",null,"Umsatzsteuerkonto fehlt — bei 0 % USt „Keine Umsatzsteuer“",true]],
+    'tax account missing, 0 % abroad': [["blocking,line,message",null,"Vorsteuerkonto fehlt — Reverse Charge (Rechnung ohne USt)? Dann „IG Erwerb …“ bzw. „Drittland Erwerb von Leistungen“ mit 20 %; ausländische USt verrechnet? Dann „Keine Vorsteuer“ mit 0 %",true]],
+    'tax account missing, 0 % at home': [["blocking,line,message",null,"Vorsteuerkonto fehlt — bei 0 % USt „Keine Vorsteuer“",true]],
+    'tax account missing': [["blocking,line,message",null,"Vorsteuerkonto fehlt",true]],
+    'tax account of another year': [["blocking,line,message",null,"Vorsteuerkonto #9999 gibt es in 2026 nicht — neu wählen",true]],
+    'rate the account does not take': [["blocking,line,message",null,"19 % ist kein österreichischer Steuersatz — ausländische USt ist hier nicht abziehbar: mit 0 % auf „Keine Vorsteuer“ buchen",true]],
+    'rate invalid': [["blocking,line,message",null,"USt-Satz ungültig",true]],
+    'BA Betrag invalid': [["blocking,line,message",null,"BA Betrag ungültig",true]],
+    'BA USt invalid': [["blocking,line,message",null,"BA USt ungültig",true]],
+    'BA Betrag other than the lock': [["blocking,line,message",null,"BA Betrag: „Einfuhrumsatzsteuer“ gibt 0 % vor (gesendet 100 %)",true]],
+    'BA USt other than the lock': [["blocking,line,message",null,"BA USt: „Sozialversicherung“ gibt 0 % vor (gesendet 100 %)",true]],
+    'UID missing on IG Erwerb': [["blocking,line,message",null,"„IG Erwerb von Leistungen“ braucht die UID des Lieferanten (steht auf der Rechnung) — UID eintragen oder ein anderes Vorsteuerkonto wählen",true]],
+    'Rechnungsdatum missing on IG Erwerb': [["blocking,line,message",null,"Rechnungsdatum fehlt — bookamat verlangt es für „IG Erwerb von Leistungen“; sonst wird das Buchungsdatum eingesetzt",false]],
+    'split does not add up': [["blocking,line,message",null,"Die Zeilen ergeben 15,00 €, abgebucht wurden 20,00 € — Aufteilung anpassen",true]],
+    'split: the same problem on every line': [["blocking,message",null,"Vorsteuerkonto fehlt",true]],
+    'split: one line’s problem': [["blocking,line,message",1,"Zeile 2: 19 % ist kein österreichischer Steuersatz — ausländische USt ist hier nicht abziehbar: mit 0 % auf „Keine Vorsteuer“ buchen",true]],
+  }
+  const run = (name: string) => CASES.find(c => c[0] === name)![1]()
+
+  test('snapshot: every message and blocking as before the codes', () => {
+    assert.deepEqual(Object.keys(MESSAGES), CASES.map(c => c[0]))
+    for (const [name, problems] of CASES) {
+      assert.deepEqual(problems().map(pr => [Object.keys(pr).filter(k => k !== 'code').sort().join(','), pr.line ?? null, pr.message, pr.blocking]), MESSAGES[name], name)
+    }
+  })
+  test('every coded call site carries its code, message and blocking unchanged', () => {
+    const sites = new Set<ProblemCode>()
+    for (const [name, problems, codes] of CASES) {
+      const out = problems()
+      assert.deepEqual(out.map(pr => ({ message: pr.message, blocking: pr.blocking, code: pr.code })),
+        MESSAGES[name].map(([, , message, blocking], i) => ({ message, blocking, code: codes[i] })), name)
+      // a problem without a code has no `code` key: its object is as before
+      assert.deepEqual(out.map(pr => 'code' in pr), codes.map(c => c !== undefined), name)
+      for (const c of codes) if (c) sites.add(c)
+    }
+    assert.deepEqual([...sites].sort(), ['account_gone', 'ba', 'ba_tax', 'cost_account_missing', 'invoice_date_missing', 'rate', 'split_sum', 'tax_account_missing', 'vatin_missing', 'year'])
+  })
+  test('the credit’s missing UID has no code key at all', () => {
+    const [pr] = run('credit: UID missing on IG Leistungen')
+    assert.equal('code' in pr, false)
+    assert.deepEqual(pr, { line: undefined, message: '„IG Leistungen“ braucht die UID des Kunden — UID eintragen oder ein anderes Umsatzsteuerkonto wählen', blocking: true })
+    // the debit's has one
+    assert.equal(run('UID missing on IG Erwerb')[0].code, 'vatin_missing')
+  })
+  test('a problem on every split line is said once and keeps its code', () => {
+    assert.deepEqual(run('split: the same problem on every line'), [{ message: 'Vorsteuerkonto fehlt', blocking: true, code: 'tax_account_missing' }])
+    const gone = validatePayload(mp({}, [line({ bankaccount: 9999 }), line({ bankaccount: 9999, amount: '5.00' })]), 'expense', LISTS, Y)
+    assert.deepEqual(gone, [{ message: 'Zahlungsmittelkonto #9999 gibt es in 2026 nicht — neu wählen', blocking: true, code: 'account_gone' }])
+    // one line's is numbered and keeps its line and code
+    assert.deepEqual(run('split: one line’s problem'), [{ line: 1, message: MESSAGES['split: one line’s problem'][0][2], blocking: true, code: 'rate' }])
+    // a Buchungsregel's text keeps it too
+    assert.equal(ruleProblems(run('cost account of another year'), 'Cloudspeicher Muster')[0].code, 'account_gone')
   })
 })
