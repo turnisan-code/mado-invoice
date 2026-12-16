@@ -3,7 +3,8 @@ import './owner'
 // lib/expenses/ai-page.ts): which lines „KI fragen“ can ask about (as the classify route takes
 // them), which the page asks about by itself after an upload (decision D14: debits from the
 // switch-over date on, never asked or failed; D23: asked again once a Beleg read on this visit
-// outdates the answer), the safety net of D15 (1) as the line's editor shows it („ohne Beleg“), the
+// outdates the answer; an Amazon debit only once its Beleg is there; „Belege ablegen“ holding
+// „N buchen“), the safety net of D15 (1) as the line's editor shows it („ohne Beleg“), the
 // notes the page words itself, and the page's modules staying client-safe.
 // Made-up accounts, names, IBANs and UIDs only.
 import { describe, test } from 'node:test'
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { aiAskable, aiSuggestionOf, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, rereadDue, type AiLine } from '../ai-page'
+import { aiAskable, aiSuggestionOf, amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, rereadDue, type AiLine } from '../ai-page'
 import { autoAskAllowed, AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
@@ -136,6 +137,42 @@ describe('D14: the lines the page asks Claude about by itself', () => {
     assert.equal(autoAskDue(view('expense', { ai: { ...failed, error: null, autoAsk: true } }), debitRow(), FROM), false)
     // „KI fragen“ always may
     assert.equal(aiAskable(view('expense', { ai: { ...failed, attempts: 3, autoAsk: false } }), debitRow()), true)
+  })
+})
+
+describe('D23: an Amazon debit is asked about by itself only once its Beleg is there', () => {
+  const FROM = '2026-07-01'
+  const AMAZON = tx('303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A', -95.4)
+  const BELEG = { receipt_path: '11111111-1111-4111-8111-111111111111/drop-0000aaaa-1234abcd-Rechnung.pdf', receipt_name: 'Rechnung.pdf' }
+  test('none without its Beleg (counted as waiting); with one, and any other debit, as before', () => {
+    assert.equal(autoAskDue(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON), FROM), false)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON), FROM), true)
+    assert.equal(autoAskDue(view('expense', { line: { amount: -95.4, ...BELEG } }), debitRow(AMAZON), FROM), true)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4, ...BELEG } }), debitRow(AMAZON), FROM), false)
+    assert.equal(autoAskDue(view('expense'), debitRow(), FROM), true)
+    assert.equal(amazonWaiting(view('expense'), debitRow(), FROM), false)
+    // not waiting where D14 would not ask anyway: before the switch-over date, answered, „KI fragen“ always may
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4, booked_on: '2026-06-30' } }), debitRow(AMAZON), FROM), false)
+    assert.equal(amazonWaiting(view('expense', { line: { amount: -95.4 }, ai: { kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false } }), debitRow(AMAZON), FROM), false)
+    assert.equal(aiAskable(view('expense', { line: { amount: -95.4 } }), debitRow(AMAZON)), true)
+  })
+  test('the page: „Belege ablegen“ holds „N buchen“ while PDFs are assigned; the lines a drop attached to count as read on this visit', () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
+    const page = readFileSync(join(dir, 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping\}/)
+    assert.match(page, /onRunning=\{setDropping\} onDone=\{dropDone\}/)
+    assert.match(page, /for \(const id of attached\) readThisVisit\.current\.add\(id\)\n\s+if \(!alive\.current\.signal\.aborted\) await onChanged\(\)/)
+    assert.match(page, /prepared\.filter\(p => amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length/)
+    const drop = readFileSync(join(dir, 'ReceiptDrop.tsx'), 'utf8')
+    // two at a time; a line changed meanwhile asked once more; „N buchen“ held until the run is over
+    assert.match(drop, /const DROPS_AT_ONCE = 2\n/)
+    assert.match(drop, /first\.result\.status === 'open' && first\.result\.reason === 'changed' \? once\(\) : first/)
+    assert.match(drop, /onRunning\(true\)[\s\S]*\} finally \{\n\s+runningRef\.current = false\n\s+setRunning\(false\)\n\s+onRunning\(false\)/)
+    // a phone: no drag and drop, the button; long labels wrap
+    assert.match(drop, /className="hidden pointer-fine:block /)
+    assert.match(drop, /className="pointer-fine:hidden /)
+    assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
+    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: 'application\/pdf' \}\)/)
   })
 })
 
@@ -267,7 +304,7 @@ describe('what the page shows of a row', () => {
 })
 
 describe('the page’s modules stay client-safe', () => {
-  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts and everything they load import no package, no node module and no server module', () => {
+  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts, drop-match.ts and everything they load import no package, no node module and no server module', () => {
     const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
     const find = (base: string) => ['', '.ts', '/index.ts'].map(s => base + s).find(f => existsSync(f) && statSync(f).isFile())
     const seen = new Set<string>()
@@ -286,9 +323,10 @@ describe('the page’s modules stay client-safe', () => {
         else outside.push(`${spec} (${file.slice(src.length)})`)
       }
     }
-    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts']) walk(join(src, 'lib/expenses', f))
+    // D23: drop-match.ts, „Belege ablegen“'s
+    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts', 'drop-match.ts']) walk(join(src, 'lib/expenses', f))
     assert.deepEqual(outside, [])
-    for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts']) {
+    for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts', 'receipts.ts', 'receipt-drop.ts']) {
       assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)
     }
   })

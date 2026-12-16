@@ -21,7 +21,8 @@
 //
 // D23: a Beleg uploaded by hand is read as a Gmail receipt is (readHandReceipt): its text layer
 // and the PDF reader's read are kept on the line (receipt_search.hand, no migration), and its
-// bytes are claimed unless another line holds them.
+// bytes are claimed unless another line holds them. A PDF dropped on „Kontoauszug“ becomes a
+// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts).
 //
 // Gmail is only read. Server only: the route passes the Gmail API and the reader (deps).
 import { createHash, randomUUID } from 'node:crypto'
@@ -42,6 +43,7 @@ import { vendorsOf } from './rules'
 import { sniffAttachmentType } from './attachment'
 import { handReadOf, handReceipt, onlyFailed, receiptSearchForPage } from './receipt-state'
 import { PDF_MAX_BYTES } from './limits'
+import { storedName } from './drop-match'
 import type { PdfInvoiceData } from './pdf-reader'
 import type { EasybankTransaction, GmailCandidate, Vendor } from './types'
 
@@ -65,9 +67,8 @@ const cap = (s: string | null | undefined, max: number): string | null => (s ? s
 // (a PDF's text, a header, a file name): each string without NUL, a lone surrogate as U+FFFD
 const dbSafe = <T>(v: T): T => (v == null ? v
   : JSON.parse(JSON.stringify(v), (_k, x: unknown) => (typeof x === 'string' ? x.replace(/\u0000/g, '').toWellFormed() : x)) as T)
-// The name a receipt is stored under: its file name, safe for a storage path, as the page names an
-// upload (lib/expenses/input.ts receiptPathOk)
-export const storedName = (name: string) => name.replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'beleg.pdf'
+// The name a receipt is stored under (D23: client-safe, the drop's inbox names it too)
+export { storedName }
 
 // Bookmatic's payment processors (lib/matcher.ts): they send every shop's receipts from their own
 // domain
@@ -110,7 +111,7 @@ export class ReceiptError extends Error {
   // Codes of their own: the page shows the server's words for them (never a generic text)
   constructor(
     readonly code: 'line_changed' | 'not_searchable' | 'not_attachable' | 'claimed' | 'not_listed'
-      // D23: a Beleg by hand not read, a reader not set up, a copy gone; the drop's (commit 4)
+      // D23: a Beleg by hand not read, a reader not set up, a copy gone; the drop's (receipt-drop.ts)
       | 'not_readable' | 'not_hand' | 'reader_missing' | 'receipt_gone' | 'no_switch' | 'not_candidate' | 'has_receipt',
     message: string, readonly status: number,
   ) {
@@ -274,7 +275,7 @@ async function dropCopyUnlessKept(supabase: SupabaseClient, storage: ReceiptStor
   if (error || (data as { receipt_path: string | null } | null)?.receipt_path === path) return
   await storage.remove([path])
 }
-const thrownStep = (supabase: SupabaseClient, storage: ReceiptStorage, lineId: string, path: string) => async (err: unknown): Promise<never> => {
+export const thrownStep = (supabase: SupabaseClient, storage: ReceiptStorage, lineId: string, path: string) => async (err: unknown): Promise<never> => {
   await dropCopyUnlessKept(supabase, storage, lineId, path).catch(() => undefined)
   throw err
 }
@@ -459,7 +460,7 @@ export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read
 /**
  * A PDF's bytes read as a Gmail receipt's are: no PDF or over 10 MB is not read at all; more than
  * MAX_PAGES_TO_READ pages keeps its text only; else the reader reads it (a throw: 'failed', the
- * text kept). No reader set up throws 503 'reader_missing'. The drop (commit 4) reads the same.
+ * text kept). No reader set up throws 503 'reader_missing'. The drop (receipt-drop.ts) reads the same.
  */
 export async function readHandPdf(bytes: Uint8Array, deps: Pick<HandReadDeps, 'pdfText' | 'readPdf'>): Promise<HandPdf> {
   const buf = Buffer.from(bytes)

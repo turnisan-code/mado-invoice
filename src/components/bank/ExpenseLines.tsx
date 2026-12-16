@@ -18,7 +18,8 @@
 // its answer, and a tick never outlives the answer it was given under. Such a debit on a business
 // Steuerkonto needs its Beleg or the owner's „ohne Beleg“ (D15), and can become a Buchungsregel.
 // D23: a PDF uploaded on a debit is read (Claude reads it, „Beleg lesen“ again), and a line read on
-// this visit is asked about again once Claude's answer is outdated by it.
+// this visit is asked about again once Claude's answer is outdated by it; several PDFs dropped at
+// once („Belege ablegen“, ReceiptDrop) go to the debits they belong to, „N buchen“ waiting meanwhile.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, FileSearch, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
@@ -28,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
+import ReceiptDrop from './ReceiptDrop'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
@@ -48,7 +50,7 @@ import { allowedRates, AT_VAT_RATES } from '@/lib/expenses/vat-origin'
 import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
-import { askCapped, autoAskDue, noteKind, noteLines, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
+import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
 import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
@@ -316,6 +318,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const [reading, setReading] = useState<Record<string, boolean>>({})
   const readingRef = useRef(new Set<string>())
   const readThisVisit = useRef(new Set<string>())
+  // D23: PDFs dropped („Belege ablegen“) being assigned: „N buchen“ waits (critic 9)
+  const [dropping, setDropping] = useState(false)
   // Aborted when the list leaves the page: its searches stop
   const alive = useRef(new AbortController())
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
@@ -862,6 +866,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     for (const key of keys.values()) REREAD_ASKED.add(key)
     queueMicrotask(() => askAuto([...keys.keys()], { reread: keys }))
   }, [kind, claudeReady, uidMissing, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
+
+  // D23: a drop's run is over — the lines its PDFs were attached to count as read on this visit (asked
+  // about again by the effect above, once their answer is outdated), then the lines are read again
+  const dropDone = useCallback(async (attached: string[]) => {
+    for (const id of attached) readThisVisit.current.add(id)
+    if (!alive.current.signal.aborted) await onChanged()
+  }, [onChanged])
 
   // A search an earlier list sent ends on the server: the lines are read again once its time is
   // over, so the line is asked even when nothing else reads them again
@@ -1482,9 +1493,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     </>
   )
 
+  // D23: „Belege ablegen“, with Claude's reader (it reads every PDF); the Amazon debits D14 leaves
+  // until their Beleg is there
+  const switchFrom = gmail?.switchFrom ?? null
+  const drop = kind === 'expense' && gmail?.reader && (
+    <div className="px-4 sm:px-6">
+      <ReceiptDrop switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
+        amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} />
+    </div>
+  )
+
   if (!lines.length) {
     return (
       <>
+        {drop}
         {resultList}
         <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t(kind === 'expense' ? 'expenses.noDebits' : 'expenses.noOtherCredits')}</p>
         {dialogs}
@@ -1509,6 +1531,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   return (
     <div className="space-y-3">
       <p role="status" className="sr-only">{announcement}</p>
+      {drop}
       {gmailNote}
       {!claudeReady && prepared.some(p => p.askable) && (
         <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} aria-hidden /> {t('expenses.ai.missing')}</p>
@@ -1572,7 +1595,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       </div>
 
       <div className="flex flex-wrap items-center gap-3 px-4 sm:px-6 pb-2">
-        <Button type="button" disabled={!chosen.length || busy} onClick={() => void book()} className="px-4">
+        <Button type="button" disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4">
           {busy ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
         </Button>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.bookHint')}</p>
