@@ -240,6 +240,12 @@ describe('D24: a dropped PDF the storage fails to give', () => {
       s = setup()
       s.deps.load = bucketFile(failing(1))
       assert.equal((await s.drop()).status, 'attached')
+      // D24 review: a 0-byte file (empty twice) is „kein PDF“ as before, never a 503 „später“
+      let asked = 0
+      s = setup()
+      s.deps.load = bucketFile({ storage: { from: () => ({ download: async () => { asked++; return { data: new Blob([]), error: null } } }) } } as unknown as SupabaseClient)
+      assert.deepEqual(await s.drop(), { status: 'open', reason: 'not_pdf', read: null, suggestions: [] })
+      assert.deepEqual([asked, s.log.texts, s.log.reads], [2, 0, 0])
     } finally {
       console.error = quiet
     }

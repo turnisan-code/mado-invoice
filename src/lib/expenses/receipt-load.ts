@@ -9,7 +9,9 @@
 // („nicht gefunden“, nothing logged) while „Ansehen“ and the same booking minutes later found the
 // copies. A failed try is logged and tried once more after a short pause; what is left says why:
 // 'missing' only when both tries were told the object is not there, 'failed' with the storage's
-// own words, 'no_time' when the caller's deadline left no time to try (again).
+// own words, 'no_time' when the caller's deadline left no time to try (again). D24 review: a try
+// the storage leaves unanswered for TRY_MS is its failure (tried again, said); an empty body on
+// both tries is the copy as stored (0 bytes), for the caller to say.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { LoadReceipt, ReceiptLoadFailure } from './book'
 
@@ -21,11 +23,14 @@ export const RETRY_PAUSE_MS = 500
 // The time a retry needs (the pause and a GET): with less left before the caller's deadline it is
 // not made, and each try is cut off at the deadline
 export const RETRY_NEEDS_MS = 3_000
+// D24 review: a try the storage leaves unanswered this long is its failure, tried again — never all
+// of the caller's time (two tries and the pause fit a booking's load)
+export const TRY_MS = 10_000
 const TRIES = 2
 
 export type StoredFile = { ok: true; bytes: Uint8Array } | ReceiptLoadFailure
 
-type Try = { ok: true; bytes: Uint8Array } | { ok: false; missing: boolean; aborted: boolean; detail: string }
+type Try = { ok: true; bytes: Uint8Array } | { ok: false; missing: boolean; empty?: true; aborted: boolean; detail: string }
 
 // An object not there: the storage answers 400 with statusCode '404' („Object not found“), newer
 // versions 404 (as lib/expenses/receipt-view.ts reads it)
@@ -48,29 +53,35 @@ const cut = (text: string, path: string) => {
   return (name ? text.split(name).join('…') : text).slice(0, 200)
 }
 
-async function once(supabase: SupabaseClient, path: string, deadline?: number): Promise<Try> {
-  const signal = deadline === undefined ? undefined : AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+// One GET, cut off at the caller's deadline ('aborted': no time) or after tryMs (the storage's
+// failure: no answer in time)
+async function once(supabase: SupabaseClient, path: string, deadline: number | undefined, tryMs: number): Promise<Try> {
+  const left = deadline === undefined ? Infinity : deadline - Date.now()
+  const signal = AbortSignal.timeout(Math.max(1, Math.min(tryMs, left)))
+  const failed = (err: unknown, missing = false): Try => {
+    const aborted = signal.aborted && left <= tryMs
+    return { ok: false, missing, aborted, detail: signal.aborted && !aborted ? `keine Antwort in ${tryMs / 1000} s` : wordsOf(err) }
+  }
   try {
-    const { data, error } = signal
-      ? await supabase.storage.from(BUCKET).download(path, undefined, { signal })
-      : await supabase.storage.from(BUCKET).download(path)
-    if (error) return { ok: false, missing: notFound(error as { status?: unknown; statusCode?: unknown }), aborted: !!signal?.aborted, detail: wordsOf(error) }
+    const { data, error } = await supabase.storage.from(BUCKET).download(path, undefined, { signal })
+    if (error) return failed(error, notFound(error as { status?: unknown; statusCode?: unknown }))
     const bytes = data ? new Uint8Array(await data.arrayBuffer()) : new Uint8Array()
-    if (!bytes.length) return { ok: false, missing: false, aborted: false, detail: 'leere Antwort' }
+    if (!bytes.length) return { ok: false, missing: false, empty: true, aborted: false, detail: 'leere Antwort' }
     return { ok: true, bytes }
   } catch (err) {
-    return { ok: false, missing: false, aborted: !!signal?.aborted, detail: wordsOf(err) }
+    return failed(err)
   }
 }
 
 /**
  * D24: a file of the private bucket. A failed try is logged ('[receipts]', the folder only) and
  * tried once more after RETRY_PAUSE_MS. `deadline`: the load is done by then — each try cut off
- * there, and no retry with less than RETRY_NEEDS_MS left ('no_time'). `missingOk`: an object not
- * there is an answer (a read not kept yet), neither tried again nor logged. Never throws.
+ * there, and no retry with less than RETRY_NEEDS_MS left ('no_time'); each try cut off after
+ * `tryMs` (TRY_MS; tests shorten it) too, a failure. `missingOk`: an object not there is an
+ * answer (a read not kept yet), neither tried again nor logged. Never throws.
  */
 export async function downloadReceipt(
-  supabase: SupabaseClient, path: string, opts: { deadline?: number; missingOk?: boolean } = {},
+  supabase: SupabaseClient, path: string, opts: { deadline?: number; missingOk?: boolean; tryMs?: number } = {},
 ): Promise<StoredFile> {
   const where = path.includes('/') ? `${path.slice(0, path.indexOf('/'))}/…` : '…'
   let first: Extract<Try, { ok: false }> | null = null
@@ -78,7 +89,7 @@ export async function downloadReceipt(
     if (opts.deadline !== undefined && opts.deadline <= Date.now()) {
       return { ok: false, reason: 'no_time', detail: first ? cut(first.detail, path) : 'keine Zeit' }
     }
-    const got = await once(supabase, path, opts.deadline)
+    const got = await once(supabase, path, opts.deadline, opts.tryMs ?? TRY_MS)
     if (got.ok) return got
     if (got.missing && opts.missingOk) return { ok: false, reason: 'missing', detail: cut(got.detail, path) }
     const detail = cut(first && first.detail !== got.detail ? `${first.detail}; ${got.detail}` : got.detail, path)
@@ -86,6 +97,9 @@ export async function downloadReceipt(
     const noRetry = !last && opts.deadline !== undefined && opts.deadline - Date.now() < RETRY_NEEDS_MS
     console.error(`[receipts] not loaded (try ${n} of ${TRIES}${got.aborted || noRetry ? ', no time left' : ''}):`, where, cut(got.detail, path))
     if (got.aborted || noRetry) return { ok: false, reason: 'no_time', detail }
+    // D24 review: empty both times is the copy as stored (a 0-byte file), given as it is: the
+    // booking says „Beleg neu anhängen“, the hand read and the drop „kein PDF“ — never „später“
+    if (last && first?.empty && got.empty) return { ok: true, bytes: new Uint8Array() }
     if (last) return { ok: false, reason: first?.missing && got.missing ? 'missing' : 'failed', detail }
     first = got
     await new Promise(resolve => setTimeout(resolve, RETRY_PAUSE_MS))

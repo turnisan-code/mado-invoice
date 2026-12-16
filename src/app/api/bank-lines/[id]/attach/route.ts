@@ -9,6 +9,9 @@ export const maxDuration = 60
 
 // „Beleg anhängen“: the Beleg of a booked line that was not attached when it was booked
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // D24 review: the load (a retry too) and the attachment's post within 50 s of the 60 — never cut
+  // off while Bookamat may be storing it
+  const deadline = Date.now() + 50_000
   const auth = await requireUser()
   if (!auth.ok) return auth.response
   const { supabase } = auth
@@ -18,7 +21,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   if (error || !settings) return settingsUnavailable(error)
   const loadReceipt = bucketReceipt(supabase)
   try {
-    return NextResponse.json(await attachLineReceipt(supabase, settings as unknown as BookamatSettings, id, loadReceipt))
+    return NextResponse.json(await attachLineReceipt(supabase, settings as unknown as BookamatSettings, id, loadReceipt, { deadline }))
   } catch (err) {
     return expenseError(err)
   }

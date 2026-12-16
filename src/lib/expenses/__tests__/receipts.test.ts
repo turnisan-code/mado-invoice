@@ -662,12 +662,13 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
   })
   test('D24: with the bucket\'s loader — the storage failing once is tried again and the Beleg read; failing twice is said with its words (503), never „nicht mehr da“; not there twice is 404', async () => {
     // supabase-js's storage, as it answers: the copy, or a StorageApiError
-    const bucket = (answers: ('ok' | '503' | 'not_found')[]) => {
+    const bucket = (answers: ('ok' | '503' | 'not_found' | 'empty')[]) => {
       const asked: string[] = []
       const download = async (path: string) => {
         asked.push(path)
         const next = answers.shift() ?? 'ok'
         if (next === 'ok') return { data: new Blob([HAND_BYTES]), error: null }
+        if (next === 'empty') return { data: new Blob([]), error: null }
         return { data: null, error: next === '503'
           ? Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
           : Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' }) }
@@ -691,6 +692,11 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
       s = setup({ line: handLine() })
       await assert.rejects(readHand(s, { ...handReader().deps, load: bucketFile(b.client) }), (e: unknown) => e instanceof ReceiptError && e.code === 'receipt_gone' && e.status === 404)
       assert.deepEqual(s.steps, [])
+      // D24 review: a 0-byte copy (empty twice) is „kein PDF“ as before, never a 503 „später“
+      b = bucket(['empty', 'empty'])
+      s = setup({ line: handLine() })
+      const empty = await readHand(s, { ...handReader().deps, load: bucketFile(b.client) })
+      assert.deepEqual([b.asked.length, empty.hand.unread, empty.hand.read], [2, 'not_pdf', null])
     } finally {
       console.error = quiet
     }
@@ -809,8 +815,12 @@ describe('wiring: „Beleg lesen“ (D23)', () => {
     assert.doesNotMatch(src, /gmailReadRefusal|gmail_email/)
     // the copy from the private bucket; Claude's read as „Anhängen“ reads, none without the key
     const deps = readFileSync(join(import.meta.dirname, '..', 'receipt-deps.ts'), 'utf8')
-    // D24: the bucket's own loader (lib/expenses/receipts.ts bucketFile: tried twice, a failure said)
-    assert.match(deps, /load: bucketFile\(supabase\),/)
+    // D24: the bucket's own loader (lib/expenses/receipts.ts bucketFile: tried twice, a failure said);
+    // D24 review: done by its deadline, one read's time (ATTACH_READ) left of the route's 50 s
+    assert.match(deps, /load: bucketFile\(supabase, \{ deadline: Date\.now\(\) \+ HAND_LOAD_MS \}\),/)
+    assert.match(deps, /const HAND_LOAD_MS = ATTACH_DEADLINE_MS - ATTACH_READ\.timeoutMs\n/)
+    assert.match(deps, /const ATTACH_READ = \{ timeoutMs: 20_000, maxRetries: 1 \}\n/)
+    assert.match(deps, /export const ATTACH_DEADLINE_MS = 50_000\n/)
     assert.doesNotMatch(deps, /\.download\(/)
     assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, \{ \.\.\.ATTACH_READ, signal, ownVatin: settings\.uid_number \?\? '' \}\) : Promise\.resolve\(null\)\)/)
   })

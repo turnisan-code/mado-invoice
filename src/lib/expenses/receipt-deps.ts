@@ -67,9 +67,12 @@ export function attachDeps(settings: ReceiptSettings, supabase: SupabaseClient, 
 // lib/expenses/receipt-load.ts loads every copy; a storage failure is said, not „nicht mehr da“),
 // its text, Claude's read as „Anhängen“ reads (none without the key: the read says so), all within
 // `signal` (the route's 50 s). Gmail is not needed.
+// D24 review: the copy within HAND_LOAD_MS of now (made with `signal`): a slow storage leaves one
+// read's time, and its failure is said („Speicher nicht erreichbar: …“), never the route's end
+const HAND_LOAD_MS = ATTACH_DEADLINE_MS - ATTACH_READ.timeoutMs
 export function handDeps(settings: Pick<ReceiptSettings, 'uid_number'>, supabase: SupabaseClient, signal: AbortSignal): HandReadDeps {
   return {
-    load: bucketFile(supabase),
+    load: bucketFile(supabase, { deadline: Date.now() + HAND_LOAD_MS }),
     pdfText: pdfTextOf,
     readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : Promise.resolve(null)),
   }

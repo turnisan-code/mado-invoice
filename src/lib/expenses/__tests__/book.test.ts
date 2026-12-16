@@ -741,7 +741,7 @@ test('D24: the load keeps the time of the post and the attach — its deadline i
 
 // D24: the booking with the bucket's own loader (lib/expenses/receipt-load.ts) on a stand-in of
 // supabase-js's storage: what download answers, in order
-function withStorage(db: ReturnType<typeof setup>, answers: ('ok' | '503' | 'not_found')[]) {
+function withStorage(db: ReturnType<typeof setup>, answers: ('ok' | '503' | 'not_found' | 'empty')[]) {
   const downloads: string[] = []
   const storage = {
     from: (bucket: string) => ({
@@ -749,6 +749,7 @@ function withStorage(db: ReturnType<typeof setup>, answers: ('ok' | '503' | 'not
         downloads.push(`${bucket}/${path}`)
         const next = answers.shift() ?? 'ok'
         if (next === 'ok') return { data: new Blob([PDF.bytes]), error: null }
+        if (next === 'empty') return { data: new Blob([]), error: null }
         const error = next === '503'
           ? Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
           : Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' })
@@ -785,6 +786,43 @@ test('D24: with the bucket\'s loader — the storage failing once is tried again
   }
 })
 
+test('D24 review: a 0-byte copy (empty on both tries) is broken — „leere Datei — Beleg neu anhängen“, never „Speicher nicht erreichbar … später“; never posted as an attachment', async () => {
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
+    const EMPTY = { ok: true as const, bytes: new Uint8Array(), name: 'beleg.pdf' }
+    // A loader answering 0 bytes: nothing posted, „neu anhängen“
+    let db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+    let [r] = await book(db, ['l-ai'], SETTINGS, { loadReceipt: async () => EMPTY })
+    assert.ok(isError(r, 'receipt_unavailable'), JSON.stringify(r))
+    assert.equal(r.status === 'error' && r.error, LINE_TEXT.receiptUnavailable('leere Datei'))
+    assert.equal(r.status === 'error' && r.error, 'Der Beleg lässt sich nicht anhängen (leere Datei) — nichts gebucht: Beleg neu anhängen, dann buchen')
+    assert.equal(r.status === 'error' && r.reason, 'leere Datei')
+    assert.deepEqual([posted.length, attachments(), journalWrites(db)], [0, 0, []])
+    // With the bucket's loader: the storage gives an empty body twice
+    const s = withStorage(setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] }), ['empty', 'empty'])
+    ;[r] = await bookLines(s.client, SETTINGS, [{ id: 'l-ai' }], { loadReceipt: bucketReceipt(s.client) })
+    assert.ok(isError(r, 'receipt_unavailable'), JSON.stringify(r))
+    assert.equal(r.status === 'error' && r.error, LINE_TEXT.receiptUnavailable('leere Datei'))
+    assert.equal(s.downloads.length, 2)
+    // A Buchungsregel's Beleg after the post: booked, the empty copy said, nothing attached
+    const soft = bankLine('l-soft', 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo Juni', -49.9, withBeleg)
+    db = setup({ lines: [soft] })
+    ;[r] = await book(db, ['l-soft'], SETTINGS, { loadReceipt: async () => EMPTY })
+    assert.equal(r.status === 'booked' && r.receiptError, LINE_TEXT.receiptEmpty)
+    assert.deepEqual([posted.length, attachments()], [1, 0])
+    // „Beleg anhängen“: 404 'receipt_gone' with its words, nothing posted
+    const booked = { ...RENT, status: 'booked' as const, ...withBeleg }
+    const before = attachments()
+    await assert.rejects(attachLineReceipt(setup({ lines: [booked], recorded: [{ year: 2026, booking_id: '9001', bank_line_id: 'l-rent' }] }).client, SETTINGS, 'l-rent', async () => EMPTY),
+      (err: unknown) => err instanceof BookamatError && err.code === 'receipt_gone' && err.status === 404 && err.message === 'Der Beleg ist eine leere Datei — nicht angehängt')
+    assert.equal(attachments(), before)
+  } finally {
+    console.error = quiet
+  }
+})
+
 test('D24: „Beleg anhängen“ says a Beleg not loaded as such: not there (404 \'receipt_gone\'), the storage failing (503 \'receipt_load_failed\', its words) — not as Bookamat failing; Bookamat refusing the file stays \'bookamat\'', async () => {
   const booked = { ...RENT, status: 'booked' as const, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf' }
   const world = () => setup({ lines: [booked], recorded: [{ year: 2026, booking_id: '9001', bank_line_id: 'l-rent' }] })
@@ -803,12 +841,30 @@ test('D24: „Beleg anhängen“ says a Beleg not loaded as such: not there (404
   // Loaded: attached
   assert.equal(await thrown(async () => PDF), null)
   assert.equal(attachments(), 1)
+  // D24 review: within the route's deadline — the load (its retry too) keeps MIN_POST_MS for the
+  // attachment's post; not loaded by then is said, nothing posted
+  const deadline = Date.now() + 50_000
+  const asked: (number | undefined)[] = []
+  await attachLineReceipt(world().client, SETTINGS, 'l-rent', async (_l, o) => { asked.push(o?.deadline); return PDF }, { deadline })
+  assert.deepEqual(asked, [deadline - MIN_POST_MS])
+  assert.equal(attachments(), 2)
+  try {
+    await attachLineReceipt(world().client, SETTINGS, 'l-rent', async () => ({ ok: false, reason: 'no_time', detail: 'x' }), { deadline })
+    assert.fail('not thrown')
+  } catch (err) {
+    assert.ok(err instanceof BookamatError)
+    assert.deepEqual([err.code, err.message], ['timeout', LINE_TEXT.receiptAttachNoTime])
+  }
+  assert.equal(attachments(), 2)
   // The route answers each with its status, the page shows its words (lib/expenses/api.ts)
   const api = readFileSync(join(import.meta.dirname, '..', 'api.ts'), 'utf8')
   assert.match(api, /err\.code === 'forget_not_found' \|\| err\.code === 'not_found' \|\| err\.code === 'receipt_gone' \? 404/)
   assert.match(api, /err\.code === 'busy' \|\| err\.code === 'rate_limited' \|\| err\.code === 'receipt_load_failed' \? 503/)
   const route = readFileSync(join(import.meta.dirname, '..', '..', '..', 'app', 'api', 'bank-lines', '[id]', 'attach', 'route.ts'), 'utf8')
-  assert.match(route, /const loadReceipt = bucketReceipt\(supabase\)\n\s+try \{\n\s+return NextResponse\.json\(await attachLineReceipt\(supabase, settings as unknown as BookamatSettings, id, loadReceipt\)\)\n\s+\} catch \(err\) \{\n\s+return expenseError\(err\)/)
+  assert.match(route, /const loadReceipt = bucketReceipt\(supabase\)\n\s+try \{\n\s+return NextResponse\.json\(await attachLineReceipt\(supabase, settings as unknown as BookamatSettings, id, loadReceipt, \{ deadline \}\)\)\n\s+\} catch \(err\) \{\n\s+return expenseError\(err\)/)
+  // the deadline set first, 50 s of the route's 60
+  assert.match(route, /export const maxDuration = 60\n/)
+  assert.match(route, /export async function POST\([^)]*\) \{\n(?:\s*\/\/.*\n)*\s+const deadline = Date\.now\(\) \+ 50_000\n\s+const auth = await requireUser\(\)/)
 })
 
 test('a line that needs its Beleg is posted only with time left for the post and the attach; a line that needs none as before', async () => {

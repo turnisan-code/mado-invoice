@@ -7,7 +7,8 @@ import { after, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { bucketReceipt, downloadReceipt, RETRY_NEEDS_MS, RETRY_PAUSE_MS } from '../receipt-load'
+import { bucketReceipt, downloadReceipt, RETRY_NEEDS_MS, RETRY_PAUSE_MS, TRY_MS } from '../receipt-load'
+import { MIN_ATTACH_MS, MIN_POST_MS } from '../book'
 import { bucketFile, HAND_TEXT, ReceiptError } from '../receipts'
 import { bucketInbox } from '../receipt-drop'
 
@@ -17,7 +18,7 @@ const PATH = `${LINE}/${FILE}`
 const PDF = Buffer.from('%PDF-1.7\n% synthetic Beleg\n')
 
 // What the stand-in answers, one per request, in order ('ok' once they are spent)
-type Answer = 'ok' | 'not_found' | 'not_found_404' | '503' | '503_named' | 'reset' | 'empty' | 'cut' | 'slow'
+type Answer = 'ok' | 'not_found' | 'not_found_404' | '503' | '503_named' | 'reset' | 'empty' | 'cut' | 'slow' | 'hang'
 let answers: Answer[] = []
 let seen: { path: string; at: number }[] = []
 const server = http.createServer((req, res) => {
@@ -35,6 +36,8 @@ const server = http.createServer((req, res) => {
     case 'empty': res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': '0' }); res.end(); return
     case 'cut': res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': '50000' }); res.write(Buffer.alloc(1000, 1)); setTimeout(() => req.socket.destroy(), 20); return
     case 'slow': setTimeout(() => { if (!res.destroyed) { res.writeHead(200, { 'content-type': 'application/pdf' }); res.end(PDF) } }, 1_500); return
+    // No answer at all (the client gives up)
+    case 'hang': return
   }
 })
 await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -106,7 +109,6 @@ describe('D24: what is left says why', () => {
     const cases: [Answer, RegExp][] = [
       ['503', /^503 Service Unavailable$/],
       ['reset', /^fetch failed( \(\w+\))?$/],
-      ['empty', /^leere Antwort$/],
       ['cut', /^terminated( \(\w+\))?$/],
     ]
     for (const [answer, words] of cases) {
@@ -116,10 +118,27 @@ describe('D24: what is left says why', () => {
       assert.equal(!got.ok && got.reason, 'failed', answer)
       assert.match(!got.ok ? got.detail : '', words, answer)
     }
-    // Two failures of their own: both said
+    // Two failures of their own: both said; an empty body once is one of them
     answers = ['503', 'not_found']
-    const got = await load()
+    let got = await load()
     assert.equal(!got.ok && got.detail, '503 Service Unavailable; 400 Object not found')
+    for (const [a, b] of [['empty', '503'], ['503', 'empty']] as const) {
+      answers = [a, b]
+      got = await load()
+      assert.equal(!got.ok && `${got.reason}: ${got.detail}`, `failed: ${a === 'empty' ? 'leere Antwort; 503 Service Unavailable' : '503 Service Unavailable; leere Antwort'}`)
+    }
+  })
+
+  test('D24 review: an empty body on both tries is the copy as stored (0 bytes), given as it is — never „Speicher nicht erreichbar … später“', async () => {
+    answers = ['empty', 'empty']
+    assert.deepEqual(await load(), { ok: true, bytes: new Uint8Array() })
+    assert.equal(seen.length, 2)
+    // As each caller gets it: the booking's loader, the hand read's and the drop's (their read
+    // says „kein PDF“)
+    answers = ['empty', 'empty']
+    assert.deepEqual(await bucketReceipt(supabase)({ id: LINE, receipt_path: PATH, receipt_name: 'Rechnung.pdf' }), { ok: true, bytes: new Uint8Array(), name: 'Rechnung.pdf' })
+    answers = ['empty', 'empty']
+    assert.deepEqual(await bucketFile(supabase)(PATH), new Uint8Array())
   })
 
   test('never throws', async () => {
@@ -159,6 +178,53 @@ describe('D24: the deadline', () => {
     const got = await load({ deadline: Date.now() - 1 })
     assert.equal(!got.ok && got.reason, 'no_time')
     assert.equal(seen.length, 0)
+  })
+})
+
+describe('D24 review: a try the storage leaves unanswered', () => {
+  test('is cut off after TRY_MS — the storage\'s failure, tried again and said; never all of the caller\'s time', { timeout: 15_000 }, async () => {
+    // Two tries and the pause fit a booking's load (the route's 50 s, the post's and the attach's
+    // time kept, 10 s for what comes before)
+    assert.ok(2 * TRY_MS + RETRY_PAUSE_MS <= 50_000 - MIN_POST_MS - MIN_ATTACH_MS - 10_000)
+    const tryMs = 300
+    answers = ['hang', 'ok']
+    let got = await load({ deadline: Date.now() + 5_000, tryMs })
+    assert.equal(got.ok, true)
+    assert.equal(seen.length, 2)
+    assert.match(logged[0], new RegExp(`^\\[receipts\\] not loaded \\(try 1 of 2\\): ${LINE}/… keine Antwort in 0\\.3 s$`))
+    // Twice: „failed“ with what the storage did (not „no_time“: the caller still had time)
+    seen = []
+    answers = ['hang', 'hang']
+    const start = Date.now()
+    got = await load({ deadline: start + 5_000, tryMs })
+    assert.deepEqual(got, { ok: false, reason: 'failed', detail: 'keine Antwort in 0.3 s' })
+    assert.equal(seen.length, 2)
+    assert.ok(Date.now() - start < 2_000, `${Date.now() - start} ms`)
+    // Without a deadline too
+    answers = ['hang', 'hang']
+    got = await load({ tryMs })
+    assert.equal(!got.ok && got.reason, 'failed')
+  })
+
+  test('a second try cut off at the caller\'s deadline is „no_time“ (the line goes on by itself), with both tries\' words, logged „no time left“', { timeout: 15_000 }, async () => {
+    answers = ['503', 'hang']
+    const start = Date.now()
+    const got = await load({ deadline: start + RETRY_NEEDS_MS + 600 })
+    assert.equal(!got.ok && got.reason, 'no_time')
+    assert.match(!got.ok ? got.detail : '', /^503 Service Unavailable; \S.*abort/i)
+    assert.equal(seen.length, 2)
+    assert.ok(Date.now() - start < RETRY_NEEDS_MS + 1_500, `${Date.now() - start} ms`)
+    assert.equal(logged.length, 2)
+    assert.match(logged[1], /^\[receipts\] not loaded \(try 2 of 2, no time left\): /)
+  })
+
+  test('the hand read\'s and the drop\'s load is done by its deadline: a storage that does not answer is said (503), never the route\'s end', { timeout: 15_000 }, async () => {
+    answers = ['hang', 'hang']
+    const start = Date.now()
+    await assert.rejects(bucketFile(supabase, { deadline: start + 300 })(PATH), (err: unknown) =>
+      err instanceof ReceiptError && err.code === 'receipt_load_failed' && err.status === 503 && err.message.startsWith('Der Beleg lässt sich gerade nicht laden (Speicher nicht erreichbar: '))
+    assert.ok(Date.now() - start < 1_500, `${Date.now() - start} ms`)
+    assert.equal(seen.length, 1)
   })
 })
 

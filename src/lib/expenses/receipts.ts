@@ -152,10 +152,11 @@ export const bucketStorage = (supabase: SupabaseClient): ReceiptStorage => ({
 })
 
 // D24: a file of the bucket as the hand read and the drop load it (lib/expenses/receipt-deps.ts
-// handDeps): tried twice (lib/expenses/receipt-load.ts); null for a copy not there; a storage
-// failure thrown with its words (503), never said as „nicht mehr da“
-export const bucketFile = (supabase: SupabaseClient) => async (path: string): Promise<Uint8Array | null> => {
-  const got = await downloadReceipt(supabase, path)
+// handDeps): tried twice by `deadline` (lib/expenses/receipt-load.ts); null for a copy not there;
+// a 0-byte copy as it is („kein PDF“); a storage failure thrown with its words (503), never said
+// as „nicht mehr da“
+export const bucketFile = (supabase: SupabaseClient, opts: { deadline?: number } = {}) => async (path: string): Promise<Uint8Array | null> => {
+  const got = await downloadReceipt(supabase, path, { deadline: opts.deadline })
   if (got.ok) return got.bytes
   if (got.reason === 'missing') return null
   throw new ReceiptError('receipt_load_failed', HAND_TEXT.loadFailed(got.detail), 503)

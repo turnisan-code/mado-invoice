@@ -93,6 +93,8 @@ export const LINE_TEXT = {
   receiptNotFound: 'Beleg nicht gefunden — nicht angehängt',
   receiptAttachNoTime: 'Beleg nicht angehängt (keine Zeit mehr) — „Beleg anhängen“ an der Zeile',
   receiptNotLoaded: (detail: string) => `Beleg nicht angehängt (Speicher nicht erreichbar: ${detail}) — später „Beleg anhängen“ an der Zeile`,
+  // D24 review: a 0-byte copy (empty on both tries) — never posted as an attachment
+  receiptEmpty: 'Der Beleg ist eine leere Datei — nicht angehängt',
   inProgress: 'Diese Zeile wird gerade gebucht, oder sie ist nicht mehr offen',
   madoBooking: (title: string, id: number) => `In Bookamat schon für einen Beleg aus Mado gebucht („${title}“, #${id}) — dort erfasst, hier nicht buchen`,
   noRevenueAccount: 'Kein Ertragskonto gewählt',
@@ -586,9 +588,9 @@ export async function bookLines(
 const emptyPayload = (): BookingPayload => ({ title: '', date: '', date_invoice: null, amounts: [], vatin: '', country: '', description: '' })
 
 // A line's Beleg loaded before its booking is posted, as bookamat keeps it (PDF, JPG, PNG, GIF):
-// the file, or why it cannot be attached — D24: 'receipt_unavailable' (not there, or a file
-// bookamat does not keep: attach it again), 'receipt_load_failed' (the storage failed: book again
-// later), 'receipt_no_time' (not loaded by `deadline`)
+// the file, or why it cannot be attached — D24: 'receipt_unavailable' (not there, empty, or a
+// file bookamat does not keep: attach it again), 'receipt_load_failed' (the storage failed: book
+// again later), 'receipt_no_time' (not loaded by `deadline`)
 type Unattachable = { code: 'receipt_unavailable' | 'receipt_load_failed' | 'receipt_no_time'; reason: string }
 async function loadAttachable(
   line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>, loadReceipt?: LoadReceipt, deadline?: number,
@@ -601,7 +603,8 @@ async function loadAttachable(
         : got.reason === 'no_time' ? { code: 'receipt_no_time', reason: got.detail }
         : { code: 'receipt_load_failed', reason: got.detail }
     }
-    if (!got.bytes?.length) return { code: 'receipt_load_failed', reason: 'leere Antwort' }
+    // D24 review: a 0-byte copy (empty on both tries) is broken — booking later cannot help
+    if (!got.bytes?.length) return { code: 'receipt_unavailable', reason: 'leere Datei' }
     const named = attachmentName(got.bytes, 'Beleg', got.name)
     if (named.error !== undefined) return { code: 'receipt_unavailable', reason: named.error }
     return { file: { bytes: got.bytes, name: got.name } }
@@ -629,6 +632,8 @@ async function attachTo(
       : got.reason === 'no_time' ? { error: LINE_TEXT.receiptAttachNoTime, code: 'timeout' }
       : { error: LINE_TEXT.receiptNotLoaded(got.detail).slice(0, 300), code: 'receipt_load_failed' }
   }
+  // D24 review: a 0-byte copy is never posted (a „.pdf“ name alone would pass attachmentName)
+  if (!got.bytes?.length) return { error: LINE_TEXT.receiptEmpty, code: 'receipt_gone' }
   const failed = await attachFile(supabase, creds, line, year, bookingId, payload, { bytes: got.bytes, name: got.name }, deadline)
   return failed === null ? null : { error: failed, code: 'bookamat' }
 }
@@ -653,8 +658,11 @@ async function attachFile(
   }
 }
 
-// „Beleg anhängen“: a booked line's Beleg that was not attached when it was booked
-export async function attachLineReceipt(supabase: SupabaseClient, settings: BookamatSettings, lineId: string, loadReceipt: LoadReceipt): Promise<{ attached: true }> {
+// „Beleg anhängen“: a booked line's Beleg that was not attached when it was booked. D24 review:
+// `deadline` (the route's 50 s) — the load and its retry keep MIN_POST_MS for the attachment's post
+export async function attachLineReceipt(
+  supabase: SupabaseClient, settings: BookamatSettings, lineId: string, loadReceipt: LoadReceipt, opts: { deadline?: number } = {},
+): Promise<{ attached: true }> {
   refuseOutsideProduction()
   const { data: line, error: lineErr } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('id', lineId).maybeSingle()
   if (lineErr) throw new BookamatError('database', lineErr.message)
@@ -672,7 +680,7 @@ export async function attachLineReceipt(supabase: SupabaseClient, settings: Book
   const row = (rows ?? [])[0] as { year: number; booking_id: string; booked_on: string | null; pdf_attached_at: string | null } | undefined
   if (!row) throw new BookamatError('not_found', 'Diese Zeile hat keine Buchung mit Beleg zum Anhängen', 404)
   if (row.pdf_attached_at) return { attached: true }
-  const failed = await attachTo(supabase, credentialsOf(settings), l, row.year, String(row.booking_id), { title: 'Beleg', date: row.booked_on ?? '' }, loadReceipt)
+  const failed = await attachTo(supabase, credentialsOf(settings), l, row.year, String(row.booking_id), { title: 'Beleg', date: row.booked_on ?? '' }, loadReceipt, opts.deadline)
   // D24: the Beleg not loaded is said as such, with the storage's words — not as Bookamat failing
   if (failed) throw new BookamatError(failed.code, failed.error, failed.code === 'receipt_gone' ? 404 : failed.code === 'receipt_load_failed' ? 503 : 502)
   return { attached: true }

@@ -594,7 +594,10 @@ is blocked before it is sent.
   Still not loaded: „nicht gefunden — Beleg neu anhängen“ only when both tries were told it is not
   there; else the storage's own words and „später erneut buchen“ (`receipt_load_failed`: nothing
   sent, never sent again by itself). Each failed try is logged (`[receipts]`, the line's folder,
-  the status and message — never the file's name).
+  the status and message — never the file's name). A try the storage leaves unanswered for 10 s is
+  such a failure (tried again, „keine Antwort in 10 s“); „Beleg anhängen“, „Beleg lesen“ and
+  „Belege ablegen“ load within their request's 50 s. A file stored empty (0 bytes) is never
+  attached: „leere Datei — Beleg neu anhängen“, and „kein PDF“ for a read.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each
