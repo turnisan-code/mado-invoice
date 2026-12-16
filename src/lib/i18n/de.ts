@@ -1875,6 +1875,8 @@ export const de = {
     unsaved: 'Nicht alle Änderungen sind gespeichert — nichts gebucht. Bitte nochmals versuchen.',
     chosen: 'gewählt',
     choiceOther: 'Andere passende Buchungsregel anwenden:',
+    // The open row's link in „Buchung“: shows the rules that fit as well
+    choiceOtherLink: 'Andere passende Buchungsregel anwenden',
     attach: 'Beleg anhängen',
     attached: 'Beleg angehängt',
     rebook: 'Erneut buchen (Mado sieht zuerst in Bookamat nach)',
@@ -2228,7 +2230,46 @@ export const de = {
       bookmaticFound: 'In Bookamat gefunden: „{title}“ am {date} (#{id}).',
       bookmaticSimilar: 'Ähnliche Buchung in Bookamat: „{title}“ am {date} (#{id}).',
       skipped: 'Übersprungen.',
+      // „Trotzdem buchen“ on a line already in Bookamat
+      otherPayment: 'nur bei einer anderen Zahlung',
     },
+    // The open row (redesign 3/5): what is still to do, the fields, the folds
+    todo: {
+      title: 'Zu tun',
+      left: 'noch {count}',
+      receiptNone: 'keiner in Gmail gefunden',
+      or: 'oder',
+      tickWithout: 'oder ankreuzen und ohne Beleg buchen',
+      amazon: 'Wartet auf den Amazon-Beleg — unter „Belege ablegen“ ablegen; dann fragt Mado Claude.',
+      goTo: '{field} eintragen ↓',
+      goToPick: '{field} wählen ↓',
+      vatinWhy: '„{account}“ braucht sie; sie steht auf der Rechnung.',
+      vatinOr: 'oder ein anderes Vorsteuerkonto wählen',
+      checkAi: 'Claudes Konten unten mit dem Beleg vergleichen.',
+      ownAccounts: 'oder Konten unten selbst wählen',
+      dup: 'Bookamat hat „{title}“ am {date} (#{id})',
+      attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
+    },
+    // A field's note under it, when a problem names it
+    field: {
+      vatinMissing: 'fehlt — steht auf der Rechnung',
+    },
+    details: {
+      meta: '{payee} · Buchungstag {date}',
+      // The Beleg line of an open row without a Beleg
+      receiptNone: 'keiner',
+      booking: 'Buchung',
+      aiPeek: 'Begründung, Titel, Modell',
+      rule: 'Regel: {name}',
+      notes: 'Hinweise',
+      more: 'Beschreibung, Aufteilung',
+      oneLine: 'eine Zeile',
+      lines: '{count} Zeilen',
+      doneFold: 'Buchung, KI und Hinweise',
+    },
+    looksRight: 'Passt — ankreuzen',
+    looksRightFirst: 'Erst „Zu tun“ erledigen',
+    ticked: '✓ Angekreuzt',
     result: {
       all: '{count} gebucht',
       mixed: '{booked} gebucht · {failed} nicht gebucht',

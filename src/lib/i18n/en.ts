@@ -1876,6 +1876,8 @@ export const en = {
     unsaved: 'Not every change is saved — nothing was booked. Please try again.',
     chosen: 'chosen',
     choiceOther: 'Apply another fitting booking rule:',
+    // The open row's link in „Buchung“: shows the rules that fit as well
+    choiceOtherLink: 'Apply another fitting booking rule',
     attach: 'Attach receipt',
     attached: 'Receipt attached',
     rebook: 'Book again (Mado checks Bookamat first)',
@@ -2229,7 +2231,46 @@ export const en = {
       bookmaticFound: 'Found in Bookamat: “{title}” on {date} (#{id}).',
       bookmaticSimilar: 'Similar booking in Bookamat: “{title}” on {date} (#{id}).',
       skipped: 'Skipped.',
+      // „Trotzdem buchen“ on a line already in Bookamat
+      otherPayment: 'only if it’s a different payment',
     },
+    // The open row (redesign 3/5): what is still to do, the fields, the folds
+    todo: {
+      title: 'To do',
+      left: '{count} left',
+      receiptNone: 'none found in Gmail',
+      or: 'or',
+      tickWithout: 'or tick to book without one',
+      amazon: 'Waiting for the Amazon receipt — drop it under “Drop receipts”; then Mado asks Claude.',
+      goTo: 'Enter {field} ↓',
+      goToPick: 'Choose {field} ↓',
+      vatinWhy: '“{account}” needs it; it’s on the invoice.',
+      vatinOr: 'or choose another input VAT account',
+      checkAi: 'Compare Claude’s accounts below with the receipt.',
+      ownAccounts: 'or choose the accounts below yourself',
+      dup: 'Bookamat has “{title}” on {date} (#{id})',
+      attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
+    },
+    // A field's note under it, when a problem names it
+    field: {
+      vatinMissing: 'missing — it’s on the invoice',
+    },
+    details: {
+      meta: '{payee} · bank date {date}',
+      // The Beleg line of an open row without a Beleg
+      receiptNone: 'none',
+      booking: 'Booking',
+      aiPeek: 'Reasoning, title, model',
+      rule: 'Rule: {name}',
+      notes: 'Notes',
+      more: 'Description, split',
+      oneLine: 'one line',
+      lines: '{count} lines',
+      doneFold: 'Booking, AI and notes',
+    },
+    looksRight: 'Looks right — tick it',
+    looksRightFirst: 'Finish “To do” first',
+    ticked: '✓ Ticked',
     result: {
       all: '{count} booked',
       mixed: '{booked} booked · {failed} not booked',

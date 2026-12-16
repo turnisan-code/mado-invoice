@@ -111,3 +111,71 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(page, /requestAnimationFrame\(\(\) => document\.getElementById\(`line-\$\{next\.id\}-toggle`\)\?\.focus\(\)\)/)
   })
 })
+
+describe('the open row (redesign 3/5)', () => {
+  const page = read('ExpenseLines.tsx')
+  const slice = (from: string, to: string) => {
+    const start = page.indexOf(from)
+    assert.ok(start >= 0, `${from} not found`)
+    const end = page.indexOf(to, start + from.length)
+    assert.ok(end > start, `${to} not found after ${from}`)
+    return page.slice(start, end)
+  }
+
+  test('„Zu tun“ lists what needsOf says is missing', () => {
+    assert.match(page, /const todo = needsOf\(p, pl, placeCtx\)/)
+    assert.match(page, /\{todo\.map\(\(item, i\) => \(/)
+  })
+
+  test('„Passt — ankreuzen“ ticks the line and closes the row; disabled until „Zu tun“ is done', () => {
+    const looksRight = slice('const looksRight = ', 'const jumpTo = ')
+    assert.match(looksRight, /tickLines\(true, \[p\.v\]\)/)
+    assert.match(looksRight, /openRef\.current = null/)
+    assert.match(looksRight, /setOpen\(null\)/)
+    const editor = slice('function editor(p: Prepared, pl: Place)', 'function askButton(')
+    assert.match(editor, /title=\{t\('expenses\.looksRightFirst'\)\}/)
+    assert.match(editor, /onClick=\{\(\) => looksRight\(p\)\}/)
+  })
+
+  test('a fix in „Zu tun“ goes to its field: each field has its id, centred and focused', () => {
+    assert.match(page, /id=\{`field-\$\{v\.line\.id\}-\$\{/)
+    const jumpTo = slice('const jumpTo = ', '\n  }\n')
+    assert.match(jumpTo, /scrollIntoView\(\{ block: 'center' \}\)/)
+    assert.match(jumpTo, /focus\(\{ preventScroll: true \}\)/)
+    assert.match(page, /onClick=\{\(\) => jumpTo\(v\.line\.id, target\)\}/)
+  })
+
+  test('Claude\'s values stay in the open row (G11)', () => {
+    assert.match(page, /t\('expenses\.ai\.rateOf'/)
+    assert.match(page, /t\('expenses\.ai\.baOf'/)
+    // in the Claude fold, once
+    assert.equal(count(page, '{aiValues(p)}'), 1)
+  })
+
+  test('„Ohne Beleg buchen“ once per row: in „Zu tun › Beleg“ or below the Beleg (G2)', () => {
+    assert.match(page, /\{hasReceiptItem \? null : noReceiptBox\(p, locked\)\}/)
+    assert.equal(count(page, 'noReceiptBox(p, locked)'), 1)
+    assert.equal(count(page, "noReceiptBox(p, locked, 'inline')"), 1)
+  })
+
+  test('every attach / discard / skip button keeps today\'s disabled', () => {
+    const pairs: [string, string][] = [
+      ['onClick={() => void attachLater(v)}', 'disabled={busy}'],
+      ['onClick={() => void discardAttempt(v)}', 'disabled={busy}'],
+      ['onClick={() => void setStatus(p, \'skipped\')}', 'disabled={locked}'],
+      ['onClick={() => void setStatus(p, \'open\')}', 'disabled={busy}'],
+      ['onClick={() => ackDuplicate(v.line.id, ', 'disabled={locked}'],
+    ]
+    for (const [click, disabled] of pairs) {
+      const all = count(page, click)
+      assert.ok(all >= 1, `${click} not found`)
+      assert.equal(count(page, `${disabled} ${click}`), all, `${click} without ${disabled}`)
+    }
+  })
+
+  test('the fields\' problems are said under them, not again in „Hinweise“', () => {
+    const notes = slice('function notes(p: Prepared, { todo }', '\n  }\n')
+    assert.match(notes, /pr\.line == null && problemField\(pr\.code, v\.kind\)/)
+    assert.match(notes, /inTodo\.has\(pr\)/)
+  })
+})
