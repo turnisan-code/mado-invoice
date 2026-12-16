@@ -384,8 +384,8 @@ export function dropOwnVatin(s: AiSuggestion): AiSuggestion {
 //  0. a restaurant is a business meal (D21, 16 Dec 2026; lib/expenses/expense-guards.ts
 //     businessMealVerdict): one the AI called private while its answer names the meal (category
 //     „Bewirtung“, a Bewirtung Steuerkonto) → „Besprechungskosten“ at 50 % (a plain
-//     „Privatentnahme“ is the prompt's to prevent); one the receipt reader read on another
-//     Bewirtung Steuerkonto → „Besprechungskosten“ — first, so every step after it reads
+//     „Privatentnahme“ is the prompt's to prevent); a meal Claude named (or the reader read) on
+//     another Bewirtung Steuerkonto → „Besprechungskosten“ — first, so every step after it reads
 //     the meal as a business one (the private-skipping UID, foreign-VAT and restaurant verdicts
 //     check its tax; 1. finds its Steuerkonto; 2. its 50 %). Not on a counterparty account of the
 //     owner's own (9.): no meal;

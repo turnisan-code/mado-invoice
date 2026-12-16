@@ -126,6 +126,17 @@ export function lineDeductTaxDefault(
   )
 }
 
+// BA Betrag % for a split line that carries none of its own, as lineDeductTaxDefault
+// decides BA USt: a line on the row's Steuerkonto takes the row's (a restaurant's
+// Speisen, Getränke and Trinkgeld lines its 50 %, not 100; D21 review, 16 Dec 2026);
+// a line moved to another Steuerkonto (a bank fee's) books 100.
+export function lineDeductAmountDefault(
+  line: { cost_account_id?: number },
+  row: { costAccountId: number; deductAmountPercent: number },
+): number {
+  return !line.cost_account_id || line.cost_account_id === row.costAccountId ? row.deductAmountPercent : 100
+}
+
 export type SplitLine = {
   cost_account_id?: number
   deductibility_amount_percent?: number
@@ -133,11 +144,11 @@ export type SplitLine = {
 }
 
 // Both BA values a split line books, as the review card shows them and the payload
-// sends them: the line's own value, else its default (BA Betrag 100, BA USt as
+// sends them: the line's own value, else its default (lineDeductAmountDefault,
 // lineDeductTaxDefault), and over both whatever the line's Steuerkonto locks.
 export function lineDefaults(
   line: SplitLine,
-  row: { costAccountId: number; deductTaxPercent: number },
+  row: { costAccountId: number; deductAmountPercent: number; deductTaxPercent: number },
   costAccountName: (id: number) => string | undefined = () => undefined,
   costAccount: AccountLookup = noAccount,
 ): { deductAmountPercent: number; deductTaxPercent: number; locks: Locks } {
@@ -145,7 +156,7 @@ export function lineDefaults(
   const locks = costId ? locksOf(costAccount(costId)) : NO_LOCKS
   const own = (v: unknown) => (v == null || v === '' ? null : num(v))
   return {
-    deductAmountPercent: locks.amount ?? own(line.deductibility_amount_percent) ?? 100,
+    deductAmountPercent: locks.amount ?? own(line.deductibility_amount_percent) ?? lineDeductAmountDefault(line, row),
     deductTaxPercent: locks.tax ?? own(line.deductibility_tax_percent) ?? lineDeductTaxDefault(line, row, costAccountName),
     locks,
   }

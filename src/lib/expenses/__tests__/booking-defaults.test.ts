@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { csvBankAccountId } from '../bank-account'
 import { counterpartyVatin } from '../vatin'
 import {
-  defaultDeductTaxPercent, isBewirtungAccount, lineDeductTaxDefault, resolveExpenseDefaults, resolveIncomeDefaults,
+  defaultDeductTaxPercent, isBewirtungAccount, lineDeductAmountDefault, lineDeductTaxDefault, resolveExpenseDefaults, resolveIncomeDefaults,
 } from '../row-defaults'
 import { adaptBookingPayload } from '../adapt-payload'
 import type { AiIncomeSuggestion, AiSuggestion, BookingPayload, Vendor } from '@/lib/expenses/types'
@@ -161,6 +161,17 @@ describe('lineDeductTaxDefault — a split line without its own BA USt', () => {
   test('a line moved to Bewirtungskosten is decided by that account', () => {
     assert.equal(lineDeductTaxDefault({ cost_account_id: 28215, deductibility_amount_percent: 50 }, row, id => names[id]), 100)
     assert.equal(lineDeductTaxDefault({ cost_account_id: 28215, deductibility_amount_percent: 0 }, row, id => names[id]), 0)
+  })
+})
+
+describe('lineDeductAmountDefault — a split line without its own BA Betrag (D21 review)', () => {
+  const row = { costAccountId: 28215, deductAmountPercent: 50 }
+  test('a line on the row’s Steuerkonto takes the row’s value: a restaurant’s lines its 50 %', () => {
+    assert.equal(lineDeductAmountDefault({}, row), 50)
+    assert.equal(lineDeductAmountDefault({ cost_account_id: 28215 }, row), 50)
+  })
+  test('a line moved to another Steuerkonto (the bank’s fee) books that account’s 100', () => {
+    assert.equal(lineDeductAmountDefault({ cost_account_id: 28194 }, row), 100)
   })
 })
 

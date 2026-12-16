@@ -7,10 +7,11 @@ import { MAX_AMOUNTS, blockingProblems, bookingYearProblem, ruleBlockText, ruleP
 import type { PayDay } from '../booking-dates'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from '../booking-payload'
 import { lineDefaults, resolveExpenseDefaults, resolveIncomeDefaults } from '../row-defaults'
+import { amountsOf } from '../batch'
 import { locksOf } from '../account-locks'
 import { isSalesTaxAccount, taxAccountSide } from '../tax-accounts'
 import { OWN_VATIN } from '../vatin'
-import type { AiIncomeSuggestion, AiSuggestion, BookamatAccount, BookingPayload, MatchedIncomeTransaction, MatchedTransaction } from '@/lib/expenses/types'
+import type { AiIncomeSuggestion, AiSuggestion, BookamatAccount, BookamatAccounts, BookingLine, BookingPayload, MatchedIncomeTransaction, MatchedTransaction } from '@/lib/expenses/types'
 
 // bookamat's lists as the 2026 books have them (GET /preferences/…, checked live)
 const pt = (id: number, name: string, group: '1' | '2'): BookamatAccount => ({ id, name, group })
@@ -345,7 +346,7 @@ describe('locks applied up front (the row shows what bookamat books)', () => {
   })
   test('a split line on a locked account books the lock over its own values', () => {
     const ld = lineDefaults({ cost_account_id: 28234, deductibility_amount_percent: 100, deductibility_tax_percent: 100 },
-      { costAccountId: 28209, deductTaxPercent: 100 }, ctx.costAccountName, ctx.costAccount)
+      { costAccountId: 28209, deductAmountPercent: 100, deductTaxPercent: 100 }, ctx.costAccountName, ctx.costAccount)
     assert.deepEqual([ld.deductAmountPercent, ld.deductTaxPercent], [0, 0])
   })
   test('income: Privateinlagen books 0 / 0, Einnahmen 100 / 100, a free account 100 / 100', () => {
@@ -420,6 +421,67 @@ describe('one payload builder (the route and the page send the same)', () => {
     const p = buildIncomeBookingPayload(m, {}, ctx)
     assert.deepEqual([p.amounts[0].purchasetaxaccount, p.amounts[0].deductibility_tax_percent, p.amounts[0].deductibility_amount_percent], [6600, '0.00', '0.00'])
     assert.deepEqual(validatePayload(p, 'income', LISTS), [])
+  })
+})
+
+// A split line the owner adds („Zeile hinzufügen“: label, amount, rate — no BA of its own) books
+// the row's BA Betrag, as its BA USt follows the row (D21 review, 16 Dec 2026): a restaurant's
+// Speisen, Getränke and Trinkgeld at 50 / 100, not 100 / 100 beside a row field showing 50
+describe('a split line without its own BA Betrag books the row’s', () => {
+  const tx = { date: '2026-07-02', counterparty: 'MUSTERWIRT\\WIEN', amount: 86.5, type: 'expense', currency: 'EUR', reference: '', raw: {} }
+  const restaurant = (booking_lines: MatchedTransaction['booking_lines'], ai: Partial<AiSuggestion> = {}) => ({
+    transaction: tx, vendor: null, title: 'Musterwirt', status: 'needs_review', booking_lines,
+    ai_suggested: { cost_account_id: 28215, purchasetax_account_id: 6589, bank_account_id: 3224, tax_percent: 10,
+      deductibility_amount_percent: 50, vatin: '', country: '', category: 'Bewirtung', ...ai } as AiSuggestion,
+  }) as MatchedTransaction
+  // As the editor makes them: the first line the row's amount and rate, then lines with only a rate
+  const RATES: BookingLine[] = [
+    { label: 'Speisen', amount_gross: 55, vat_percent: 10 },
+    { label: 'Getränke', amount_gross: 24, vat_percent: 20 },
+    { label: 'Trinkgeld', amount_gross: 7.5, vat_percent: 0 },
+  ]
+  const ba = (p: BookingPayload) => p.amounts.map(a => [a.costaccount, a.tax_percent, a.deductibility_amount_percent, a.deductibility_tax_percent])
+
+  test('a restaurant row at BA Betrag 50 split into 10 %, 20 % and 0 % books 50 / 100 on every line; the row’s field and the approval card show the 50 booked', () => {
+    const m = restaurant(RATES)
+    const p = buildExpenseBookingPayload(m, {}, ctx)
+    assert.deepEqual(ba(p), [[28215, '10.00', '50.00', '100.00'], [28215, '20.00', '50.00', '100.00'], [28215, '0.00', '50.00', '100.00']])
+    assert.deepEqual(validatePayload(p, 'expense', LISTS, { expectedTotal: tx.amount }), [])
+    // The card's BA Betrag field (ExpenseLines: the row's) is what each line books
+    const d = resolveExpenseDefaults(m, {}, ctx.costAccountName, 3224, ctx.costAccount)
+    assert.equal(d.deductAmountPercent, 50)
+    assert.deepEqual(RATES.map(l => lineDefaults(l, d, ctx.costAccountName, ctx.costAccount).deductAmountPercent), [50, 50, 50])
+    // The approval card (lib/expenses/batch.ts previewOf) shows each line's BA from the payload
+    assert.deepEqual(amountsOf(p, LISTS as BookamatAccounts).map(a => [a.baAmount, a.baTax]), [['50.00', '100.00'], ['50.00', '100.00'], ['50.00', '100.00']])
+    // The owner’s BA Betrag on the row: every line follows it
+    assert.deepEqual(ba(buildExpenseBookingPayload(m, { deductibility_amount_percent: '75' }, ctx)).map(a => a[2]), ['75.00', '75.00', '75.00'])
+  })
+  test('a line with its own BA Betrag keeps it; a Steuerkonto that locks BA wins over the row’s and the line’s', () => {
+    const p = buildExpenseBookingPayload(restaurant([RATES[0], { ...RATES[1], deductibility_amount_percent: 100 }, RATES[2]]), {}, ctx)
+    assert.deepEqual(ba(p).map(a => a[2]), ['50.00', '100.00', '50.00'])
+    const locked = buildExpenseBookingPayload(restaurant([RATES[0], RATES[1], { ...RATES[2], cost_account_id: 28234 }]), {}, ctx)
+    assert.deepEqual(ba(locked)[2], [28234, '0.00', '0.00', '0.00'])
+    const lockedOwn = buildExpenseBookingPayload(restaurant([RATES[0], RATES[1], { ...RATES[2], cost_account_id: 28234, deductibility_amount_percent: 100, deductibility_tax_percent: 100 }]), {}, ctx)
+    assert.deepEqual(ba(lockedOwn)[2], [28234, '0.00', '0.00', '0.00'])
+    // The row on a Steuerkonto that locks BA Betrag (an Anlage written off, 0): its lines too
+    const gwg = buildExpenseBookingPayload(restaurant(RATES.slice(0, 2), { cost_account_id: 28230, category: 'Hardware', deductibility_amount_percent: 100 }), {}, ctx)
+    assert.deepEqual(ba(gwg).map(a => a[2]), ['0.00', '0.00'])
+  })
+  test('a split of a row that is no Bewirtung at 100 stays 100 / 100; a partly private row’s share goes to each line, BA USt with it', () => {
+    const internet = (share: number) => restaurant([{ label: 'Tarif', amount_gross: 60, vat_percent: 20 }, { label: 'Gebühr', amount_gross: 26.5, vat_percent: 0 }],
+      { cost_account_id: 28209, tax_percent: 20, category: 'Telekommunikation', deductibility_amount_percent: share })
+    assert.deepEqual(ba(buildExpenseBookingPayload(internet(100), {}, ctx)), [[28209, '20.00', '100.00', '100.00'], [28209, '0.00', '100.00', '100.00']])
+    assert.deepEqual(ba(buildExpenseBookingPayload(internet(60), {}, ctx)), [[28209, '20.00', '60.00', '60.00'], [28209, '0.00', '60.00', '60.00']])
+  })
+  test('goods and the bank’s fee: a fee line on its own Steuerkonto („Bankspesen“) books that account’s 100 / 100, never the meal’s 50; a fee line left on the row’s Steuerkonto is part of it', () => {
+    const p = buildExpenseBookingPayload(restaurant([
+      { label: 'Ware / Leistung', amount_gross: 85, vat_percent: 10 },
+      { label: 'Bankspesen', amount_gross: 1.5, vat_percent: 0, cost_account_id: 28194, purchasetax_account_id: 6601 },
+    ]), {}, ctx)
+    assert.deepEqual(ba(p), [[28215, '10.00', '50.00', '100.00'], [28194, '0.00', '100.00', '100.00']])
+    assert.deepEqual(validatePayload(p, 'expense', LISTS, { expectedTotal: tx.amount }), [])
+    const same = buildExpenseBookingPayload(restaurant([{ label: 'Ware / Leistung', amount_gross: 85, vat_percent: 10 }, { label: 'Bankspesen', amount_gross: 1.5, vat_percent: 0 }]), {}, ctx)
+    assert.deepEqual(ba(same)[1], [28215, '0.00', '50.00', '100.00'])
   })
 })
 

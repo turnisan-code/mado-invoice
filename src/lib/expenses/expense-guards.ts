@@ -193,7 +193,8 @@ function vendorName(facts: Pick<VorsteuerFacts, 'counterparty' | 'bankText'>): s
 // The tax is left to the checks after it (the UID, foreign VAT, restaurantVerdict: rule 7's).
 // Mado reads no restaurant from the bank text, and its receipt reader gives no is_restaurant
 // yet: Claude's plain „Privatentnahme“ (category, title and Steuerkonto) at a restaurant is no
-// meal here — the prompt's rule 7 carries that case (D21 review, 16 Dec 2026).
+// meal here — the prompt's rule 7 carries that case (D21 review, 16 Dec 2026). A meal Claude
+// itself named is one (b) moves, its note saying only that: a Bewirtung, not a restaurant.
 
 // The Steuerkonto a Besprechung books: „Besprechungskosten“, else the one „Besprechung…“ account;
 // undefined when the year's books have none
@@ -218,8 +219,9 @@ export const businessMealNote = (account: string, privateAccount: string): strin
 // A receipt that shows the VAT of an Austrian restaurant without an ATU number (with one, the UID
 // verdict asks about it): the rates are the Beleg's, never guessed here (rule 7)
 export const BUSINESS_MEAL_VAT_NOTE = ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
+// (b)'s note: what moved, never „Restaurant“ — Claude's meal may be catering or a supermarket's
 export const besprechungMoveNote = (from: string, to: string): string =>
-  `⚠ Restaurant als Besprechung: Steuerkonto „${from}“ → „${to}“.`
+  `⚠ Bewirtung als Besprechung gebucht (D21): Steuerkonto „${from}“ → „${to}“.`
 
 // The receipt's VAT can be an Austrian restaurant's: no foreign UID (the AI's or the reader's),
 // no foreign address or vendor hint, and only Austria's rates where they were read — a Munich or
@@ -236,11 +238,13 @@ function austrianVatShown(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFa
 //     Steuerkonto; with neither, no verdict and the private checks ask), category „Bewirtung“,
 //     BA Betrag 50 %, Beleg required, the title without „Privatentnahme“; Claude's doubt whether
 //     it was private and of its BA Betrag goes, as rule 7 tells Claude itself.
-// (b) A restaurant the receipt reader read, on another Bewirtung Steuerkonto while the year's
-//     books have „Besprechungskosten“ → that one (the owner books restaurants there); BA Betrag
-//     is left to the Bewirtung check. Without the reader's restaurant, Claude's own choice of a
-//     Bewirtung Steuerkonto stands: rule 7 sends only a restaurant to „Besprechungskosten“, so
-//     the other is a supermarket, a delivery or catering for a meeting (D21 review, 16 Dec 2026).
+// (b) A meal Claude itself named (its category „Bewirtung“, a Bewirtung Steuerkonto — not a
+//     „Repräsentation“ one alone, isMeal) or the reader's restaurant, on another Bewirtung
+//     Steuerkonto while the year's books have „Besprechungskosten“ → that one: the owner books a
+//     meal paid from the business account there (D21). Its note says a Bewirtung moved, not that
+//     it was a restaurant. BA Betrag is left to the Bewirtung check. Only Claude's answer is
+//     moved: the owner's own Steuerkonto (the row's override) and a Buchungsregel win over it
+//     (lib/expenses/row-defaults.ts resolveExpenseDefaults).
 export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): Verdict | null {
   const cost = costOf(s, lists)
   if (!isMeal(s, cost, facts) || carCostKind(facts, s) !== null) return null
@@ -262,7 +266,7 @@ export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: V
       },
     }
   }
-  if (facts.isRestaurant !== true || !besprechung || !cost || cost.id === besprechung.id || !isBewirtungAccount(cost.name) || /besprechung/i.test(cost.name)) return null
+  if (!besprechung || !cost || cost.id === besprechung.id || !isBewirtungAccount(cost.name) || /besprechung/i.test(cost.name)) return null
   return { kind: 'meal', wrong: false, note: besprechungMoveNote(cost.name, besprechung.name), patch: { cost_account_id: besprechung.id } }
 }
 
