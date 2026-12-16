@@ -21,9 +21,12 @@
 // this visit is asked about again once Claude's answer is outdated by it; several PDFs dropped at
 // once („Belege ablegen“, ReceiptDrop) go to the debits they belong to, „N buchen“ waiting meanwhile.
 // D24: „N buchen“ sends the lines a request had no time for again by itself (bookInTurns).
+// Redesign (2/5): the lines stand in „Braucht dich“, „Bereit zum Buchen“ and „Erledigt“ as
+// lib/expenses/line-place.ts places them, under a summary; a row Gmail, Claude or a Beleg read works
+// on, and the row open, keep their place until that is over (pinning); the tab's badge gets the counts.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, FileSearch, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronRight, Eye, FileSearch, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +34,8 @@ import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
 import ReceiptDrop from './ReceiptDrop'
+import ExpenseRow from './ExpenseRow'
+import LinesSummary from './LinesSummary'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
@@ -57,6 +62,10 @@ import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rul
 import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
+import {
+  beforeSwitchIds, doneGroupOf, holdPlaces, placeOf, samePins, say, sortPlaces, summaryOf, warnNotes, DONE_LINE_ORDER, DONE_ORDER,
+  type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx,
+} from '@/lib/expenses/line-place'
 
 interface Props {
   kind: 'expense' | 'bank_income'
@@ -77,6 +86,13 @@ interface Props {
   // Debits only: a statement was uploaded on this visit — Gmail is searched and Claude asked by
   // themselves (D11, D14); without one, only on a click
   auto?: boolean
+  // The switch-over date (StatementView.switchFrom), for both lists: the lines before it stand in
+  // „Erledigt › Vor dem … · bucht Bookmatic“
+  switchOver?: string | null
+  // The page's notices, under the summary (a failed reload, no switch-over date, lines not read)
+  notices?: React.ReactNode
+  // The tab's badge: the list's counts while it is shown, null once it is gone
+  onCounts?: (counts: LineCounts | null) => void
 }
 
 // Searches running at a time (each one line's request, up to 60 s)
@@ -131,7 +147,7 @@ const RESULT_TEXT = new Map<string, { text: DictKey; why?: DictKey }>([
 type Pill = LinePill
 
 const PILL_CLS: Record<Pill, string> = {
-  ready: 'text-green-700 bg-green-100 dark:bg-green-950 dark:text-green-300',
+  ready: 'text-blue-700 bg-blue-100 dark:bg-blue-950 dark:text-blue-300',
   booked: 'text-green-700 bg-green-100 dark:bg-green-950 dark:text-green-300',
   receipt: 'text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300',
   choice: 'text-blue-700 bg-blue-100 dark:bg-blue-950 dark:text-blue-300',
@@ -144,6 +160,22 @@ const PILL_CLS: Record<Pill, string> = {
   unknown: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300',
   skipped: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
+// „Erledigt“: chips are text only, grey, or green for „Gebucht #id“
+const CHIP_DONE = 'text-neutral-500 dark:text-neutral-400'
+const CHIP_DONE_BOOKED = 'text-green-700 dark:text-green-400'
+const chipCls = (tone: ChipTone): string => (tone === 'done' ? CHIP_DONE : tone === 'doneBooked' ? CHIP_DONE_BOOKED : PILL_CLS[tone])
+const GROUP_KEY: Record<Group, DictKey> = { needs: 'expenses.group.needs', ready: 'expenses.group.ready', done: 'expenses.group.done' }
+const GROUP_DOT: Record<Group, string> = { needs: 'bg-amber-500', ready: 'bg-blue-500', done: 'bg-neutral-400 dark:bg-neutral-500' }
+const DONE_HEAD: Record<DoneKind, DictKey> = {
+  inBookamat: 'expenses.doneHead.inBookamat', booked: 'expenses.pill.booked', skipped: 'expenses.pill.skipped',
+  notHere: 'expenses.doneHead.notHere', beforeSwitch: 'expenses.doneHead.beforeSwitch',
+}
+// Rows an „Erledigt“ sub-group shows before „{count} weitere anzeigen“
+const DONE_ROWS = 8
+// No page notes: one object for every render (a new `{}` would place every line again)
+const NO_HINTS: Record<string, string> = {}
+// The ids a state record marks
+const idsOn = (r: Record<string, boolean>): string[] => Object.keys(r).filter(k => r[k])
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
 const UNSURE_CLS = 'inline-block text-[10px] leading-none px-1.5 py-0.5 rounded-full font-medium text-amber-800 bg-amber-100 dark:bg-amber-950 dark:text-amber-300'
 // The notes the page words itself (lib/expenses/ai-page.ts noteKind), and how each is shown
@@ -270,7 +302,7 @@ function useAutosave(save: (id: string, review: BankLineReview) => Promise<strin
   return { queue, hold, flush, isUnsaved, unsaved, savedAt }
 }
 
-export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = {}, onChanged, gmail, claude, auto = false }: Props) {
+export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = NO_HINTS, onChanged, gmail, claude, auto = false, switchOver, notices, onCounts }: Props) {
   const { t, lang } = useT()
   // The owner's own copy of each line's review they changed here (shown while it is newer than the
   // lines as read: localReviewShown), and their ticks, each with the Claude answer it was given under
@@ -280,7 +312,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const [open, setOpen] = useState<string | null>(null)
   const openRef = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, string> } | null>(null)
+  // The last booking's results; `reloaded`: the lines were read again after it, `seen`: each line's
+  // updated_at as read then — a line edited since no longer stands as „Nicht gebucht“ (line-place.ts)
+  const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, string>; reloaded: boolean; seen: Record<string, string> | null } | null>(null)
   // D24: how many lines „N buchen“ sends again by itself right now (a request had no time for them)
   const [continuing, setContinuing] = useState<number | null>(null)
   const [saving, setSaving] = useState<Record<string, 'saving' | 'saved' | 'failed'>>({})
@@ -325,10 +359,17 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const readThisVisit = useRef(new Set<string>())
   // D23: PDFs dropped („Belege ablegen“) being assigned: „N buchen“ waits (critic 9)
   const [dropping, setDropping] = useState(false)
+  // „Alle {count} überspringen…“: the lines its dialog asks about; the „Erledigt“ sub-groups shown whole
+  const [skipAllIds, setSkipAllIds] = useState<string[] | null>(null)
+  const [doneMore, setDoneMore] = useState<Partial<Record<DoneKind, boolean>>>({})
   // Aborted when the list leaves the page: its searches stop
   const alive = useRef(new AbortController())
+  // The lines as read again after a booking: what each line was then (an edit since is newer)
+  if (results?.reloaded && !results.seen) setResults({ ...results, seen: Object.fromEntries(lines.map(l => [l.line.id, l.line.updated_at])) })
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
   const money = (amount: number) => formatMoney(amount, 'EUR', lang)
+  // The switch-over date: the page's, for both lists (a credit's list has no `gmail`)
+  const switchDate = switchOver ?? gmail?.switchFrom ?? null
 
   // The owner's details from Einstellungen: the owner's UID is never a counterparty's (the server
   // does the same with the same settings)
@@ -377,8 +418,6 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // since drops it), else the line is ticked as the page ticks it: „Bereit“ and bookable
   const isChecked = (p: Prepared) => p.bookable && !lineBusy(p.v.line.id) && (tickOf(selection[p.v.line.id], p.v.ai?.at) ?? p.ticked)
   const chosen = prepared.filter(isChecked)
-  const bulk = prepared.filter(p => p.bookable && p.pill === 'ready')
-  const allChecked = bulk.length > 0 && bulk.every(isChecked)
   // Every tick and untick the owner gives, with the answer the line shows now
   const tickLines = (on: boolean, lineViews: readonly LineView[]) => setSelection(s => ({
     ...s, ...Object.fromEntries(lineViews.map(v => [v.line.id, { on, ai: v.ai?.at ?? null }])),
@@ -451,6 +490,31 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     setBusy(true)
     if (await saved([p.v.line.id]) && await patch(p.v.line.id, { status })) await onChanged()
     setBusy(false)
+  }
+
+  // „Alle {count} überspringen…“ (Q2): the lines before the switch-over, Bookmatic's, skipped one
+  // after the other as „Überspringen“ skips one — saved first, one toast naming those not skipped,
+  // the lines read again once. A line Gmail, Claude or a read works on is left.
+  async function skipAll(ids: readonly string[]) {
+    const todo = ids.filter(id => !lineBusy(id))
+    const nameOf = (id: string) => {
+      const p = prepared.find(x => x.v.line.id === id)
+      return p ? `„${p.payload.title || p.row.transaction.counterparty || '—'}“` : id
+    }
+    setBusy(true)
+    if (await saved(todo)) {
+      const failed: string[] = []
+      for (const id of todo) {
+        const res = await fetch(`/api/bank-lines/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped' }) }).catch(() => null)
+        if (!res?.ok) failed.push(id)
+      }
+      if (failed.length) toast.error(t('expenses.skipAllFailed', { lines: failed.map(nameOf).join(', ') }))
+      await onChanged()
+    }
+    setSkipAllIds(null)
+    setBusy(false)
+    // The button is gone with its lines: the focus goes to „Erledigt“ (after the dialog gave it back)
+    requestAnimationFrame(() => (document.getElementById(`done-${kind}`) ?? document.getElementById(`group-needs-${kind}`))?.focus())
   }
 
   // „Trotzdem buchen“: the booking said not to be this payment, and the line ticked — never while
@@ -541,9 +605,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       return body?.results ?? []
     }, { chunk: BOOK_CHUNK, onContinue: setContinuing })
     setContinuing(null)
-    setResults({ items, labels })
+    setResults({ items, labels, reloaded: false, seen: null })
     setSelection({})
     await onChanged()
+    setResults(r => r && { ...r, reloaded: true })
     setBusy(false)
   }
 
@@ -673,6 +738,32 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   const claudeReady = claude !== false && !claudeMissing
   const lineLabel = (p: Prepared) => p.payload.title || p.row.transaction.counterparty || '—'
+
+  // ─── Where each line stands (redesign 2/5, lib/expenses/line-place.ts) ─────
+
+  // Each line's group, chip and hint, with the last booking's result for the lines it did not book
+  const lastResults = useMemo(() => results ? new Map(results.items.map(r => [r.id, { result: r, seen: results.seen?.[r.id] ?? null }])) : null, [results])
+  const placeCtx = useMemo<PlaceCtx>(() => ({ switchFrom: switchDate, claudeReady, lastResults, pageHints: hints, day: (iso: string) => formatDate(iso, lang) }), [switchDate, claudeReady, lastResults, hints, lang])
+  const places = useMemo(() => prepared.map(p => placeOf(p, placeCtx)), [prepared, placeCtx])
+  const byId = useMemo(() => new Map(prepared.map(p => [p.v.line.id, p])), [prepared])
+  // Pinning: the row open, and a row Gmail, Claude or a Beleg read works on, keep their group and
+  // rank until that is over — kept in state, set here only when they changed; a row that leaves its
+  // group then is said to a screen reader
+  const held = useMemo(() => new Set([...(open ? [open] : []), ...idsOn(searching), ...idsOn(asking), ...idsOn(reading)]), [open, searching, asking, reading])
+  const [pinned, setPinned] = useState<Record<string, Pin>>({})
+  const hold = useMemo(() => holdPlaces(places, held, pinned), [places, held, pinned])
+  if (!samePins(hold.pins, pinned)) {
+    setPinned(hold.pins)
+    if (hold.moved.length) setAnnouncement(hold.moved.map(m => t('expenses.group.moved', { group: t(GROUP_KEY[m.group]) })).join(' '))
+  }
+  const shown = useMemo(() => sortPlaces(hold.shown), [hold])
+  // Counted from the rows as shown, so the summary, the group heads and the badge agree
+  const summary = useMemo(() => summaryOf(shown, { file: auto, noSwitch: kind === 'expense' && !switchDate }), [shown, auto, kind, switchDate])
+  const { needs, ready, done, booked } = summary
+  useEffect(() => { onCounts?.({ needs, ready, done, booked }) }, [onCounts, needs, ready, done, booked])
+  useEffect(() => () => onCounts?.(null), [onCounts])
+  // The lines Gmail, Claude or a Beleg read works on now (the open row aside)
+  const working = held.size - (open && !searching[open] && !asking[open] && !reading[open] ? 1 : 0)
 
   // A line Claude is asked about is never ticked by an earlier click: the answer changes what it books
   const untick = (id: string) => setSelection(s => without(s, [id]))
@@ -1035,8 +1126,6 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }
 
   // ─── Rendering ─────────────────────────────────────────────────────────────
-
-  const pillLabel = (pill: Pill): string => t(`expenses.pill.${pill}`)
 
   // „Unsicher“: a part of Claude's suggestion Claude was not sure of (PR 9c)
   const unsureBadge = () => <span className={UNSURE_CLS} title={t('expenses.ai.unsureHint')}>{t('expenses.ai.unsure')}</span>
@@ -1505,6 +1594,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         onConfirm={() => { if (forceDiscard) void discardAttempt(forceDiscard, true) }}
         onCancel={() => setForceDiscard(null)}
       />
+      <ConfirmDialog
+        open={!!skipAllIds}
+        title={t('expenses.skipAllTitle', { count: skipAllIds?.length ?? 0 })}
+        description={t('expenses.skipAllText')}
+        confirmLabel={t('expenses.skip')}
+        busy={busy}
+        onConfirm={() => { if (skipAllIds) void skipAll(skipAllIds) }}
+        onCancel={() => setSkipAllIds(null)}
+      />
     </>
   )
 
@@ -1519,35 +1617,115 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     </div>
   )
 
+  // The summary of the debits (none for the credits): what still needs the owner, what is done
+  const summaryBlock = kind === 'expense' && (
+    <LinesSummary headline={say(t, summary.headline)} sub={lines.length ? say(t, summary.sub) : t('expenses.noDebits')}
+      working={working ? plural(working, 'expenses.sum.workingOne', 'expenses.sum.workingOther') : null}
+      aria={say(t, summary.aria)} bar={{ booked, other: done - booked, ready, needs }} />
+  )
+
   if (!lines.length) {
     return (
       <>
-        {drop}
+        {summaryBlock}
+        {notices}
         {resultList}
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t(kind === 'expense' ? 'expenses.noDebits' : 'expenses.noOtherCredits')}</p>
+        {drop}
+        {/* The debits' summary says it already */}
+        {kind !== 'expense' && <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t('expenses.noOtherCredits')}</p>}
         {dialogs}
       </>
     )
   }
 
-  // Receipts from Gmail (PR 9b): why none can be searched or read, and when they are by themselves
+  // Receipts from Gmail (PR 9b): why none can be searched or read
   const gmailNote = kind === 'expense' && gmail && (
     !gmail.read || gmailBlocked ? (
       <p role="status" className="mx-4 sm:mx-6 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
         {t('expenses.gmailReconnect')} <a href="/api/gmail/auth" className="underline underline-offset-2">{t('expenses.gmailReconnectLink')}</a>
       </p>
-    ) : (
-      <>
-        {!gmail.reader && <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.gmailReaderMissing')}</p>}
-        {!gmail.switchFrom && <p className="text-xs text-neutral-500 dark:text-neutral-400 px-4 sm:px-6">{t('expenses.gmailAutoHint')}</p>}
-      </>
+    ) : !gmail.reader && (
+      <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.gmailReaderMissing')}</p>
     )
   )
+
+  // A date as the rows write it: „02.12.“ („02.12.26“ when the lines span two years)
+  const twoYears = new Set(lines.map(l => String(l.line.booked_on).slice(0, 4))).size > 1
+  const shortDate = (iso: string) => {
+    const [y, m, d] = String(iso).slice(0, 10).split('-')
+    return lang === 'de' ? `${d}.${m}.${twoYears ? y.slice(2) : ''}` : `${d}/${m}${twoYears ? `/${y.slice(2)}` : ''}`
+  }
+
+  // One row as placed: collapsed its title, chip, hint, date and amount; open, the editor
+  const row = (pl: Place) => {
+    const p = byId.get(pl.id)
+    if (!p) return null
+    const { v, payload } = p
+    const id = v.line.id
+    const tx = p.row.transaction
+    const chip = { text: say(t, pl.chip.text), title: pl.chip.title ? say(t, pl.chip.title) : undefined, cls: chipCls(pl.chip.tone) }
+    return (
+      <ExpenseRow key={id} id={id} zone={pl.group}
+        title={payload.title || tx.counterparty || '—'} titleAttr={`${formatDate(v.line.booked_on, lang)} · ${tx.counterparty || '—'}`}
+        chip={chip}
+        doneIcon={pl.group !== 'done' ? null : pl.kind === 'booked' ? 'booked' : pl.kind === 'inBookamat' || (pl.kind === 'beforeSwitch' && p.dup?.certain) ? 'found' : 'other'}
+        hint={pl.hint.map(h => ({ text: say(t, h.text), tone: h.tone }))}
+        live={searching[id] ? t('expenses.gmailSearching') : asking[id] ? t('expenses.ai.asking') : reading[id] ? t('expenses.receiptReading') : null}
+        warn={pl.group === 'ready' ? warnNotes(p, hints[v.line.line_key]).map(x => say(t, x)) : []}
+        ai={!!p.ai && pl.group !== 'done'} receipt={!!v.line.receipt_path}
+        date={shortDate(v.line.booked_on)} amount={money(Number(v.line.amount))}
+        box={p.bookable ? { checked: isChecked(p), disabled: busy || lineBusy(id), label: t(p.pendingLine ? 'expenses.rebook' : 'expenses.select'), onChange: on => tickLines(on, [v]) } : null}
+        tinted={isChecked(p)} expanded={open === id} onToggle={() => toggleOpen(id)}>
+        {open === id && (
+          <>
+            {/* Until the open row is rebuilt (3/5): Claude's values and the notes the collapsed row showed */}
+            <div className="px-4 sm:px-6 pb-2 space-y-1">
+              {aiSummary(p)}
+              {notes(p).map((note, i) => (
+                <p key={i} className={`text-[11px] leading-tight ${note.tone === 'error' ? 'text-red-600 dark:text-red-400' : note.tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>{note.text}</p>
+              ))}
+            </div>
+            {editor(p)}
+          </>
+        )}
+      </ExpenseRow>
+    )
+  }
+
+  // A group's head: its dot, name and count (the target of the focus when its rows go)
+  const groupHead = (g: Group, count: number, lead?: React.ReactNode) => (
+    <div className="flex items-center gap-2 sm:gap-3 px-4 sm:px-6 py-3">
+      {lead}
+      <h3 id={`group-${g}-${kind}`} tabIndex={-1} className="flex items-center gap-2 text-sm font-semibold outline-none">
+        <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${GROUP_DOT[g]}`} />
+        {t(GROUP_KEY[g])}
+        <span className="font-normal text-neutral-400 tabular-nums">{count}</span>
+      </h3>
+    </div>
+  )
+
+  const needsRows = shown.filter(pl => pl.group === 'needs')
+  const readyRows = shown.filter(pl => pl.group === 'ready')
+  const doneRows = shown.filter(pl => pl.group === 'done')
+  // „alle“: the „Bereit“ group's lines, ticked and unticked together
+  const readyLines = readyRows.flatMap(pl => byId.get(pl.id) ?? [])
+  const allChecked = readyLines.length > 0 && readyLines.every(isChecked)
+  // „Erledigt“ by sub-group, in their order; a sub-group shows 8 rows (and the row open) until „weitere anzeigen“
+  const doneGroups = DONE_ORDER.map(k => ({ k, rows: doneRows.filter(pl => doneGroupOf(pl) === k) })).filter(g => g.rows.length > 0)
+  const doneParts = DONE_LINE_ORDER.filter(k => summary.doneBy[k] > 0)
+  const skipIds = beforeSwitchIds(shown)
+  const showMore = (k: DoneKind, rows: readonly Place[]) => {
+    // The first row shown now takes the focus from the button, which goes
+    const next = rows.find((pl, i) => i >= DONE_ROWS && pl.id !== open)
+    setDoneMore(m => ({ ...m, [k]: true }))
+    if (next) requestAnimationFrame(() => document.getElementById(`line-${next.id}-toggle`)?.focus())
+  }
 
   return (
     <div className="space-y-3">
       <p role="status" className="sr-only">{announcement}</p>
-      {drop}
+      {summaryBlock}
+      {notices}
       {gmailNote}
       {!claudeReady && prepared.some(p => p.askable) && (
         <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} aria-hidden /> {t('expenses.ai.missing')}</p>
@@ -1561,53 +1739,92 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       {Object.entries(accountsErrors).map(([year, error]) => (
         <p key={year} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.accountsMissing', { year, error })}</p>
       ))}
+      {resultList}
 
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border-y border-neutral-100 dark:border-neutral-800">
-        <div className="flex items-center gap-3 px-4 sm:px-6 py-2 bg-neutral-50 dark:bg-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
-          <input type="checkbox" className={CHECKBOX_CLS} checked={allChecked} disabled={!bulk.length || busy} aria-label={t('expenses.selectAll')}
-            onChange={e => tickLines(e.target.checked, (e.target.checked ? bulk : prepared).map(p => p.v))} />
-          <span>{t('expenses.selectAllHint')}</span>
-        </div>
-        {prepared.map(p => {
-          const { v, payload } = p
-          const expanded = open === v.line.id
-          const tx = p.row.transaction
-          return (
-            <div key={v.line.id} className={isChecked(p) ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''}>
-              <div className="flex items-start gap-3 px-4 sm:px-6 py-3">
-                <input type="checkbox" className={`${CHECKBOX_CLS} mt-1`} checked={isChecked(p)} disabled={!p.bookable || busy || lineBusy(v.line.id)}
-                  aria-label={t(p.pendingLine ? 'expenses.rebook' : 'expenses.select')} onChange={e => tickLines(e.target.checked, [v])} />
-                <button type="button" onClick={() => toggleOpen(v.line.id)} className="flex-1 min-w-0 text-left">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <p className="text-sm font-medium truncate flex items-center gap-1">
-                      {expanded ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
-                      {payload.title || tx.counterparty || '—'}
-                    </p>
-                    <p className="text-sm font-semibold shrink-0">{money(Number(v.line.amount))}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
-                    <span className={`inline-block text-xs px-2 py-0.5 rounded-full font-medium ${PILL_CLS[p.pill]}`}>
-                      {p.pill === 'booked' && v.booking ? t('expenses.pill.bookedAs', { id: v.booking.booking_id }) : pillLabel(p.pill)}
-                    </span>
-                    <span className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                      {formatDate(v.line.booked_on, lang)} · {tx.counterparty || '—'}{v.line.fee ? ` · ${t('expenses.fee', { amount: money(Number(v.line.fee)) })}` : ''}
-                    </span>
-                    {v.line.receipt_path && <Paperclip size={12} className="text-neutral-400" aria-label={t('expenses.receipt')} />}
-                    <span aria-live="polite" className="inline-flex items-center gap-1 text-xs text-neutral-500">
-                      {searching[v.line.id] && <><Loader2 size={12} className="animate-spin" /> {t('expenses.gmailSearching')}</>}
-                      {asking[v.line.id] && !searching[v.line.id] && <><Loader2 size={12} className="animate-spin" /> {t('expenses.ai.asking')}</>}
-                    </span>
-                  </div>
-                  {aiSummary(p)}
-                  {notes(p).map((note, i) => (
-                    <p key={i} className={`text-[11px] leading-tight mt-1 ${note.tone === 'error' ? 'text-red-600 dark:text-red-400' : note.tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>{note.text}</p>
-                  ))}
-                </button>
-              </div>
-              {expanded && editor(p)}
+        {(kind === 'expense' || needsRows.length > 0) && (
+          <section aria-labelledby={`group-needs-${kind}`} className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            <div>
+              {groupHead('needs', needsRows.length)}
+              {drop}
             </div>
-          )
-        })}
+            {needsRows.length ? needsRows.map(row) : (
+              <p className="px-4 sm:px-6 py-3 text-sm text-neutral-500 dark:text-neutral-400">{t('expenses.group.needsEmpty')}</p>
+            )}
+          </section>
+        )}
+        {(kind === 'expense' || readyRows.length > 0) && (
+          <section aria-labelledby={`group-ready-${kind}`} className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            {groupHead('ready', readyRows.length, readyLines.length > 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 cursor-pointer">
+                <input type="checkbox" className={CHECKBOX_CLS} checked={allChecked} disabled={busy} aria-label={t('expenses.selectAll')}
+                  onChange={e => tickLines(e.target.checked, readyLines.map(p => p.v))} />
+                {t('expenses.group.all')}
+              </label>
+            ))}
+            {readyRows.length ? readyRows.map(row) : (
+              <p className="px-4 sm:px-6 py-3 text-sm text-neutral-500 dark:text-neutral-400">{t('expenses.group.readyEmpty')}</p>
+            )}
+          </section>
+        )}
+        {doneRows.length > 0 && (
+          <details className="group/done">
+            <summary id={`done-${kind}`}
+              className="list-none [&::-webkit-details-marker]:hidden cursor-pointer flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 px-4 sm:px-6 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                <ChevronRight size={14} aria-hidden className="text-neutral-400 transition-transform group-open/done:rotate-90" />
+              </span>
+              <span className="flex items-center gap-2">
+                <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${GROUP_DOT.done}`} />
+                <span className="font-semibold">{t('expenses.group.done')}</span>
+                <span className="text-neutral-400 tabular-nums">{doneRows.length}</span>
+              </span>
+              <span className="order-last basis-full pl-7 sm:order-none sm:basis-auto sm:pl-0 text-xs sm:text-sm text-neutral-500 dark:text-neutral-400">
+                {summary.doneLine.map((part, i) => (
+                  <span key={doneParts[i]}>
+                    {i > 0 && ' · '}
+                    <span className={doneParts[i] === 'booked' ? 'text-green-700 dark:text-green-400' : ''}>{say(t, part)}</span>
+                  </span>
+                ))}
+              </span>
+              <span className="sm:ml-auto text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 underline underline-offset-4">
+                <span className="group-open/done:hidden">{t('expenses.group.show')}</span>
+                <span className="hidden group-open/done:inline">{t('expenses.group.hide')}</span>
+              </span>
+            </summary>
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border-t border-neutral-100 dark:border-neutral-800">
+              {doneGroups.map(({ k, rows }) => {
+                const visible = doneMore[k] ? rows : rows.filter((pl, i) => i < DONE_ROWS || pl.id === open)
+                const more = rows.length - visible.length
+                return (
+                  <div key={k} className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 sm:pl-[3.25rem] sm:pr-6 py-2 bg-neutral-50/60 dark:bg-neutral-800/30">
+                      <h4 className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">
+                        {k === 'beforeSwitch' ? t(DONE_HEAD[k], { date: formatDate(switchDate ?? '', lang) }) : t(DONE_HEAD[k])}
+                        <span className="ml-2 font-normal text-neutral-400 tabular-nums">{rows.length}</span>
+                      </h4>
+                      {k === 'beforeSwitch' && skipIds.length > 0 && (
+                        <button type="button" disabled={busy} onClick={() => setSkipAllIds(skipIds)}
+                          className="ml-auto text-xs text-neutral-600 dark:text-neutral-300 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100 disabled:opacity-50">
+                          {t('expenses.skipAll', { count: skipIds.length })}
+                        </button>
+                      )}
+                    </div>
+                    {visible.map(row)}
+                    {more > 0 && (
+                      <div className="px-4 sm:pl-[3.25rem] sm:pr-6 py-2">
+                        <button type="button" onClick={() => showMore(k, rows)}
+                          className="text-xs text-neutral-600 dark:text-neutral-300 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100">
+                          {t('expenses.group.more', { count: more })}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </details>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 px-4 sm:px-6 pb-2">
@@ -1620,7 +1837,6 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         </p>
       </div>
 
-      {resultList}
       {dialogs}
     </div>
   )

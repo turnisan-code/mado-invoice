@@ -2128,6 +2128,9 @@ export const de = {
       refund: 'Rückerstattung',
       possible: 'Evtl. gebucht',
       failed: 'Nicht prüfbar',
+      // A „Bereit“ row's notes, counted (their texts in its tooltip)
+      warnOne: '⚠ 1 Hinweis',
+      warnOther: '⚠ {count} Hinweise',
     },
     hint: {
       attachLater: 'Gebucht, aber der Beleg fehlt in Bookamat — Beleg anhängen',
@@ -2182,7 +2185,35 @@ export const de = {
       of: '{done} von {total} Abbuchungen dieses Auszugs erledigt',
       openOnly: 'Offene Abbuchungen früherer Auszüge',
       aria: '{booked} gebucht, {other} sonst erledigt, {ready} bereit, {needs} brauchen dich',
+      // While Gmail, Claude or a receipt read works on lines (they may still move)
+      workingOne: 'Mado prüft gerade 1 Zeile …',
+      workingOther: 'Mado prüft gerade {count} Zeilen …',
     },
+    // The list's groups (redesign 2/5)
+    group: {
+      needs: 'Braucht dich',
+      ready: 'Bereit zum Buchen',
+      done: 'Erledigt',
+      all: 'alle',
+      show: 'anzeigen',
+      hide: 'ausblenden',
+      needsEmpty: 'Nichts offen.',
+      readyEmpty: 'Nichts bereit. Zeilen mit Regel und passendem Beleg landen hier, schon angekreuzt.',
+      more: '{count} weitere anzeigen',
+      // Said to a screen reader when a row leaves its group
+      moved: 'In „{group}“ verschoben',
+    },
+    // „Erledigt“'s sub-groups (Booked / Skipped are pill.booked / pill.skipped)
+    doneHead: {
+      inBookamat: 'Schon in Bookamat',
+      notHere: 'Nicht hier zu buchen',
+      beforeSwitch: 'Vor dem {date} · bucht Bookmatic',
+    },
+    // The lines before the switch-over, skipped together (they stay with this statement)
+    skipAll: 'Alle {count} überspringen…',
+    skipAllTitle: '{count} Zeilen überspringen?',
+    skipAllText: 'Sie verschwinden aus den offenen Zeilen und aus Claudes Liste. Mit diesem Auszug lassen sie sich wieder öffnen.',
+    skipAllFailed: 'Nicht übersprungen: {lines}',
     done: {
       booked: '{count} gebucht',
       bookmatic: '{count} bucht Bookmatic',

@@ -598,6 +598,21 @@ is blocked before it is sent.
   such a failure (tried again, „keine Antwort in 10 s“); „Beleg anhängen“, „Beleg lesen“ and
   „Belege ablegen“ load within their request's 50 s. A file stored empty (0 bytes) is never
   attached: „leere Datei — Beleg neu anhängen“, and „kein PDF“ for a read.
+- **The Ausgaben list in three groups:** where each debit stands is decided in one place
+  (`src/lib/expenses/line-place.ts`). „Braucht dich“ holds the lines Mado cannot book without
+  the owner (a booking that was not posted, a problem, no account, no Beleg), the most urgent
+  first; „Bereit zum Buchen“ the lines that can be booked as they are — „alle“ ticks this group
+  only, and „⚠ n Hinweise“ marks what the check noticed; „Erledigt“
+  (folded, 8 rows per part and „n weitere anzeigen“) the rest: schon in Bookamat, gebucht,
+  übersprungen, nicht hier zu buchen, and the lines before the switch-over date that Bookmatic
+  books, with „Alle n überspringen…“ (one confirmation, then one save per line and one reload;
+  the lines not skipped are named in one message). Above the groups: a headline, the counts and
+  a bar. The tab „Ausgaben“ counts „Braucht dich“ and „Bereit“ (amber while a line needs the
+  owner, else blue). A line stays where it is while it is open or Gmail, Claude or a Beleg read
+  works on it, and moves when it is let go („In „…“ verschoben“ is announced). A booked line
+  whose Beleg is missing in Bookamat („Gebucht, Beleg fehlt in Bookamat“) shows only with a
+  statement file: without one the page lists the open debits of earlier statements, which never
+  include a booked line.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each

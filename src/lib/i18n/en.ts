@@ -2129,6 +2129,9 @@ export const en = {
       refund: 'Refund',
       possible: 'Maybe booked',
       failed: 'Can’t check',
+      // A „Bereit“ row's notes, counted (their texts in its tooltip)
+      warnOne: '⚠ 1 note',
+      warnOther: '⚠ {count} notes',
     },
     hint: {
       attachLater: 'Booked, but the receipt isn’t in Bookamat — attach it',
@@ -2183,7 +2186,35 @@ export const en = {
       of: '{done} of {total} debits in this statement done',
       openOnly: 'Open debits from earlier statements',
       aria: '{booked} booked, {other} otherwise done, {ready} ready, {needs} need you',
+      // While Gmail, Claude or a receipt read works on lines (they may still move)
+      workingOne: 'Mado is checking 1 line …',
+      workingOther: 'Mado is checking {count} lines …',
     },
+    // The list's groups (redesign 2/5)
+    group: {
+      needs: 'Needs you',
+      ready: 'Ready to book',
+      done: 'Done',
+      all: 'all',
+      show: 'show',
+      hide: 'hide',
+      needsEmpty: 'Nothing open.',
+      readyEmpty: 'Nothing ready. Lines with a rule and a matching receipt land here, already ticked.',
+      more: 'Show {count} more',
+      // Said to a screen reader when a row leaves its group
+      moved: 'Moved to “{group}”',
+    },
+    // „Erledigt“'s sub-groups (Booked / Skipped are pill.booked / pill.skipped)
+    doneHead: {
+      inBookamat: 'Already in Bookamat',
+      notHere: 'Not booked here',
+      beforeSwitch: 'Before {date} · Bookmatic books these',
+    },
+    // The lines before the switch-over, skipped together (they stay with this statement)
+    skipAll: 'Skip all {count}…',
+    skipAllTitle: 'Skip {count} lines?',
+    skipAllText: 'They leave the open lines and Claude’s list. With this statement loaded they can be reopened.',
+    skipAllFailed: 'Not skipped: {lines}',
     done: {
       booked: '{count} booked',
       bookmatic: '{count} for Bookmatic',

@@ -6,17 +6,18 @@
 // of an easybank statement are stored in Mado (decision D6), so a debit not booked today is still
 // here tomorrow, without the file. Only after a file was uploaded on this visit are the debits'
 // receipts searched in Gmail and Claude asked about them by themselves (D11, D14); a plain visit
-// only shows the lines.
+// only shows the lines. The „Ausgaben“ tab's badge counts the debits that need the owner or are
+// ready to book (ExpenseLines `onCounts`).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, Loader2 } from 'lucide-react'
+import { AlertTriangle, Bookmark, Loader2 } from 'lucide-react'
 import BankImport, { type LoadedStatement } from './BankImport'
 import StatementFile from './StatementFile'
 import ExpenseLines from './ExpenseLines'
+import type { LineCounts } from '@/lib/expenses/line-place'
 import { matchTransactions, preTicked, type OpenInvoice } from '@/lib/bank/match'
 import { useT } from '@/lib/i18n/client'
 import { apiErrorMessage } from '@/lib/api-errors'
-import { formatDate } from '@/lib/utils/document'
 import type { StatementView } from '@/lib/expenses/statement'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
 import { MAX_LINES } from '@/lib/expenses/limits'
@@ -39,11 +40,13 @@ interface Props {
 type Tab = 'income' | 'expenses'
 
 export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail, claude }: Props) {
-  const { t, lang } = useT()
+  const { t } = useT()
   const [statement, setStatement] = useState<LoadedStatement | null>(null)
   // A new file or none: a new epoch, never one an earlier answer had (a column mapping keeps it)
   const [epoch, setEpoch] = useState(0)
   const [tab, setTab] = useState<Tab>('income')
+  // The debits' counts, from their list while it is shown (the tab's badge)
+  const [counts, setCounts] = useState<LineCounts | null>(null)
 
   const onStatement = useCallback((next: LoadedStatement | null) => {
     setStatement(next)
@@ -125,18 +128,23 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
   // A credit booked here, or whose booking is open, stays here whatever the matcher says now
   const otherCredits = (view?.lines ?? []).filter(v => v.kind === 'bank_income' && !v.invoicePayment
     && ((credits?.other.has(v.line.line_key) ?? false) || v.line.status === 'booked' || !!v.line.bookamat_pending))
-  const openDebits = debits.filter(v => v.line.status === 'open').length
   const easybank = !statement || statement.parsed.format === 'easybank'
 
-  const tabButton = (k: Tab, label: string, count?: number) => (
+  // A tab, with a badge: amber while a line needs the owner, blue while lines are only ready
+  const tabButton = (k: Tab, label: string, badge?: { count: number; tone: 'amber' | 'blue' }) => (
     <button
       type="button"
       role="tab"
       aria-selected={tab === k}
       onClick={() => setTab(k)}
-      className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === k ? 'border-blue-500 text-neutral-900 dark:text-neutral-100' : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}
+      className={`inline-flex items-center px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === k ? 'border-blue-500 text-neutral-900 dark:text-neutral-100' : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}
     >
-      {label}{count ? <span className="ml-1.5 text-xs text-neutral-400">{count}</span> : null}
+      {label}
+      {badge && (
+        <span className={`ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${badge.tone === 'amber'
+          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+          : 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'}`}>{badge.count}</span>
+      )}
     </button>
   )
 
@@ -148,17 +156,17 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     if (loading && !view) return <p className="flex items-center gap-2 text-sm text-neutral-500 px-4 sm:px-6 py-4"><Loader2 size={14} className="animate-spin" /> {t('expenses.loading')}</p>
     return null
   }
-  const banner = view && (
-    <>
-      {error && <p className="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400 px-4 sm:px-6 pb-2"><AlertTriangle size={13} /> {t('statement.reloadFailed', { error })}</p>}
-      {!view.switchFrom && (
-        <p className="mx-4 sm:mx-6 mb-3 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-          {t('statement.switchMissing')} <Link href="/settings/rules" className="underline underline-offset-2">{t('statement.rulesLink')}</Link>
-        </p>
-      )}
-      {view.switchFrom && <p className="text-xs text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 pb-2">{t('statement.switchFrom', { date: formatDate(view.switchFrom, lang) })}</p>}
-    </>
+  // What keeps the lines from being current or booked: above the credits, under the debits' summary
+  const reloadFailed = view && error && <p className="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400 px-4 sm:px-6 pb-2"><AlertTriangle size={13} /> {t('statement.reloadFailed', { error })}</p>
+  const switchMissing = view && !view.switchFrom && (
+    <p className="mx-4 sm:mx-6 mb-3 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+      {t('statement.switchMissing')} <Link href="/settings/rules" className="underline underline-offset-2">{t('statement.rulesLink')}</Link>
+    </p>
   )
+  const unreadable = view && view.unreadable > 0 && <p className="text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6">{t('statement.unreadable', { count: view.unreadable })}</p>
+  const banner = view && <>{reloadFailed}{switchMissing}</>
+  const badge = view && !state() && counts && counts.needs + counts.ready > 0
+    ? { count: counts.needs + counts.ready, tone: counts.needs ? 'amber' as const : 'blue' as const } : undefined
 
   return (
     <div className="space-y-4">
@@ -166,7 +174,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
 
       <div role="tablist" className="flex gap-1 border-b border-neutral-200 dark:border-neutral-700">
         {tabButton('income', t('statement.tabIncome'))}
-        {tabButton('expenses', t('statement.tabExpenses'), openDebits)}
+        {tabButton('expenses', t('statement.tabExpenses'), badge)}
       </div>
 
       <div hidden={tab !== 'income'} className="space-y-4">
@@ -190,7 +198,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
             {state() ?? (view && (
               <>
                 {banner}
-                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude} />
+                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude}
+                  switchOver={view.switchFrom} />
               </>
             ))}
           </section>
@@ -202,17 +211,16 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           <div className="p-4 sm:p-6 pb-3 sm:pb-3">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-sm font-semibold">{t('statement.expensesTitle')}</h2>
-              <Link href="/settings/rules" className="text-xs underline underline-offset-2 text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200">{t('statement.rulesLink')}</Link>
+              <Link href="/settings/rules" aria-label={t('statement.rulesLink')}
+                className="inline-flex items-center gap-1 text-xs underline underline-offset-2 text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200">
+                <Bookmark size={13} aria-hidden /> {t('bookingRules.title')}
+              </Link>
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t(statement ? 'statement.expensesHint' : 'statement.expensesOpenHint')}</p>
-            {view && view.unreadable > 0 && <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">{t('statement.unreadable', { count: view.unreadable })}</p>}
           </div>
+          {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
           {state() ?? (view && (
-            <>
-              {banner}
-              {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
-              <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement} />
-            </>
+            <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement}
+              switchOver={view.switchFrom} onCounts={setCounts} notices={<>{reloadFailed}{switchMissing}{unreadable}</>} />
           ))}
         </section>
       </div>
