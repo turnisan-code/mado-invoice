@@ -287,6 +287,58 @@ describe('D24: „N buchen“ sends the lines a request had no time for again by
     assert.deepEqual(await bookInTurns(['a'].map(entry), f.send, { chunk: 15 }), { items: [], failed: true })
   })
 
+  test('D24 review: the hint says the lines sent again only while they are: a turn of lines sent for the first time is not announced as one', async () => {
+    // The count as the page holds it (onContinue: setContinuing), seen as each request goes out
+    let shown: number | null = null
+    const seen: (number | null)[] = []
+    const lines = Array.from({ length: 20 }, (_, k) => entry(`l${k + 1}`))
+    const late = new Set(['l13', 'l14', 'l15'])
+    const s = server([
+      ls => ls.map(e => (late.has(e.id) ? receiptNoTime(e.id) : booked(e.id))),
+      ls => ls.map(e => booked(e.id)),
+      ls => ls.map(e => booked(e.id)),
+    ])
+    const send = (ls: Entry[]) => { seen.push(shown); return s.send(ls) }
+    const { items } = await bookInTurns(lines, send, { chunk: 15, onContinue: n => { shown = n } })
+    assert.deepEqual(ids(s.sent).map(l => l.length), [15, 3, 5])
+    // l16–l20 go out with no count said (0: the page shows its hint)
+    assert.deepEqual(seen, [null, 3, 0])
+    assert.equal(items.length, 20)
+    // Turn 1's lines left as they were (no progress): turn 2 is not said to send them again
+    shown = null
+    seen.length = 0
+    const stuck = server([
+      ls => [booked(ls[0].id), ...ls.slice(1).map(e => receiptNoTime(e.id))],
+      ls => ls.map(e => receiptNoTime(e.id)),
+      ls => ls.map(e => booked(e.id)),
+    ])
+    const sendStuck = (ls: Entry[]) => { seen.push(shown); return stuck.send(ls) }
+    await bookInTurns(['a', 'b', 'c', 'd'].map(entry), sendStuck, { chunk: 3, onContinue: n => { shown = n } })
+    assert.deepEqual(ids(stuck.sent), [['a', 'b', 'c'], ['b', 'c'], ['d']])
+    assert.deepEqual(seen, [null, 2, 0])
+  })
+
+  test('D24 review: a further request answered without its lines (a 200 whose body could not be read): they have no result, not the „nichts gesendet“ of before', async () => {
+    const s = server([
+      ls => [booked(ls[0].id), ...ls.slice(1).map(e => receiptNoTime(e.id))],
+      () => [],
+      ls => ls.map(e => booked(e.id)),
+    ])
+    const { items, failed } = await bookInTurns(['a', 'b', 'c', 'd'].map(entry), s.send, { chunk: 3 })
+    // The request ran: b and c may be booked now — no result for them; the next turn is sent, as
+    // before D24 an unreadable answer's lines had none and the next request went
+    assert.equal(failed, false)
+    assert.deepEqual(ids(s.sent), [['a', 'b', 'c'], ['b', 'c'], ['d']])
+    assert.deepEqual(items.map(r => `${r.id}:${r.status}`), ['a:booked', 'd:booked'])
+    // Answered for one of them only: the other has none
+    const half = server([
+      ls => ls.map(e => receiptNoTime(e.id)).map((r, k) => (k === 0 ? booked(r.id) : r)),
+      ls => [booked(ls[0].id)],
+    ])
+    const part = await bookInTurns(['a', 'b', 'c'].map(entry), half.send, { chunk: 15 })
+    assert.deepEqual(part.items.map(r => `${r.id}:${r.status}`), ['a:booked', 'b:booked'])
+  })
+
   test('the codes are the booking\'s own for „nothing sent, no time“', () => {
     const book = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'book.ts'), 'utf8')
     assert.match(book, /return error\(line\.id, LINE_TEXT\.noTime, 'timeout'\)/)
@@ -298,6 +350,11 @@ describe('D24: „N buchen“ sends the lines a request had no time for again by
     const book = page.slice(page.indexOf('async function book('), page.indexOf('async function forgetBooking('))
     assert.match(book, /await bookInTurns\(entries, async lines => \{/)
     assert.match(book, /\{ chunk: BOOK_CHUNK, onContinue: setContinuing \}\)/)
+    // D24 review: a failed request is null (bookInTurns sends nothing more), never an empty answer
+    assert.match(book, /if \(!res\?\.ok\) \{\n\s+toast\.error\(t\('expenses\.bookFailed', \{ error: await failText\(t, res\) \}\)\)\n\s+return null\n\s+\}/)
+    // … and the lines go with the fingerprints the page showed
+    assert.match(book, /const entries = now\.map\(p => \(\{ id: p\.v\.line\.id, fingerprint: payloadFingerprint\(p\.payload\) \}\)\)/)
+    assert.match(book, /body: JSON\.stringify\(\{ lines \}\)/)
     assert.equal(book.split("fetch('/api/bank-lines/book'").length - 1, 1)
     assert.doesNotMatch(book, /for \(let i = 0; i < entries\.length/)
     assert.match(page, /busy && continuing \? plural\(continuing, 'expenses\.bookContinueOne', 'expenses\.bookContinueOther'\)/)

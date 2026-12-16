@@ -576,13 +576,15 @@ is blocked before it is sent.
   („Keine Zeit mehr …“: nothing sent, its claim and journal cleared) is sent again in a new
   request, with the fingerprint the page showed, until none is left. Only while the request
   before settled a line, and at most three more requests per 15 lines; a line still without time
-  keeps its „Keine Zeit mehr …“. An open outcome, a changed line or any other answer is never
-  sent again by itself. Claude's batches are not affected: they run with 4 minutes.
+  keeps its „Keine Zeit mehr …“; a line a request ran for but did not answer has no result. An
+  open outcome, a changed line or any other answer is never sent again by itself. Claude's
+  batches are not affected: they run with 4 minutes.
 - **The Lieferdatum up front (D24):** a debit on a reverse-charge Vorsteuerkonto („IG Erwerb von
   Lieferungen/Leistungen“, „Drittland Erwerb …“, on any of its lines) is posted with its
   Lieferdatum: the one you set, else the invoice date read from its Beleg (from Gmail or uploaded
-  by hand), else the Buchungsdatum. The editor shows it, a December invoice paid in January keeps
-  its date, and nothing is healed or noted for it. Any other account Bookamat asks one of is still
+  by hand), else the Buchungsdatum. The editor shows it (a cleared field shows the date that is
+  sent), a December invoice paid in January keeps its date, and nothing is healed or noted for
+  it. Any other account Bookamat asks one of is still
   healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
   change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
 

@@ -848,3 +848,31 @@ test('D24: a booking approved with the fingerprint of before (no Lieferdatum) is
   assert.ok(isError(r, 'changed'))
   assert.equal(posted.length, 0)
 })
+
+test('D24 review: a refused post healed, then no time for the second: nothing sent, the journal cleared — sent again (D24), the line is booked, not left „unconfirmed“', async () => {
+  const refusal = { non_field_errors: ['Date delivery is required because of the selected purchasetax account.'] }
+  const db = setup({ lines: [RENT], posts: [refusal, 'ok'] })
+  // The refused post takes the run's time: 5 s go by while Bookamat answers it
+  const standIn = globalThis.fetch
+  const realNow = Date.now
+  let spent = 0
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const res = await standIn(input, init)
+    if (init?.method === 'POST' && String(input).endsWith('/bookings/')) spent = 5_000
+    return res
+  }) as typeof fetch
+  Date.now = () => realNow() + spent
+  try {
+    const [r] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 10_000 })
+    assert.ok(isError(r, 'timeout'))
+    assert.equal(posted.length, 0)
+    assert.equal(log.filter(l => l === 'http POST bookings/').length, 1)
+    // The journal written before the post is cleared: the line has no open attempt
+    const writes = journalWrites(db)
+    assert.equal(writes.length, 2)
+    assert.ok(writes[0] && (writes[0] as BankLinePending).booking_id === null)
+    assert.equal(writes[1], null)
+  } finally {
+    Date.now = realNow
+  }
+})

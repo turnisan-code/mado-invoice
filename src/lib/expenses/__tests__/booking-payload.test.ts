@@ -210,6 +210,11 @@ describe('D24: the Lieferdatum goes with the first post of a reverse charge', ()
     const split = (taxId: number) => row(601, { extracted_invoice_date: '2026-09-03', booking_lines: lines(taxId) } as Partial<MatchedTransaction>)
     assert.equal(buildExpenseBookingPayload(split(602), {}, rc).date_delivery, '2026-09-03')
     assert.equal(buildExpenseBookingPayload(split(601), {}, rc).date_delivery, null)
+    // D24 review: the reverse-charge amount second, after one on „Keine Vorsteuer“
+    const second = row(601, { extracted_invoice_date: '2026-09-03', booking_lines: [...lines(602)].reverse() } as Partial<MatchedTransaction>)
+    const p = buildExpenseBookingPayload(second, {}, rc)
+    assert.deepEqual(p.amounts.map(a => a.purchasetaxaccount), [605, 602])
+    assert.equal(p.date_delivery, '2026-09-03')
   })
 
   test('the owner’s own Lieferdatum always wins; one cleared (\'\') is none of theirs', () => {
@@ -218,6 +223,17 @@ describe('D24: the Lieferdatum goes with the first post of a reverse charge', ()
     assert.equal(buildExpenseBookingPayload(r, { date_delivery: '' }, rc).date_delivery, '2026-09-02')
     // On any other account the owner's is sent as before
     assert.equal(buildExpenseBookingPayload(row(601), { date_delivery: '2026-08-30' }, rc).date_delivery, '2026-08-30')
+  })
+
+  test('D24 review: the Lieferdatum field shows what is sent — one cleared shows the date that goes, never empty while a date is posted', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /textField\(t\('expenses\.deliveryDate'\), ov\.date_delivery \|\| payload\.date_delivery \|\| '', set\('date_delivery'\)/)
+    // The field's value as the page shows it
+    const shown = (ov: Record<string, string>, payload: { date_delivery?: string | null }) => ov.date_delivery || payload.date_delivery || ''
+    for (const [id, ov] of [[602, {}], [602, { date_delivery: '' }], [602, { date_delivery: '2026-08-30' }], [601, {}], [601, { date_delivery: '' }], [601, { date_delivery: '2026-08-30' }]] as const) {
+      const p = buildExpenseBookingPayload(row(id, { extracted_invoice_date: '2026-09-02' }), ov, rc)
+      assert.equal(shown(ov, p), p.date_delivery ?? '', `${id} ${JSON.stringify(ov)}`)
+    }
   })
 
   test('an invoice of December for a payment booked in January: the invoice date is kept (the 15-day case)', () => {
@@ -256,7 +272,7 @@ describe('D24: the Lieferdatum goes with the first post of a reverse charge', ()
       assert.match(readFileSync(join(src, f), 'utf8'), /const ctx = \{ \.\.\.payloadContext\((yearLists|lists)\), csvBankId: [^}]+\}(?:\n[^\n]*){1,2}?buildExpenseBookingPayload\([^)]*, ctx\)/, f)
     }
     assert.match(readFileSync(join(src, 'lib/expenses/booking-payload.ts'), 'utf8'), /purchaseTaxAccount: byId\(pt\),/)
-    // The page's Lieferdatum field shows the payload's when the owner set none
-    assert.match(readFileSync(join(src, 'components/bank/ExpenseLines.tsx'), 'utf8'), /ov\.date_delivery \?\? payload\.date_delivery \?\? ''/)
+    // The page's Lieferdatum field shows the payload's when the owner set none (or cleared it)
+    assert.match(readFileSync(join(src, 'components/bank/ExpenseLines.tsx'), 'utf8'), /ov\.date_delivery \|\| payload\.date_delivery \|\| ''/)
   })
 })

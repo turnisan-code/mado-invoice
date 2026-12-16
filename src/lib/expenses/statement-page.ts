@@ -170,8 +170,10 @@ const outOfTime = (r: BookResultLike | undefined): boolean => !!r && r.status ==
  * in further requests of their own — only while the request before settled at least one line,
  * and at most `maxContinues` times a turn. `send`: one request, its results, null when it failed
  * (the page says so: nothing more is sent, and the lines it carried have no result — their
- * outcome is not known). `onContinue`: before each further request, with its number of lines.
- * The results: each line's last, in the order the lines first had one.
+ * outcome is not known); a line a request ran for but did not answer (a body that could not be
+ * read) has none either. `onContinue`: before each further request, with its number of lines,
+ * and 0 as a turn after the first starts (no line of it is sent again). The results: each line's
+ * last, in the order the lines first had one.
  */
 export async function bookInTurns<E extends { id: string }, R extends BookResultLike>(
   entries: readonly E[],
@@ -181,6 +183,8 @@ export async function bookInTurns<E extends { id: string }, R extends BookResult
   const max = opts.maxContinues ?? MAX_CONTINUES
   const last = new Map<string, R>()
   for (let i = 0; i < entries.length; i += opts.chunk) {
+    // D24 review: the count of a turn before is not said while fresh lines go
+    if (i > 0) opts.onContinue?.(0)
     let batch = entries.slice(i, i + opts.chunk)
     for (let further = 0; ; further++) {
       const got = await send(batch)
@@ -190,6 +194,9 @@ export async function bookInTurns<E extends { id: string }, R extends BookResult
       }
       for (const r of got) last.set(r.id, r)
       const byId = new Map(got.map(r => [r.id, r]))
+      // D24 review: a line the request ran for and did not answer may be booked now — its
+      // „Keine Zeit mehr … nichts gesendet“ of the request before is no longer true
+      for (const e of batch) if (!byId.has(e.id)) last.delete(e.id)
       const left = batch.filter(e => outOfTime(byId.get(e.id)))
       // No progress (nothing settled), or the turn's further requests spent: the lines left
       // keep their „Keine Zeit mehr …“

@@ -1178,7 +1178,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           {textField(t('expenses.title'), ov.title ?? payload.title, set('title'), locked)}
           {textField(t('expenses.bookingDate'), ov.date ?? payload.date, set('date'), locked, 'date')}
           {textField(t('expenses.invoiceDate'), ov.date_invoice ?? payload.date_invoice ?? '', set('date_invoice'), locked, 'date')}
-          {textField(t('expenses.deliveryDate'), ov.date_delivery ?? payload.date_delivery ?? '', set('date_delivery'), locked, 'date')}
+          {/* D24 review: one cleared shows the date that is sent (a reverse charge always sends one) */}
+          {textField(t('expenses.deliveryDate'), ov.date_delivery || payload.date_delivery || '', set('date_delivery'), locked, 'date')}
         </div>
         {textField(t('expenses.description'), ov.description ?? payload.description, set('description'), locked)}
 
