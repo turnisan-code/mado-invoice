@@ -618,11 +618,6 @@ export function supplierVerdict(s: AiSuggestion, lists: GuardLists, facts: Vorst
     const tax = taxOf(s, lists)
     const region = tax ? accountTaxRegion(tax) : null
     const domesticFix: Partial<AiSuggestion> = { supplier_region: 'AT', country: '', vatin: uid }
-    // Amazon's shop (its own sales and its marketplace), by the bank's text or the payee and
-    // the AI's title — never AWS by the bank's text or the payee: Amazon Web Services sells
-    // its own services, no Amazon Business account applies
-    const amazon = [facts.counterparty, facts.bankText, s.title].some(t => /amazon|amzn/i.test(t || '')) &&
-      ![facts.counterparty, facts.bankText].some(t => /amazon web services|\baws\b/i.test(t || ''))
     // Only the text's ATU beside a foreign UID that the model or the reader read: said,
     // never silent, with both ways out — the ATU may be a marketplace's, printed beside a
     // seller's own UID (TAX-03 b). Amazon's own invoices print its ATU as the seller's and
@@ -662,11 +657,12 @@ export function supplierVerdict(s: AiSuggestion, lists: GuardLists, facts: Vorst
     if (!vi) {
       return result({ kind: 'atu', wrong: true, note: `⚠ Österreichische USt mit ATU-Nummer ${uid} auf dem Beleg — Inlandsumsatz, kein Reverse Charge; „Vorsteuer Inland“ ${cost ? `ist mit „${cost.name}“ nicht verknüpft` : 'fehlt'}: Steuerkonto prüfen.${caveat}` })
     }
+    // No Amazon Business tip (D23): Amazon Business EU S.à r.l. (ATU73569248) charges Austrian VAT to
+    // Austrian businesses too, with or without their UID — „Vorsteuer Inland“ is right
     const note = `⚠ Österreichische USt (${pct(at.rate)} %) mit ATU-Nummer ${uid} auf dem Beleg — Inlandsumsatz, kein Reverse Charge: ${taxLabel(s, tax)} → „${vi.name}“, Land Österreich.` +
       (at.rates.length > 1 ? ` Mehrere Steuersätze (${at.rates.map(pct).join(' %, ')} %) — Zeilen nach Steuersatz aufteilen.` : '') +
       (at.unclear ? ' Steuersatz am Beleg prüfen.' : '') +
-      caveat +
-      (amazon ? ' Tipp: ein Amazon-Business-Konto mit deiner UID — dann kommen diese Rechnungen ohne USt.' : '')
+      caveat
     return result({ kind: 'atu', wrong: true, note, patch: { purchasetax_account_id: vi.id, tax_percent: at.rate, ...domesticFix } })
   }
 

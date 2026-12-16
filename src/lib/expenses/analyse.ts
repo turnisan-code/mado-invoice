@@ -26,7 +26,7 @@ import {
   generateTitle, matchRules, otherRuleBookedNote, otherRuleBooking, ownRuleOverride, pickRule, receiptRuleIds, ruleChoiceStatus,
   ruleOutcome, ruleRowStatus, tiedRuleBookings,
 } from './rule-match'
-import { authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
+import { amazonRefundOf, authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
 import { assignDuplicates, bankRows, nearBankDate, windowFor, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -395,7 +395,10 @@ export function analyseCredit(
   }
   const refund = refundReason(tx, [...vendors])
   if (refund) {
-    return { ...base, title: `Erstattung ${cleanCounterparty(tx.counterparty)}`.slice(0, 50), status: 'unknown', refund, match_note: refundNote(refund) }
+    // D23: an Amazon refund by its order — the counterparty may be the bank's „303-… AMZN Mktp DE“ line
+    const order = amazonRefundOf(refund)
+    const title = order ? `Amazon-Erstattung ${order}` : `Erstattung ${cleanCounterparty(tx.counterparty)}`
+    return { ...base, title: title.slice(0, 50), status: 'unknown', refund, match_note: refundNote(refund) }
   }
   const deposit = privateDepositKind(tx)
   if (deposit) {

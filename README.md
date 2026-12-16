@@ -490,6 +490,12 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   that name; without one it stays), with a note that says only that („Bewirtung als Besprechung
   vorgeschlagen“) and how to undo it. A Steuerkonto the owner set stays. If it was private, pick
   „Privatentnahmen (allgemein)“ by hand.
+- **Amazon (D23):**
+  - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
+    „Einnahmen“, with a note to book it in Bookamat as a reduction of the expense. A credit that
+    names an order but is paid by someone else is not.
+  - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
+    businesses too; with its ATU number it is „Vorsteuer Inland“.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7

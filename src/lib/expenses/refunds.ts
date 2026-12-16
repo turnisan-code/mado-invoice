@@ -21,6 +21,7 @@ import {
 // From the card issuers' table, never from lib/card-settlement.ts: that module imports
 // this one (a cycle)
 import { issuerCreditReason } from './card-issuers'
+import { amazonRef } from './amazon-ref'
 
 // The CSV's columns (raw) where the caller has them: an own transfer is read from them
 type CreditText = Pick<EasybankTransaction, 'counterparty' | 'reference'> & { raw?: EasybankTransaction['raw'] | null }
@@ -376,6 +377,30 @@ function otherPayer(tx: CreditText): string {
   return counterpartyName(reading.payer)
 }
 
+// D23: a credit Amazon pays back for one of its orders. Amazon must be who pays: the printed payer — else the
+// account line's text, else the line after it — starts with AMAZON/AMZN. With no account printed (card rows,
+// another bank's export): the counterparty does, or the counterparty is the bank's own Amazon line
+// („<order> AMZN …“) and no other line names anyone. A client passing a purchase on is revenue.
+const AMAZON_PAYER = /^(?:AMAZON|AMZN)/i
+const AMAZON_BANK_LINE = /^(?:\d{3}|D\d{2})-\d{7}-\d{7}\s+AMZN/i
+export function amazonRefundOrder(tx: CreditText): string | null {
+  const text = creditTextOf(tx)
+  const ref = amazonRef([text, tx.counterparty])
+  if (!ref) return null
+  const r = payerReadingOf(tx)
+  if (r.printed) return AMAZON_PAYER.test((r.payer || r.holderText || r.next).trim()) ? ref.order : null
+  const cp = (tx.counterparty || '').trim()
+  if (AMAZON_PAYER.test(cp)) return ref.order
+  const others = text.split('|').map(l => l.trim()).filter(l => l && l !== cp)
+  return AMAZON_BANK_LINE.test(cp) && others.every(l => isReferenceLine(l)) ? ref.order : null
+}
+// refundReason's word for it: „Amazon-Bestellung <order>“
+export const AMAZON_REFUND = 'Amazon-Bestellung'
+export const AMAZON_REFUND_NOTE = (order: string) => `⚠ Amazon-Erstattung zu Bestellung ${order} — nicht hier buchen, keine Einnahme: in bookamat als Aufwandsminderung auf das Steuerkonto der Bestellung buchen, mit demselben Vorsteuerkonto und Satz (Beleg: Amazons Gutschrift)`
+// The order of an Amazon refund's reason, else null
+export const amazonRefundOf = (reason: string): string | null =>
+  reason.startsWith(`${AMAZON_REFUND} `) ? reason.slice(AMAZON_REFUND.length + 1) : null
+
 /**
  * Why a credit is a refund from an expense vendor, or null when it isn't one. Decided only
  * where who paid is certain:
@@ -385,7 +410,9 @@ function otherPayer(tx: CreditText): string {
  * - a card issuer pays it, as its account's holder (a credit balance after a returned
  *   purchase, a bonus: money of a settlement back) → „Guthaben aus der
  *   Kreditkartenabrechnung PayLife“ (lib/card-issuers.ts). An issuer only named in a
- *   client's text („Workshop bezahlt per Amex“) is none.
+ *   client's text („Workshop bezahlt per Amex“) is none;
+ * - Amazon pays it back for an order the text names (D23, amazonRefundOrder; checked last) →
+ *   „Amazon-Bestellung <order>“.
  * „Gutschrift“ alone says nothing: every credit's bank text starts with it. A private
  * deposit and a credit naming one of the owner's invoices (RN-…) are never refunds.
  * A Buchungsregel decides no credit any more (PR „Payer names“, D2): a vendor the owner pays
@@ -416,6 +443,8 @@ export function refundReason(tx: CreditText, vendors: readonly RuleKeywords[]): 
   // and an issuer named there („AMEX TRAVEL“) is a merchant
   const issuerCredit = issuerCreditReason(tx)
   if (issuerCredit) return issuerCredit
+  const amazon = amazonRefundOrder(tx)
+  if (amazon) return `${AMAZON_REFUND} ${amazon}`
   return null
 }
 
@@ -435,10 +464,13 @@ export const FINANZAMT_CREDIT_NOTE =
  */
 export const SVS_CREDIT_NOTE =
   '⚠ Gutschrift der Sozialversicherung — in bookamat buchen: Beitragsgutschrift als Aufwandsminderung auf „Sozialversicherung“, Leistungen (Arztkosten, Krankengeld …) als Privateinlage'
-export const refundNote = (reason: string): string =>
-  reason === 'Finanzamt' ? FINANZAMT_CREDIT_NOTE
+export function refundNote(reason: string): string {
+  const amazonOrder = amazonRefundOf(reason)
+  return reason === 'Finanzamt' ? FINANZAMT_CREDIT_NOTE
     : reason === 'Sozialversicherung' ? SVS_CREDIT_NOTE
+    : amazonOrder ? AMAZON_REFUND_NOTE(amazonOrder)
     : `${REFUND_NOTE} (${reason})`
+}
 
 /**
  * A credit whose text names the Finanzamt or the Sozialversicherung, paid by someone else:
