@@ -619,7 +619,9 @@ describe('D21 (16 Dec 2026): a restaurant paid from the business account is a bu
   test('rule 7: a restaurant, café, bar, Beisl/Gasthaus or Imbiss → „Bewirtung“ on „Besprechungskosten“ at 50 %, Beleg needed; not a supermarket or a delivery', () => {
     assert.ok(rule7().indexOf('GESCHÄFTSESSEN:') > 0)
     assert.ok(meal().includes('Jede Zahlung hier geht vom Geschäftskonto ab (mit der Geschäftskarte oder per Überweisung).'))
-    assert.ok(meal().includes('Eine Zahlung in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss (Essen oder Trinken vor Ort — kein Supermarkt, kein Lieferdienst, außer der Text nennt klar ein Restaurant) ist ein Geschäftsessen (Besprechung):'))
+    assert.ok(meal().includes('Eine Zahlung in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss (Essen oder Trinken vor Ort — kein Supermarkt; kein Lieferdienst und keine Essenszustellung, auch wenn der Text das Restaurant nennt) ist ein Geschäftsessen (Besprechung):'))
+    // A delivery platform's text names the restaurant it came from: no exception that lets it back in
+    assert.doesNotMatch(meal(), /außer der Text nennt/)
     assert.ok(meal().includes('category = "Bewirtung", cost_account_id = das Konto namens "Besprechungskosten" aus der Kontenliste (gibt es keines, ein Bewirtungskonto wie "Bewirtungskosten"), deductibility_amount_percent = 50, requires_invoice = true.'))
   })
   test('never „Privatentnahme“, a single weekday lunch neither; not unsure of private or BA for that — the owner sets „Privatentnahme“ by hand', () => {

@@ -191,6 +191,9 @@ function vendorName(facts: Pick<VorsteuerFacts, 'counterparty' | 'bankText'>): s
 // Steuerkonto, the reader's is_restaurant — but a „Repräsentation“ Steuerkonto alone is no meal
 // here (a gift to a client is booked there too). Never on a car cost (REGEL 0d decides those).
 // The tax is left to the checks after it (the UID, foreign VAT, restaurantVerdict: rule 7's).
+// Mado reads no restaurant from the bank text, and its receipt reader gives no is_restaurant
+// yet: Claude's plain „Privatentnahme“ (category, title and Steuerkonto) at a restaurant is no
+// meal here — the prompt's rule 7 carries that case (D21 review, 16 Dec 2026).
 
 // The Steuerkonto a Besprechung books: „Besprechungskosten“, else the one „Besprechung…“ account;
 // undefined when the year's books have none
@@ -218,12 +221,26 @@ export const BUSINESS_MEAL_VAT_NOTE = ' Der Beleg zeigt USt: die Sätze vom Bele
 export const besprechungMoveNote = (from: string, to: string): string =>
   `⚠ Restaurant als Besprechung: Steuerkonto „${from}“ → „${to}“.`
 
+// The receipt's VAT can be an Austrian restaurant's: no foreign UID (the AI's or the reader's),
+// no foreign address or vendor hint, and only Austria's rates where they were read — a Munich or
+// Paris restaurant charges its own VAT whatever region the AI gave (TAX-01; D21 review)
+function austrianVatShown(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): boolean {
+  const foreign = (c: string) => !!c && c !== 'AT'
+  if ([s.vatin, facts.receiptVatin].some(v => foreign(countryFromVatin(v))) || foreign(isoCountry(facts.receiptCountry))) return false
+  if (facts.hintCountry !== undefined && regionOfCountry(facts.hintCountry) !== 'AT') return false
+  const at = austrianRates(lists)
+  return shownRates(facts).every(r => at.includes(r))
+}
+
 // (a) A meal the AI called private → the business meal: „Besprechungskosten“ (else a Bewirtung
 //     Steuerkonto; with neither, no verdict and the private checks ask), category „Bewirtung“,
 //     BA Betrag 50 %, Beleg required, the title without „Privatentnahme“; Claude's doubt whether
 //     it was private and of its BA Betrag goes, as rule 7 tells Claude itself.
-// (b) A meal on another Bewirtung Steuerkonto while the year's books have „Besprechungskosten“
-//     → that one (the owner books restaurants there); BA Betrag is left to the Bewirtung check.
+// (b) A restaurant the receipt reader read, on another Bewirtung Steuerkonto while the year's
+//     books have „Besprechungskosten“ → that one (the owner books restaurants there); BA Betrag
+//     is left to the Bewirtung check. Without the reader's restaurant, Claude's own choice of a
+//     Bewirtung Steuerkonto stands: rule 7 sends only a restaurant to „Besprechungskosten“, so
+//     the other is a supermarket, a delivery or catering for a meeting (D21 review, 16 Dec 2026).
 export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): Verdict | null {
   const cost = costOf(s, lists)
   if (!isMeal(s, cost, facts) || carCostKind(facts, s) !== null) return null
@@ -233,7 +250,7 @@ export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: V
     if (!target) return null
     const privateName = privateWithdrawalAccount(lists.cost_accounts)?.name ?? 'Privatentnahmen (allgemein)'
     const atu = !!facts.textAtu || [s.vatin, facts.receiptVatin].some(v => countryFromVatin(counterpartyVatin(v)) === 'AT')
-    const rates = facts.vatShown === true && supplierRegionOf(s) === 'AT' && !atu &&
+    const rates = facts.vatShown === true && supplierRegionOf(s) === 'AT' && !atu && austrianVatShown(s, lists, facts) &&
       onNoVat(s, taxOf(s, lists), keineVorsteuerOf(poolOf(lists, target)))
     return {
       kind: 'meal', wrong: true,
@@ -245,7 +262,7 @@ export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: V
       },
     }
   }
-  if (!besprechung || !cost || cost.id === besprechung.id || !isBewirtungAccount(cost.name) || /besprechung/i.test(cost.name)) return null
+  if (facts.isRestaurant !== true || !besprechung || !cost || cost.id === besprechung.id || !isBewirtungAccount(cost.name) || /besprechung/i.test(cost.name)) return null
   return { kind: 'meal', wrong: false, note: besprechungMoveNote(cost.name, besprechung.name), patch: { cost_account_id: besprechung.id } }
 }
 

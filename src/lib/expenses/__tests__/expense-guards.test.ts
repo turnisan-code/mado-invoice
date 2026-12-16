@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  applyVerdict, assetNet, assetVerdict, bankTextSaysFee, besprechungMoveNote, businessMealNote, businessMealVerdict, carCostKind, carVerdict,
+  applyVerdict, assetNet, assetVerdict, bankTextSaysFee, besprechungAccount, besprechungMoveNote, businessMealNote, businessMealVerdict, carCostKind, carVerdict,
   fitsCarRental, flagWith, foreignVatVerdict, isCarCost, isPrivateGuess, looksLikeFee, privateWithdrawalAccount, processorVerdict,
   restaurantVerdict, settlesPrivate, supplierRegionOf, supplierVerdict,
   BUSINESS_MEAL_VAT_NOTE, RESTAURANT_ABROAD_NOTE, RESTAURANT_NO_RECEIPT_NOTE, RESTAURANT_NO_VAT_NOTE, RESTAURANT_UNREADABLE_NOTE,
@@ -226,18 +226,35 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
     assert.equal(v?.note, businessMealNote('Bewirtungskosten', 'Privatentnahmen (allgemein)'))
     assert.equal(businessMealVerdict(privateGuess(), without(BESPRECHUNG.id, REPRAESENTATION), read()), null)
   })
-  test('(b) a meal on another Bewirtung Steuerkonto → „Besprechungskosten“ where the books have it (BA Betrag left to the Bewirtung check); kept where they don’t', () => {
-    const meal = (over: Partial<AiSuggestion> = {}) => s({ cost_account_id: BEWIRTUNG_K.id, category: 'Bewirtung', title: 'Musterwirt', deductibility_amount_percent: 50, deductible_share: 0.5, ...over })
-    assert.deepEqual(businessMealVerdict(meal(), withCost(BEWIRTUNG_K), none), {
+  const meal = (over: Partial<AiSuggestion> = {}) => s({ cost_account_id: BEWIRTUNG_K.id, category: 'Bewirtung', title: 'Musterwirt', deductibility_amount_percent: 50, deductible_share: 0.5, ...over })
+  test('(b) a restaurant the receipt reader read, on another Bewirtung Steuerkonto → „Besprechungskosten“ where the books have it (BA Betrag left to the Bewirtung check); kept where they don’t', () => {
+    assert.deepEqual(businessMealVerdict(meal(), withCost(BEWIRTUNG_K), read()), {
       kind: 'meal', wrong: false, note: '⚠ Restaurant als Besprechung: Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“.', patch: { cost_account_id: BESPRECHUNG.id },
     })
     assert.equal(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten'), '⚠ Restaurant als Besprechung: Steuerkonto „Bewirtungskosten“ → „Besprechungskosten“.')
-    // Claude's „Bewirtung“ on „Repräsentationsaufwand“, and the reader's restaurant on „Bewirtungskosten“
-    assert.equal(businessMealVerdict(meal({ cost_account_id: REPRAESENTATION.id }), withCost(REPRAESENTATION), none)?.patch?.cost_account_id, BESPRECHUNG.id)
+    // Claude's „Bewirtung“ on „Repräsentationsaufwand“, and Claude's other category on „Bewirtungskosten“
+    assert.equal(businessMealVerdict(meal({ cost_account_id: REPRAESENTATION.id }), withCost(REPRAESENTATION), read())?.patch?.cost_account_id, BESPRECHUNG.id)
     assert.equal(businessMealVerdict(meal({ category: 'Sonstiges' }), withCost(BEWIRTUNG_K), read())?.patch?.cost_account_id, BESPRECHUNG.id)
     // No „Besprechungskosten“ in the books: kept; on it already: nothing
-    assert.equal(businessMealVerdict(meal(), without(BESPRECHUNG.id, BEWIRTUNG_K), none), null)
-    assert.equal(businessMealVerdict(meal({ cost_account_id: BESPRECHUNG.id }), withCost(BEWIRTUNG_K), none), null)
+    assert.equal(businessMealVerdict(meal(), without(BESPRECHUNG.id, BEWIRTUNG_K), read()), null)
+    assert.equal(businessMealVerdict(meal({ cost_account_id: BESPRECHUNG.id }), withCost(BEWIRTUNG_K), read()), null)
+    // A Steuerkonto that is no Bewirtung one (a meal on a business trip), or another „Besprechung…“ one: kept
+    assert.equal(businessMealVerdict(meal({ cost_account_id: REISE.id }), lists, read()), null)
+    const INTERN = { id: 28217, name: 'Bewirtung & Besprechung intern', purchasetaxaccounts: link(VST_INLAND, KEINE_VST) }
+    assert.equal(businessMealVerdict(meal({ cost_account_id: INTERN.id }), withCost(INTERN), read()), null)
+  })
+  test('(b) not on Claude’s own choice of a Bewirtung Steuerkonto without the reader’s restaurant (a supermarket, a delivery, catering — rule 7 sends only a restaurant to „Besprechungskosten“): kept, no note calling it a restaurant', () => {
+    assert.equal(businessMealVerdict(meal({ title: 'Mustermarkt – Besprechung' }), withCost(BEWIRTUNG_K), at('MUSTERMARKT 1234\\WIEN', { receipt: 'none' })), null)
+    assert.equal(businessMealVerdict(meal(), withCost(BEWIRTUNG_K), none), null)
+    assert.equal(businessMealVerdict(meal(), withCost(BEWIRTUNG_K), read({ isRestaurant: false })), null)
+    assert.equal(businessMealVerdict(meal({ cost_account_id: REPRAESENTATION.id }), withCost(REPRAESENTATION), none), null)
+  })
+  test('besprechungAccount: „Besprechungskosten“ (spaces and case aside) before any other „Besprechung…“ Steuerkonto, else the first of those; none: undefined', () => {
+    const raum = { id: 1, name: 'Besprechungsraum Miete' }
+    assert.equal(besprechungAccount([raum, { id: 2, name: 'besprechungs kosten' }])?.id, 2)
+    assert.equal(besprechungAccount([raum, { id: 3, name: 'Bewirtungskosten' }])?.id, 1)
+    assert.equal(besprechungAccount([{ id: 3, name: 'Bewirtungskosten' }]), undefined)
+    assert.equal(besprechungAccount(null), undefined)
   })
   test('no meal, no verdict: software, a private insurance, a gift on „Repräsentationsaufwand“, a car cost — even Claude’s „Bewirtung“ at a petrol station', () => {
     const shop = at('MUSTER SOFTWARE\\WIEN', { receipt: 'none' })
@@ -253,6 +270,21 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
     assert.equal(BUSINESS_MEAL_VAT_NOTE, ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
     assert.equal(businessMealVerdict(privateGuess(), lists, read({ vatShown: true, vatRates: [10], textAtu: 'ATU87654321' }))?.note, NOTE)
     assert.equal(businessMealVerdict(privateGuess({ country: 'DE', supplier_region: 'EU' }), lists, read({ vatShown: true, vatRates: [7, 19] }))?.note, NOTE)
+  })
+  test('(a) the VAT note only where the receipt’s VAT can be an Austrian restaurant’s, whatever region Claude gave (TAX-01): not under a foreign UID (the reader’s or Claude’s), a foreign address or vendor hint, or rates Austria does not have', () => {
+    const vat = (extra: VorsteuerFacts = {}) => read({ vatShown: true, vatRates: [10, 20], ...extra })
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ receiptVatin: 'FR12345678901' }))?.note, NOTE)
+    assert.equal(businessMealVerdict(privateGuess({ vatin: 'FR12345678901' }), lists, vat())?.note, NOTE)
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ receiptCountry: 'FR' }))?.note, NOTE)
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ hintCountry: 'DE' }))?.note, NOTE)
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ vatRates: [7, 19] }))?.note, NOTE)
+    // An Austrian address and hint, Austria's rates: the note
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ receiptCountry: 'AT', hintCountry: '' }))?.note, NOTE + BUSINESS_MEAL_VAT_NOTE)
+    // An ATU number the reader read or Claude gave: the UID verdict asks, no second note
+    assert.equal(businessMealVerdict(privateGuess(), lists, vat({ receiptVatin: 'ATU87654321' }))?.note, NOTE)
+    assert.equal(businessMealVerdict(privateGuess({ vatin: 'ATU87654321' }), lists, vat())?.note, NOTE)
+    // A rate on „Vorsteuer Inland“ already (Claude's mixed answer): nothing to enter
+    assert.equal(businessMealVerdict(privateGuess({ category: 'Bewirtung', purchasetax_account_id: VST_INLAND.id, tax_percent: 10 }), lists, vat())?.note, NOTE)
   })
 })
 

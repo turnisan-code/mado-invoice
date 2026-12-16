@@ -35,6 +35,7 @@ import type { ReceiptFacts } from '../receipt-facts'
 import { accountTaxRegion } from '../tax-accounts'
 import { BUSINESS_MEAL_VAT_NOTE, RESTAURANT_NO_RECEIPT_NOTE, besprechungMoveNote, businessMealNote } from '../expense-guards'
 import { buildExpenseBookingPayload, payloadContext } from '../booking-payload'
+import { lineReceiptOf } from '../ai-answer'
 import { OWN_BUSINESS_IBANS } from '../own-transfer'
 import { OWN_VATIN } from '../vatin'
 import { OWN_BUSINESS_DEBIT_NOTE as ANALYSE_BUSINESS_NOTE, ownAccountNote as analyseOwnAccountNote } from '../analyse'
@@ -1041,18 +1042,39 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
       [BESPRECHUNG.id, KEINE_VST.id, 0, 50, 'DE'])
     assert.equal(r.reasoning, `${MEAL_NOTE} ${MODEL}`)
   })
-  test('D21: Claude’s meal on „Bewirtungskosten“ → „Besprechungskosten“ where the year’s books have it, BA USt 100; kept where they don’t', () => {
-    const row = meal({ cost_account_id: BEWIRTUNG_K.id, purchasetax_account_id: KEINE_VST.id, tax_percent: 0, deductibility_amount_percent: 50, deductible_share: 0.5 })
-    const facts = classifierFacts({ transaction: wirtTx, invoiceText: null, receipt: { state: 'none' } })
+  test('D21: a restaurant the receipt reader read, Claude’s meal on „Bewirtungskosten“ → „Besprechungskosten“ where the year’s books have it, BA USt 100; kept where they don’t', () => {
+    const row = meal({ cost_account_id: BEWIRTUNG_K.id, tax_percent: 10, deductibility_amount_percent: 50, deductible_share: 0.5 })
+    const facts = classifierFacts({ transaction: wirtTx, invoiceText: null, receipt: readReceipt({ isRestaurant: true, vatLines: [{ vat_percent: 10 }, { vat_percent: 20 }] }) })
     const r = applyGuards(row, withBewirtung, facts)
     assert.equal(r.cost_account_id, BESPRECHUNG.id)
-    assert.equal(r.reasoning, `${RESTAURANT_NO_RECEIPT_NOTE} ${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')} ${MODEL}`)
+    assert.equal(r.reasoning, `${besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')} ${MODEL}`)
     const line = buildExpenseBookingPayload({ transaction: wirtTx, vendor: null, confidence: 0, title: r.title, status: 'needs_review', ai_suggested: r } as MatchedTransaction,
       {}, payloadContext(withBewirtung)).amounts[0]
     assert.deepEqual([line.costaccount, line.deductibility_amount_percent, line.deductibility_tax_percent], [BESPRECHUNG.id, '50.00', '100.00'])
     const noBesprechung = { ...withBewirtung, cost_accounts: withBewirtung.cost_accounts.filter(a => a.id !== BESPRECHUNG.id) }
     const kept = applyGuards(row, noBesprechung, facts)
-    assert.deepEqual([kept.cost_account_id, kept.reasoning], [BEWIRTUNG_K.id, `${RESTAURANT_NO_RECEIPT_NOTE} ${MODEL}`])
+    assert.deepEqual([kept.cost_account_id, kept.reasoning], [BEWIRTUNG_K.id, MODEL])
+  })
+  test('D21 keeps Claude’s own „Bewirtungskosten“ where nothing read a restaurant (rule 7 sends only a restaurant to „Besprechungskosten“): a supermarket bought for a meeting stays there, no note calling it a restaurant meal', () => {
+    const MARKT = 'MUSTERMARKT 1234\\WIEN'
+    const row = meal({ cost_account_id: BEWIRTUNG_K.id, title: 'Mustermarkt – Besprechung', deductibility_amount_percent: 50, deductible_share: 0.5 })
+    const r = applyGuards(row, withBewirtung, classifierFacts({ transaction: debit(MARKT, cardText(MARKT, '24,00'), 24), invoiceText: null, receipt: { state: 'none' } }))
+    assert.equal(r.cost_account_id, BEWIRTUNG_K.id)
+    assert.ok(!r.reasoning.includes(besprechungMoveNote('Bewirtungskosten', 'Besprechungskosten')), r.reasoning)
+  })
+  test('D21’s guard needs a sign of the meal in the answer: Claude’s plain „Privatentnahme“ at a restaurant without a Beleg (the 16 Dec Probelauf’s answer) stays the private checks’ — Mado reads no restaurant from the bank text, so the prompt’s rule 7 carries that case', () => {
+    const r = guard(privateMeal(), wirtTx, null, lineReceiptOf({ receipt_path: null }).facts)
+    assert.deepEqual([r.cost_account_id, r.category, r.deductibility_amount_percent, r.requires_invoice, r.uncertain],
+      [PRIVAT.id, 'Privatentnahme', 100, false, ['accounts', 'ba', 'private']])
+    assert.equal(r.reasoning, `${PRIVATE_GUESS_NOTE} ${MODEL}`)
+  })
+  test('D21 abroad, Claude’s private „Bewirtung“ still saying Austria: a Munich or a Paris receipt read with its UID → „Besprechungskosten“ at 0 % „Keine Vorsteuer“, and no note to enter its foreign VAT on „Vorsteuer Inland“', () => {
+    for (const [payee, vatin, rates] of [['MUSTERWIRT\\MUENCHEN', 'DE123456789', [7, 19]], ['BISTROT MUSTER\\PARIS', 'FR12345678901', [10, 20]]] as const) {
+      const r = guard(privateMeal({ category: 'Bewirtung' }), debit(payee, cardText(payee, '53,00'), 53), null,
+        readReceipt({ vatin, vatLines: rates.map(vat_percent => ({ vat_percent })) }))
+      assert.deepEqual([r.cost_account_id, r.purchasetax_account_id, r.tax_percent], [BESPRECHUNG.id, KEINE_VST.id, 0], payee)
+      assert.equal(r.reasoning, `${MEAL_NOTE} ${MODEL}`, payee)
+    }
   })
   test('D21 leaves what is no meal alone: Claude’s „Bewirtung“ at a petrol station stays the car verdict’s Privatentnahme, a private guess to the owner’s own account stays asked about', () => {
     const omv = applyGuards(meal({ cost_account_id: BEWIRTUNG_K.id, title: 'OMV Bistro' }), withBewirtung, classifierFacts({ transaction: omvTx, invoiceText: null, receipt: { state: 'none' } }))
@@ -1063,6 +1085,10 @@ describe('applyGuards — the Vorsteuer guards in the chain (PR „Vorsteuer“)
     const toFirm = 'Abbuchung Echtzeitüberweisung FE/900001034|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann e.U.|Private Auszahlung'
     const own = applyGuards(privateMeal({ category: 'Bewirtung' }), lists, { bankText: toFirm })
     assert.deepEqual([own.cost_account_id, own.reasoning], [PRIVAT.id, `${ownAccountNote('Konrad Testmann e.U.')} ${BEWIRTUNG} ${MODEL}`])
+    // An own transfer (booked by the fixed rule; should one reach the chain): no meal either
+    const transfer = applyGuards(privateMeal({ category: 'Bewirtung' }), lists, { bankText: wirtTx.reference, ownTransfer: true })
+    assert.equal(transfer.cost_account_id, PRIVAT.id)
+    assert.doesNotMatch(transfer.reasoning, /Besprechung/)
     // Claude's own Privatentnahme with nothing that says restaurant: still the private checks'
     const shop = guard(privateMeal({ title: 'Privatentnahme – Muster Spielwaren' }), debit('MUSTER SPIELWAREN\\WIEN', cardText('MUSTER SPIELWAREN\\WIEN', '36,00'), 36), null, { state: 'none' })
     assert.deepEqual([shop.cost_account_id, shop.reasoning], [PRIVAT.id, `${PRIVATE_GUESS_NOTE} ${MODEL}`])
