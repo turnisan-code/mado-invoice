@@ -156,3 +156,18 @@ export const dropPathOk = (p: unknown): p is string =>
   typeof p === 'string' && /^inbox\/[0-9a-f]{16}-(?!\.+$)(?!.*\.read\.json$)[^/\\]{1,140}$/i.test(p)
 // Its name as the page shows it
 export const inboxName = (path: string): string => path.replace(/^inbox\/[0-9a-f]{16}-/i, '')
+
+// D23 review: the inbox's PDFs, oldest first, read page by page — its reads (the sidecars) take a
+// place each, so one page of 100 shows only about 50 PDFs; at most `pages` pages. null: a page
+// could not be read
+export const INBOX_PAGE = 100
+export async function inboxPdfs(page: (offset: number) => Promise<readonly { name: string }[] | null>, pages = 20): Promise<string[] | null> {
+  const paths: string[] = []
+  for (let k = 0; k < pages; k++) {
+    const files = await page(k * INBOX_PAGE)
+    if (!files) return null
+    paths.push(...files.map(f => `inbox/${f.name}`).filter(dropPathOk))
+    if (files.length < INBOX_PAGE) break
+  }
+  return paths
+}

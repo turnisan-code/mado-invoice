@@ -48,6 +48,11 @@ describe('amazonRef — the order and the Zahlungsreferenz (D23)', () => {
     assert.deepEqual(pick(['303-1111111-2222222 AMZN Mktp DE MARKETPLACE|OG/000000700', 'x']), { order: '303-1111111-2222222', payRef: null })
     assert.deepEqual(pick(['303-1111111-2222222 AMZN Mktp DE 6ABCDEFGH|OG/000000700', 'x']), { order: '303-1111111-2222222', payRef: null })
     assert.deepEqual(pick(['AMZN Mktp DE 302-1111111-2222222|OG/000000700', 'x']), { order: '302-1111111-2222222', payRef: null })
+    // D23 review: digits only (a letter is needed), and 21 characters (never its first 20)
+    assert.deepEqual(pick(['303-1111111-2222222 AMZN Mktp DE 1234567890|OG/000000700', 'x']), { order: '303-1111111-2222222', payRef: null })
+    assert.deepEqual(pick(['303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM4NOPQ|OG/000000700', 'x']), { order: '303-1111111-2222222', payRef: null })
+    // 20 characters still are one
+    assert.deepEqual(pick(['303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM4NOP|OG/000000700', 'x']), { order: '303-1111111-2222222', payRef: '1ABCDE2FGHIJ3KLM4NOP' })
   })
 
   test('none: Amazon not named, Amazon Web Services, no order of Amazon\'s shape', () => {

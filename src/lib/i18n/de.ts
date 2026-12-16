@@ -1960,7 +1960,7 @@ export const de = {
       reason: {
         noMatch: 'keine offene Abbuchung mit dieser Bestellnr. oder diesem Betrag',
         ambiguous: 'mehrere Abbuchungen passen — bitte zuordnen',
-        amount: 'Bestellnr. passt, Betrag nicht',
+        amount: 'Bestell- oder Rechnungsnr. passt, Betrag nicht',
         onlyAmount: 'nur der Betrag stimmt — bitte zuordnen',
         parts: 'Teil von {line}: {count} Rechnungen ergeben zusammen den Betrag — Mado hängt einer Zeile nur einen Beleg an: zu einer PDF zusammenfügen, erneut ablegen, dann „Zu …“',
         creditNote: 'Gutschrift — Amazon-Erstattungen werden nicht hier gebucht',
@@ -1971,9 +1971,9 @@ export const de = {
         pages: 'über 10 Seiten',
         duplicate: 'hängt schon an {line}',
         taken: {
-          hasReceipt: 'Bestellnr. von {line} — die Zeile hat schon einen Beleg (dort entfernen, dann „Zu …“)',
-          booked: 'Bestellnr. von {line} — schon gebucht',
-          skipped: 'Bestellnr. von {line} — übersprungen',
+          hasReceipt: 'passt zu {line} — die Zeile hat schon einen Beleg (dort entfernen, dann „Erneut zuordnen“)',
+          booked: 'passt zu {line} — schon gebucht',
+          skipped: 'passt zu {line} — übersprungen',
         },
         booking: '{line} wird gerade gebucht — danach erneut zuordnen',
         changed: 'Zeile hat sich inzwischen geändert — erneut zuordnen',

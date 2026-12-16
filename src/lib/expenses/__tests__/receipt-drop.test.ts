@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { dropReceipt, DROP_TEXT, type DropDeps, type DropRequest, type InboxStorage } from '../receipt-drop'
-import { ReceiptError } from '../receipts'
+import { ReceiptError, type AccountGate } from '../receipts'
 import type { StoredLine } from '../lines'
 import type { PdfInvoiceData } from '../pdf-reader'
 import type { BankLineReceiptSearch } from '@/types'
@@ -112,7 +112,7 @@ function setup(w: Partial<World> = {}) {
     inbox,
     storage: { upload: async path => { log.uploads.push(path) }, remove: async paths => { log.removes.push(paths) } },
   }
-  const drop = (req: Partial<DropRequest> = {}, opts: { expensesFrom?: string | null } = {}) =>
+  const drop = (req: Partial<DropRequest> = {}, opts: { expensesFrom?: string | null; accountGate?: AccountGate } = {}) =>
     dropReceipt(db.client, { path: PATH, name: 'Rechnung Amazon.pdf', ...req }, deps, { expensesFrom: FROM, now: () => NOW, ...opts })
   return { world, steps, log, kept, drop, db }
 }
@@ -187,6 +187,30 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const s = setup()
     assert.deepEqual(await s.drop({ discard: true }, { expensesFrom: null }), { status: 'discarded' })
     assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE]], [], 0, 0])
+  })
+  test('D23 review: a debit Mado never books (no business account): „not_bookable“, nothing attached; the owner’s „Zu …“ on it: 409 „not_attachable“', async () => {
+    const gate: AccountGate = async () => 'Kein Geschäftskonto'
+    const s = setup()
+    const out = await s.drop({}, { accountGate: gate })
+    assert.deepEqual(out.status === 'open' && [out.reason, out.text], ['not_bookable', 'Kein Geschäftskonto'])
+    assert.deepEqual([s.steps.length, s.log.uploads, s.log.inboxRemoves], [0, [], []])
+    const owner = setup({ files: { [PATH]: bytesOf('amount') } })
+    await assert.rejects(owner.drop({ lineId: TEL_ID }, { accountGate: gate }), (err: unknown) => refusal('not_attachable', 409)(err) && (err as Error).message === 'Kein Geschäftskonto')
+    assert.deepEqual([owner.steps.length, owner.log.uploads], [0, []])
+  })
+  test('D23 review: an own transfer or a card issuer’s settlement is no candidate — not offered by its amount, refused on „Zu …“', async () => {
+    const OWN_ID = '55555555-5555-4555-8555-555555555555'
+    const CARD_ID = '66666666-6666-4666-8666-666666666666'
+    const lines = [
+      ...LINES(),
+      stored(OWN_ID, 'Abbuchung Echtzeitüberweisung FE/900001033|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Private Auszahlung', -23.45, '2026-07-16'),
+      stored(CARD_ID, 'PAYLIFE ABRECHNUNG VOM 18.10.2026            OG/900001022|BAWAATWWXXX AT121100000123456789 PayLife', -23.45, '2026-07-16'),
+    ]
+    const s = setup({ lines, files: { [PATH]: bytesOf('amount') } })
+    const out = await s.drop()
+    assert.deepEqual(out.status === 'open' && [out.reason, out.suggestions.map(x => x.lineId)], ['only_amount', [TEL_ID]])
+    for (const id of [OWN_ID, CARD_ID]) await assert.rejects(s.drop({ lineId: id }), refusal('not_candidate', 409), id)
+    assert.equal(s.steps.length, 0)
   })
   test('no PDF: said, never read', async () => {
     const s = setup({ files: { [PATH]: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) } })

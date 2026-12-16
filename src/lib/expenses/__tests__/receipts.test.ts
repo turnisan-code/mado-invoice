@@ -17,7 +17,7 @@ import {
   attachGmailCandidate, claimHolder, copyPath, ownReceipt, readHandPdf, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, setHandReceipt, storedName,
   HAND_TEXT, READ_TEXT, READER_MISSING, RECEIPT_TEXT, RECEIPT_TEXT_MAX, SEARCH_MAX_DURATION_S, type AttachDeps, type HandReadDeps,
 } from '../receipts'
-import { handReadOf, receiptSearchForPage } from '../receipt-state'
+import { handPdfLike, handReadable, handReadOf, receiptSearchForPage } from '../receipt-state'
 import { lineRow, receiptKept, storedFind } from '../lines'
 import { gmailAttachedNote, receiptDoubt } from '../receipt-match'
 import type { GmailReceiptDeps } from '../gmail-receipt'
@@ -732,6 +732,28 @@ describe('D23: receipt-state — a hand read is the line’s only while it is th
   test('a search kept only for a hand read is no Gmail search for the row (storedFind)', () => {
     assert.equal(storedFind({ ...HAND_ONLY, hand: handOf() }), null)
     assert.notEqual(storedFind({ ...HAND_ONLY, origin: undefined, hand: handOf() }), null)
+  })
+  test('D23 review: a PDF without „.pdf“ in its name is one — read as one, or not read yet and named as no image is', () => {
+    const named = (receipt_name: string, hand?: BankLineHandRead) => ({ receipt_path: HAND, receipt_name, receipt_search: hand ? { ...HAND_ONLY, hand } : null })
+    assert.equal(handPdfLike(named('Beleg.pdf')), true)
+    assert.equal(handPdfLike(named('Rechnung_Muster')), true)
+    assert.equal(handPdfLike(named('IMG_0001.JPG')), false)
+    assert.equal(handPdfLike(named('Foto.heic')), false)
+    // read: its bytes say
+    assert.equal(handPdfLike(named('Rechnung_Muster', handOf({ unread: 'failed', read: null }))), true)
+    assert.equal(handPdfLike(named('Beleg.pdf', handOf({ unread: 'not_pdf', read: null, text: null }))), false)
+  })
+  test('D23 review: „Beleg lesen“ reads a PDF not read yet or whose read failed — never on an account Mado never books, nor a Mado document’s money', () => {
+    const v = (line: object, o: { accountGate?: string | null; madoDocument?: string | null } = {}) => ({
+      line: { receipt_path: HAND, receipt_name: 'Rechnung_Muster', receipt_search: null, ...line }, accountGate: o.accountGate ?? null, madoDocument: o.madoDocument ?? null,
+    })
+    assert.equal(handReadable(v({})), true)
+    assert.equal(handReadable(v({ receipt_search: { ...HAND_ONLY, hand: handOf({ unread: 'failed', read: null }) } })), true)
+    assert.equal(handReadable(v({ receipt_search: { ...HAND_ONLY, hand: handOf() } })), false)
+    assert.equal(handReadable(v({ receipt_name: 'IMG_0001.jpg' })), false)
+    assert.equal(handReadable(v({}, { accountGate: 'kein Geschäftskonto' })), false)
+    assert.equal(handReadable(v({}, { madoDocument: 'Rechnung RE-2026-001' })), false)
+    assert.equal(handReadable(v({ receipt_path: null })), false)
   })
   test('receiptSearchForPage: the read’s text stays on the server, the rest goes to the page', () => {
     const page = receiptSearchForPage({ ...HAND_ONLY, hand: handOf() })

@@ -5,8 +5,9 @@
 // debit it belongs to (lib/expenses/receipt-drop.ts), two at a time; a PDF whose line changed
 // meanwhile is sent once more. What is not attached is listed with why and the debits it may
 // belong to („Zu …“, „Verwerfen“); several invoices of one debit are said as its parts. PDFs an
-// earlier visit left in the inbox are listed again („Erneut zuordnen“). While PDFs are being
-// assigned, „N buchen“ waits (onRunning); the lines are read again after each run (onDone).
+// earlier visit left in the inbox are listed again („Erneut zuordnen“) — and, without the reader
+// or the switch-over date, still listed to discard. While PDFs are being assigned, „N buchen“
+// waits (onRunning); the lines are read again after each run (onDone).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { FileUp, Loader2, RotateCcw, Trash2 } from 'lucide-react'
@@ -16,10 +17,13 @@ import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
-import { dropFiles, dropPathOk, inboxName, inboxPath, partsOf, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 
 interface Props {
+  // Whether Claude can read PDFs (ANTHROPIC_API_KEY): without it nothing is dropped — the inbox's
+  // PDFs are still listed, to discard (D23 review)
+  reader: boolean
   // The switch-over date: without it nothing is matched (the drop route's 409)
   switchFrom: string | null
   // A booking runs: nothing is dropped meanwhile
@@ -47,11 +51,12 @@ type Item = {
   refused?: 'not_pdf' | 'too_large'          // not taken by the page
 }
 
-// The PDFs in the inbox (at most 100, oldest first), its reads (sidecars) left out; null unread
-async function inboxPaths(): Promise<string[] | null> {
-  const { data, error } = await createClient().storage.from(BUCKET).list('inbox', { limit: 100, sortBy: { column: 'created_at', order: 'asc' } })
-  return error ? null : (data ?? []).map(f => `inbox/${f.name}`).filter(dropPathOk)
-}
+// The PDFs in the inbox, oldest first, its reads (sidecars) left out — page by page (D23 review);
+// null unread
+const inboxPaths = (): Promise<string[] | null> => inboxPdfs(async offset => {
+  const { data, error } = await createClient().storage.from(BUCKET).list('inbox', { limit: INBOX_PAGE, offset, sortBy: { column: 'created_at', order: 'asc' } })
+  return error ? null : data ?? []
+})
 
 const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 
@@ -69,8 +74,9 @@ const REASON_KEY: Partial<Record<DropOpen['reason'], DictKey>> = {
   pages: 'expenses.drop.reason.pages',
   changed: 'expenses.drop.reason.changed',
 }
-// The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice)
-const RETRY = new Set<DropOpen['reason']>(['changed', 'booking', 'unreadable'])
+// The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice);
+// D23 review: 'taken' too — once the line's Beleg is removed, its booking failed or it is open again
+const RETRY = new Set<DropOpen['reason']>(['changed', 'booking', 'unreadable', 'taken'])
 
 function reasonText(t: TFn, r: DropOpen): string {
   const key = REASON_KEY[r.reason]
@@ -91,7 +97,7 @@ async function failText(t: TFn, res: Response | null): Promise<string> {
   return apiErrorMessage(t, body)
 }
 
-export default function ReceiptDrop({ switchFrom, disabled, amazonWaiting, onRunning, onDone }: Props) {
+export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone }: Props) {
   const { t } = useT()
   const [items, setItems] = useState<Item[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -108,12 +114,13 @@ export default function ReceiptDrop({ switchFrom, disabled, amazonWaiting, onRun
     const paths = await inboxPaths()
     if (paths) setInbox(paths)
   }, [])
+  // D23 review: listed whatever the reader and the switch-over date — what was left there can
+  // always be discarded
   useEffect(() => {
-    if (!switchFrom) return
     let live = true
     void inboxPaths().then(paths => { if (live && paths) setInbox(paths) })
     return () => { live = false }
-  }, [switchFrom])
+  }, [])
 
   // One PDF to the drop route; an answer of a line changed meanwhile is asked once more
   type Posted = { result: DropResponse } | { error: string }
@@ -231,7 +238,40 @@ export default function ReceiptDrop({ switchFrom, disabled, amazonWaiting, onRun
   const leftovers = inbox.filter(p => !shown.has(p))
   const busy = disabled || running
 
+  // The inbox's PDFs this list does not show: assigned again, or discarded (D23 review: discarded
+  // also without the reader or the switch-over date)
+  const leftoverList = leftovers.length > 0 && (
+    <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-700 pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
+        {reader && switchFrom && (
+          <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
+            <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
+          </Button>
+        )}
+      </div>
+      <ul className="space-y-1">
+        {leftovers.map(path => (
+          <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
+            <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => void discard(path)}>
+              <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+
   const title = <h3 className="text-sm font-medium">{t('expenses.drop.title')}</h3>
+  if (!reader) {
+    return leftoverList ? (
+      <div className="rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-600 p-4 space-y-1">
+        {title}
+        {leftoverList}
+      </div>
+    ) : null
+  }
   if (!switchFrom) {
     return (
       <div className="rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-600 p-4 space-y-1">
@@ -239,6 +279,7 @@ export default function ReceiptDrop({ switchFrom, disabled, amazonWaiting, onRun
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {t('expenses.drop.noSwitch')} <Link href="/settings/rules" className="underline underline-offset-2">{t('statement.rulesLink')}</Link>
         </p>
+        {leftoverList}
       </div>
     )
   }
@@ -334,26 +375,7 @@ export default function ReceiptDrop({ switchFrom, disabled, amazonWaiting, onRun
         </ul>
       )}
 
-      {leftovers.length > 0 && (
-        <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-700 pt-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
-            <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
-              <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
-            </Button>
-          </div>
-          <ul className="space-y-1">
-            {leftovers.map(path => (
-              <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
-                <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
-                <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => void discard(path)}>
-                  <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {leftoverList}
     </div>
   )
 }

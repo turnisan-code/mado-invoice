@@ -509,6 +509,23 @@ describe('rankCandidates — the order Analyse reads in', () => {
   })
 })
 
+describe('D23 review: an Amazon debit’s order is a soft key — evidence, never a conflict', () => {
+  const tx = debit({ counterparty: 'AMAZON PAYMENTS EUROPE S.C.A', amount: 95.4, reference: '303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A' })
+  const order = { number: '303-1111111-2222222', keys: ['30311111112222222'] }
+  test('a seller’s invoice with its own number and not the order, the only PDF of the amount: attached by its amount', () => {
+    const seller = cand('msg-s1', { text: 'Muster Händler GmbH Rechnung RE-2026-0815 Gesamt 95,40 €', read: read({ amount: 95.4, invoice_number: 'RE-2026-0815' }) })
+    const pick = pickGmailReceipt([seller], [], ctx(tx, { order }))
+    assert.deepEqual([pick.chosen?.messageId, pick.check], ['msg-s1', 'amount'])
+  })
+  test('the order read as the invoice number of a scan (no text layer) proves it: of two PDFs of the amount, that one', () => {
+    const scan = cand('msg-s2', { text: '', read: read({ amount: 95.4, invoice_number: 'DE-30311111112222222-2026-1234' }) })
+    const other = cand('msg-s3', { text: 'Muster Händler GmbH Rechnung Gesamt 95,40 €', read: read({ amount: 95.4 }) })
+    const pick = pickGmailReceipt([other, scan], [], ctx(tx, { order }))
+    assert.deepEqual([pick.chosen?.messageId, pick.check], ['msg-s2', 'amount'])
+    assert.match(pick.note ?? '', /Bestellnr\. 303-1111111-2222222/)
+  })
+})
+
 describe('the run’s claims and limiter', () => {
   test('ReceiptClaims: all of a document’s keys or none; the owner; a failed row gives its receipts back', () => {
     const claims = new ReceiptClaims()

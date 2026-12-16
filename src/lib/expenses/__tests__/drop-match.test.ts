@@ -8,7 +8,9 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transactionOfCells } from '../csv-parser'
 import { rowLabel, type ReceiptRead } from '../receipt-match'
-import { dropFiles, inboxName, inboxPath, matchDrop, partsOf, storedName, type DropCandidate, type DropLineState, type DropResponse } from '../drop-match'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, matchDrop, partsOf, storedName, INBOX_PAGE, type DropCandidate, type DropLineState, type DropResponse } from '../drop-match'
+import { de } from '@/lib/i18n/de'
+import { en } from '@/lib/i18n/en'
 import { DROP_MAX_FILES, PDF_MAX_BYTES } from '../limits'
 import type { EasybankTransaction } from '../types'
 
@@ -147,5 +149,42 @@ describe('the files the page takes, and the inbox (D23)', () => {
     assert.equal(inboxPath('..', '0123456789abcdef'), 'inbox/0123456789abcdef-beleg.pdf')
     assert.equal(inboxPath('x.read.json', '0123456789abcdef'), 'inbox/0123456789abcdef-beleg.pdf')
     assert.equal(storedName('Rechnung 05/2026 (Kopie).pdf'), 'Rechnung_05_2026_Kopie_.pdf')
+  })
+})
+
+describe('D23 review: the inbox listed page by page — its reads take a place each', () => {
+  const pdf = (k: number) => `${k.toString(16).padStart(16, '0')}-Rechnung-${k}.pdf`
+  test('60 PDFs left with their 60 reads: two pages, all 60 listed, no read', async () => {
+    const objects = Array.from({ length: 60 }, (_, k) => [{ name: pdf(k) }, { name: `${pdf(k)}.read.json` }]).flat()
+    const offsets: number[] = []
+    const paths = await inboxPdfs(async offset => { offsets.push(offset); return objects.slice(offset, offset + INBOX_PAGE) })
+    assert.deepEqual(offsets, [0, INBOX_PAGE])
+    assert.deepEqual(paths, Array.from({ length: 60 }, (_, k) => `inbox/${pdf(k)}`))
+  })
+  test('a page that cannot be read: null; at most the pages asked for', async () => {
+    assert.equal(await inboxPdfs(async offset => (offset ? null : Array.from({ length: INBOX_PAGE }, (_, k) => ({ name: pdf(k) })))), null)
+    let calls = 0
+    const full = await inboxPdfs(async () => { calls++; return Array.from({ length: INBOX_PAGE }, (_, k) => ({ name: pdf(k) })) }, 3)
+    assert.deepEqual([calls, full?.length], [3, 3 * INBOX_PAGE])
+  })
+})
+
+describe('D23 review: a debit named by its bank text’s invoice number is said so — no „Bestellnr.“', () => {
+  test('the invoice number without the amount, or on a booked line: the texts name no order number', () => {
+    const t = line(TELEKOM)
+    const out = matchDrop(doc('Muster Telekom Rechnung 910000000123 Gesamt 30,00', read({ amount: 30 })), [t])
+    assert.deepEqual(out.kind === 'open' && [out.reason, out.suggestions.map(x => x.why)], ['amount', ['invoice']])
+    const booked = matchDrop(doc('Muster Telekom Rechnung 910000000123 Gesamt 23,45', read({ amount: 23.45 })), [line(TELEKOM, 'booked')])
+    assert.deepEqual(booked.kind === 'open' && [booked.reason, booked.taken?.state], ['taken', 'booked'])
+    for (const [lang, r] of [['de', de.expenses.drop.reason], ['en', en.expenses.drop.reason]] as const) {
+      assert.match(r.amount, lang === 'de' ? /Rechnungsnr\./ : /invoice number/, lang)
+      for (const text of [r.taken.hasReceipt, r.taken.booked, r.taken.skipped]) assert.doesNotMatch(text, /Bestellnr\.|order number/, `${lang}: ${text}`)
+    }
+  })
+  test('„taken“ with a Beleg on the line: the text points to „Erneut zuordnen“, the button the row shows', () => {
+    assert.match(de.expenses.drop.reason.taken.hasReceipt, /dann „Erneut zuordnen“\)$/)
+    assert.match(en.expenses.drop.reason.taken.hasReceipt, /then “Assign again”\)$/)
+    assert.equal(de.expenses.drop.retryAll, 'Erneut zuordnen')
+    assert.equal(en.expenses.drop.retryAll, 'Assign again')
   })
 })

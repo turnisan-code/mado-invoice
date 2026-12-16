@@ -654,6 +654,12 @@ describe('refundReason — an Amazon refund (D23)', () => {
       // no account printed: the counterparty is the Amazon line, but another line names someone
       'Muster Studio GmbH|303-1111111-2222222 AMZN Mktp DE',
       'Gutschrift SEPA-Überweisung FE/000000123|GIBAATWWXXX AT611904300234573201|Muster Studio GmbH|Weiterverrechnung 303-1111111-2222222 AMZN Mktp DE',
+      // D23 review: a purpose that starts with „Amazon“ and names the order is no payer — after a
+      // nameless account, or read as the counterparty with none printed
+      'Gutschrift|GIBAATWWXXX AT611904300234573201|Amazon Bestellung 303-1111111-2222222 weiterverrechnet',
+      'Muster Studio GmbH|Amazon 303-1111111-2222222 weiterverrechnet',
+      // „Amazonas …“ is not Amazon
+      'Gutschrift|GIBAATWWXXX AT611904300234573201 Amazonas Reisen GmbH|Storno Buchung 303-1111111-2222222',
     ]) {
       assert.equal(reason(text), null, text)
       assert.equal(amazonRefundOrder(amazonCredit(text)), null, text)

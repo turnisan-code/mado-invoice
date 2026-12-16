@@ -38,7 +38,7 @@ import { formatDate, formatMoney } from '@/lib/utils/document'
 import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
-import { handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
+import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
@@ -54,7 +54,7 @@ import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, ownerDecided
 import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
-  gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
+  copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 
 interface Props {
@@ -411,12 +411,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     return false
   }
 
-  async function patch(id: string, body: unknown): Promise<boolean> {
+  // The PATCH's answer (null: none came), a failure said
+  async function patchRes(id: string, body: unknown): Promise<Response | null> {
     const res = await fetch(`/api/bank-lines/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
-    if (res?.ok) return true
-    toast.error(await failText(t, res))
-    return false
+    if (!res?.ok) toast.error(await failText(t, res))
+    return res
   }
+  const patch = async (id: string, body: unknown): Promise<boolean> => !!(await patchRes(id, body))?.ok
 
   // The lines acted on saved first; a change that cannot be saved stops what was asked, and the
   // line is named
@@ -470,11 +471,16 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
     let attached = false
     if (error) toast.error(t('expenses.receiptFailed', { error: error.message }))
-    else if (await saved([id]) && await patch(id, { receipt: { path, name: file.name } })) {
-      attached = true
-      if (old && old !== path) await bucket.remove([old])
-      await onChanged()
-    } else await bucket.remove([path])
+    else if (!await saved([id])) await bucket.remove([path])
+    else {
+      const res = await patchRes(id, { receipt: { path, name: file.name } })
+      attached = !!res?.ok
+      if (attached && old && old !== path) await bucket.remove([old])
+      // D23 review: the copy goes only on a refusal; no answer or a 5xx may have set it on the
+      // line — it stays, and the line read again shows which Beleg it has
+      if (!attached && copyRefused(res)) await bucket.remove([path])
+      else await onChanged()
+    }
     setBusy(false)
     if (attached && isPdfFile(file) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
       && !bookedPrivately(p.row as MatchedTransaction, p.typed, p.lists)) void readReceipt(id, { auto: true })
@@ -859,13 +865,14 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // fragen“; the line open or not saved: once it is closed and saved.
   useEffect(() => {
     if (kind !== 'expense' || !claudeReady || uidMissing) return
-    const due = prepared.filter(p => readThisVisit.current.has(p.v.line.id) && rereadDue(p.v, p.row) && !REREAD_ASKED.has(rereadKey(p.v))
+    const switchFrom = gmail?.switchFrom ?? null
+    const due = prepared.filter(p => readThisVisit.current.has(p.v.line.id) && rereadDue(p.v, p.row, switchFrom) && !REREAD_ASKED.has(rereadKey(p.v))
       && !searching[p.v.line.id] && !asking[p.v.line.id] && !reading[p.v.line.id] && !ownersLine(p.v.line.id))
     if (!due.length) return
     const keys = new Map(due.map(p => [p.v.line.id, rereadKey(p.v)]))
     for (const key of keys.values()) REREAD_ASKED.add(key)
     queueMicrotask(() => askAuto([...keys.keys()], { reread: keys }))
-  }, [kind, claudeReady, uidMissing, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
+  }, [kind, claudeReady, uidMissing, gmail?.switchFrom, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
 
   // D23: a drop's run is over — the lines its PDFs were attached to count as read on this visit (asked
   // about again by the effect above, once their answer is outdated), then the lines are read again
@@ -1134,8 +1141,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const handRead = hand ? handReadOf(v.line) : null
     const handTag = !hand ? null
       : handRead ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
-      : !/\.pdf$/i.test(v.line.receipt_name ?? '') ? t('expenses.receiptPhoto') : null
-    const canRead = hand && (!handRead || handRead.unread === 'failed') && /\.pdf$/i.test(v.line.receipt_name ?? '') && !!gmail?.reader
+      : !handPdfLike(v.line) ? t('expenses.receiptPhoto') : null
+    const canRead = handReadable(v) && !!gmail?.reader
       && v.line.status === 'open' && !p.pendingLine && (!!reading[v.line.id] || !locked)
 
     return (
@@ -1496,9 +1503,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23: „Belege ablegen“, with Claude's reader (it reads every PDF); the Amazon debits D14 leaves
   // until their Beleg is there
   const switchFrom = gmail?.switchFrom ?? null
-  const drop = kind === 'expense' && gmail?.reader && (
-    <div className="px-4 sm:px-6">
-      <ReceiptDrop switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
+  // D23 review: also without the reader — the inbox's PDFs are listed to discard (none: nothing shown)
+  const drop = kind === 'expense' && (
+    <div className="px-4 sm:px-6 empty:hidden">
+      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
         amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} />
     </div>
   )

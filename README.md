@@ -497,7 +497,7 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **A PDF uploaded on a line is read as one from Gmail is:** its text layer, then Claude Opus 5.5
     (total, invoice number and date, the seller's UID, what the document is).
     - Claude's suggestion then reads its text. A suggestion given before goes „veraltet“, and the
-      page asks again unless you decided the line yourself.
+      page asks again (from the switch-over date on) unless you decided the line yourself.
     - An invoice number is kept only if the PDF prints it whole.
     - A photo is kept but not read. „Beleg lesen“ reads a PDF uploaded earlier. A line booked on a
       Privatentnahme is not read by itself.
@@ -509,7 +509,7 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       on it and whose amount is its total.
     - Any other PDF is listed with the lines it may belong to, to assign („Zu …“) or discard.
       Unassigned PDFs stay in Mado's private storage and are listed again on the page until
-      discarded.
+      discarded, also without the PDF reader or the switch-over date.
     - One PDF goes to one line only.
     - Several invoices for one debit are said; merge them into one PDF first.
     - While PDFs are being assigned, „N buchen“ waits.

@@ -381,16 +381,20 @@ function otherPayer(tx: CreditText): string {
 // account line's text, else the line after it — starts with AMAZON/AMZN. With no account printed (card rows,
 // another bank's export): the counterparty does, or the counterparty is the bank's own Amazon line
 // („<order> AMZN …“) and no other line names anyone. A client passing a purchase on is revenue.
-const AMAZON_PAYER = /^(?:AMAZON|AMZN)/i
+// D23 review: AMAZON as a word („AMAZON.DE“, not „Amazonas …“); a text that names an order is a
+// purpose, no payer („Amazon Bestellung 303-… weiterverrechnet“ after a nameless account).
+const AMAZON_PAYER = /^(?:AMAZON(?![A-Za-z])|AMZN)/i
+const ORDER_NAMED = /(?:\d{3}|D\d{2})-\d{7}-\d{7}/i
+const amazonPayer = (s: string) => AMAZON_PAYER.test(s) && !ORDER_NAMED.test(s)
 const AMAZON_BANK_LINE = /^(?:\d{3}|D\d{2})-\d{7}-\d{7}\s+AMZN/i
 export function amazonRefundOrder(tx: CreditText): string | null {
   const text = creditTextOf(tx)
   const ref = amazonRef([text, tx.counterparty])
   if (!ref) return null
   const r = payerReadingOf(tx)
-  if (r.printed) return AMAZON_PAYER.test((r.payer || r.holderText || r.next).trim()) ? ref.order : null
+  if (r.printed) return amazonPayer((r.payer || r.holderText || r.next).trim()) ? ref.order : null
   const cp = (tx.counterparty || '').trim()
-  if (AMAZON_PAYER.test(cp)) return ref.order
+  if (amazonPayer(cp)) return ref.order
   const others = text.split('|').map(l => l.trim()).filter(l => l && l !== cp)
   return AMAZON_BANK_LINE.test(cp) && others.every(l => isReferenceLine(l)) ? ref.order : null
 }

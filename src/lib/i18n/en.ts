@@ -1961,7 +1961,7 @@ export const en = {
       reason: {
         noMatch: 'no open debit with this order number or amount',
         ambiguous: 'several debits match — please assign',
-        amount: 'order number matches, amount does not',
+        amount: 'order or invoice number matches, amount does not',
         onlyAmount: 'only the amount matches — please assign',
         parts: 'Part of {line}: {count} invoices add up to the amount — a line takes one receipt: merge them into one PDF, drop it again, then “To …”',
         creditNote: 'credit note — Amazon refunds are not booked here',
@@ -1972,9 +1972,9 @@ export const en = {
         pages: 'over 10 pages',
         duplicate: 'already attached to {line}',
         taken: {
-          hasReceipt: 'order number of {line} — it already has a receipt (remove it there, then “To …”)',
-          booked: 'order number of {line} — already booked',
-          skipped: 'order number of {line} — skipped',
+          hasReceipt: 'matches {line} — it already has a receipt (remove it there, then “Assign again”)',
+          booked: 'matches {line} — already booked',
+          skipped: 'matches {line} — skipped',
         },
         booking: '{line} is being booked — assign again afterwards',
         changed: 'the line changed meanwhile — assign again',

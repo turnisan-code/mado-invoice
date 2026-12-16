@@ -4,7 +4,10 @@
 // and the asks a list did not live to see end. Made-up times only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS } from '../statement-page'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS } from '../statement-page'
 import { SEARCH_MAX_DURATION_S } from '../receipts'
 import { CLASSIFY_MAX_DURATION_S } from '../classify'
 
@@ -162,5 +165,23 @@ describe('the asks a list did not live to see end', () => {
 
   test('the time covers the classify route’s', () => {
     assert.ok(ASK_FLIGHT_MS > CLASSIFY_MAX_DURATION_S * 1000)
+  })
+})
+
+describe('D23 review: a Beleg uploaded on a line is removed again only when the line surely does not hold it', () => {
+  test('a refusal (4xx) removes it; no answer or a 5xx may have set it on the line, and it stays', () => {
+    for (const status of [400, 401, 404, 409]) assert.equal(copyRefused({ status }), true, String(status))
+    // the connection dropped after the server set it, its last query failed, a gateway timed out
+    assert.equal(copyRefused(null), false)
+    for (const status of [500, 502, 504]) assert.equal(copyRefused({ status }), false, String(status))
+    assert.equal(copyRefused({ status: 200 }), false)
+  })
+  test('the page: the new copy goes only on such a refusal, else the lines are read again', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    const upload = page.slice(page.indexOf('async function uploadReceipt('), page.indexOf('async function readReceipt('))
+    assert.match(upload, /else if \(!await saved\(\[id\]\)\) await bucket\.remove\(\[path\]\)\n/)
+    assert.match(upload, /if \(!attached && copyRefused\(res\)\) await bucket\.remove\(\[path\]\)\n\s+else await onChanged\(\)/)
+    // no other removal of the new copy
+    assert.equal(upload.split('bucket.remove([path])').length - 1, 2)
   })
 })

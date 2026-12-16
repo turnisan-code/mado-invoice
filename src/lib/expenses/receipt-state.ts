@@ -17,6 +17,24 @@ export const handReceipt = (line: ReceiptLine): boolean =>
 export const handReadOf = (line: ReceiptLine): BankLineHandRead | null =>
   handReceipt(line) && line.receipt_search?.hand?.path === line.receipt_path ? line.receipt_search?.hand ?? null : null
 
+// D23 review: whether a Beleg by hand may be a PDF — Mado read it as one, or (not read yet) its
+// name is no image's: a PDF saved without „.pdf“ is one too (the read route sniffs its bytes)
+const PHOTO_NAME = /\.(?:jpe?g|png|gif|heic|heif|webp|avif|bmp|tiff?)$/i
+export const handPdfLike = (line: ReceiptLine & Partial<Pick<BankLine, 'receipt_name'>>): boolean => {
+  const read = handReadOf(line)
+  return read ? read.unread !== 'not_pdf' : !PHOTO_NAME.test(line.receipt_name ?? '')
+}
+
+// D23 review: whether „Beleg lesen“ can read the line's Beleg as the read route takes it
+// (receipts.ts readHandReceipt): one by hand, not read or its read failed, a PDF as far as the page
+// can tell — not on an account Mado never books, nor a Mado document's money
+export const handReadable = (v: {
+  line: ReceiptLine & Partial<Pick<BankLine, 'receipt_name'>>; accountGate: string | null; madoDocument: string | null
+}): boolean => {
+  const read = handReadOf(v.line)
+  return handReceipt(v.line) && (!read || read.unread === 'failed') && handPdfLike(v.line) && !v.accountGate && !v.madoDocument
+}
+
 // A search as the page gets it: the receipt's text and its e-mail's stay on the server (D23: a
 // hand read's text too)
 export function receiptSearchForPage(s: BankLineReceiptSearch | null): BankLineReceiptSearch | null {

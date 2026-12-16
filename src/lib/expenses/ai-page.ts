@@ -67,10 +67,12 @@ export const amazonWaiting = (v: AiLine, row: Row, switchFrom: string | null | u
  * D23: whether the page asks Claude again about a line whose Beleg Mado read on this visit (owner
  * decision 1): one Claude can be asked about, with a Beleg, never answered, answered before the
  * read (outdated), or whose last ask failed and may be asked again by itself. A normal ask: the
- * route's `auto` takes only lines without an answer.
+ * route's `auto` takes only lines without an answer. D23 review: from the switch-over date on, as
+ * D14 — before it (or with none) Claude is asked only on „KI fragen“, as the route says.
  */
-export function rereadDue(v: AiLine, row: Row): boolean {
-  return aiAskable(v, row) && !!v.line.receipt_path && (!v.ai || v.ai.outdated || (!!v.ai.error && v.ai.autoAsk !== false))
+export function rereadDue(v: AiLine, row: Row, switchFrom: string | null | undefined): boolean {
+  return aiAskable(v, row) && !!switchFrom && String(v.line.booked_on) >= switchFrom && !!v.line.receipt_path
+    && (!v.ai || v.ai.outdated || (!!v.ai.error && v.ai.autoAsk !== false))
 }
 
 /**
