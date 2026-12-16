@@ -109,7 +109,9 @@ export function buildExpenseBookingPayload(
   // account books „Keine Vorsteuer“ when that is what the row books anyway, or the row
   // is domestic — as a single line does. On a foreign row it keeps the row's account:
   // a reverse charge at 0 % or a missing Vorsteuerkonto is then reported, not booked as
-  // no Vorsteuer. (The generated Trinkgeld and Bankspesen lines name their own.)
+  // no Vorsteuer. (The generated Trinkgeld and Bankspesen lines name their own.) BA
+  // Betrag and BA USt: the line's own, else the row's on its Steuerkonto (lineDefaults;
+  // a restaurant's lines 50 / 100, D21 review).
   const zeroRateAccount = d.purchasetaxAccountId === ctx.keineVorsteuerId || isDomestic(d.country)
     ? ctx.keineVorsteuerId
     : (d.purchasetaxAccountId || undefined)

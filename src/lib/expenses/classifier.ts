@@ -14,6 +14,9 @@
 //   the user message;
 // - TRANSAKTION names the payee (decision D15: „Empfänger (Name)“), and a payment whose purpose
 //   cannot be read is a business expense to that payee, never guessed private;
+// - a payment at a restaurant, café, bar or Imbiss is a business meal on „Besprechungskosten“ at
+//   BA Betrag 50 %, never private, not unsure of private or BA for that (decision D21, 16 Dec 2026:
+//   every line is on the business account; the owner sets „Privatentnahme“ by hand when it was);
 // - one „certainty“ became one flag per part of the answer (Bookmatic audit P0-5): `uncertain`;
 // - Haiku's free-text JSON with a prefilled „{“ and a retry at a higher temperature became a
 //   structured output of Opus 5.5 at low effort, with Anthropic's server-side refusal fallback,
@@ -242,9 +245,12 @@ export const ANSWER_FIELD_NOTES = {
 export const UNCERTAIN_NOTES: Record<UncertainPart, string> = {
   accounts: 'true, wenn Steuerkonto oder Vorsteuerkonto unsicher sind: der Lieferant oder sein Land ist unklar, mehrere Konten wären gleichermaßen plausibel, es gibt kein passendes Vorsteuerkonto, ein Anlagenkonto (Regel 8), eine Umbuchung auf das andere Geschäftskonto (Regel 1), der Zweck ist nicht lesbar (Regel 1), der SONDERFALL (Software/Online-Dienst eines Drittland-Lieferanten mit ausgewiesener Steuer), sonst jeder andere Zweifel an einem der beiden Konten; sonst false',
   vat_rate: 'true, wenn tax_percent unsicher ist: kein RECHNUNGSTEXT, obwohl ein Beleg angehängt war, ein Restaurant ohne RECHNUNGSTEXT (Regel 7), ein Mietwagen oder Carsharing (REGEL 0d b: Elektroauto?) oder der SONDERFALL; sonst false',
-  ba: 'true, wenn deductibility_amount_percent unsicher ist: ein geschätzter privater Anteil (z.B. Telefon, Internet, ein anteilig privates Abo) oder ob eine Bewirtung ein Geschäftsessen war (50 %); sonst false',
+  // D21: whether a restaurant meal was a business meal is no doubt of BA Betrag or of private: it is
+  // one (Regel 7), and the owner says when it was not (Bookmatic asked „ob eine Bewirtung ein
+  // Geschäftsessen war“ here)
+  ba: 'true, wenn deductibility_amount_percent unsicher ist: ein geschätzter privater Anteil (z.B. Telefon, Internet, ein anteilig privates Abo); nicht bei einem Restaurant (Regel 7: ein Geschäftsessen, 50 %); sonst false',
   receipt_needed: 'true, wenn unsicher ist, ob ein Beleg nötig ist (requires_invoice): z.B. ob eine laufende Zahlung Miete, Sozialversicherung oder Steuer ist (kein Beleg) oder ein Einkauf (Beleg); sonst false',
-  private: 'true, wenn unsicher ist, ob die Zahlung privat oder betrieblich ist: du stufst sie als privat ein, ohne dass ihr Zweck eindeutig privat ist, Kfz-Kosten fürs eigene Auto (REGEL 0d a), ein Mietwagen oder Carsharing (REGEL 0d b: privat genutzt?) oder eine Überweisung auf ein eigenes Konto, die dich trotzdem erreicht (Regel 1); sonst false',
+  private: 'true, wenn unsicher ist, ob die Zahlung privat oder betrieblich ist: du stufst sie als privat ein, ohne dass ihr Zweck eindeutig privat ist, Kfz-Kosten fürs eigene Auto (REGEL 0d a), ein Mietwagen oder Carsharing (REGEL 0d b: privat genutzt?) oder eine Überweisung auf ein eigenes Konto, die dich trotzdem erreicht (Regel 1); nicht bei einem Restaurant (Regel 7: ein Geschäftsessen); sonst false',
 }
 
 // The answer's shape, as the API holds Claude to it: every field required, the account ids
@@ -330,7 +336,10 @@ function answerSection(owner: PromptOwner): string {
   ].join('\n')
 }
 
-// The rules, Bookmatic's KLASSIFIZIERUNGSREGELN 1–8 with REGEL 0–0d, and the answer's fields
+// The rules, Bookmatic's KLASSIFIZIERUNGSREGELN 1–8 with REGEL 0–0d, and the answer's fields.
+// Mado's own: rule 7's GESCHÄFTSESSEN and rule 1's restaurant sentence (D21, 16 Dec 2026: a
+// restaurant paid from the business account is a Besprechung, never guessed private; rule 7's tax
+// part stays Bookmatic's)
 function rulesBlock(owner: PromptOwner, vendorHintsBlock: string): string {
   const holder = owner.name ? ` (Inhaber des Gegenkontos: ${owner.name})` : ''
   const businessAccounts = owner.businessIbans.length
@@ -344,7 +353,7 @@ KLASSIFIZIERUNGSREGELN:
 1. PRIVATE ZAHLUNGEN (requires_invoice: false, keine Rechnung nötig):
    - Überweisungen auf eigene Konten des Nutzers${holder} bucht die App selbst, bevor du gefragt wirst. Erreicht dich trotzdem eine: title = "Privatentnahme" und uncertain.private = true.${businessAccounts} Eine Überweisung an eine ANDERE Person ist kein Hinweis auf privat — viele Lieferanten sind Einzelpersonen.
    - Eine IBAN oder ein BIC im Buchungstext sagt NICHTS darüber, ob eine Zahlung privat ist — fast jede Überweisung und Lastschrift zeigt IBAN und BIC der Gegenseite.
-   - Privat ist eine Zahlung, wenn ihr ZWECK privat ist: private Versicherungen (Kranken-, Zusatz-, Brillen-/Nulltarif-, Unfall-, Lebens-, Haushalts-, private Rechtsschutzversicherung), Spenden, private Einkäufe, oder der Verwendungszweck nennt die Zahlung selbst privat (z.B. "Private Auszahlung") — ein Name wie "…Privatuniversität", "Privatklinik" oder "Privatbank" zählt nicht.
+   - Privat ist eine Zahlung, wenn ihr ZWECK privat ist: private Versicherungen (Kranken-, Zusatz-, Brillen-/Nulltarif-, Unfall-, Lebens-, Haushalts-, private Rechtsschutzversicherung), Spenden, private Einkäufe, oder der Verwendungszweck nennt die Zahlung selbst privat (z.B. "Private Auszahlung") — ein Name wie "…Privatuniversität", "Privatklinik" oder "Privatbank" zählt nicht. Essen oder Trinken in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss ist NIE privat, auch nicht ein einzelnes Mittagessen an einem Wochentag: das ist ein Geschäftsessen (Regel 7).
    - Dann: title = "Privatentnahme", category = "Privatentnahme" → Steuerkonto: das Konto namens "Privatentnahmen (allgemein)" aus der Kontenliste
    - USt-Konto: das Konto namens "Keine Vorsteuer" aus der Vorsteuerkonten-Liste (purchasetax_account_id auf dessen ID setzen, NICHT 0)
    - tax_percent: 0, requires_invoice: false
@@ -527,6 +536,7 @@ ${vendorHintsBlock}
    ausgewiesener Steuer, bitte manuell prüfen".
 
 7. Bewirtung (Restaurants): 50% abzugsfähig, deductibility_amount_percent = 50. Steuer: Restaurant in Österreich → REGEL 0; Restaurant im Ausland → REGEL 0c (0 %, "Keine Vorsteuer"), nie Reverse Charge. Ohne RECHNUNGSTEXT (kein Beleg) keine Steuersätze raten: tax_percent = 0, "Keine Vorsteuer", uncertain.vat_rate = true — die Sätze (Speisen 10 %, Getränke 20 %, Trinkgeld 0 %) kommen vom Beleg.
+   GESCHÄFTSESSEN: Jede Zahlung hier geht vom Geschäftskonto ab (mit der Geschäftskarte oder per Überweisung). Eine Zahlung in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss (Essen oder Trinken vor Ort — kein Supermarkt; kein Lieferdienst und keine Essenszustellung, auch wenn der Text das Restaurant nennt) ist ein Geschäftsessen (Besprechung): category = "Bewirtung", cost_account_id = das Konto namens "Besprechungskosten" aus der Kontenliste (gibt es keines, ein Bewirtungskonto wie "Bewirtungskosten"), deductibility_amount_percent = 50, requires_invoice = true. NIE "Privatentnahme", auch nicht für ein einzelnes Mittagessen an einem Wochentag; deshalb uncertain.private = false und uncertain.ba = false (war es privat, wählt der Nutzer selbst "Privatentnahmen (allgemein)"). Die Steuer wie oben. Ein Restaurant erkennst du am Empfänger und am Buchungstext (z.B. "Restaurant", "Gasthaus", "Gasthof", "Beisl", "Wirt", "Café", "Bar", "Bistro", "Pizzeria", "Trattoria", "Sushi", "Asian", "Kebab", "Imbiss") und an deinem Wissen über den Namen. Bist du nicht sicher, ob der Empfänger überhaupt ein Restaurant ist, gelten die übrigen Regeln wie bisher (Zweifel am Konto: uncertain.accounts = true).
 
 8. ANLAGEN: Konten wie "Betriebs- und Geschäftsausstattung" oder "… (Abschreibung)" nur für einen
    Gegenstand mit Anschaffungskosten über 1.000 € (netto; brutto, wenn die Vorsteuer nicht

@@ -348,8 +348,9 @@ directly):
   is a Privatentnahme by a fixed rule, a card issuer's settlement follows its own; a debit the
   Buchungsregeln recognise is booked on the rule's accounts; any other is filled in by hand
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
-  UID, country, split lines). A Beleg can be uploaded per line (private `receipts` bucket) and is
-  attached to the booking. „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
+  UID, country, split lines — each booked at the row's BA Betrag and BA USt, a restaurant's at
+  50 / 100). A Beleg can be uploaded per line (private `receipts` bucket) and is attached to the
+  booking. „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
 
@@ -443,10 +444,10 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   Claude. Booking and the statement page always read the lists afresh, so the guards check each
   answer against the current lists.
 - **Kept:** Claude's answer as it came (`bank_lines.ai_answer`, `20261202_ai_suggestions.sql`).
-  Bookmatic's 14 guards, in its order, run every time the row is built, so a new rule, vendor hint
-  or account list applies without asking again. An answer whose line changed (its cells, its year
-  or the receipt text Claude read) shows no suggestion, only „KI-Vorschlag veraltet — erneut
-  fragen“.
+  Mado's restaurant guard (D21) and then Bookmatic's 14 guards, in its order, run every time the
+  row is built, so a new rule, vendor hint or account list applies without asking again. An answer
+  whose line changed (its cells, its year or the receipt text Claude read) shows no suggestion,
+  only „KI-Vorschlag veraltet — erneut fragen“.
 - **Never „Bereit“:** a row with Claude's suggestion shows:
   - „Unsicher“ on each field Claude was unsure of;
   - its reasoning;
@@ -458,6 +459,17 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   Steuerkonto needs a Beleg, or the owner's „Ohne Beleg buchen“. Otherwise the booking refuses it,
   and it is posted only together with its Beleg. The fact guards check Buchungsregel rows too, as
   notes (D20).
+- **Restaurants (D21):** a payment at a restaurant, café, bar or Imbiss (eaten or drunk there; not
+  a supermarket or a delivery) is a business meal: „Besprechungskosten“, BA Betrag 50 %, BA USt
+  100 %, Beleg needed, never a Privatentnahme. Claude is told so, and this rests on Claude: Mado
+  does not tell a restaurant from the bank text itself. A guard, with a note, turns an answer that
+  names the meal (category „Bewirtung“ or a Bewirtung Steuerkonto) but books it private into the
+  business meal. Claude's plain „Privatentnahme“ stays one, with the private note. A meal Claude
+  books on another Bewirtung Steuerkonto (category „Bewirtung“ or e.g. „Bewirtungskosten“; not
+  „Repräsentation“ alone, which holds gifts too) moves to „Besprechungskosten“ (only an account of
+  that name; without one it stays), with a note that says only that („Bewirtung als Besprechung
+  vorgeschlagen“) and how to undo it. A Steuerkonto the owner set stays. If it was private, pick
+  „Privatentnahmen (allgemein)“ by hand.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7
