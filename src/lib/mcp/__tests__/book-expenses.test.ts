@@ -591,6 +591,52 @@ describe('9d review: a Beleg the run did not attach is attached on the approval 
   })
 })
 
+// D24 (3/3): a Beleg the storage fails to give, as the run says it — the bucket's own loader
+// (lib/expenses/receipt-load.ts) on a stand-in of supabase-js's storage that fails every download
+const storageDown = (db: ReturnType<typeof setup>) => {
+  const downloads: string[] = []
+  const error = Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
+  ;(db.client as unknown as { storage: unknown }).storage = {
+    from: (bucket: string) => ({ download: async (path: string) => { downloads.push(`${bucket}/${path}`); return { data: null, error } } }),
+  }
+  return downloads
+}
+
+describe('D24 (3/3): a Beleg the storage fails to give, as the run says it', () => {
+  test('a line whose Beleg must go with the post: not booked, „receipt_load_failed“ with the storage\'s words and „später erneut buchen“; a copy not there „Beleg neu anhängen“', () => {
+    const reason = LINE_TEXT.receiptLoadFailed('503 Service Unavailable')
+    assert.deepEqual(lineOutcome({ id: L_RENT, status: 'error', error: reason, code: 'receipt_load_failed', reason: '503 Service Unavailable' }), {
+      id: L_RENT, status: 'not_booked', code: 'receipt_load_failed', reason,
+    })
+    assert.equal(reason, 'Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: 503 Service Unavailable) — nichts gebucht: später erneut buchen')
+    // A copy not there: attach it again
+    assert.deepEqual(lineOutcome({ id: L_RENT, status: 'error', error: LINE_TEXT.receiptUnavailable('nicht gefunden'), code: 'receipt_unavailable', reason: 'nicht gefunden' }), {
+      id: L_RENT, status: 'not_booked', code: 'receipt_unavailable', reason: 'Der Beleg lässt sich nicht anhängen (nicht gefunden) — nichts gebucht: Beleg neu anhängen, dann buchen',
+    })
+  })
+
+  test('a Buchungsregel\'s Beleg after the post: booked, its Beleg not attached with the storage\'s words, „Beleg anhängen“ on the card', async () => {
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const rent = { ...RENT, receipt_path: `${L_RENT}/beleg.pdf`, receipt_name: 'beleg.pdf' }
+      const { args } = await prepared({ lines: [rent] }, [L_RENT])
+      sent = []
+      const db = setup({ lines: [rent] })
+      const downloads = storageDown(db)
+      const outcome = await bookExpensesAction.execute(service(db), args)
+      const [line] = (outcome.data as { lines: Record<string, unknown>[] }).lines
+      assert.equal(line.status, 'booked')
+      assert.equal(line.receipt_error, 'Beleg nicht angehängt (Speicher nicht erreichbar: 503 Service Unavailable) — später „Beleg anhängen“ an der Zeile')
+      assert.equal(downloads.length, 2)
+      assert.equal(posts(), 1)
+      assert.deepEqual(outcome.warnings, [word(t, 'en', { key: 'mcp.approve.result.expensesBelegOne', vars: { count: 1 } })])
+    } finally {
+      console.error = quiet
+    }
+  })
+})
+
 describe('9d review: a batch whose run did not report back', () => {
   test('the page says where its lines stand — no document to check — and links „Kontoauszug“, where a line caught mid-post is „Versuch offen“', () => {
     const deT = makeT('de')

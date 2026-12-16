@@ -13,8 +13,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { BookamatError } from '@/lib/bookamat'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  attachGmailCandidate, claimHolder, copyPath, ownReceipt, readHandPdf, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, setHandReceipt, storedName,
+  attachGmailCandidate, bucketFile, claimHolder, copyPath, ownReceipt, readHandPdf, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, setHandReceipt, storedName,
   HAND_TEXT, READ_TEXT, READER_MISSING, RECEIPT_TEXT, RECEIPT_TEXT_MAX, SEARCH_MAX_DURATION_S, type AttachDeps, type HandReadDeps,
 } from '../receipts'
 import { handPdfLike, handReadable, handReadOf, receiptSearchForPage } from '../receipt-state'
@@ -659,6 +660,41 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
     await assert.rejects(readHand(gone, handReader({ bytes: null }).deps), (e: unknown) => e instanceof ReceiptError && e.code === 'receipt_gone' && e.status === 404 && e.message === HAND_TEXT.gone)
     assert.deepEqual(gone.steps, [])
   })
+  test('D24: with the bucket\'s loader — the storage failing once is tried again and the Beleg read; failing twice is said with its words (503), never „nicht mehr da“; not there twice is 404', async () => {
+    // supabase-js's storage, as it answers: the copy, or a StorageApiError
+    const bucket = (answers: ('ok' | '503' | 'not_found')[]) => {
+      const asked: string[] = []
+      const download = async (path: string) => {
+        asked.push(path)
+        const next = answers.shift() ?? 'ok'
+        if (next === 'ok') return { data: new Blob([HAND_BYTES]), error: null }
+        return { data: null, error: next === '503'
+          ? Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
+          : Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' }) }
+      }
+      return { client: { storage: { from: () => ({ download }) } } as unknown as SupabaseClient, asked }
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      let b = bucket(['503', 'ok'])
+      let s = setup({ line: handLine() })
+      const out = await readHand(s, { ...handReader().deps, load: bucketFile(b.client) })
+      assert.deepEqual([b.asked, out.hand.read?.invoice_number, s.steps.length], [[HAND, HAND], 'RE-2026-00123', 1])
+      b = bucket(['503', '503'])
+      s = setup({ line: handLine() })
+      await assert.rejects(readHand(s, { ...handReader().deps, load: bucketFile(b.client) }), (e: unknown) =>
+        e instanceof ReceiptError && e.code === 'receipt_load_failed' && e.status === 503
+        && e.message === 'Der Beleg lässt sich gerade nicht laden (Speicher nicht erreichbar: 503 Service Unavailable) — später erneut versuchen')
+      assert.deepEqual(s.steps, [])
+      b = bucket(['not_found', 'not_found'])
+      s = setup({ line: handLine() })
+      await assert.rejects(readHand(s, { ...handReader().deps, load: bucketFile(b.client) }), (e: unknown) => e instanceof ReceiptError && e.code === 'receipt_gone' && e.status === 404)
+      assert.deepEqual(s.steps, [])
+    } finally {
+      console.error = quiet
+    }
+  })
   test('a scan: no text kept, the reader reads it; the text kept is capped', async () => {
     const s = setup({ line: handLine() })
     const r = handReader({ text: '  \n ' })
@@ -773,7 +809,9 @@ describe('wiring: „Beleg lesen“ (D23)', () => {
     assert.doesNotMatch(src, /gmailReadRefusal|gmail_email/)
     // the copy from the private bucket; Claude's read as „Anhängen“ reads, none without the key
     const deps = readFileSync(join(import.meta.dirname, '..', 'receipt-deps.ts'), 'utf8')
-    assert.match(deps, /const \{ data, error \} = await supabase\.storage\.from\('receipts'\)\.download\(path\)/)
+    // D24: the bucket's own loader (lib/expenses/receipts.ts bucketFile: tried twice, a failure said)
+    assert.match(deps, /load: bucketFile\(supabase\),/)
+    assert.doesNotMatch(deps, /\.download\(/)
     assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, \{ \.\.\.ATTACH_READ, signal, ownVatin: settings\.uid_number \?\? '' \}\) : Promise\.resolve\(null\)\)/)
   })
 })

@@ -18,6 +18,8 @@ import type { BookingCandidate, BookingRef } from '@/lib/bookamat-search'
 // one. Either way nothing was booked. 'busy' and 'rate_limited' (Bookamat's rules since 30 Nov
 // 2026): another request of the same Bookamat user was running, or the hourly or daily limit is
 // reached (`detail.time`: from when Bookamat takes requests again, if it said); nothing was booked.
+// D24: 'receipt_gone' and 'receipt_load_failed': „Beleg anhängen“'s Beleg is not in Mado's bucket,
+// or the storage failed to give it (lib/expenses/receipt-load.ts) — Bookamat was not asked.
 export type BookamatErrorCode =
   | 'not_configured' | 'not_found' | 'not_issued' | 'not_eur' | 'not_settled' | 'nothing_to_book' | 'no_items'
   | 'cash_account_missing' | 'vat_account_missing' | 'account_missing' | 'accounts_stale' | 'in_progress' | 'auth'
@@ -25,6 +27,7 @@ export type BookamatErrorCode =
   | 'unknown_outcome' | 'held' | 'preview' | 'external_duplicate' | 'duplicate_check_failed' | 'busy' | 'rate_limited'
   | 'adopt_not_found' | 'adopt_mismatch' | 'adopt_taken' | 'adopt_other_year' | 'adopt_kind' | 'adopt_other_number'
   | 'adopt_unsettled' | 'adopt_nothing_left' | 'adopt_booked_year' | 'adopt_payment_booked' | 'forget_not_found' | 'forget_still_booked'
+  | 'receipt_gone' | 'receipt_load_failed'
 
 export type ErrorDetail = Record<string, string | number>
 

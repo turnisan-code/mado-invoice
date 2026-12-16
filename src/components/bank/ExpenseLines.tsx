@@ -117,11 +117,13 @@ const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'lin
 // its claim lasts 90 s), and the owner's UID is not set in Einstellungen (no line is asked until it is)
 const AI_IN_PROGRESS = 'ai_in_progress'
 const UID_MISSING = 'uid_missing'
-// A booking's results the page words itself: the Beleg the line needs could not be loaded, or no
-// time was left to post and attach it — nothing was posted either way
-const RESULT_TEXT = new Map<string, DictKey>([
-  ['receipt_unavailable', 'expenses.resultReceiptUnavailable'],
-  ['receipt_no_time', 'expenses.resultReceiptNoTime'],
+// A booking's results the page words itself: the Beleg the line needs is not there (or not a file
+// bookamat keeps), the storage failed to give it (D24), or no time was left to post and attach it
+// — nothing was posted either way. `why`: with the result's `reason`
+const RESULT_TEXT = new Map<string, { text: DictKey; why?: DictKey }>([
+  ['receipt_unavailable', { text: 'expenses.resultReceiptUnavailable', why: 'expenses.resultReceiptUnavailableWhy' }],
+  ['receipt_load_failed', { text: 'expenses.resultReceiptLoadFailed', why: 'expenses.resultReceiptLoadFailedWhy' }],
+  ['receipt_no_time', { text: 'expenses.resultReceiptNoTime' }],
 ])
 
 
@@ -1452,9 +1454,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   // A booking's error as the page words it (the Beleg's own reason kept), else as the server put it
   const resultError = (r: Extract<LineResult, { status: 'error' }>): string => {
-    const key = r.code ? RESULT_TEXT.get(r.code) : undefined
-    if (!key) return r.error
-    return r.code === 'receipt_unavailable' && r.reason ? t('expenses.resultReceiptUnavailableWhy', { reason: r.reason }) : t(key)
+    const own = r.code ? RESULT_TEXT.get(r.code) : undefined
+    if (!own) return r.error
+    return own.why && r.reason ? t(own.why, { reason: r.reason }) : t(own.text)
   }
 
   const resultList = results && results.items.length > 0 && (

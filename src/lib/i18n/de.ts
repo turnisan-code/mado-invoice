@@ -2095,6 +2095,9 @@ export const de = {
     resultReceiptUnavailable: 'Der Beleg lässt sich nicht anhängen — nichts gebucht: Beleg neu anhängen, dann buchen.',
     resultReceiptUnavailableWhy: 'Der Beleg lässt sich nicht anhängen ({reason}) — nichts gebucht: Beleg neu anhängen, dann buchen.',
     resultReceiptNoTime: 'Keine Zeit mehr, um zu buchen und den Beleg anzuhängen — nichts gesendet: erneut buchen.',
+    // D24: the storage failed to give the Beleg, twice ({reason}: its words)
+    resultReceiptLoadFailed: 'Der Beleg lässt sich gerade nicht laden — nichts gebucht: später erneut buchen.',
+    resultReceiptLoadFailedWhy: 'Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: {reason}) — nichts gebucht: später erneut buchen.',
     forgetTitle: 'Buchung vergessen?',
     forgetText: 'Nur wenn Buchung #{id} in Bookamat gelöscht ist: Mado fragt Bookamat und öffnet die Zeile wieder.',
     notConfigured: 'Bookamat ist nicht eingerichtet (Einstellungen → Bookamat).',

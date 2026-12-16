@@ -37,8 +37,8 @@ interface Props {
 
 // Requests at a time (each a read of up to a minute)
 const DROPS_AT_ONCE = 2
-// The drop route's refusals the page shows in its words
-const OWN_CODES = new Set(['no_switch', 'receipt_gone', 'not_candidate', 'has_receipt', 'not_attachable', 'reader_missing'])
+// The drop route's refusals the page shows in its words (D24: the storage failing the PDF too)
+const OWN_CODES = new Set(['no_switch', 'receipt_gone', 'not_candidate', 'has_receipt', 'not_attachable', 'reader_missing', 'receipt_load_failed'])
 const BUCKET = 'receipts'
 
 type Item = {

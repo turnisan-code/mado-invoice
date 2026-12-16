@@ -13,6 +13,8 @@ import {
 } from '../statement-page'
 import { SEARCH_MAX_DURATION_S } from '../receipts'
 import { CLASSIFY_MAX_DURATION_S } from '../classify'
+import { LINE_TEXT } from '../book'
+import { makeT } from '@/lib/i18n'
 
 const AT_1 = '2026-11-20T08:00:00.123456+00:00'
 const AT_2 = '2026-11-20T08:00:41.5+00:00'
@@ -343,6 +345,32 @@ describe('D24: „N buchen“ sends the lines a request had no time for again by
     const book = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'book.ts'), 'utf8')
     assert.match(book, /return error\(line\.id, LINE_TEXT\.noTime, 'timeout'\)/)
     assert.match(book, /error\(line\.id, LINE_TEXT\.receiptNoTime, 'receipt_no_time'\) : error\(line\.id, LINE_TEXT\.noTime, 'timeout'\)/)
+  })
+
+  test('D24 (3/3): a Beleg the storage failed twice is the line\'s answer, never sent again by itself (nothing gained seconds later); a request out of time for it is', async () => {
+    const failed = (id: string): Result => ({ id, status: 'error', code: 'receipt_load_failed', error: LINE_TEXT.receiptLoadFailed('503 Service Unavailable') })
+    const s = server([() => [booked('a'), failed('b'), receiptNoTime('c')], ls => ls.map(e => booked(e.id))])
+    const { items } = await bookInTurns(['a', 'b', 'c'].map(entry), s.send, { chunk: 15 })
+    assert.deepEqual(ids(s.sent), [['a', 'b', 'c'], ['c']])
+    assert.deepEqual(items.map(r => `${r.id}:${r.status}:${r.code ?? ''}`), ['a:booked:', 'b:error:receipt_load_failed', 'c:booked:'])
+    assert.equal(OUT_OF_TIME_CODES.has('receipt_load_failed'), false)
+  })
+
+  test('D24 (3/3): the page words each Beleg not loaded with its own advice — „Beleg neu anhängen“ for one not there, „später erneut buchen“ for the storage failing — in de and en', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /\['receipt_unavailable', \{ text: 'expenses\.resultReceiptUnavailable', why: 'expenses\.resultReceiptUnavailableWhy' \}\]/)
+    assert.match(page, /\['receipt_load_failed', \{ text: 'expenses\.resultReceiptLoadFailed', why: 'expenses\.resultReceiptLoadFailedWhy' \}\]/)
+    assert.match(page, /\['receipt_no_time', \{ text: 'expenses\.resultReceiptNoTime' \}\]/)
+    assert.match(page, /return own\.why && r\.reason \? t\(own\.why, \{ reason: r\.reason \}\) : t\(own\.text\)/)
+    const de = makeT('de')
+    const en = makeT('en')
+    // The page's German is the booking's own, as the MCP's result says it
+    assert.equal(de('expenses.resultReceiptLoadFailedWhy', { reason: '503 Service Unavailable' }), `${LINE_TEXT.receiptLoadFailed('503 Service Unavailable')}.`)
+    assert.equal(de('expenses.resultReceiptUnavailableWhy', { reason: 'nicht gefunden' }), `${LINE_TEXT.receiptUnavailable('nicht gefunden')}.`)
+    assert.equal(en('expenses.resultReceiptLoadFailedWhy', { reason: '503 Service Unavailable' }), 'The receipt cannot be attached (storage not reachable: 503 Service Unavailable) — nothing booked: book again later.')
+    assert.match(en('expenses.resultReceiptUnavailableWhy', { reason: 'nicht gefunden' }), /attach the receipt again, then book\.$/)
+    assert.match(de('expenses.resultReceiptLoadFailed'), /später erneut buchen\.$/)
+    assert.match(en('expenses.resultReceiptLoadFailed'), /book again later\.$/)
   })
 
   test('the page: book() sends its lines only through bookInTurns, in turns of BOOK_CHUNK, and says while it goes on', () => {

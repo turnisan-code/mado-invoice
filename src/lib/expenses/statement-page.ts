@@ -148,7 +148,8 @@ export function orphanAsks(timers: {
  * of time, nothing posted —, and 'receipt_no_time' — a line that needs its Beleg, not posted
  * without the time to attach it. Its claim released and its journal cleared, the line is sent
  * again as the owner would book it again; any other result ('unconfirmed', 'in_progress',
- * 'changed' …) is the line's answer and never sent again by itself.
+ * 'changed' …) is the line's answer and never sent again by itself — 'receipt_load_failed' too
+ * (D24 (3/3)): the storage failed its Beleg twice in the request, seconds later it is no better.
  */
 export const OUT_OF_TIME_CODES: ReadonlySet<string> = new Set(['timeout', 'receipt_no_time'])
 

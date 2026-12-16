@@ -6,8 +6,17 @@ import './owner'
 // Made-up accounts, names, IBANs, amounts and credentials only.
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { bookLines, CHECK_FAILED, discardLinePending, EntryError, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, type LineResult, type LineSettings } from '../book'
+import {
+  attachLineReceipt, bookLines, CHECK_FAILED, discardLinePending, EntryError, forgetLineBooking, INVOICE_PAYMENT_TEXT, LINE_TEXT, MIN_ATTACH_MS, MIN_POST_MS,
+  type LineResult, type LineSettings, type LoadReceipt,
+} from '../book'
+import { bucketReceipt } from '../receipt-load'
+import { OUT_OF_TIME_CODES } from '../statement-page'
+import { BookamatError } from '@/lib/bookamat'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { MAX_BOOK } from '../limits'
 import { payloadFingerprint } from '../fingerprint'
 import { SVS_CREDIT_NOTE } from '../refunds'
@@ -635,16 +644,18 @@ test('D15: a debit no Buchungsregel books, on a business Steuerkonto, is booked 
   assert.ok(log.indexOf('http POST bookings/attachments/') > log.indexOf('http POST bookings/'))
 })
 
-// A Beleg as the store gives it: a PDF's first bytes
-const PDF = { bytes: new TextEncoder().encode('%PDF-1.7\n% synthetic'), name: 'beleg.pdf' }
+// A Beleg as the store gives it: a PDF's first bytes; D24: one not there (both tries), or the
+// storage failing it (both tries), as lib/expenses/receipt-load.ts says it
+const PDF = { ok: true as const, bytes: new TextEncoder().encode('%PDF-1.7\n% synthetic'), name: 'beleg.pdf' }
+const GONE = { ok: false as const, reason: 'missing' as const, detail: '400 Object not found' }
+const DOWN = { ok: false as const, reason: 'failed' as const, detail: '503 Service Unavailable' }
 const attachments = () => log.filter(l => l === 'http POST bookings/attachments/').length
 
 test('a line that needs its Beleg is posted only once the Beleg is loaded: not found, not loadable or a file bookamat cannot keep — nothing posted, its own code', async () => {
   const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
   for (const [loadReceipt, why] of [
-    [async () => null, /nicht gefunden/],
-    [async () => { throw new Error('storage down') }, /storage down/],
-    [async () => ({ bytes: new TextEncoder().encode('ftypheic synthetic'), name: 'foto.heic' }), /HEIC-Datei kann bookamat nicht speichern/],
+    [async () => GONE, /nicht gefunden/],
+    [async () => ({ ok: true as const, bytes: new TextEncoder().encode('ftypheic synthetic'), name: 'foto.heic' }), /HEIC-Datei kann bookamat nicht speichern/],
     [undefined, /nicht ladbar/],
   ] as const) {
     const db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
@@ -654,16 +665,150 @@ test('a line that needs its Beleg is posted only once the Beleg is loaded: not f
     assert.ok(r.status === 'error' && r.error.startsWith('Der Beleg lässt sich nicht anhängen ('))
     // The reason on its own, for the page to word the rest
     assert.match(r.status === 'error' ? r.reason ?? '' : '', why)
+    // A copy not there: attach it again
+    assert.match(r.status === 'error' ? r.error : '', /— nichts gebucht: Beleg neu anhängen, dann buchen$/)
     assert.deepEqual([posted.length, attachments(), journalWrites(db)], [0, 0, []])
   }
   // A Buchungsregel that asks for a Beleg, with one uploaded by hand: as in 9b — posted, its
   // receipt attached after the post as far as it can be, said in the result
   const soft = bankLine('l-soft', 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo Juni', -49.9, withBeleg)
   const db = setup({ lines: [soft] })
-  const [r] = await book(db, ['l-soft'], SETTINGS, { loadReceipt: async () => null })
+  const [r] = await book(db, ['l-soft'], SETTINGS, { loadReceipt: async () => GONE })
   assert.ok(r.status === 'booked')
   assert.equal(r.status === 'booked' && r.receiptError, 'Beleg nicht gefunden — nicht angehängt')
+  assert.equal(LINE_TEXT.receiptNotFound, 'Beleg nicht gefunden — nicht angehängt')
   assert.equal(posted.length, 1)
+})
+
+test('D24: a Beleg the storage failed to give, both tries, is said with the storage\'s words and „später erneut buchen“ — not „nicht gefunden“; nothing posted, its own code, never sent again by itself', async () => {
+  const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
+  for (const [loadReceipt, reason] of [
+    [async () => DOWN, '503 Service Unavailable'],
+    [async () => ({ ok: false as const, reason: 'failed' as const, detail: 'fetch failed (UND_ERR_SOCKET)' }), 'fetch failed (UND_ERR_SOCKET)'],
+    [async () => ({ ok: false as const, reason: 'failed' as const, detail: 'leere Antwort' }), 'leere Antwort'],
+    [async () => ({ ok: false as const, reason: 'failed' as const, detail: 'terminated (UND_ERR_SOCKET)' }), 'terminated (UND_ERR_SOCKET)'],
+    // A loader that throws: not proven gone either
+    [async () => { throw new Error('storage down') }, 'storage down'],
+  ] as [LoadReceipt, string][]) {
+    const db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+    const [r] = await book(db, ['l-ai'], SETTINGS, { loadReceipt })
+    assert.ok(isError(r, 'receipt_load_failed'), JSON.stringify(r))
+    assert.equal(r.status === 'error' && r.error, LINE_TEXT.receiptLoadFailed(reason))
+    assert.equal(r.status === 'error' && r.error, `Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: ${reason}) — nichts gebucht: später erneut buchen`)
+    assert.equal(r.status === 'error' && r.reason, reason)
+    assert.doesNotMatch(r.status === 'error' ? r.error : '', /nicht gefunden|neu anhängen/)
+    assert.deepEqual([posted.length, attachments(), journalWrites(db)], [0, 0, []])
+  }
+  // „N buchen“ goes on by itself only for want of time: the storage's failure is the line's answer
+  assert.equal(OUT_OF_TIME_CODES.has('receipt_load_failed'), false)
+  assert.equal(OUT_OF_TIME_CODES.has('receipt_unavailable'), false)
+  // A Buchungsregel's Beleg after the post: booked, the storage's words said, „Beleg anhängen“ later
+  const soft = bankLine('l-soft', 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo Juni', -49.9, withBeleg)
+  const db = setup({ lines: [soft] })
+  const [r] = await book(db, ['l-soft'], SETTINGS, { loadReceipt: async () => DOWN })
+  assert.ok(r.status === 'booked')
+  assert.equal(r.status === 'booked' && r.receiptError, 'Beleg nicht angehängt (Speicher nicht erreichbar: 503 Service Unavailable) — später „Beleg anhängen“ an der Zeile')
+  assert.deepEqual([posted.length, attachments()], [1, 0])
+})
+
+test('D24: the load keeps the time of the post and the attach — its deadline is theirs; one it could not finish in time is „Keine Zeit mehr …“ and goes on by itself', async () => {
+  const withBeleg = { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' }
+  const deadline = Date.now() + 40_000
+  const asked: (number | undefined)[] = []
+  let db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+  let [r] = await book(db, ['l-ai'], SETTINGS, { deadline, loadReceipt: async (_l, o) => { asked.push(o?.deadline); return PDF } })
+  assert.ok(r.status === 'booked')
+  assert.deepEqual(asked, [deadline - MIN_POST_MS - MIN_ATTACH_MS])
+  // Not loaded by then (no time to try again): nothing sent, as a line without the time to post
+  db = setup({ lines: [aiLine('l-ai', BUSINESS, withBeleg)] })
+  posted = []
+  ;[r] = await book(db, ['l-ai'], SETTINGS, { deadline, loadReceipt: async () => ({ ok: false, reason: 'no_time', detail: '503 Service Unavailable' }) })
+  assert.ok(isError(r, 'receipt_no_time'))
+  assert.equal(r.status === 'error' && r.error, LINE_TEXT.receiptNoTime)
+  assert.ok(OUT_OF_TIME_CODES.has('receipt_no_time'))
+  assert.deepEqual([posted.length, journalWrites(db)], [0, []])
+  // A Buchungsregel's Beleg after the post: loaded with MIN_POST_MS kept for the attachment's post
+  const afterPost: (number | undefined)[] = []
+  const soft = bankLine('l-soft', 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo Juni', -49.9, withBeleg)
+  db = setup({ lines: [soft] })
+  ;[r] = await book(db, ['l-soft'], SETTINGS, { deadline, loadReceipt: async (_l, o) => { afterPost.push(o?.deadline); return PDF } })
+  assert.ok(r.status === 'booked' && r.receiptError === null)
+  assert.deepEqual(afterPost, [deadline - MIN_POST_MS])
+  db = setup({ lines: [soft] })
+  ;[r] = await book(db, ['l-soft'], SETTINGS, { deadline, loadReceipt: async () => ({ ok: false, reason: 'no_time', detail: 'x' }) })
+  assert.equal(r.status === 'booked' && r.receiptError, LINE_TEXT.receiptAttachNoTime)
+})
+
+// D24: the booking with the bucket's own loader (lib/expenses/receipt-load.ts) on a stand-in of
+// supabase-js's storage: what download answers, in order
+function withStorage(db: ReturnType<typeof setup>, answers: ('ok' | '503' | 'not_found')[]) {
+  const downloads: string[] = []
+  const storage = {
+    from: (bucket: string) => ({
+      download: async (path: string) => {
+        downloads.push(`${bucket}/${path}`)
+        const next = answers.shift() ?? 'ok'
+        if (next === 'ok') return { data: new Blob([PDF.bytes]), error: null }
+        const error = next === '503'
+          ? Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
+          : Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' })
+        return { data: null, error }
+      },
+    }),
+  }
+  return { client: { ...db.client, storage } as unknown as SupabaseClient, downloads }
+}
+
+test('D24: with the bucket\'s loader — the storage failing once is tried again and the line booked with its Beleg; failing twice is said with its words; not there twice is „nicht gefunden“', async () => {
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    const line = aiLine('l-ai', BUSINESS, { receipt_path: 'l-ai/beleg.pdf', receipt_name: 'beleg.pdf' })
+    let s = withStorage(setup({ lines: [line] }), ['503', 'ok'])
+    let [r] = await bookLines(s.client, SETTINGS, [{ id: 'l-ai' }], { loadReceipt: bucketReceipt(s.client) })
+    assert.ok(r.status === 'booked' && r.receiptError === null, JSON.stringify(r))
+    assert.deepEqual(s.downloads, ['receipts/l-ai/beleg.pdf', 'receipts/l-ai/beleg.pdf'])
+    assert.deepEqual([posted.length, attachments()], [1, 1])
+    posted = []
+    log = []
+    s = withStorage(setup({ lines: [line] }), ['503', '503'])
+    ;[r] = await bookLines(s.client, SETTINGS, [{ id: 'l-ai' }], { loadReceipt: bucketReceipt(s.client) })
+    assert.ok(isError(r, 'receipt_load_failed'))
+    assert.equal(r.status === 'error' && r.error, 'Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: 503 Service Unavailable) — nichts gebucht: später erneut buchen')
+    s = withStorage(setup({ lines: [line] }), ['not_found', 'not_found'])
+    ;[r] = await bookLines(s.client, SETTINGS, [{ id: 'l-ai' }], { loadReceipt: bucketReceipt(s.client) })
+    assert.ok(isError(r, 'receipt_unavailable'))
+    assert.equal(r.status === 'error' && r.error, 'Der Beleg lässt sich nicht anhängen (nicht gefunden) — nichts gebucht: Beleg neu anhängen, dann buchen')
+    assert.deepEqual([posted.length, attachments()], [0, 0])
+  } finally {
+    console.error = quiet
+  }
+})
+
+test('D24: „Beleg anhängen“ says a Beleg not loaded as such: not there (404 \'receipt_gone\'), the storage failing (503 \'receipt_load_failed\', its words) — not as Bookamat failing; Bookamat refusing the file stays \'bookamat\'', async () => {
+  const booked = { ...RENT, status: 'booked' as const, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf' }
+  const world = () => setup({ lines: [booked], recorded: [{ year: 2026, booking_id: '9001', bank_line_id: 'l-rent' }] })
+  const thrown = async (loadReceipt: LoadReceipt) => {
+    try {
+      await attachLineReceipt(world().client, SETTINGS, 'l-rent', loadReceipt)
+    } catch (err) {
+      assert.ok(err instanceof BookamatError)
+      return [err.code, err.status, err.message]
+    }
+    return null
+  }
+  assert.deepEqual(await thrown(async () => DOWN), ['receipt_load_failed', 503, 'Beleg nicht angehängt (Speicher nicht erreichbar: 503 Service Unavailable) — später „Beleg anhängen“ an der Zeile'])
+  assert.deepEqual(await thrown(async () => GONE), ['receipt_gone', 404, LINE_TEXT.receiptNotFound])
+  assert.deepEqual(await thrown(async () => { throw new Error('storage down') }), ['receipt_load_failed', 503, 'Beleg nicht angehängt (storage down)'])
+  // Loaded: attached
+  assert.equal(await thrown(async () => PDF), null)
+  assert.equal(attachments(), 1)
+  // The route answers each with its status, the page shows its words (lib/expenses/api.ts)
+  const api = readFileSync(join(import.meta.dirname, '..', 'api.ts'), 'utf8')
+  assert.match(api, /err\.code === 'forget_not_found' \|\| err\.code === 'not_found' \|\| err\.code === 'receipt_gone' \? 404/)
+  assert.match(api, /err\.code === 'busy' \|\| err\.code === 'rate_limited' \|\| err\.code === 'receipt_load_failed' \? 503/)
+  const route = readFileSync(join(import.meta.dirname, '..', '..', '..', 'app', 'api', 'bank-lines', '[id]', 'attach', 'route.ts'), 'utf8')
+  assert.match(route, /const loadReceipt = bucketReceipt\(supabase\)\n\s+try \{\n\s+return NextResponse\.json\(await attachLineReceipt\(supabase, settings as unknown as BookamatSettings, id, loadReceipt\)\)\n\s+\} catch \(err\) \{\n\s+return expenseError\(err\)/)
 })
 
 test('a line that needs its Beleg is posted only with time left for the post and the attach; a line that needs none as before', async () => {
@@ -685,7 +830,7 @@ test('a line that needs its Beleg is posted only with time left for the post and
   posted = []
   const rent = { ...RENT, receipt_path: 'l-rent/beleg.pdf', receipt_name: 'beleg.pdf' }
   db = setup({ lines: [rent] })
-  ;[r] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 12_000, loadReceipt: async () => null })
+  ;[r] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 12_000, loadReceipt: async () => GONE })
   assert.ok(r.status === 'booked')
   assert.equal(r.status === 'booked' && r.receiptError, 'Beleg nicht gefunden — nicht angehängt')
   assert.equal(posted.length, 1)

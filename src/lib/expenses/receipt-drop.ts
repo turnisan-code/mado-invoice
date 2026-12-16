@@ -18,6 +18,7 @@ import { ownTransfer } from './own-transfer'
 import { cardSettlement } from './card-settlement'
 import { rowLabel, shaKey, type ReceiptRead } from './receipt-match'
 import { sniffAttachmentType } from './attachment'
+import { downloadReceipt } from './receipt-load'
 import { PDF_MAX_BYTES } from './limits'
 import {
   claimHolder, readHandPdf, receiptRefusal, searchWithHand, setLineReceipt, thrownStep, ReceiptError, READ_TEXT,
@@ -39,7 +40,8 @@ export const DROP_TEXT = {
   hasReceipt: (label: string) => `${label} hat schon einen Beleg — dort entfernen, dann „Zu …“`,
 } as const
 
-// The inbox in the private bucket (tests pass a stand-in): a read kept as JSON beside its PDF
+// The inbox in the private bucket (tests pass a stand-in): a read kept as JSON beside its PDF.
+// `loadText`: null for none kept yet — D24: or the storage failed it twice (logged; read again)
 export type InboxStorage = {
   loadText: (path: string) => Promise<string | null>
   saveJson: (path: string, value: unknown) => Promise<void>
@@ -47,8 +49,8 @@ export type InboxStorage = {
 }
 export const bucketInbox = (supabase: SupabaseClient): InboxStorage => ({
   loadText: async path => {
-    const { data, error } = await supabase.storage.from(BUCKET).download(path)
-    return error || !data ? null : data.text()
+    const got = await downloadReceipt(supabase, path, { missingOk: true })
+    return got.ok ? new TextDecoder().decode(got.bytes) : null
   },
   saveJson: async (path, value) => {
     const { error } = await supabase.storage.from(BUCKET).upload(path, Buffer.from(JSON.stringify(value)), { upsert: true, contentType: 'application/json' })

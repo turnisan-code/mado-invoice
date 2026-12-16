@@ -84,8 +84,15 @@ export const LINE_TEXT = {
   // and with time left for the post and the attach
   receiptNoTime: 'Keine Zeit mehr, um zu buchen und den Beleg anzuhängen — nichts gesendet, erneut buchen',
   receiptUnavailable: (why: string) => `Der Beleg lässt sich nicht anhängen (${why}) — nichts gebucht: Beleg neu anhängen, dann buchen`,
+  // D24: the storage failed to give it, twice (lib/expenses/receipt-load.ts): the copy is not
+  // proven gone, nothing was sent and the line is free
+  receiptLoadFailed: (detail: string) => `Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: ${detail}) — nichts gebucht: später erneut buchen`,
   // A booking found from an earlier attempt (its answer was lost): its Beleg was not attached then
   receiptNotAttached: 'Beleg nicht angehängt — „Beleg anhängen“ an der Zeile',
+  // A Beleg attached after the post (a Buchungsregel's, „Beleg anhängen“) that did not load
+  receiptNotFound: 'Beleg nicht gefunden — nicht angehängt',
+  receiptAttachNoTime: 'Beleg nicht angehängt (keine Zeit mehr) — „Beleg anhängen“ an der Zeile',
+  receiptNotLoaded: (detail: string) => `Beleg nicht angehängt (Speicher nicht erreichbar: ${detail}) — später „Beleg anhängen“ an der Zeile`,
   inProgress: 'Diese Zeile wird gerade gebucht, oder sie ist nicht mehr offen',
   madoBooking: (title: string, id: number) => `In Bookamat schon für einen Beleg aus Mado gebucht („${title}“, #${id}) — dort erfasst, hier nicht buchen`,
   noRevenueAccount: 'Kein Ertragskonto gewählt',
@@ -111,13 +118,19 @@ export type LineResult =
   | { id: string; status: 'duplicate'; existing: DuplicateMatch }
   | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
-  // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable),
-  // or Bookamat's own words for a refusal not posted again (`heal: false`: code 'refused', with
-  // the `corrections` Mado would have made)
+  // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable;
+  // D24: receipt_load_failed, the storage's own words), or Bookamat's own words for a refusal not
+  // posted again (`heal: false`: code 'refused', with the `corrections` Mado would have made)
   | { id: string; status: 'error'; error: string; code?: string; problems?: BookingProblem[]; reason?: string; corrections?: string[] }
 
 export type LoadedReceipt = { bytes: Uint8Array; name: string | null }
-export type LoadReceipt = (line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>) => Promise<LoadedReceipt | null>
+// D24: why a stored Beleg did not load (lib/expenses/receipt-load.ts): 'missing' — not there on
+// both tries (or the line has none); 'failed' — the storage failed, `detail` its words; 'no_time'
+// — the load could not be done (again) before `deadline`
+export type ReceiptLoadFailure = { ok: false; reason: 'missing' | 'failed' | 'no_time'; detail: string }
+export type LoadReceipt = (
+  line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>, opts?: { deadline?: number },
+) => Promise<({ ok: true } & LoadedReceipt) | ReceiptLoadFailure>
 
 // A line to book, with the fingerprint of the booking the page showed for it
 export type BookEntry = { id: string; fingerprint?: string | null }
@@ -481,8 +494,13 @@ export async function bookLines(
       let file: LoadedReceipt | null = null
       if (prep.beleg) {
         if (opts.deadline && opts.deadline - Date.now() < minPost) return noTime()
-        const loaded = await loadAttachable(line, opts.loadReceipt)
-        if ('error' in loaded) return { id: line.id, status: 'error', error: LINE_TEXT.receiptUnavailable(loaded.error), code: 'receipt_unavailable', reason: loaded.error }
+        // D24: loaded by the time the post and the attach must start — a retry never takes theirs
+        const loaded = await loadAttachable(line, opts.loadReceipt, opts.deadline ? opts.deadline - minPost : undefined)
+        if ('code' in loaded) {
+          if (loaded.code === 'receipt_no_time') return noTime()
+          const text = loaded.code === 'receipt_load_failed' ? LINE_TEXT.receiptLoadFailed(loaded.reason) : LINE_TEXT.receiptUnavailable(loaded.reason)
+          return { id: line.id, status: 'error', error: text, code: loaded.code, reason: loaded.reason }
+        }
         file = loaded.file
       }
 
@@ -555,8 +573,8 @@ export async function bookLines(
         receiptError = await attachFile(supabase, creds, line, prep.year, bookingId, payload, file, opts.deadline)
       } else if (prep.receipt && opts.loadReceipt) {
         receiptError = opts.deadline && opts.deadline - Date.now() < MIN_ATTACH_MS
-          ? 'Beleg nicht angehängt (keine Zeit mehr) — „Beleg anhängen“ an der Zeile'
-          : await attachTo(supabase, creds, line, prep.year, bookingId, payload, opts.loadReceipt, opts.deadline)
+          ? LINE_TEXT.receiptAttachNoTime
+          : (await attachTo(supabase, creds, line, prep.year, bookingId, payload, opts.loadReceipt, opts.deadline))?.error ?? null
       }
       return booked(bookingId, journal, { corrections, receiptError, ...(prep.problems.length ? { problems: prep.problems } : {}) })
     } finally {
@@ -568,33 +586,51 @@ export async function bookLines(
 const emptyPayload = (): BookingPayload => ({ title: '', date: '', date_invoice: null, amounts: [], vatin: '', country: '', description: '' })
 
 // A line's Beleg loaded before its booking is posted, as bookamat keeps it (PDF, JPG, PNG, GIF):
-// the file, or why it cannot be attached
-async function loadAttachable(line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>, loadReceipt?: LoadReceipt): Promise<{ file: LoadedReceipt } | { error: string }> {
-  if (!loadReceipt) return { error: 'nicht ladbar' }
+// the file, or why it cannot be attached — D24: 'receipt_unavailable' (not there, or a file
+// bookamat does not keep: attach it again), 'receipt_load_failed' (the storage failed: book again
+// later), 'receipt_no_time' (not loaded by `deadline`)
+type Unattachable = { code: 'receipt_unavailable' | 'receipt_load_failed' | 'receipt_no_time'; reason: string }
+async function loadAttachable(
+  line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>, loadReceipt?: LoadReceipt, deadline?: number,
+): Promise<{ file: LoadedReceipt } | Unattachable> {
+  if (!loadReceipt) return { code: 'receipt_unavailable', reason: 'nicht ladbar' }
   try {
-    const file = await loadReceipt(line)
-    if (!file || !file.bytes?.length) return { error: 'nicht gefunden' }
-    const named = attachmentName(file.bytes, 'Beleg', file.name)
-    if (named.error !== undefined) return { error: named.error }
-    return { file }
+    const got = await loadReceipt(line, { deadline })
+    if (!got.ok) {
+      return got.reason === 'missing' ? { code: 'receipt_unavailable', reason: 'nicht gefunden' }
+        : got.reason === 'no_time' ? { code: 'receipt_no_time', reason: got.detail }
+        : { code: 'receipt_load_failed', reason: got.detail }
+    }
+    if (!got.bytes?.length) return { code: 'receipt_load_failed', reason: 'leere Antwort' }
+    const named = attachmentName(got.bytes, 'Beleg', got.name)
+    if (named.error !== undefined) return { code: 'receipt_unavailable', reason: named.error }
+    return { file: { bytes: got.bytes, name: got.name } }
   } catch (err) {
-    return { error: errorText(err).slice(0, 200) }
+    // A loader that throws failed; the copy is not proven gone
+    return { code: 'receipt_load_failed', reason: errorText(err).slice(0, 200) }
   }
 }
 
-// The Beleg, after the booking exists: a failure never fails the line, it is said
+// The Beleg, after the booking exists: a failure never fails the line, it is said — with its kind
+// for „Beleg anhängen“'s answer (D24). The attachment's post keeps MIN_POST_MS after the load.
+type NotAttached = { error: string; code: 'receipt_gone' | 'receipt_load_failed' | 'timeout' | 'bookamat' }
 async function attachTo(
   supabase: SupabaseClient, creds: BookamatCredentials, line: Pick<BankLine, 'id' | 'receipt_path' | 'receipt_name'>,
   year: number, bookingId: string, payload: Pick<BookingPayload, 'title' | 'date'>, loadReceipt: LoadReceipt, deadline?: number,
-): Promise<string | null> {
-  let file: LoadedReceipt | null
+): Promise<NotAttached | null> {
+  let got: Awaited<ReturnType<LoadReceipt>>
   try {
-    file = await loadReceipt(line)
+    got = await loadReceipt(line, { deadline: deadline ? deadline - MIN_POST_MS : undefined })
   } catch (err) {
-    return `Beleg nicht angehängt (${errorText(err)})`.slice(0, 300)
+    return { error: `Beleg nicht angehängt (${errorText(err)})`.slice(0, 300), code: 'receipt_load_failed' }
   }
-  if (!file) return 'Beleg nicht gefunden — nicht angehängt'
-  return attachFile(supabase, creds, line, year, bookingId, payload, file, deadline)
+  if (!got.ok) {
+    return got.reason === 'missing' ? { error: LINE_TEXT.receiptNotFound, code: 'receipt_gone' }
+      : got.reason === 'no_time' ? { error: LINE_TEXT.receiptAttachNoTime, code: 'timeout' }
+      : { error: LINE_TEXT.receiptNotLoaded(got.detail).slice(0, 300), code: 'receipt_load_failed' }
+  }
+  const failed = await attachFile(supabase, creds, line, year, bookingId, payload, { bytes: got.bytes, name: got.name }, deadline)
+  return failed === null ? null : { error: failed, code: 'bookamat' }
 }
 
 // A loaded Beleg attached to the booking, its attachment recorded; a failure is said, never thrown
@@ -637,7 +673,8 @@ export async function attachLineReceipt(supabase: SupabaseClient, settings: Book
   if (!row) throw new BookamatError('not_found', 'Diese Zeile hat keine Buchung mit Beleg zum Anhängen', 404)
   if (row.pdf_attached_at) return { attached: true }
   const failed = await attachTo(supabase, credentialsOf(settings), l, row.year, String(row.booking_id), { title: 'Beleg', date: row.booked_on ?? '' }, loadReceipt)
-  if (failed) throw new BookamatError('bookamat', failed, 502)
+  // D24: the Beleg not loaded is said as such, with the storage's words — not as Bookamat failing
+  if (failed) throw new BookamatError(failed.code, failed.error, failed.code === 'receipt_gone' ? 404 : failed.code === 'receipt_load_failed' ? 503 : 502)
   return { attached: true }
 }
 
