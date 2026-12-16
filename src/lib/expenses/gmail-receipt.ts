@@ -118,8 +118,8 @@ export const searchWindow = (tx: WindowTx) => windowOf(tx, DAYS_BEFORE_PAYMENT, 
 // D23: the reference search's, from the same day of payment less 45 days to the bank date plus 90
 export const referenceWindow = (tx: WindowTx) => windowOf(tx, REFERENCE_DAYS_BEFORE, REFERENCE_DAYS_AFTER)
 
-// What the reader read, as the pick uses it
-const readOf = (d: PdfInvoiceData): ReceiptRead => ({
+// What the reader read, as the pick uses it (D23: a hand read too, lib/expenses/receipts.ts)
+export const readOf = (d: PdfInvoiceData): ReceiptRead => ({
   amount: d.amount, amount_due: d.amount_due, currency: d.currency, foreign_total: d.foreign_total,
   invoice_number: d.invoice_number, date: d.date, vatin: d.vatin, document_type: d.document_type,
 })

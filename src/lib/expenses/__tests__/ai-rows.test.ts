@@ -4,8 +4,8 @@ import './owner'
 // „Bereit“, „Beleg fehlt“ when it needs a Beleg, the safety net of D15 (a business Steuerkonto
 // without a Buchungsregel needs a Beleg or „ohne Beleg“), an answer the line has outgrown, a
 // failure, a skip, a credit's answer, the fact guards' notes on a Buchungsregel's row (D20); the
-// inputs hash, the line's receipt facts, „ohne Beleg“ in the review, the vendor hints' parser, and
-// the row engine's modules staying SDK-free. PR 9c review: the net on a fixed rule's row moved off
+// inputs hash, the line's receipt facts (D23: a Beleg by hand Mado read), „ohne Beleg“ in the
+// review, the vendor hints' parser, and the row engine's modules staying SDK-free. PR 9c review: the net on a fixed rule's row moved off
 // its Steuerkonto and private accounts by name only, a stored answer that cannot be read, how often
 // a failure is asked again by itself, the built-in vendor hints, a credit's invoice number and
 // questions, a Mado document's credit. Made-up accounts, names, IBANs, UIDs and stamps only.
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { lineRow } from '../lines'
 import { vendorsOf } from '../rules'
 import {
-  aiInputsHash, autoAskAllowed, belegNetCovers, belegRequired, bookedOnBusinessAccount, failedAttempts, fixedRuleAccountOf, isPrivateAccountName,
+  aiInputsHash, autoAskAllowed, belegNetCovers, belegRequired, bookedOnBusinessAccount, bookedPrivately, failedAttempts, fixedRuleAccountOf, isPrivateAccountName,
   lineAiInputs, lineReceiptOf, receiptIdentity,
   AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE, type AiContext,
 } from '../ai-answer'
@@ -36,7 +36,7 @@ import * as answerModule from '../classifier-answer'
 import * as classifierModule from '../classifier'
 import { TEST_OWNER } from './owner'
 import type { BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from '../types'
-import type { BankLine, BankLineAiAnswer, BankLineReceiptSearch, BookingRule } from '@/types'
+import type { BankLine, BankLineAiAnswer, BankLineHandRead, BankLineReceiptSearch, BookingRule } from '@/types'
 
 const OWN = 'AT611904300234573201'
 const NOW = '2026-11-20T08:00:00Z'
@@ -644,5 +644,93 @@ describe('the row engine stays SDK-free', () => {
     for (const f of ['classifier.ts', 'income-classifier.ts', 'pdf-reader.ts', 'classify.ts', 'lines.ts']) {
       assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)
     }
+  })
+})
+
+// ─── D23: a Beleg uploaded by hand, read by Mado ─────────────────────────────
+
+const HAND_PATH = `${LINE_ID}/hand-0000aaaa-Beleg.pdf`
+const HAND_SHA = 'a'.repeat(64)
+const HAND_TEXT = 'Muster Software GmbH, Wien\nUID ATU99999999\nRechnung RE-2026-00123 vom 14.07.2026\nNetto 41,58 EUR\nUSt 20 % 8,32 EUR\nGesamt 49,90 EUR'
+const handRead = (o: Partial<BankLineHandRead> = {}): BankLineHandRead => ({
+  path: HAND_PATH, sha256: HAND_SHA, at: NOW, via: 'upload', pages: 1, text: HAND_TEXT,
+  read: { amount: 49.9, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: 'RE-2026-00123', date: '2026-07-14', vatin: 'ATU99999999', document_type: 'invoice' },
+  unread: null, ...o,
+})
+const withHand = (o: Partial<BankLineHandRead> = {}, path = HAND_PATH): Partial<BankLine> => ({
+  receipt_path: path, receipt_name: 'Beleg.pdf',
+  receipt_search: { at: NOW, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand', hand: handRead(o) },
+})
+// The hash of the software debit with a Beleg by hand Mado did not read, as it was before D23: no
+// stored answer changes until a read gives text
+const UNREAD_HAND_HASH = 'v3-021093a99acca50a03311e0c78ba'
+
+describe('D23: a Beleg by hand Mado read — what Claude and the guards read of it', () => {
+  test('lineReceiptOf: its text and the reader’s UID; one not read (or a read of an earlier Beleg) exactly as before', () => {
+    assert.deepEqual(lineReceiptOf(bankLine(withHand())), {
+      kind: 'hand', attached: true, text: HAND_TEXT, facts: { state: 'read', vatin: 'ATU99999999' }, note: null, plainNote: null, hand: { unread: null, scan: false },
+    })
+    const unread = { kind: 'hand', attached: true, text: null, facts: { state: 'unread' }, note: null, plainNote: null }
+    assert.deepEqual(lineReceiptOf(bankLine({ receipt_path: HAND_PATH })), unread)
+    // the read of the Beleg it replaced: not this one's
+    assert.deepEqual(lineReceiptOf(bankLine({ ...withHand(), receipt_path: `${LINE_ID}/hand-1111bbbb-Neu.pdf` })), unread)
+    // read, no text layer (a scan); too large to read
+    assert.deepEqual(lineReceiptOf(bankLine(withHand({ text: null }))).hand, { unread: null, scan: true })
+    assert.deepEqual(lineReceiptOf(bankLine(withHand({ text: null }))).facts, { state: 'unread', vatin: 'ATU99999999' })
+    assert.deepEqual(lineReceiptOf(bankLine(withHand({ text: null, read: null, pages: null, unread: 'too_large' }))).hand, { unread: 'too_large', scan: false })
+  })
+  test('which Beleg it is: its path and bytes once read; the inputs hash of one not read pinned as before, one read with text changes it', () => {
+    assert.equal(receiptIdentity(bankLine(withHand())), `hand:${HAND_PATH}:${HAND_SHA}`)
+    assert.equal(receiptIdentity(bankLine({ receipt_path: HAND_PATH })), `hand:${HAND_PATH}`)
+    const hash = (o: Partial<BankLine>) => aiInputsHash(lineAiInputs(bankLine(o), 'expense', 2026))
+    assert.equal(hash({ receipt_path: HAND_PATH }), UNREAD_HAND_HASH)
+    assert.equal(hash({ ...withHand(), receipt_path: `${LINE_ID}/hand-1111bbbb-Neu.pdf` }), UNREAD_HAND_HASH)
+    assert.equal(hash(withHand({ text: null })), UNREAD_HAND_HASH)
+    assert.equal(hash(withHand({ text: null, read: null, unread: 'too_large' })), UNREAD_HAND_HASH)
+    assert.notEqual(hash(withHand()), UNREAD_HAND_HASH)
+    // the same bytes read again: the same answer
+    assert.equal(hash(withHand({ at: '2026-11-21T08:00:00Z' })), hash(withHand()))
+  })
+  test('the row: the read’s number, date and total; Claude’s answer given with the read is „Prüfen“ without the hand note; one given before is outdated', () => {
+    const row = expenseRow(bankLine(withHand()))
+    assert.deepEqual([row.extracted_invoice_number, row.extracted_invoice_date, row.extracted_amount], ['RE-2026-00123', '2026-07-14', 49.9])
+    const answered = expenseRow(withAnswer(bankLine(withHand())))
+    assert.deepEqual([answered.status, answered.ai_suggested?.cost_account_id, notes(answered)], ['needs_review', 11, []])
+    // a scan read: „Text nicht lesbar“; too large, not a PDF: not read by the KI
+    assert.deepEqual(notes(expenseRow(withAnswer(bankLine(withHand({ text: null }))))), [RECEIPT_NO_TEXT_NOTE])
+    for (const unread of ['too_large', 'not_pdf'] as const) {
+      assert.deepEqual(notes(expenseRow(withAnswer(bankLine(withHand({ text: null, read: null, pages: null, unread }))))), [HAND_RECEIPT_AI_NOTE], unread)
+    }
+    // the answer given while the Beleg was not read yet: outdated by the read
+    const before = withAnswer(bankLine({ receipt_path: HAND_PATH, receipt_name: 'Beleg.pdf' }))
+    const after = build({ ...before, ...withHand() })
+    assert.deepEqual([after.ai?.outdated, (after.row as MatchedTransaction).ai_suggested, notes(after.row).includes(AI_OUTDATED_NOTE)], [true, undefined, true])
+  })
+  test('D20: a Buchungsregel’s row reads the facts of its Beleg by hand once read — foreign VAT said; not read, nothing from it', () => {
+    const shop = rule({ id: 'r-shop', name: 'Muster Shop DE', match_strings: ['MUSTER SHOP'], cost_account: 'Lizenzgebühren', country: 'DE', vatin: 'DE123456789', skip_receipt: false })
+    const text = 'Abbuchung SEPA-Lastschrift OG/900002036|BKAUATWWXXX DE00000000000000000036 Muster Shop GmbH|Bestellung 4711'
+    const rowOf = (o: Partial<BankLine>) => lineRow(bankLine(o, text, -59.38), vendorsOf([shop], LISTS), LISTS, { hints: [] }).row as MatchedTransaction
+    const read = rowOf(withHand({
+      text: 'Muster Shop GmbH, Berlin\nUSt-IdNr. DE123456789\nRechnung 2026-0815\nNetto 49,90 EUR\nMwSt. 19 % 9,48 EUR\nGesamt 59,38 EUR',
+      read: { amount: 59.38, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: '2026-0815', date: '2026-07-14', vatin: 'DE123456789', document_type: 'invoice' },
+    }))
+    const said = notes(read).filter(n => n.startsWith('⚠ Buchungsregel'))
+    assert.match(said[0], /^⚠ Buchungsregel „Muster Shop DE“ bucht „Vorsteuer Inland“ mit 20 %: Ausländischer Beleg \(DE\)/)
+    assert.deepEqual([read.status, read.extracted_invoice_number, read.extracted_amount], ['needs_review', '2026-0815', 59.38])
+    const unread = rowOf({ receipt_path: HAND_PATH, receipt_name: 'Beleg.pdf' })
+    assert.equal(notes(unread).filter(n => n.startsWith('⚠ Buchungsregel')).length, 1)
+  })
+  test('bookedPrivately: only a debit that books „Privatentnahmen …“ Steuerkonten alone; none set is not', () => {
+    const ai = expenseRow(withAnswer(bankLine())).ai_suggested!
+    const row = (cost: number | null) => ({ vendor: null, ai_suggested: cost == null ? undefined : { ...ai, cost_account_id: cost } })
+    assert.equal(bookedPrivately(row(13), {}, LISTS), true)
+    assert.equal(bookedPrivately(row(11), {}, LISTS), false)
+    assert.equal(bookedPrivately(row(null), {}, LISTS), false)
+    assert.equal(bookedPrivately(row(11), { override: { cost_account_id: '13' } }, LISTS), true)
+    assert.equal(bookedPrivately(row(13), { override: { cost_account_id: '14' } }, LISTS), false)
+    // split: every line private, or not
+    const split = (a: number, b: number) => ({ lines: [{ cost_account_id: a, amount: 20 }, { cost_account_id: b, amount: 29.9 }] }) as never
+    assert.equal(bookedPrivately(row(11), split(13, 13), LISTS), true)
+    assert.equal(bookedPrivately(row(13), split(13, 11), LISTS), false)
   })
 })

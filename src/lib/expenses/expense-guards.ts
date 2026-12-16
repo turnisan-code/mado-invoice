@@ -281,10 +281,11 @@ export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: V
 // No Rechnung, no Vorsteuer (§ 12 Abs 1 Z 1 UStG): 0 % on „Keine Vorsteuer“, Beleg
 // required, the rates come from the receipt once it is attached (the page splits it by
 // rate plus the tip). BA Betrag and BA USt are not touched (the Bewirtung check asks for
-// 50 %). Abroad, REGEL 0c's „Keine Vorsteuer“ at 0 % stays without a note.
+// 50 %). Abroad, REGEL 0c's „Keine Vorsteuer“ at 0 % stays without a note. D23: Mado reads a
+// PDF uploaded by hand, never a photo — the notes say so.
 
-export const RESTAURANT_NO_RECEIPT_NOTE = '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung anhängen (Foto oder PDF), dann werden Steuersätze und Trinkgeld übernommen. Schon mit dem Handy gebucht? Dann hier nicht buchen.'
-export const RESTAURANT_UNREADABLE_NOTE = '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg hier hochladen (dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.'
+export const RESTAURANT_NO_RECEIPT_NOTE = '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen (ein Foto liest Mado nicht). Schon mit dem Handy gebucht? Dann hier nicht buchen.'
+export const RESTAURANT_UNREADABLE_NOTE = '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg als PDF hier hochladen (ein Foto liest Mado nicht; dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.'
 export const RESTAURANT_NO_VAT_NOTE = '⚠ Restaurant, aber auf dem Beleg keine USt gefunden — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Richtiger Beleg? Dann die Steuersätze als Zeilen eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
 export const RESTAURANT_ABROAD_NOTE = '⚠ Restaurant im Ausland — ausländische USt ist hier nicht abziehbar, kein Reverse Charge: 0 %, „Keine Vorsteuer“.'
 

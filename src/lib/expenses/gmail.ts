@@ -9,6 +9,7 @@ import { google, type gmail_v1 } from 'googleapis'
 // bookamat) gets standard base64 from here on.
 import { toStandardBase64 } from './base64'
 import { sniffAttachmentType } from './attachment'
+import { PDF_MAX_BYTES } from './limits'
 // Which parts are PDFs, a part by its id — the selector before P2-11 without one (pure)
 import { pdfPartFor, pdfPartsOf, type GmailPart, type PdfPart } from './gmail-parts'
 
@@ -125,8 +126,8 @@ async function firstFound(calls: GmailCalls, queries: string[], maxResults: numb
 
 // ─── The PDFs of the messages a search found ────────────────────────────────
 
-// A part over this is not downloaded
-export const MAX_PDF_BYTES = 10 * 1024 * 1024
+// A part over this is not downloaded (lib/expenses/limits.ts, D23: a hand upload's too)
+export const MAX_PDF_BYTES = PDF_MAX_BYTES
 // What one search downloads at most: parts, and bytes by the sizes Gmail states
 export const MAX_PDFS_PER_SEARCH = 6
 export const MAX_PDF_BYTES_PER_SEARCH = 15 * 1024 * 1024

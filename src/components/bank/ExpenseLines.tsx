@@ -17,9 +17,11 @@
 // is locked — no tick, no „Trotzdem buchen“, no booking — until the lines are read again with
 // its answer, and a tick never outlives the answer it was given under. Such a debit on a business
 // Steuerkonto needs its Beleg or the owner's „ohne Beleg“ (D15), and can become a Buchungsregel.
+// D23: a PDF uploaded on a debit is read (Claude reads it, „Beleg lesen“ again), and a line read on
+// this visit is asked about again once Claude's answer is outdated by it.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, FileSearch, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,10 +33,11 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { formatDate, formatMoney } from '@/lib/utils/document'
-import type { BankLineReview, BankLineSplit } from '@/types'
+import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
-import { handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
+import { handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
+import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
 import type { ClassifyLineResult } from '@/lib/expenses/classify'
@@ -45,7 +48,7 @@ import { allowedRates, AT_VAT_RATES } from '@/lib/expenses/vat-origin'
 import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
-import { askCapped, autoAskDue, noteKind, noteLines, ownerDecided, receiptAttached, type NoteKind } from '@/lib/expenses/ai-page'
+import { askCapped, autoAskDue, noteKind, noteLines, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
 import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
@@ -95,6 +98,16 @@ const ORPHAN_ASKS = orphanAsks({
 // while the page is open — never twice, whatever re-renders or remounts the list
 const ASKS_AT_ONCE = 1
 const AUTO_ASKED = new Set<string>()
+// D23: the lines asked again after Mado read their Beleg, each once per read (`${id}@${receipt_search.at}`)
+const REREAD_ASKED = new Set<string>()
+const rereadKey = (v: LineView) => `${v.line.id}@${v.line.receipt_search?.at ?? ''}`
+// D23: why a Beleg by hand was not read, as the chip says it
+const NOT_READ_KEY: Record<NonNullable<BankLineHandRead['unread']>, DictKey> = {
+  not_pdf: 'expenses.receiptNotRead.notPdf', too_large: 'expenses.receiptNotRead.tooLarge', pages: 'expenses.receiptNotRead.pages', failed: 'expenses.receiptNotRead.failed',
+}
+// The read route's refusals the page's own read after an upload leaves unsaid: the button stays
+const QUIET_READ_CODES = new Set(['not_readable', 'not_hand'])
+const isPdfFile = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
 // A refusal of the classify route that says the page's view of the line is old: read again
 const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'line_changed', 'rule_row', 'mado_document', 'invoice_payment'])
 // The classify route's refusals the page words itself: another ask holds the line (another tab;
@@ -292,7 +305,17 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // Claude asked by itself (D14): the lines waiting, the requests running, the lines answered (or
   // found changed) and still locked until the lines are read again, how many were answered, when
   // the lines were last read again, the reading again planned
-  const asks = useRef({ queue: [] as string[], running: 0, settling: [] as string[], answered: 0, lastReload: 0, reload: null as ReturnType<typeof setTimeout> | null })
+  // D23: the lines being asked about now (D14 and a re-read never ask one twice) and the re-read
+  // asks among them, by their REREAD_ASKED key
+  const asks = useRef({
+    queue: [] as string[], running: 0, settling: [] as string[], answered: 0, lastReload: 0, reload: null as ReturnType<typeof setTimeout> | null,
+    current: new Set<string>(), reread: new Map<string, string>(),
+  })
+  // D23: the lines whose Beleg by hand is being read (`reading`, and for a request about to be
+  // sent), and those read on this visit — asked again once their answer is outdated
+  const [reading, setReading] = useState<Record<string, boolean>>({})
+  const readingRef = useRef(new Set<string>())
+  const readThisVisit = useRef(new Set<string>())
   // Aborted when the list leaves the page: its searches stop
   const alive = useRef(new AbortController())
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
@@ -338,9 +361,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   [lines, reviewOf, accounts, accountsErrors, t])
 
   type Prepared = (typeof prepared)[number]
-  // A line Gmail is searched for or Claude is asked about (until the lines are read again with
-  // the answer): no tick, no „Trotzdem buchen“, no booking
-  const lineBusy = (id: string) => !!searching[id] || !!asking[id]
+  // A line Gmail is searched for, Claude is asked about (until the lines are read again with
+  // the answer) or whose Beleg is being read (D23): no tick, no „Trotzdem buchen“, no booking
+  const lineBusy = (id: string) => !!searching[id] || !!asking[id] || !!reading[id]
   // The owner's tick counts only under the Claude answer it was given under (an answer that came
   // since drops it), else the line is ticked as the page ticks it: „Bereit“ and bookable
   const isChecked = (p: Prepared) => p.bookable && !lineBusy(p.v.line.id) && (tickOf(selection[p.v.line.id], p.v.ai?.at) ?? p.ticked)
@@ -430,14 +453,46 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     tickLines(true, [v])
   }
 
+  // D23: a name of its own (never over another copy), the copy it replaces removed; a PDF on an
+  // open debit Mado books is read by itself — not one booked on a Privatentnahme only (its
+  // „Beleg lesen“ stays)
   async function uploadReceipt(p: Prepared, file: File) {
     if (file.size > 15 * 1024 * 1024) { toast.error(t('expenses.receiptTooLarge')); return }
     setBusy(true)
-    const path = `${p.v.line.id}/${safeName(file.name)}`
-    const { error } = await createClient().storage.from('receipts').upload(path, file, { upsert: true, contentType: file.type || undefined })
+    const id = p.v.line.id
+    const old = p.v.line.receipt_path
+    const path = `${id}/hand-${crypto.randomUUID().slice(0, 8)}-${safeName(file.name)}`
+    const bucket = createClient().storage.from('receipts')
+    const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
+    let attached = false
     if (error) toast.error(t('expenses.receiptFailed', { error: error.message }))
-    else if (await saved([p.v.line.id]) && await patch(p.v.line.id, { receipt: { path, name: file.name } })) await onChanged()
+    else if (await saved([id]) && await patch(id, { receipt: { path, name: file.name } })) {
+      attached = true
+      if (old && old !== path) await bucket.remove([old])
+      await onChanged()
+    } else await bucket.remove([path])
     setBusy(false)
+    if (attached && isPdfFile(file) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
+      && !bookedPrivately(p.row as MatchedTransaction, p.typed, p.lists)) void readReceipt(id, { auto: true })
+  }
+
+  // D23: „Beleg lesen“, and the read after an upload (`auto`: a refusal of the line is left
+  // unsaid, the button stays); the lines read again after it
+  async function readReceipt(id: string, opts: { auto?: boolean } = {}) {
+    if (readingRef.current.has(id)) return
+    readingRef.current.add(id)
+    setReading(s => ({ ...s, [id]: true }))
+    const res = await fetch(`/api/bank-lines/${id}/receipt/read`, { method: 'POST' }).catch(() => null)
+    const body = res ? await res.clone().json().catch(() => ({})) as { code?: unknown; also_on?: unknown } : {}
+    if (!res?.ok) {
+      if (!(opts.auto && typeof body.code === 'string' && QUIET_READ_CODES.has(body.code))) toast.error(await failText(t, res))
+    } else {
+      if (typeof body.also_on === 'string' && body.also_on) toast.info(t('expenses.receiptAlsoOn', { line: body.also_on }))
+      readThisVisit.current.add(id)
+    }
+    if (!alive.current.signal.aborted) await onChanged()
+    readingRef.current.delete(id)
+    setReading(s => without(s, [id]))
   }
 
   async function removeReceipt(p: Prepared) {
@@ -648,11 +703,21 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // the page stops it — the asks running go on (askLine) — and the lines it never reached are asked
   // by themselves only after a statement holding them is uploaded again (D14: never on a plain
   // visit), else on „KI fragen“. Once it is over, the lines answered last are read again at once.
-  const askAuto = useCallback((ids: readonly string[]) => {
+  // D23: `reread`, the lines asked again after their Beleg was read, by their REREAD_ASKED key: a
+  // normal ask (the route's `auto` takes only lines without an answer); a line queued or asked
+  // already is asked once
+  const askAuto = useCallback((ids: readonly string[], opts: { reread?: ReadonlyMap<string, string> } = {}) => {
     const signal = alive.current.signal
     const pool = asks.current
+    // Its mark goes: asked again by a later run
+    const forget = (id: string) => {
+      const key = pool.reread.get(id) ?? opts.reread?.get(id)
+      pool.reread.delete(id)
+      if (key) REREAD_ASKED.delete(key)
+      else AUTO_ASKED.delete(id)
+    }
     if (signal.aborted) {
-      for (const id of ids) AUTO_ASKED.delete(id)
+      for (const id of ids) forget(id)
       return
     }
     // `now`: the run is over — the lines answered last are read again at once, not after the pause
@@ -675,17 +740,29 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     }
     // The run stops: the lines it did not reach are asked by a later run (after an upload holding them)
     const stop = () => {
-      for (const left of pool.queue.splice(0)) AUTO_ASKED.delete(left)
+      for (const left of pool.queue.splice(0)) forget(left)
     }
-    pool.queue.push(...ids)
+    for (const id of ids) {
+      const key = opts.reread?.get(id)
+      if (pool.queue.includes(id) || pool.current.has(id)) {
+        if (key) REREAD_ASKED.delete(key)
+        continue
+      }
+      if (key) pool.reread.set(id, key)
+      pool.queue.push(id)
+    }
     const worker = async () => {
       pool.running++
+      let last: string | null = null
       // The list left: no line is taken from the queue any more (those left wait for an upload holding them)
       while (!signal.aborted && pool.queue.length) {
+        if (last) pool.current.delete(last)
         const id = pool.queue.shift()!
-        // The line the owner works on now: left, and asked once it is closed and saved
-        if (ownersLine(id)) {
-          AUTO_ASKED.delete(id)
+        pool.current.add((last = id))
+        // The line the owner works on now, or whose Beleg is being read (D23): left, and asked once
+        // it is closed and saved, or read
+        if (ownersLine(id) || readingRef.current.has(id)) {
+          forget(id)
           continue
         }
         setAsking(s => ({ ...s, [id]: true }))
@@ -695,10 +772,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         if (signal.aborted) break
         if (left.length) {
           unlock([id])
-          AUTO_ASKED.delete(id)
+          forget(id)
           continue
         }
-        const res = await askLine(id, true)
+        const again = pool.reread.get(id)
+        pool.reread.delete(id)
+        const res = await askLine(id, !again)
         if (signal.aborted) break
         const body = res ? await res.clone().json().catch(() => ({})) as { status?: string; code?: string } : {}
         const answered = !!res?.ok && (body.status === 'classified' || body.status === 'failed')
@@ -716,10 +795,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           pool.queue.splice(0)
         } else if (body.code === UID_MISSING) {
           noteUidMissing()
-          AUTO_ASKED.delete(id)
+          if (again) REREAD_ASKED.delete(again)
+          else AUTO_ASKED.delete(id)
           stop()
         }
       }
+      if (last) pool.current.delete(last)
       pool.running--
       if (signal.aborted) {
         stop()
@@ -757,7 +838,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const switchFrom = gmail?.switchFrom ?? null
     const now = Date.now()
     const due = prepared.filter(p => autoAskDue(p.v, p.row, switchFrom) && !AUTO_ASKED.has(p.v.line.id)
-      && !searching[p.v.line.id] && !asking[p.v.line.id] && !gmailPending(p.v, now) && !ownersLine(p.v.line.id))
+      && !searching[p.v.line.id] && !asking[p.v.line.id] && !reading[p.v.line.id] && !gmailPending(p.v, now) && !ownersLine(p.v.line.id))
     if (!due.length) return
     const ids = due.map(p => p.v.line.id)
     for (const id of ids) AUTO_ASKED.add(id)
@@ -765,7 +846,22 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     queueMicrotask(() => askAuto(ids))
     // `open`, `unsaved`, `decided`: the owner's line, read by ownersLine, is asked once it is closed
     // and saved, if still undecided
-  }, [kind, auto, claudeReady, uidMissing, gmail, prepared, searching, asking, open, unsaved, decided, gmailPending, ownersLine, askAuto])
+  }, [kind, auto, claudeReady, uidMissing, gmail, prepared, searching, asking, reading, open, unsaved, decided, gmailPending, ownersLine, askAuto])
+
+  // D23 (owner decision 1): a line whose Beleg Mado read on this visit is asked about again by
+  // itself, once per read, when its answer is outdated by it (or it has none, or its ask failed) —
+  // also an answer of an ask that was still running when the read ended. A normal ask, one line at
+  // a time, after a plain visit too. Never a line the owner decided (never unticked): „Erneut
+  // fragen“; the line open or not saved: once it is closed and saved.
+  useEffect(() => {
+    if (kind !== 'expense' || !claudeReady || uidMissing) return
+    const due = prepared.filter(p => readThisVisit.current.has(p.v.line.id) && rereadDue(p.v, p.row) && !REREAD_ASKED.has(rereadKey(p.v))
+      && !searching[p.v.line.id] && !asking[p.v.line.id] && !reading[p.v.line.id] && !ownersLine(p.v.line.id))
+    if (!due.length) return
+    const keys = new Map(due.map(p => [p.v.line.id, rereadKey(p.v)]))
+    for (const key of keys.values()) REREAD_ASKED.add(key)
+    queueMicrotask(() => askAuto([...keys.keys()], { reread: keys }))
+  }, [kind, claudeReady, uidMissing, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
 
   // A search an earlier list sent ends on the server: the lines are read again once its time is
   // over, so the line is asked even when nothing else reads them again
@@ -791,6 +887,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const id = p.v.line.id
     const label = lineLabel(p)
     asks.current.queue = asks.current.queue.filter(x => x !== id)
+    asks.current.reread.delete(id)
     AUTO_ASKED.add(id)
     setAsking(s => ({ ...s, [id]: true }))
     untick(id)
@@ -1020,6 +1117,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
+    // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF not
+    // read yet, or whose read failed; shown while it reads)
+    const hand = handReceipt(v.line)
+    const handRead = hand ? handReadOf(v.line) : null
+    const handTag = !hand ? null
+      : handRead ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
+      : !/\.pdf$/i.test(v.line.receipt_name ?? '') ? t('expenses.receiptPhoto') : null
+    const canRead = hand && (!handRead || handRead.unread === 'failed') && /\.pdf$/i.test(v.line.receipt_name ?? '') && !!gmail?.reader
+      && v.line.status === 'open' && !p.pendingLine && (!!reading[v.line.id] || !locked)
 
     return (
       <div ref={editorBox} tabIndex={-1} className="space-y-4 px-4 sm:px-6 pb-5 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800 rounded-md">
@@ -1087,6 +1193,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             <span className="inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-md bg-neutral-100 dark:bg-neutral-800">
               <Paperclip size={12} /> {v.line.receipt_name ?? t('expenses.receipt')}
               {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
+              {handTag && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {handTag}</span>}
               {v.receiptDropped && <span className="text-[10px] text-amber-700 dark:text-amber-400">· {t('expenses.receiptDropped')}</span>}
               <a href={`/api/bank-lines/${v.line.id}/receipt`} target="_blank" rel="noopener noreferrer"
                 aria-label={t('expenses.receiptViewOf', { file: v.line.receipt_name ?? t('expenses.receipt') })}
@@ -1100,6 +1207,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               <Paperclip size={12} /> {t('expenses.receiptUpload')}
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,application/pdf,image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) void uploadReceipt(p, f); e.target.value = '' }} />
             </label>
+          )}
+          {canRead && (
+            <Button type="button" variant="outline" size="sm" disabled={locked} aria-busy={reading[v.line.id] || undefined} onClick={() => void readReceipt(v.line.id)}>
+              {reading[v.line.id] ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <FileSearch size={12} aria-hidden />}
+              {reading[v.line.id] ? t('expenses.receiptReading') : t(handRead ? 'expenses.receiptReadAgain' : 'expenses.receiptRead')}
+            </Button>
           )}
           {searchable(p) && (
             <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => void searchGmail([v.line.id], false)}>

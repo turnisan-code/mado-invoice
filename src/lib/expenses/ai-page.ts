@@ -49,6 +49,16 @@ export function autoAskDue(v: AiLine, row: Row, switchFrom: string | null | unde
 }
 
 /**
+ * D23: whether the page asks Claude again about a line whose Beleg Mado read on this visit (owner
+ * decision 1): one Claude can be asked about, with a Beleg, never answered, answered before the
+ * read (outdated), or whose last ask failed and may be asked again by itself. A normal ask: the
+ * route's `auto` takes only lines without an answer.
+ */
+export function rereadDue(v: AiLine, row: Row): boolean {
+  return aiAskable(v, row) && !!v.line.receipt_path && (!v.ai || v.ai.outdated || (!!v.ai.error && v.ai.autoAsk !== false))
+}
+
+/**
  * D14 asks Claude by itself only where the owner has not decided yet: not on a line they ticked,
  * set a field of by hand (any of the review's fields, a split) or said „ohne Beleg“ for. „KI
  * fragen“ asks about it all the same.

@@ -127,7 +127,9 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
       kind: 'restaurant', wrong: true, note: RESTAURANT_NO_RECEIPT_NOTE,
       patch: { purchasetax_account_id: KEINE_VST.id, tax_percent: 0, requires_invoice: true },
     })
-    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung anhängen (Foto oder PDF), dann werden Steuersätze und Trinkgeld übernommen. Schon mit dem Handy gebucht? Dann hier nicht buchen.')
+    // D23: Mado reads a PDF uploaded by hand, never a photo
+    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen (ein Foto liest Mado nicht). Schon mit dem Handy gebucht? Dann hier nicht buchen.')
+    assert.doesNotMatch(RESTAURANT_NO_RECEIPT_NOTE, /Foto oder PDF/)
     const r = applyVerdict(meal(), v)
     assert.equal(r.certainty, 'niedrig')
     assert.ok(r.reasoning.startsWith(RESTAURANT_NO_RECEIPT_NOTE))
@@ -147,7 +149,8 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
   })
   test('an unreadable receipt: R2; a read receipt without any VAT line: R3', () => {
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'unread' }))?.note, RESTAURANT_UNREADABLE_NOTE)
-    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg hier hochladen (dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
+    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg als PDF hier hochladen (ein Foto liest Mado nicht; dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
+    assert.doesNotMatch(RESTAURANT_UNREADABLE_NOTE, /Foto oder PDF|Beleg hier hochladen/)
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'read', vatShown: false }))?.note, RESTAURANT_NO_VAT_NOTE)
     assert.equal(RESTAURANT_NO_VAT_NOTE, '⚠ Restaurant, aber auf dem Beleg keine USt gefunden — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Richtiger Beleg? Dann die Steuersätze als Zeilen eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
   })

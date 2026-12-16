@@ -3,26 +3,29 @@ import './owner'
 // Supabase, Gmail, PDF reader and storage: which lines are searched and on which paths, what a
 // search keeps (the receipt's copy, its claims, what it found), a dry run that keeps nothing, a
 // receipt another line holds, a line changed meanwhile, „Anhängen“, and the line's row built
-// from what was kept. Made-up senders (muster.example), message ids msg-…, invoice numbers
-// 910000000xxx, amounts and IBANs only.
+// from what was kept. D23: a Beleg uploaded by hand, read (readHandReceipt). Made-up senders
+// (muster.example), message ids msg-…, invoice numbers 910000000xxx / RE-2026-00123, amounts and
+// IBANs only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { BookamatError } from '@/lib/bookamat'
 import {
-  attachGmailCandidate, copyPath, ownReceipt, ReceiptError, searchLineReceipt, searchPaths, setHandReceipt, storedName,
-  RECEIPT_TEXT, RECEIPT_TEXT_MAX, SEARCH_MAX_DURATION_S, type AttachDeps,
+  attachGmailCandidate, claimHolder, copyPath, ownReceipt, readHandPdf, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, setHandReceipt, storedName,
+  HAND_TEXT, READ_TEXT, READER_MISSING, RECEIPT_TEXT, RECEIPT_TEXT_MAX, SEARCH_MAX_DURATION_S, type AttachDeps, type HandReadDeps,
 } from '../receipts'
+import { handReadOf, receiptSearchForPage } from '../receipt-state'
 import { lineRow, receiptKept, storedFind } from '../lines'
 import { gmailAttachedNote, receiptDoubt } from '../receipt-match'
 import type { GmailReceiptDeps } from '../gmail-receipt'
 import type { GmailMessage, GmailPdf } from '../gmail'
 import type { PdfInvoiceData } from '../pdf-reader'
 import { vendorsOf } from '../rules'
-import type { EasybankTransaction, Vendor } from '@/lib/expenses/types'
-import type { BankLine, BankLineReceiptSearch, BookingRule } from '@/types'
+import type { EasybankTransaction, GmailCandidate, Vendor } from '@/lib/expenses/types'
+import type { BankLine, BankLineHandRead, BankLineReceiptSearch, BookingRule } from '@/types'
 
 const LINE_ID = '11111111-1111-4111-8111-111111111111'
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'
@@ -546,5 +549,209 @@ describe('wiring: the receipt routes', () => {
     assert.match(route('preview/route.ts'), /const partId = req\.nextUrl\.searchParams\.get\('part_id'\)\n/)
     // Only what the line's list names is shown or attached
     assert.match(route('preview/route.ts'), /const c = \(search\?\.candidates \?\? \[\]\)\.find\(/)
+  })
+})
+
+// ─── D23: a Beleg uploaded by hand, read ─────────────────────────────────────
+
+const HAND = `${LINE_ID}/hand-0000aaaa-Beleg.pdf`
+const handLine = (o: Partial<BankLine> = {}) => bankLine({ receipt_path: HAND, receipt_name: 'Beleg.pdf', ...o })
+const HAND_BYTES = new Uint8Array(Buffer.from('%PDF-1.4 hand-a1'))
+const HAND_SHA = createHash('sha256').update(HAND_BYTES).digest('hex')
+const HAND_TEXT_LAYER = 'Muster Telekom GmbH\nRechnung RE-2026-00123 vom 10.07.2026\nGesamt 23,45 EUR'
+const HAND_DATA: PdfInvoiceData = { ...NOTHING, document_type: 'invoice', amount: 23.45, currency: 'EUR', invoice_number: 'RE-2026-00123', date: '2026-07-10', vatin: 'ATU73569248' }
+const READ_AT = '2026-11-18T09:00:00.000Z'
+// The reader's answers in turn ('throw': it fails; null: no reader set up)
+type HandWorld = { bytes?: Uint8Array | null; text?: string; pages?: number | null; reads?: (PdfInvoiceData | null | 'throw')[] }
+function handReader(w: HandWorld = {}) {
+  const log = { loads: [] as string[], texts: 0, reads: 0 }
+  const deps: HandReadDeps = {
+    load: async path => { log.loads.push(path); return w.bytes === undefined ? HAND_BYTES : w.bytes },
+    pdfText: async () => { log.texts++; return { text: w.text ?? HAND_TEXT_LAYER, pages: w.pages === undefined ? 1 : w.pages } },
+    readPdf: async () => {
+      const r = w.reads ? w.reads[log.reads] : HAND_DATA
+      log.reads++
+      if (r === 'throw') throw new Error('529 overloaded')
+      return r ?? null
+    },
+  }
+  return { deps, log }
+}
+const readHand = (s: ReturnType<typeof setup>, deps: HandReadDeps, opts: Parameters<typeof readHandReceipt>[3] = {}) =>
+  readHandReceipt(s.db.client, LINE_ID, deps, { now: () => Date.parse(READ_AT), ...opts })
+const handOf = (o: Partial<BankLineHandRead> = {}): BankLineHandRead => ({
+  path: HAND, sha256: HAND_SHA, at: READ_AT, via: 'upload', pages: 1, text: HAND_TEXT_LAYER,
+  read: { amount: 23.45, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: 'RE-2026-00123', date: '2026-07-10', vatin: 'ATU73569248', document_type: 'invoice' },
+  unread: null, ...o,
+})
+const HAND_ONLY: BankLineReceiptSearch = { at: READ_AT, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand' }
+const GMAIL_LIST: GmailCandidate = { message_id: 'msg-b', part_id: '1', file_name: 'B.pdf', subject: 's', from: 'f', date: null, size: 1, amount: 9, currency: null, foreign_total: null, invoice_number: null, why: 'amount' }
+
+describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
+  test('read and kept in one step: its path and name as they are, its bytes claimed, the read on the line’s search (origin hand, a new `at`)', async () => {
+    const s = setup({ line: handLine() })
+    const r = handReader()
+    const out = await readHand(s, r.deps)
+    assert.deepEqual([r.log.loads, r.log.reads, s.steps.length], [[HAND], 1, 1])
+    const step = s.steps[0]
+    assert.deepEqual([step.p_path, step.p_name, step.p_keys, step.p_gmail, step.p_expected_path, step.p_expected_search_at], [HAND, 'Beleg.pdf', [`sha:${HAND_SHA}`], null, HAND, null])
+    assert.deepEqual(step.p_search, { ...HAND_ONLY, hand: handOf() })
+    assert.deepEqual(out, { hand: handOf(), alsoOn: null })
+    assert.deepEqual(s.world.claims?.map(c => [c.key, c.bank_line_id]), [[`sha:${HAND_SHA}`, LINE_ID]])
+    assert.deepEqual(handReadOf(s.world.line), handOf())
+    // Over a Gmail search's list (no receipt of its own): the list stays, the line is no hand-only search
+    const listed = setup({ line: handLine({ receipt_search: { ...HAND_ONLY, origin: undefined, at: NOW, candidates: [GMAIL_LIST], failed: ['⚠ Gmail-Suche teilweise'] } }) })
+    await readHand(listed, handReader().deps)
+    const kept = listed.world.line.receipt_search
+    assert.deepEqual([kept?.origin, kept?.at, kept?.candidates.map(c => c.message_id), kept?.failed, kept?.hand?.sha256], [undefined, READ_AT, ['msg-b'], ['⚠ Gmail-Suche teilweise'], HAND_SHA])
+  })
+  test('only a Beleg by hand on an open debit: a Gmail receipt, none, a line booked or a credit is refused, nothing read or written', async () => {
+    const refusedWith = async (line: BankLine, code: string, message: string) => {
+      const s = setup({ line })
+      const r = handReader()
+      await assert.rejects(readHand(s, r.deps), (e: unknown) => e instanceof ReceiptError && e.code === code && e.status === 409 && e.message === message)
+      assert.deepEqual([s.steps, s.writes, r.log.loads, r.log.reads], [[], [], [], 0])
+    }
+    const chosen = { message_id: 'msg-a1', part_id: '1', file_name: 'R.pdf', subject: 's', from: 'f', date: null, sha256: 'x', via: { kind: 'keyword' as const, name: 'x' } }
+    await refusedWith(handLine({ receipt_path: `${LINE_ID}/gmail-x-R.pdf`, receipt_search: { ...HAND_ONLY, origin: undefined, chosen, check: 'amount' } }), 'not_hand', HAND_TEXT.notHand)
+    await refusedWith(handLine({ receipt_gmail: { candidate: GMAIL_LIST, name: 'B.pdf', extracted: {}, unreadable: false, sha256: null, text: null } }), 'not_hand', HAND_TEXT.notHand)
+    await refusedWith(bankLine(), 'not_hand', HAND_TEXT.notHand)
+    await refusedWith(handLine({ status: 'booked' }), 'not_readable', READ_TEXT.notOpen)
+    await refusedWith(bankLine({ receipt_path: HAND, receipt_name: 'Beleg.pdf' }, TEXT, 23.45), 'not_readable', READ_TEXT.notDebit)
+  })
+  test('no PDF (a JPEG) or over 10 MB: kept as not read, the reader never called; over 10 pages: the text only', async () => {
+    const jpeg = setup({ line: handLine({ receipt_name: 'Beleg.pdf' }) })
+    const j = handReader({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]) })
+    const jr = await readHand(jpeg, j.deps)
+    assert.deepEqual([jr.hand.unread, jr.hand.read, jr.hand.text, j.log.texts, j.log.reads], ['not_pdf', null, null, 0, 0])
+    const big = setup({ line: handLine() })
+    const b = handReader({ bytes: new Uint8Array(Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(10 * 1024 * 1024)])) })
+    const br = await readHand(big, b.deps)
+    assert.deepEqual([br.hand.unread, br.hand.read, b.log.texts, b.log.reads], ['too_large', null, 0, 0])
+    const long = setup({ line: handLine() })
+    const l = handReader({ pages: 11 })
+    const lr = await readHand(long, l.deps)
+    assert.deepEqual([lr.hand.unread, lr.hand.read, lr.hand.text, lr.hand.pages, l.log.reads], ['pages', null, HAND_TEXT_LAYER, 11, 0])
+    assert.equal(long.world.line.receipt_search?.hand?.unread, 'pages')
+  })
+  test('the reader failing: kept as „failed“ with its text, read again on „Beleg lesen“; a read that worked is never read again', async () => {
+    const s = setup({ line: handLine() })
+    const r = handReader({ reads: ['throw', HAND_DATA] })
+    // logged, not shown on the page
+    const logged: unknown[][] = []
+    const real = console.error
+    console.error = (...args: unknown[]) => { logged.push(args) }
+    const first = await readHand(s, r.deps).finally(() => { console.error = real })
+    assert.deepEqual([first.hand.unread, first.hand.read, first.hand.text, r.log.reads], ['failed', null, HAND_TEXT_LAYER, 1])
+    assert.deepEqual(logged, [['[receipts] hand read failed:', '529 overloaded']])
+    assert.equal(handReadOf(s.world.line)?.unread, 'failed')
+    const again = await readHand(s, r.deps, { now: () => Date.parse('2026-11-18T09:05:00Z') })
+    assert.deepEqual([again.hand.unread, again.hand.read?.invoice_number, r.log.reads, s.steps.length], [null, 'RE-2026-00123', 2, 2])
+    // read: returned as it is, nothing loaded, read or written
+    const third = await readHand(s, r.deps)
+    assert.deepEqual([third, r.log.loads.length, r.log.reads, s.steps.length], [{ hand: handReadOf(s.world.line), alsoOn: null }, 2, 2, 2])
+  })
+  test('no reader set up: 503 „reader_missing“, nothing written; the copy gone: 404', async () => {
+    const s = setup({ line: handLine() })
+    await assert.rejects(readHand(s, handReader({ reads: [null] }).deps), (e: unknown) => e instanceof ReceiptError && e.code === 'reader_missing' && e.status === 503 && e.message === READER_MISSING)
+    assert.deepEqual(s.steps, [])
+    const gone = setup({ line: handLine() })
+    await assert.rejects(readHand(gone, handReader({ bytes: null }).deps), (e: unknown) => e instanceof ReceiptError && e.code === 'receipt_gone' && e.status === 404 && e.message === HAND_TEXT.gone)
+    assert.deepEqual(gone.steps, [])
+  })
+  test('a scan: no text kept, the reader reads it; the text kept is capped', async () => {
+    const s = setup({ line: handLine() })
+    const r = handReader({ text: '  \n ' })
+    const out = await readHand(s, r.deps)
+    assert.deepEqual([out.hand.text, out.hand.unread, out.hand.read?.amount, r.log.reads], [null, null, 23.45, 1])
+    const long = await readHandPdf(HAND_BYTES, { pdfText: async () => ({ text: 'x'.repeat(RECEIPT_TEXT_MAX + 10), pages: 1 }), readPdf: async () => HAND_DATA })
+    assert.equal(long.text?.length, RECEIPT_TEXT_MAX)
+  })
+  test('the same PDF on another line: read, kept unclaimed, that line named — also when it is claimed just now', async () => {
+    const s = setup({ line: handLine(), claims: [{ key: `sha:${HAND_SHA}`, bank_line_id: OTHER_ID, label: 'Muster Shop 12.07.2026' }] })
+    assert.deepEqual(await claimHolder(s.db.client, `sha:${HAND_SHA}`), { bank_line_id: OTHER_ID, label: 'Muster Shop 12.07.2026' })
+    const out = await readHand(s, handReader().deps)
+    assert.deepEqual([out.alsoOn, s.steps.map(x => x.p_keys), out.hand.read?.amount], ['Muster Shop 12.07.2026', [null], 23.45])
+    assert.deepEqual(s.world.claims?.map(c => c.bank_line_id), [OTHER_ID])
+    // its own claim (read before, read again after a failure): claimed as before
+    const own = setup({ line: handLine(), claims: [{ key: `sha:${HAND_SHA}`, bank_line_id: LINE_ID, label: '' }] })
+    assert.deepEqual([(await readHand(own, handReader().deps)).alsoOn, own.steps.map(x => x.p_keys)], [null, [[`sha:${HAND_SHA}`]]])
+    // claimed between the look and the step: the step again, unclaimed
+    const race = setup({ line: handLine(), insertConflict: true })
+    const raced = await readHand(race, handReader().deps)
+    assert.deepEqual([raced.alsoOn, race.steps.map(x => x.p_keys), race.world.line.receipt_search?.hand?.sha256], ['einer anderen Zeile', [[`sha:${HAND_SHA}`], null], HAND_SHA])
+  })
+  test('the line changed meanwhile: another read of the same Beleg (another tab) is the answer; anything else 409', async () => {
+    const s = setup({ line: handLine() })
+    const theirs = handOf({ at: '2026-11-18T08:59:00.000Z' })
+    ;(s.db.client as unknown as { rpc: unknown }).rpc = async (_name: string, args: StepArgs) => {
+      s.steps.push(args)
+      s.world.line = { ...s.world.line, receipt_search: searchWithHand(null, theirs) }
+      return { data: { status: 'changed' }, error: null }
+    }
+    assert.deepEqual(await readHand(s, handReader().deps), { hand: theirs, alsoOn: null })
+    const late = setup({ line: handLine(), changed: true })
+    await assert.rejects(readHand(late, handReader().deps), (e: unknown) => e instanceof ReceiptError && e.code === 'line_changed' && e.status === 409)
+    // the Beleg replaced meanwhile: its read is no answer
+    const replaced = setup({ line: handLine() })
+    ;(replaced.db.client as unknown as { rpc: unknown }).rpc = async () => {
+      replaced.world.line = { ...replaced.world.line, receipt_path: `${LINE_ID}/hand-1111bbbb-Beleg.pdf`, receipt_search: searchWithHand(null, handOf({ path: `${LINE_ID}/hand-1111bbbb-Beleg.pdf` })) }
+      return { data: { status: 'changed' }, error: null }
+    }
+    await assert.rejects(readHand(replaced, handReader().deps), (e: unknown) => e instanceof ReceiptError && e.code === 'line_changed')
+    const missing = setup({ line: handLine() })
+    ;(missing.db.client as unknown as { rpc: unknown }).rpc = async () => ({ data: { status: 'not_found' }, error: null })
+    await assert.rejects(readHand(missing, handReader().deps), (e: unknown) => e instanceof BookamatError && e.status === 404)
+  })
+  test('removed or replaced: a search kept only for the read goes whole, so the line is searched by itself again; a Gmail search keeps its list, not the read', async () => {
+    const s = setup({ line: handLine({ receipt_search: { ...HAND_ONLY, hand: handOf() } }), claims: [{ key: `sha:${HAND_SHA}`, bank_line_id: LINE_ID, label: '' }] })
+    assert.deepEqual(await setHandReceipt(s.db.client, s.world.line, null), { status: 'ok' })
+    assert.deepEqual([s.world.line.receipt_path, s.world.line.receipt_search, s.world.claims], [null, null, []])
+    assert.equal((await run(s, gmail(PROVEN).deps, { auto: true, expensesFrom: '2026-07-01' })).status, 'searched')
+    const replaced = setup({ line: handLine({ receipt_search: { ...HAND_ONLY, hand: handOf() } }) })
+    await setHandReceipt(replaced.db.client, replaced.world.line, { path: `${LINE_ID}/hand-1111bbbb-Neu.pdf`, name: 'Neu.pdf' })
+    assert.equal(replaced.world.line.receipt_search, null)
+    const searched = { ...HAND_ONLY, origin: undefined, at: NOW, candidates: [GMAIL_LIST], hand: handOf() }
+    const g = setup({ line: handLine({ receipt_search: searched }) })
+    await setHandReceipt(g.db.client, g.world.line, null)
+    const left = g.world.line.receipt_search
+    assert.deepEqual([left?.hand, left?.candidates.map(c => c.message_id), left?.at], [null, ['msg-b'], NOW])
+  })
+})
+
+describe('D23: receipt-state — a hand read is the line’s only while it is that Beleg', () => {
+  test('handReadOf: the read of the line’s own Beleg by hand; none for another path, a Gmail receipt, a line without one', () => {
+    const search = { ...HAND_ONLY, hand: handOf() }
+    assert.deepEqual(handReadOf({ receipt_path: HAND, receipt_search: search }), handOf())
+    assert.equal(handReadOf({ receipt_path: `${LINE_ID}/hand-1111bbbb-Neu.pdf`, receipt_search: search }), null)
+    assert.equal(handReadOf({ receipt_path: HAND, receipt_search: search, receipt_gmail: { candidate: GMAIL_LIST, name: 'B.pdf', extracted: {}, unreadable: false, sha256: null, text: null } }), null)
+    assert.equal(handReadOf({ receipt_path: null, receipt_search: search }), null)
+    // only the path known (the page's partial line)
+    assert.equal(handReadOf({ receipt_path: HAND }), null)
+  })
+  test('a search kept only for a hand read is no Gmail search for the row (storedFind)', () => {
+    assert.equal(storedFind({ ...HAND_ONLY, hand: handOf() }), null)
+    assert.notEqual(storedFind({ ...HAND_ONLY, origin: undefined, hand: handOf() }), null)
+  })
+  test('receiptSearchForPage: the read’s text stays on the server, the rest goes to the page', () => {
+    const page = receiptSearchForPage({ ...HAND_ONLY, hand: handOf() })
+    assert.deepEqual(page?.hand, { ...handOf(), text: null })
+    assert.equal(page?.origin, 'hand')
+    assert.equal('hand' in (receiptSearchForPage({ ...HAND_ONLY, origin: undefined }) ?? {}), false)
+  })
+})
+
+describe('wiring: „Beleg lesen“ (D23)', () => {
+  test('its own request of 60 s, no Gmail needed, the reader checked first, the hand deps within the deadline', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', '..', 'app', 'api', 'bank-lines', '[id]', 'receipt', 'read', 'route.ts'), 'utf8')
+    assert.match(src, /export const maxDuration = 60\n/)
+    assert.match(src, /export async function POST\(_req: NextRequest, \{ params \}: \{ params: Promise<\{ id: string \}> \}\)/)
+    assert.match(src, /if \(!pdfReaderConfigured\(\)\) return NextResponse\.json\(\{ error: READER_MISSING, code: 'reader_missing' \}, \{ status: 503 \}\)/)
+    assert.match(src, /const signal = AbortSignal\.timeout\(ATTACH_DEADLINE_MS\)\n\s+const \{ hand, alsoOn \} = await readHandReceipt\(supabase, id, handDeps\(s, supabase, signal\), \{ accountGate: receiptAccountGate\(s\) \}\)/)
+    assert.doesNotMatch(src, /gmailReadRefusal|gmail_email/)
+    // the copy from the private bucket; Claude's read as „Anhängen“ reads, none without the key
+    const deps = readFileSync(join(import.meta.dirname, '..', 'receipt-deps.ts'), 'utf8')
+    assert.match(deps, /const \{ data, error \} = await supabase\.storage\.from\('receipts'\)\.download\(path\)/)
+    assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, \{ \.\.\.ATTACH_READ, signal, ownVatin: settings\.uid_number \?\? '' \}\) : Promise\.resolve\(null\)\)/)
   })
 })

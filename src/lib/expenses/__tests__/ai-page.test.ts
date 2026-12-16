@@ -2,15 +2,16 @@ import './owner'
 // Claude's suggestions as the „Kontoauszug“ page shows and asks for them (PR 9c,
 // lib/expenses/ai-page.ts): which lines „KI fragen“ can ask about (as the classify route takes
 // them), which the page asks about by itself after an upload (decision D14: debits from the
-// switch-over date on, never asked or failed), the safety net of D15 (1) as the line's editor shows
-// it („ohne Beleg“), the notes the page words itself, and the page's modules staying client-safe.
+// switch-over date on, never asked or failed; D23: asked again once a Beleg read on this visit
+// outdates the answer), the safety net of D15 (1) as the line's editor shows it („ohne Beleg“), the
+// notes the page words itself, and the page's modules staying client-safe.
 // Made-up accounts, names, IBANs and UIDs only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { aiAskable, aiSuggestionOf, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, type AiLine } from '../ai-page'
+import { aiAskable, aiSuggestionOf, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, receiptNet, rereadDue, type AiLine } from '../ai-page'
 import { autoAskAllowed, AI_AUTO_RETRIES, AI_LISTS_MISSING_NOTE, AI_OUTDATED_NOTE, AI_SKIPPED_NOTE, AI_UNREADABLE_NOTE, BELEG_NET_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
@@ -135,6 +136,36 @@ describe('D14: the lines the page asks Claude about by itself', () => {
     assert.equal(autoAskDue(view('expense', { ai: { ...failed, error: null, autoAsk: true } }), debitRow(), FROM), false)
     // „KI fragen“ always may
     assert.equal(aiAskable(view('expense', { ai: { ...failed, attempts: 3, autoAsk: false } }), debitRow()), true)
+  })
+})
+
+describe('D23: a line whose Beleg Mado read on this visit is asked again', () => {
+  const HAND = { receipt_path: '11111111-1111-4111-8111-111111111111/hand-0000aaaa-Beleg.pdf', receipt_name: 'Beleg.pdf' }
+  const answer = (o: Partial<NonNullable<AiLine['ai']>> = {}): AiLine['ai'] => ({ kind: 'expense', model: 'claude-opus-5-5', at: NOW, error: null, outdated: false, ...o })
+  test('with a Beleg: never asked, answered before the read (outdated), or its last ask failed and may be asked again by itself', () => {
+    assert.equal(rereadDue(view('expense', { line: HAND }), debitRow()), true)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ outdated: true }) }), debitRow()), true)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', autoAsk: true }) }), debitRow()), true)
+    // before the switch-over date too: the owner's read asks for it
+    assert.equal(rereadDue(view('expense', { line: { ...HAND, booked_on: '2026-01-15' } }), debitRow()), true)
+  })
+  test('not an answer that stands, one failed too often, a line without a Beleg, a Buchungsregel’s row or a line not open', () => {
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer() }), debitRow()), false)
+    assert.equal(rereadDue(view('expense', { line: HAND, ai: answer({ error: 'KI-Vorschlag fehlgeschlagen — 529 overloaded', attempts: 3, autoAsk: false }) }), debitRow()), false)
+    assert.equal(rereadDue(view('expense'), debitRow()), false)
+    assert.equal(rereadDue(view('expense', { line: HAND }), debitRow(SOFT, { vendor: vendorOf(rule({ id: 'r-1', name: 'Muster Software' }), LISTS) })), false)
+    assert.equal(rereadDue(view('expense', { line: { ...HAND, status: 'booked' } }), debitRow()), false)
+  })
+  test('the page: D14 leaves a line whose Beleg is being read; the re-ask runs as a normal ask, once per read', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /const due = prepared\.filter\(p => autoAskDue\(p\.v, p\.row, switchFrom\) && !AUTO_ASKED\.has\(p\.v\.line\.id\)\n\s+&& !searching\[p\.v\.line\.id\] && !asking\[p\.v\.line\.id\] && !reading\[p\.v\.line\.id\] &&/)
+    assert.match(page, /if \(ownersLine\(id\) \|\| readingRef\.current\.has\(id\)\) \{/)
+    assert.match(page, /const lineBusy = \(id: string\) => !!searching\[id\] \|\| !!asking\[id\] \|\| !!reading\[id\]/)
+    assert.match(page, /readThisVisit\.current\.has\(p\.v\.line\.id\) && rereadDue\(p\.v, p\.row\) && !REREAD_ASKED\.has\(rereadKey\(p\.v\)\)/)
+    assert.match(page, /const res = await askLine\(id, !again\)/)
+    assert.match(page, /fetch\(`\/api\/bank-lines\/\$\{id\}\/receipt\/read`, \{ method: 'POST' \}\)/)
+    // the read after an upload: never a line booked on a Privatentnahme only
+    assert.match(page, /&& !bookedPrivately\(p\.row as MatchedTransaction, p\.typed, p\.lists\)\) void readReceipt\(id, \{ auto: true \}\)/)
   })
 })
 

@@ -37,7 +37,7 @@ All keys are listed in `.env.example`; on Vercel set the same keys in the projec
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Bypasses RLS for the client portal, the two crons and the Claude connector (its sign-in at consent, OAuth codes and tokens, connections and request log; Claude's own queries run as the owner under RLS). |
 | `CRON_SECRET` | Bearer token Vercel Cron sends; both cron routes refuse to run without it. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client for Gmail (sending, and reading the Belege of the statement's debits) and the Drive archive. |
-| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.5 reads the receipt PDFs a Gmail search finds (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. |
+| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.5 reads the receipt PDFs a Gmail search finds and those uploaded on a line (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. |
 | `NEXT_PUBLIC_APP_URL` | Public origin, no trailing slash (`http://localhost:3000` locally). Builds the OAuth redirect, links in emails and the Claude connector's URLs. |
 | `MCP_SECRET` | Server only. Secret of the Claude connector, at least 32 random bytes in base64 (`openssl rand -base64 48`). Changing it disconnects Claude. |
 
@@ -385,7 +385,8 @@ Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`)
   debits from the switch-over date on, once per line (a line whose search only failed is tried
   again).
 - **Read:** Claude Opus 5.5 reads at most four of the PDFs found (total, amount due, invoice number
-  and date, the seller's UID, what the document is). The PDFs go to Anthropic's API.
+  and date, the seller's UID, what the document is). The PDFs go to Anthropic's API, as do PDFs
+  uploaded on a line (D23, below).
 - **Attached only when proven:** its total is the debit (gross, net of SPESEN, the amount due, or
   the foreign total on the card stamp), it carries no other line's invoice number, and it is no
   credit note, order confirmation or reminder. One attached without that proof shows „Beleg
@@ -492,7 +493,16 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   that name; without one it stays), with a note that says only that („Bewirtung als Besprechung
   vorgeschlagen“) and how to undo it. A Steuerkonto the owner set stays. If it was private, pick
   „Privatentnahmen (allgemein)“ by hand.
-- **Amazon (D23):**
+- **Amazon and Belege by hand (D23):**
+  - **A PDF uploaded on a line is read as one from Gmail is:** its text layer, then Claude Opus 5.5
+    (total, invoice number and date, the seller's UID, what the document is).
+    - Claude's suggestion then reads its text. A suggestion given before goes „veraltet“, and the
+      page asks again unless you decided the line yourself.
+    - An invoice number is kept only if the PDF prints it whole.
+    - A photo is kept but not read. „Beleg lesen“ reads a PDF uploaded earlier. A line booked on a
+      Privatentnahme is not read by itself.
+    - If the total is not the debit, or the PDF is a credit note or no invoice, the line says so,
+      and a Buchungsregel's „Bereit“ becomes „Prüfen“.
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
     „Einnahmen“, with a note to book it in Bookamat as a reduction of the expense. A credit that
     names an order but is paid by someone else is not.
@@ -503,6 +513,7 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     number is that line's.
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
+  - **No migration:** a read is kept in `bank_lines.receipt_search.hand`.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7
