@@ -497,6 +497,16 @@ describe('rankCandidates — the order Analyse reads in', () => {
     const card = debit({ raw: { col1: 'Bezahlung Karte MC/900002031|E-COMM        25,00 USD K002 15.07. 10:51|ACME' } })
     assert.deepEqual(rankCandidates([plain, cand('msg-t7', { text: 'Total USD 25.00' })], { tx: card, bank: null }).map(c => c.messageId), ['msg-t7', 'msg-t1'])
   })
+  test('D23: an Amazon debit’s order (in the text, „Invoice # DE-…“, or read as the number) right after the bank’s number, before the debit in the text', () => {
+    const tx = debit({ counterparty: 'AMAZON PAYMENTS EUROPE S.C.A', amount: 95.4, reference: '303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A' })
+    const order = { number: '303-1111111-2222222', keys: ['30311111112222222'] }
+    const debitText = cand('msg-o1', { text: 'Gesamt 95,40 €', date: DATE(16) })
+    const inText = cand('msg-o2', { text: 'Invoice # DE-30311111112222222-2026-1234', date: DATE(1) })
+    const readNo = cand('msg-o3', { text: 'AGB', date: DATE(2), read: read({ invoice_number: '303-1111111-2222222' }) })
+    assert.deepEqual(rankCandidates([debitText, readNo, inText], { tx, bank: null, order }).map(c => c.messageId), ['msg-o3', 'msg-o2', 'msg-o1'])
+    // another order is none
+    assert.deepEqual(rankCandidates([debitText, cand('msg-o4', { text: 'Bestellnr. 303-1111111-2222223', date: DATE(1) })], { tx, bank: null, order }).map(c => c.messageId), ['msg-o1', 'msg-o4'])
+  })
 })
 
 describe('the run’s claims and limiter', () => {
@@ -634,6 +644,12 @@ describe('texts (exact, „…“ quotes) and the notes a pick of another rule d
     assert.equal(rowLabel(debit({ date: '2026-06-15' })), '15.06.2026 MUSTER TELEKOM 23,45 €')
     assert.equal(rowLabel(NUMBERED()), '16.07.2026 MUSTER TELEKOM 23,45 € · Rechnungsnr. 910000000123')
     assert.equal(rowLabel(debit({ counterparty: 'KLARNA*MUSTER SHOP\\WIEN', amount: 1250 })), '16.07.2026 MUSTER SHOP 1.250,00 €')
+    // D23: an Amazon debit's order; the bank text's invoice number before it
+    const amazon = '303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A'
+    assert.equal(rowLabel(debit({ counterparty: 'AMAZON PAYMENTS EUROPE S.C.A', amount: 95.4, reference: amazon })),
+      '16.07.2026 AMAZON PAYMENTS EUROPE S.C.A 95,40 € · Bestellnr. 303-1111111-2222222')
+    assert.equal(rowLabel(debit({ counterparty: 'AMAZON EU SARL', reference: `${amazon}|Rechnung 910000000123` })),
+      '16.07.2026 AMAZON EU SARL 23,45 € · Rechnungsnr. 910000000123')
     assert.equal(noteSafe('Rechnung · Juli · 2026'), 'Rechnung - Juli - 2026')
   })
   test('the time, the classifier, a failed search, the list, the chip', () => {
@@ -649,7 +665,7 @@ describe('texts (exact, „…“ quotes) and the notes a pick of another rule d
   })
   test('every note about an attached receipt is one (provenance split at „ · “, the doubtful ones); the rule notes are not', () => {
     for (const part of ['Gmail: @muster.example', 'Gmail-Suche nach „ACME“', '„ACME“ im E-Mail-Text', 'Betrag 23,45 € stimmt', 'Betrag 27,19 € + 0,41 € Spesen stimmt',
-      'Zahlbetrag 21,00 € stimmt', 'Betrag 25,00 USD stimmt (Kartenumsatz)', 'Rechnungsnr. 910000000123', RECEIPT_UNREADABLE_NOTE,
+      'Zahlbetrag 21,00 € stimmt', 'Betrag 25,00 USD stimmt (Kartenumsatz)', 'Rechnungsnr. 910000000123', 'Bestellnr. 303-1111111-2222222', RECEIPT_UNREADABLE_NOTE,
       '⚠ Beleg über Rechnungsnr. 910000000123 gefunden, aber Betrag 21,00 € statt 23,45 € — Beleg prüfen',
       '⚠ 2 Belege mit Betrag 23,45 € in Gmail — angehängt ist „Rechnung.pdf“ vom 14.07.2026, der Zahlung am nächsten: prüfen',
       '⚠ Beleg von @muster.example angehängt, Betrag nicht geprüft (nicht lesbar) — Beleg prüfen']) {
@@ -741,12 +757,14 @@ describe('the list on the page: who found each candidate, which can be shown or 
 })
 
 describe('client-safe: lib/receipt-match.ts', () => {
-  test('imports only ./money, ./booking-dates, ./invoice-parsing — and types', () => {
+  test('imports only ./money, ./booking-dates, ./invoice-parsing, ./amazon-ref (D23, a leaf that imports nothing) — and types', () => {
     const src = readFileSync(join(import.meta.dirname, '..', 'receipt-match.ts'), 'utf8')
     const specs = Array.from(src.matchAll(/^import\s+(type\s+)?[^'"]*['"]([^'"]+)['"]/gm)).map(m => ({ type: !!m[1], spec: m[2] }))
     for (const { type, spec } of specs) {
-      assert.ok(['./money', './booking-dates', './invoice-parsing'].includes(spec) || (type && ['./types', './pdf-reader'].includes(spec)), spec)
+      assert.ok(['./money', './booking-dates', './invoice-parsing', './amazon-ref'].includes(spec) || (type && ['./types', './pdf-reader'].includes(spec)), spec)
     }
     assert.doesNotMatch(src, /process\.env|\brequire\(|\bimport\(/)
+    const leaf = readFileSync(join(import.meta.dirname, '..', 'amazon-ref.ts'), 'utf8')
+    assert.doesNotMatch(leaf, /^\s*import\b|process\.env|\brequire\(|\bimport\(/m)
   })
 })

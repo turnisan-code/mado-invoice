@@ -23,6 +23,7 @@
 import type { EasybankTransaction } from './types'
 import type { AiCallOptions } from './ai-call'
 import { bankInvoiceKey, makeLimiter, rowLabel, ReceiptClaims, type Limiter, type ReceiptRead } from './receipt-match'
+import { amazonRefOf } from './amazon-ref'
 
 // The run's deadline: the route's maxDuration less this, for the receipt found to be stored
 export const RUN_MARGIN_S = 10
@@ -52,8 +53,8 @@ export type AnalyseRun = {
   // Aborted at the deadline: every Gmail and AI call of the run carries it
   signal: AbortSignal
   claims: ReceiptClaims
-  // Each expense row's bank invoice number (lib/receipt-match.ts bankInvoiceKey) → the rows
-  // whose bank text names it
+  // Each expense row's bank invoice number (lib/receipt-match.ts bankInvoiceKey), and an Amazon
+  // debit's orders (D23) → the rows whose bank text names it
   reserved: Map<string, Set<number>>
   // Each expense row as other rows' notes name it (lib/receipt-match.ts rowLabel)
   labels: string[]
@@ -84,11 +85,13 @@ export function newAnalyseRun(
   const deadline = start + (maxDurationS - RUN_MARGIN_S) * 1000
   const reserved = new Map<string, Set<number>>()
   expenses.forEach((tx, i) => {
-    const key = bankInvoiceKey(tx)
-    if (!key) return
-    const rows = reserved.get(key) ?? new Set<number>()
-    rows.add(i)
-    reserved.set(key, rows)
+    // D23: a PDF that shows only another row's order is that row's; rows of one order share it
+    for (const key of [bankInvoiceKey(tx), ...(amazonRefOf(tx)?.keys ?? [])]) {
+      if (!key) continue
+      const rows = reserved.get(key) ?? new Set<number>()
+      rows.add(i)
+      reserved.set(key, rows)
+    }
   })
   return {
     start,

@@ -378,7 +378,9 @@ Beleg“ safety net (D15, below) makes the booking itself refuse a line without 
 Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`):
 
 - **Where:** the Buchungsregel's sender, else a payment service's (Paddle, Klarna, Stripe, PayPal),
-  else the vendor's name; from ten days before the payment to three days after the bank date.
+  else the vendor's name; from ten days before the payment to three days after the bank date. An
+  Amazon debit is also searched by its order number and Zahlungsreferenz (D23): after the rule's
+  sender, or first without a rule; from 45 days before the payment to 90 days after the bank date.
 - **When:** on „In Gmail suchen“ for a line, and by itself after a statement upload for the open
   debits from the switch-over date on, once per line (a line whose search only failed is tried
   again).
@@ -494,6 +496,11 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
     „Einnahmen“, with a note to book it in Bookamat as a reduction of the expense. A credit that
     names an order but is paid by someone else is not.
+  - **Gmail is searched for an Amazon debit by its order number and Zahlungsreferenz:** after a
+    Buchungsregel's sender, before the name search, from 45 days before to 90 days after, never a
+    bank statement. Of several PDFs of the amount, the one that shows the order is attached
+    („Bestellnr. …“); the order without the amount never is. A PDF that shows another line's order
+    number is that line's.
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.

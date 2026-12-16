@@ -276,6 +276,10 @@ describe('wiring: Gmail is only read, each call within the search’s budget', (
     assert.match(src, /return readMessages\(calls, await firstFound\(calls, queries, 3\), params\.invoiceNumber\)/)
     assert.match(src, /searchInvoices: \(params: SenderSearch, opts: GmailCallOptions = \{\}\) => senderSearch\(gmailCalls\(gmail, opts\), params\)/)
     assert.match(src, /searchInvoicesByKeyword: \(params: KeywordSearch, opts: GmailCallOptions = \{\}\) => keywordSearch\(gmailCalls\(gmail, opts\), params\)/)
+    // D23: the reference search, through the caller's Gmail API; its queries and how many it reads
+    assert.match(src, /searchInvoicesByReference: \(params: ReferenceSearch, opts: GmailCallOptions = \{\}\) => referenceSearch\(gmailCalls\(gmail, opts\), params\)/)
+    assert.ok(src.includes('`"${r}" has:attachment after:${after} before:${before} -filename:kontoauszug -subject:kontoauszug`'))
+    assert.match(src, /for \(const q of referenceQueries\(p\)\) for \(const id of await calls\.list\(q, 3\)\) if \(!ids\.includes\(id\) && ids\.length < 5\) ids\.push\(id\)/)
     assert.doesNotMatch(src, /process\.env|supabase/)
   })
   test('Mado’s Google connection asks for gmail.readonly beside its send and Drive scopes (decision D4)', () => {

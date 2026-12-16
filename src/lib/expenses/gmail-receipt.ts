@@ -2,7 +2,8 @@
  * A debit's receipt from Gmail, within one Analyse (P2-11, PR „Job 1 fixes“ § 2.1 E).
  *
  * The row's paths are searched in turn — a Buchungsregel's senders, or a payment processor's
- * domain and then the vendor's name —, every PDF part found is read by pdf-parse, and the
+ * domain and then the vendor's name; an Amazon debit's order number and Zahlungsreferenz (D23)
+ * after the senders, else first —, every PDF part found is read by pdf-parse, and the
  * PDF reader reads them in the order they are likely the receipt (lib/receipt-match.ts
  * rankCandidates): stopping at the first whose amount is the debit, unless another one's
  * text shows the debit too. lib/receipt-match.ts pickGmailReceipt picks, and the row claims
@@ -19,12 +20,13 @@
 import { extractText } from 'unpdf'
 import { parseISO } from 'date-fns'
 import type { EasybankTransaction, Vendor } from './types'
-import { gmailSearches, type GmailCallOptions, type GmailMessage, type KeywordSearch, type SenderSearch } from './gmail'
+import { gmailSearches, type GmailCallOptions, type GmailMessage, type KeywordSearch, type ReferenceSearch, type SenderSearch } from './gmail'
 import { isGmailAuthError } from './gmail-parts'
 import { readPdfInvoice, type PdfInvoiceData } from './pdf-reader'
 import type { AiCallOptions } from './ai-call'
 import { payDay } from './booking-dates'
 import { extractInvoiceNumberFromReference } from './invoice-parsing'
+import { amazonRefOf } from './amazon-ref'
 import { ruleEmailPool, ruleReceiptSenders, type RuleSender } from './rule-match'
 import {
   claimedByOther, gmailMayStart, otherNumbers, runRead, type AnalyseRun, type PdfText, type ReadOutcome,
@@ -37,11 +39,12 @@ import {
 
 // The paths a row's receipt is searched on: the senders of a Buchungsregel's row's rules (the
 // one that applies, or each that ties), a payment processor's domain with the vendor's name
-// in the e-mail, the vendor's name
+// in the e-mail, the vendor's name; D23: an Amazon debit's order number and Zahlungsreferenz
 export type GmailPath =
   | { kind: 'sender'; rules: Vendor[] }
   | { kind: 'processor'; domain: string; name: string }
   | { kind: 'keyword'; name: string }
+  | { kind: 'reference'; refs: string[] }
 
 // PDFs one row reads at most (copies, and what other rows read, are free)
 export const MAX_READS_PER_ROW = 4
@@ -50,11 +53,15 @@ export const MAX_PAGES_TO_READ = 10
 // The search window: from the day of payment less this, to the bank date plus that
 export const DAYS_BEFORE_PAYMENT = 10
 export const DAYS_AFTER_BANK_DATE = 3
+// D23: the reference search's window, wider (a seller may send its invoice weeks later)
+export const REFERENCE_DAYS_BEFORE = 45
+export const REFERENCE_DAYS_AFTER = 90
 
-// What the search reads with: Gmail's two searches, pdf-parse, the PDF reader
+// What the search reads with: Gmail's three searches, pdf-parse, the PDF reader
 export type GmailReceiptDeps = {
   searchInvoices: (params: SenderSearch, opts: GmailCallOptions) => Promise<GmailMessage[]>
   searchInvoicesByKeyword: (params: KeywordSearch, opts: GmailCallOptions) => Promise<GmailMessage[]>
+  searchInvoicesByReference: (params: ReferenceSearch, opts: GmailCallOptions) => Promise<GmailMessage[]>
   pdfText: (base64: string) => Promise<PdfText>
   readPdf: (base64: string, opts: AiCallOptions) => Promise<PdfInvoiceData>
 }
@@ -81,6 +88,7 @@ export function gmailReceiptDeps(gmail: Parameters<typeof gmailSearches>[0], own
   return {
     searchInvoices: searches.searchInvoices,
     searchInvoicesByKeyword: searches.searchInvoicesByKeyword,
+    searchInvoicesByReference: searches.searchInvoicesByReference,
     pdfText: pdfTextOf,
     readPdf: (base64, opts) => readPdfInvoice(base64, { ...opts, ownVatin }),
   }
@@ -98,13 +106,17 @@ export type GmailFind = {
 
 // The window searched: from the day of payment (a card payment of 29.12. posted on 04.01.
 // is found) less 10 days, to the bank date plus 3
-export function searchWindow(tx: Pick<EasybankTransaction, 'date' | 'reference' | 'raw'>): { dateFrom: Date; dateTo: Date } {
+type WindowTx = Pick<EasybankTransaction, 'date' | 'reference' | 'raw'>
+function windowOf(tx: WindowTx, before: number, after: number): { dateFrom: Date; dateTo: Date } {
   const dateFrom = parseISO(payDay(tx).payDate ?? tx.date)
-  dateFrom.setDate(dateFrom.getDate() - DAYS_BEFORE_PAYMENT)
+  dateFrom.setDate(dateFrom.getDate() - before)
   const dateTo = parseISO(tx.date)
-  dateTo.setDate(dateTo.getDate() + DAYS_AFTER_BANK_DATE)
+  dateTo.setDate(dateTo.getDate() + after)
   return { dateFrom, dateTo }
 }
+export const searchWindow = (tx: WindowTx) => windowOf(tx, DAYS_BEFORE_PAYMENT, DAYS_AFTER_BANK_DATE)
+// D23: the reference search's, from the same day of payment less 45 days to the bank date plus 90
+export const referenceWindow = (tx: WindowTx) => windowOf(tx, REFERENCE_DAYS_BEFORE, REFERENCE_DAYS_AFTER)
 
 // What the reader read, as the pick uses it
 const readOf = (d: PdfInvoiceData): ReceiptRead => ({
@@ -131,8 +143,13 @@ export async function findGmailReceipt(
   const queryNumber = extractInvoiceNumberFromReference(tx)
   const { dateFrom, dateTo } = searchWindow(tx)
   const gmail: GmailCallOptions = { limit: run.gmailLimit, signal: run.signal }
+  // D23: an Amazon debit's order, a soft key beside the bank's invoice number (lib/receipt-match.ts)
+  const amazon = amazonRefOf(tx)
   // What the pick knows of the run, the claims as they are when it is asked
-  const ctx: PickContext = { tx, bank, label, claimedBy: claimedByOther(run, row), otherNumbers: otherNumbers(run, row) }
+  const ctx: PickContext = {
+    tx, bank, label, claimedBy: claimedByOther(run, row), otherNumbers: otherNumbers(run, row),
+    order: amazon ? { number: amazon.order, keys: amazon.keys } : null,
+  }
 
   const cands: PdfCandidate[] = []
   const withoutPdf: EmailWithoutPdf[] = []
@@ -210,6 +227,9 @@ export async function findGmailReceipt(
       const emails = await search(() => deps.searchInvoices({ senderDomain: path.domain, dateFrom, dateTo }, gmail))
       add((emails ?? []).filter(m => m.subject.toLowerCase().includes(name) || m.bodyText.toLowerCase().includes(name)),
         { kind: 'processor', domain: path.domain, name: path.name })
+    } else if (path.kind === 'reference') {
+      // D23: found as a search for its first reference is (the row's provenance names it)
+      add((await search(() => deps.searchInvoicesByReference({ references: path.refs, ...referenceWindow(tx) }, gmail))) ?? [], { kind: 'keyword', name: path.refs[0] })
     } else {
       // Its downloads ranked by the bank text's number too, as a sender's are
       add((await search(() => deps.searchInvoicesByKeyword({ keyword: path.name, dateFrom, dateTo, invoiceNumber: queryNumber || undefined }, gmail))) ?? [], { kind: 'keyword', name: path.name })
@@ -261,7 +281,7 @@ export async function findGmailReceipt(
   const readRanked = async () => {
     let matched = cands.some(c => matchesDebit(c, ctx))
     const unread = cands.filter(c => c.downloaded && !c.read && !c.readError && !c.notRead)
-    for (const c of rankCandidates(unread, { tx, bank })) {
+    for (const c of rankCandidates(unread, { tx, bank, order: ctx.order })) {
       const done = c.sha256 ? run.reads.bySha.get(c.sha256) : undefined
       if (done) apply(c, await done)
       else if (matched && !debitInText(c.text, tx) && !besideMatch(c)) c.notRead = 'matched'

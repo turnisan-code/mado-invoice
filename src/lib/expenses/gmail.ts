@@ -299,6 +299,22 @@ export async function keywordSearch(calls: GmailCalls, params: KeywordSearch): P
   return readMessages(calls, await firstFound(calls, queries, 3), params.invoiceNumber)
 }
 
+// D23: an Amazon order number or Zahlungsreferenz (lib/expenses/amazon-ref.ts), quoted, with an
+// attachment, in a wide window (a seller may send its invoice weeks later); never a bank statement
+// (its Buchungstext names the order too). A reference that is not one token is not searched.
+export type ReferenceSearch = { references: string[]; dateFrom: Date; dateTo: Date }
+export function referenceQueries(p: ReferenceSearch): string[] {
+  const after = Math.floor(p.dateFrom.getTime() / 1000), before = Math.floor(p.dateTo.getTime() / 1000)
+  return p.references.filter(r => /^[A-Z0-9-]{10,24}$/i.test(r))
+    .map(r => `"${r}" has:attachment after:${after} before:${before} -filename:kontoauszug -subject:kontoauszug`)
+}
+// Each query's first 3 e-mails, 5 at most in all; their PDFs named by the order downloaded first
+export async function referenceSearch(calls: GmailCalls, p: ReferenceSearch): Promise<GmailMessage[]> {
+  const ids: string[] = []
+  for (const q of referenceQueries(p)) for (const id of await calls.list(q, 3)) if (!ids.includes(id) && ids.length < 5) ids.push(id)
+  return readMessages(calls, ids, p.references[0])
+}
+
 // The searches and the PDF fetch on one Gmail API, each call through the caller's limiter and
 // signal: the search of a line (lib/expenses/gmail-receipt.ts), its preview and „Anhängen“
 // (the part a line names, by its id)
@@ -306,6 +322,7 @@ export function gmailSearches(gmail: gmail_v1.Gmail) {
   return {
     searchInvoices: (params: SenderSearch, opts: GmailCallOptions = {}) => senderSearch(gmailCalls(gmail, opts), params),
     searchInvoicesByKeyword: (params: KeywordSearch, opts: GmailCallOptions = {}) => keywordSearch(gmailCalls(gmail, opts), params),
+    searchInvoicesByReference: (params: ReferenceSearch, opts: GmailCallOptions = {}) => referenceSearch(gmailCalls(gmail, opts), params),
     getPdfAttachment: (messageId: string, partId: string | null = null, opts: GmailCallOptions = {}) =>
       readPdfPart(gmailCalls(gmail, opts), messageId, partId),
   }

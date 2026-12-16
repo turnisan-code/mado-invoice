@@ -4,7 +4,8 @@
 //
 // A line is searched on the paths Bookmatic's Analyse took (lib/matcher.ts enrichExpense): a
 // Buchungsregel's senders (the rule that fits, or every rule that ties), else a payment
-// processor's domain and the vendor's name. Never an own transfer, a card issuer's settlement (its
+// processor's domain and the vendor's name; an Amazon debit by its order number and
+// Zahlungsreferenz too (D23). Never an own transfer, a card issuer's settlement (its
 // statement lies in the issuer's portal), a credit, a line that names a Mado document, a line
 // booked, skipped or with a booking attempt open, nor one whose receipt the owner attached.
 //
@@ -29,6 +30,7 @@ import { cleanCounterparty } from './invoice-parsing'
 import { lineKind, lineTransaction, LINE_COLUMNS, type StoredLine } from './lines'
 import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers'
 import { cardSettlement } from './card-settlement'
+import { amazonRefOf } from './amazon-ref'
 import { ownTransfer } from './own-transfer'
 import { gmailAttachable, ownClaimKeys, rowLabel, type ReceiptRead } from './receipt-match'
 import { matchRules } from './rule-match'
@@ -125,15 +127,19 @@ export const bucketStorage = (supabase: SupabaseClient): ReceiptStorage => ({
   },
 })
 
-// The paths a line's receipt is searched on (Bookmatic lib/matcher.ts enrichExpense), or why none
+// The paths a line's receipt is searched on (Bookmatic lib/matcher.ts enrichExpense), or why none.
+// D23: an Amazon debit's order number and Zahlungsreferenz after a rule's senders (tied rules are
+// still told apart by the sender), else first; the paths after it only while nothing is picked
 export function searchPaths(tx: EasybankTransaction, vendors: readonly Vendor[]): { paths: GmailPath[] } | { reason: string } {
   if (ownTransfer(tx)) return { reason: RECEIPT_TEXT.ownTransfer }
   if (cardSettlement(tx)) return { reason: RECEIPT_TEXT.cardSettlement }
+  const amazon = amazonRefOf(tx)
+  const ref: GmailPath[] = amazon ? [{ kind: 'reference', refs: [amazon.order, ...(amazon.payRef ? [amazon.payRef] : [])] }] : []
   const fast = matchRules(tx, [...vendors])
-  if (fast.rule || fast.tie.length) return { paths: [{ kind: 'sender', rules: fast.rule ? [fast.rule] : fast.tie }] }
+  if (fast.rule || fast.tie.length) return { paths: [{ kind: 'sender', rules: fast.rule ? [fast.rule] : fast.tie }, ...ref] }
   const name = cleanCounterparty(tx.counterparty)
   const domain = Object.entries(PROCESSOR_DOMAINS).find(([prefix]) => tx.counterparty.toUpperCase().includes(prefix))?.[1]
-  return { paths: domain ? [{ kind: 'processor', domain, name }, { kind: 'keyword', name }] : [{ kind: 'keyword', name }] }
+  return { paths: domain ? [...ref, { kind: 'processor', domain, name }, { kind: 'keyword', name }] : [...ref, { kind: 'keyword', name }] }
 }
 
 // A receipt the owner attached: by hand, or from the list

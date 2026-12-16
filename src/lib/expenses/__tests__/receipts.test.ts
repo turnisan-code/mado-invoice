@@ -52,12 +52,13 @@ const msg = (messageId: string, subject: string, pdfs: GmailPdf[]): GmailMessage
   ({ messageId, subject, from: 'Muster GmbH <rechnung@muster.example>', date: 'Wed, 15 Jul 2026 08:00:00 +0200', bodyText: 'Ihre Rechnung', pdfs })
 const NOTHING: PdfInvoiceData = { date: null, invoice_number: null, amount: null, currency: null, vatin: null, amount_due: null, foreign_total: null, document_type: null }
 
-type GmailWorld = { senders?: Record<string, GmailMessage[]>; keyword?: GmailMessage[]; reads?: Record<string, Partial<PdfInvoiceData>> }
+type GmailWorld = { senders?: Record<string, GmailMessage[]>; keyword?: GmailMessage[]; reference?: GmailMessage[]; reads?: Record<string, Partial<PdfInvoiceData>> }
 function gmail(world: GmailWorld) {
   const log = { searches: [] as string[], reads: [] as string[] }
   const deps: GmailReceiptDeps = {
     searchInvoices: async params => { log.searches.push(`from:${params.senderDomain}`); return world.senders?.[params.senderDomain] ?? [] },
     searchInvoicesByKeyword: async params => { log.searches.push(`name:${params.keyword}`); return world.keyword ?? [] },
+    searchInvoicesByReference: async params => { log.searches.push(`ref:${params.references.join(',')}`); return world.reference ?? [] },
     pdfText: async base64 => ({ text: `Muster GmbH Rechnung ${labelOf(base64)} Gesamt 23,45 EUR`, pages: 1 }),
     readPdf: async base64 => { const label = labelOf(base64); log.reads.push(label); return { ...NOTHING, document_type: 'invoice', ...world.reads?.[label] } },
   }
@@ -157,6 +158,25 @@ describe('searchPaths — where a line’s receipt is searched (Bookmatic’s An
     const paddle = searchPaths(txOf('Bezahlung Karte MC/900002047|PADDLE.NET* ACME\\\\LISBOA', 'PADDLE.NET* ACME\\\\LISBOA'), VENDORS)
     assert.ok('paths' in paddle)
     assert.deepEqual(paddle.paths.map(p => [p.kind, p.kind === 'processor' ? p.domain : null]), [['processor', 'paddle.com'], ['keyword', null]])
+  })
+  // D23: made-up orders and Zahlungsreferenzen in easybank's shape
+  test('D23: an Amazon debit by its order number and Zahlungsreferenz first; after a Buchungsregel’s senders; none for AWS; a cut reference left out', () => {
+    const mktp = '303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGHIJ3KLM|OG/000000685|AMAZON PAYMENTS EUROPE S.C.A'
+    const kinds = (r: ReturnType<typeof searchPaths>) => ('paths' in r ? r.paths.map(p => (p.kind === 'reference' ? [p.kind, p.refs] : [p.kind])) : r)
+    assert.deepEqual(kinds(searchPaths(txOf(mktp, 'AMAZON PAYMENTS EUROPE S.C.A'), VENDORS)),
+      [['reference', ['303-1111111-2222222', '1ABCDE2FGHIJ3KLM']], ['keyword']])
+    const amazonRule = vendorsOf([...RULES, rule({ id: 'r-amz', name: 'Amazon', match_strings: ['AMAZON PAYMENTS'], email_sender: 'bestellung@muster.example' })], null)
+    const ruled = searchPaths(txOf(mktp, 'AMAZON PAYMENTS EUROPE S.C.A'), amazonRule)
+    assert.deepEqual(kinds(ruled), [['sender'], ['reference', ['303-1111111-2222222', '1ABCDE2FGHIJ3KLM']]])
+    assert.deepEqual('paths' in ruled && ruled.paths[0].kind === 'sender' && ruled.paths[0].rules.map(x => x.id), ['r-amz'])
+    const aws = 'AMAZON WEB SERVICES EMEA SARL 303-1111111-2222222|OG/000000700'
+    assert.deepEqual(kinds(searchPaths(txOf(aws, 'AMAZON WEB SERVICES EMEA SARL'), VENDORS)), [['keyword']])
+    // the reference cut at easybank's 57-character line break: the order only
+    const cut = 'SEPA 12345678 303-1111111-2222222 AMZN Mktp DE 1ABCDE2FGH|IJ3KLM|OG/000000700|AMAZON PAYMENTS EUROPE S.C.A'
+    assert.deepEqual(kinds(searchPaths(txOf(cut, 'AMAZON PAYMENTS EUROPE S.C.A'), VENDORS)), [['reference', ['303-1111111-2222222']], ['keyword']])
+    // a processor's path after it
+    const paddle = 'PADDLE.NET* AMAZON 303-1111111-2222222|MC/900002047'
+    assert.deepEqual(kinds(searchPaths(txOf(paddle, 'PADDLE.NET* AMAZON'), VENDORS)), [['reference', ['303-1111111-2222222']], ['processor'], ['keyword']])
   })
   test('a transfer to the owner’s own account and a card issuer’s settlement: nothing to search', () => {
     const own = searchPaths(txOf('Abbuchung Echtzeitüberweisung FE/900001024|NTSBDEB1XXX DE89370400440532013000 Konrad Testmann|Private Auszahlung', 'Konrad Testmann'), VENDORS)
