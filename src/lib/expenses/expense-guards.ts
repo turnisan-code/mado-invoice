@@ -3,7 +3,7 @@
 // changes — so the classifier's guard chain applies it (lib/expenses/classifier-guards.ts
 // applyGuards). Ported from Bookmatic main's lib/expense-guards.ts (PR 9c), word for word but
 // for these comments; Bookmatic also runs it on drafts and old tabs (applyVorsteuerGuards),
-// which Mado does not have yet.
+// which Mado does not have yet. Mado's own: the business meal (businessMealVerdict, D21).
 //
 // Pure and client-safe: only types and pure helpers are imported (never the classifier, the
 // Anthropic SDK or Supabase). lib/expenses/vatin.ts and own-transfer.ts hold the owner as
@@ -84,7 +84,7 @@ export type VorsteuerFacts = {
 }
 
 export type GuardLists = Pick<BookamatAccounts, 'cost_accounts' | 'purchasetax_accounts'>
-export type GuardKind = 'atu' | 'uid-country' | 'foreign-vat' | 'restaurant' | 'car' | 'asset' | 'processor'
+export type GuardKind = 'atu' | 'uid-country' | 'foreign-vat' | 'restaurant' | 'car' | 'asset' | 'processor' | 'meal'
 export type Verdict = {
   kind: GuardKind
   wrong: boolean                  // the suggestion books something wrong (Bookmatic refuses an old tab's row for it)
@@ -179,6 +179,74 @@ function vendorName(facts: Pick<VorsteuerFacts, 'counterparty' | 'bankText'>): s
   let name = raw.split('\\')[0]
   if (name.includes('*')) name = name.split('*').slice(1).join('*')
   return name.replace(/\s+/g, ' ').trim()
+}
+
+// ── A restaurant is a business meal (D21) ────────────────────────────────────
+// The owner's decision of 16 Dec 2026: every line Mado books is on the business account, so a
+// restaurant paid from it is a Besprechung — „Besprechungskosten“ at BA Betrag 50 % (BA USt stays
+// 100 %: lib/expenses/row-defaults.ts defaultDeductTaxPercent), Beleg required — never a
+// Privatentnahme; the owner picks „Privatentnahmen (allgemein)“ by hand when it was private.
+// Mado mostly knows a restaurant from Claude (the prompt's rule 7); this verdict acts on what the
+// code can know, as restaurantVerdict reads it — the AI's category „Bewirtung“, a Bewirtung
+// Steuerkonto, the reader's is_restaurant — but a „Repräsentation“ Steuerkonto alone is no meal
+// here (a gift to a client is booked there too). Never on a car cost (REGEL 0d decides those).
+// The tax is left to the checks after it (the UID, foreign VAT, restaurantVerdict: rule 7's).
+
+// The Steuerkonto a Besprechung books: „Besprechungskosten“, else the one „Besprechung…“ account;
+// undefined when the year's books have none
+export function besprechungAccount<T extends { name: string }>(costAccounts: readonly T[] | null | undefined): T | undefined {
+  const list = costAccounts ?? []
+  return list.find(a => squash(a.name) === 'besprechungskosten') ?? list.find(a => /besprechung/i.test(a.name))
+}
+
+// A meal by what the code knows: restaurantVerdict's restaurant, a „Repräsentation“ account aside
+const isMeal = (s: AiSuggestion, cost: Account | undefined, facts: VorsteuerFacts): boolean =>
+  s.category === 'Bewirtung' || /bewirtung|besprechung/i.test(cost?.name ?? '') || facts.isRestaurant === true
+
+// The title without the AI's „Privatentnahme – …“, else the payee („MUSTERWIRT - X\WIEN“ → „MUSTERWIRT - X“)
+const PRIVATE_IN_TITLE = new RegExp(PRIVATE_TITLE.source, 'gi')
+const mealTitle = (s: AiSuggestion, facts: VorsteuerFacts): string => {
+  const own = (s.title || '').replace(PRIVATE_IN_TITLE, ' ').replace(/^[\s\-–—:|,]+|[\s\-–—:|,]+$/g, '').replace(/\s+/g, ' ')
+  return (own || vendorName(facts) || 'Besprechung').slice(0, 50).trim()
+}
+
+export const businessMealNote = (account: string, privateAccount: string): string =>
+  `⚠ Restaurant — als Besprechung (Geschäftsessen) vorgeschlagen, nicht privat: „${account}“, BA Betrag 50 %, Beleg nötig. War es privat? Dann „${privateAccount}“ wählen.`
+// A receipt that shows the VAT of an Austrian restaurant without an ATU number (with one, the UID
+// verdict asks about it): the rates are the Beleg's, never guessed here (rule 7)
+export const BUSINESS_MEAL_VAT_NOTE = ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
+export const besprechungMoveNote = (from: string, to: string): string =>
+  `⚠ Restaurant als Besprechung: Steuerkonto „${from}“ → „${to}“.`
+
+// (a) A meal the AI called private → the business meal: „Besprechungskosten“ (else a Bewirtung
+//     Steuerkonto; with neither, no verdict and the private checks ask), category „Bewirtung“,
+//     BA Betrag 50 %, Beleg required, the title without „Privatentnahme“; Claude's doubt whether
+//     it was private and of its BA Betrag goes, as rule 7 tells Claude itself.
+// (b) A meal on another Bewirtung Steuerkonto while the year's books have „Besprechungskosten“
+//     → that one (the owner books restaurants there); BA Betrag is left to the Bewirtung check.
+export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): Verdict | null {
+  const cost = costOf(s, lists)
+  if (!isMeal(s, cost, facts) || carCostKind(facts, s) !== null) return null
+  const besprechung = besprechungAccount(lists.cost_accounts)
+  if (isPrivateGuess(s, cost?.name)) {
+    const target = besprechung ?? lists.cost_accounts.find(a => /bewirtung/i.test(a.name))
+    if (!target) return null
+    const privateName = privateWithdrawalAccount(lists.cost_accounts)?.name ?? 'Privatentnahmen (allgemein)'
+    const atu = !!facts.textAtu || [s.vatin, facts.receiptVatin].some(v => countryFromVatin(counterpartyVatin(v)) === 'AT')
+    const rates = facts.vatShown === true && supplierRegionOf(s) === 'AT' && !atu &&
+      onNoVat(s, taxOf(s, lists), keineVorsteuerOf(poolOf(lists, target)))
+    return {
+      kind: 'meal', wrong: true,
+      note: businessMealNote(target.name, privateName) + (rates ? BUSINESS_MEAL_VAT_NOTE : ''),
+      patch: {
+        cost_account_id: target.id, category: 'Bewirtung', title: mealTitle(s, facts),
+        deductibility_amount_percent: 50, deductible_share: 0.5, requires_invoice: true,
+        ...(s.uncertain ? { uncertain: s.uncertain.filter(p => p !== 'private' && p !== 'ba') } : {}),
+      },
+    }
+  }
+  if (!besprechung || !cost || cost.id === besprechung.id || !isBewirtungAccount(cost.name) || /besprechung/i.test(cost.name)) return null
+  return { kind: 'meal', wrong: false, note: besprechungMoveNote(cost.name, besprechung.name), patch: { cost_account_id: besprechung.id } }
 }
 
 // ── (a) Restaurant without a receipt that shows VAT ──────────────────────────

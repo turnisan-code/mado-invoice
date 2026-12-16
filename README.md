@@ -443,10 +443,10 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   Claude. Booking and the statement page always read the lists afresh, so the guards check each
   answer against the current lists.
 - **Kept:** Claude's answer as it came (`bank_lines.ai_answer`, `20261202_ai_suggestions.sql`).
-  Bookmatic's 14 guards, in its order, run every time the row is built, so a new rule, vendor hint
-  or account list applies without asking again. An answer whose line changed (its cells, its year
-  or the receipt text Claude read) shows no suggestion, only „KI-Vorschlag veraltet — erneut
-  fragen“.
+  Mado's restaurant guard (D21) and then Bookmatic's 14 guards, in its order, run every time the
+  row is built, so a new rule, vendor hint or account list applies without asking again. An answer
+  whose line changed (its cells, its year or the receipt text Claude read) shows no suggestion,
+  only „KI-Vorschlag veraltet — erneut fragen“.
 - **Never „Bereit“:** a row with Claude's suggestion shows:
   - „Unsicher“ on each field Claude was unsure of;
   - its reasoning;
@@ -458,6 +458,11 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   Steuerkonto needs a Beleg, or the owner's „Ohne Beleg buchen“. Otherwise the booking refuses it,
   and it is posted only together with its Beleg. The fact guards check Buchungsregel rows too, as
   notes (D20).
+- **Restaurants (D21):** a payment at a restaurant, café, bar or Imbiss is a business meal:
+  „Besprechungskosten“, BA Betrag 50 %, BA USt 100 %, Beleg needed, never a Privatentnahme. Claude
+  is told so. A guard, with a note, turns a meal Claude still called private into one and moves one
+  from another Bewirtung Steuerkonto to „Besprechungskosten“. If it was private, pick
+  „Privatentnahmen (allgemein)“ by hand.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7

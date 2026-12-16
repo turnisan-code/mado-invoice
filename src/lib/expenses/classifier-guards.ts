@@ -3,7 +3,8 @@
 // from Bookmatic main's lib/ai-classifier.ts (PR 9c): applyGuards and every check it calls there —
 // the Vorsteuerkonto and region checks, Bewirtung, the owner's own accounts, the private checks,
 // the owner's own UID, an IG Erwerb's missing UID, the vendor hint's seat — word for word but for
-// these comments; the verdicts of PR „Vorsteuer“ are lib/expenses/expense-guards.ts's.
+// these comments; the verdicts of PR „Vorsteuer“ are lib/expenses/expense-guards.ts's. Mado runs
+// its business meal (D21) before them (applyGuards' step 0.).
 //
 // Mado stores Claude's answer as it came and runs these checks each time the row is built, so a
 // new Buchungsregel, vendor hint or account list applies without asking Claude again.
@@ -17,7 +18,7 @@ import {
   accountTaxRegion, keineVorsteuerOf, purchasePool, taxAccountSide, vorsteuerInlandOf, type TaxAccountLike, type TaxRegion,
 } from './tax-accounts'
 import {
-  applyVerdict, assetVerdict, carVerdict, flagWith, foreignVatVerdict, processorVerdict, restaurantVerdict,
+  applyVerdict, assetVerdict, businessMealVerdict, carVerdict, flagWith, foreignVatVerdict, processorVerdict, restaurantVerdict,
   settlesPrivate, supplierRegionOf, supplierVerdict, type ReceiptState, type VorsteuerFacts,
 } from './expense-guards'
 import { receiptShowsVat, receiptVatRates, type ReceiptFacts } from './receipt-facts'
@@ -378,7 +379,14 @@ export function dropOwnVatin(s: AiSuggestion): AiSuggestion {
 
 // Every check on a classification, in order (PR „Vorsteuer“, job1 § 4). Pure: what the
 // receipt and the bank line say comes in as facts (classifierFacts). Each step runs on
-// what the ones before it left, so the order follows what each reads — 14 steps:
+// what the ones before it left, so the order follows what each reads — Bookmatic's 14 steps,
+// and Mado's 0. before them:
+//  0. a restaurant is a business meal (D21, 16 Dec 2026; lib/expenses/expense-guards.ts
+//     businessMealVerdict): one the AI called private → „Besprechungskosten“ at 50 %, one on
+//     another Bewirtung Steuerkonto → „Besprechungskosten“ — first, so every step after it reads
+//     the meal as a business one (the private-skipping UID, foreign-VAT and restaurant verdicts
+//     check its tax; 1. finds its Steuerkonto; 2. its 50 %). Not on a counterparty account of the
+//     owner's own (9.): no meal;
 //  1. a Steuerkonto unknown or missing is said first (its links can't be checked) — the
 //     note goes again when the car verdict (6.) gives the row its Steuerkonto;
 //  2. Bewirtung at 50 % (reads only BA Betrag and the Steuerkonto);
@@ -407,12 +415,15 @@ export function applyGuards(
   facts: GuardFacts = {}
 ): AiSuggestion {
   const costOf = (x: AiSuggestion) => accounts.cost_accounts.find(a => a.id === x.cost_account_id)
-  const cost = costOf(s)
+  const ownAccount = ownAccountRow(facts)
+  // 0. D21: the business meal, unless the row pays one of the owner's own accounts
+  const meal = ownAccount || facts.ownTransfer ? s : applyVerdict(s, businessMealVerdict(s, accounts, facts))
+  const cost = costOf(meal)
   // Without the Steuerkonto, its links can't be checked: say so instead of skipping
-  const missingCostNote = cost ? null : s.cost_account_id
-    ? `⚠ Steuerkonto-ID ${s.cost_account_id} gibt es in bookamat nicht — bitte Steuerkonto wählen.`
+  const missingCostNote = cost ? null : meal.cost_account_id
+    ? `⚠ Steuerkonto-ID ${meal.cost_account_id} gibt es in bookamat nicht — bitte Steuerkonto wählen.`
     : '⚠ Kein Steuerkonto gewählt — bitte wählen.'
-  let out = missingCostNote ? flagWith(s, missingCostNote) : s
+  let out = missingCostNote ? flagWith(meal, missingCostNote) : meal
   out = flagBewirtungDeductibility(out, cost?.name)
   const supplier = supplierVerdict(out, accounts, facts)
   out = applyVerdict(out, supplier.verdict)
@@ -439,7 +450,6 @@ export function applyGuards(
   if (missingCostNote && now) out = { ...out, reasoning: out.reasoning.replace(`${missingCostNote} `, '') }
   out = enforceRegionAccountConsistency(out, accounts.purchasetax_accounts, now?.purchasetaxaccounts, gf)
   if (facts.hintCountry != null && !supplier.atuDomestic) out = flagHintCountryMismatch(out, facts.hintCountry)
-  const ownAccount = ownAccountRow(facts)
   if (ownAccount) {
     out = flagOwnAccount(out, now?.name, ownAccount)
   } else if (!settlesPrivate(car)) {

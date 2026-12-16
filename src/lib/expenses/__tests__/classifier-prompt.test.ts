@@ -613,6 +613,42 @@ describe('D15: the payee’s name, and a purpose that cannot be read is no priva
   })
 })
 
+describe('D21 (16 Dec 2026): a restaurant paid from the business account is a business meal, never private', () => {
+  const rule7 = () => section(prompt(), '7. Bewirtung', '8. ANLAGEN')
+  const meal = () => rule7().slice(rule7().indexOf('GESCHÄFTSESSEN:'))
+  test('rule 7: a restaurant, café, bar, Beisl/Gasthaus or Imbiss → „Bewirtung“ on „Besprechungskosten“ at 50 %, Beleg needed; not a supermarket or a delivery', () => {
+    assert.ok(rule7().indexOf('GESCHÄFTSESSEN:') > 0)
+    assert.ok(meal().includes('Jede Zahlung hier geht vom Geschäftskonto ab (mit der Geschäftskarte oder per Überweisung).'))
+    assert.ok(meal().includes('Eine Zahlung in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss (Essen oder Trinken vor Ort — kein Supermarkt, kein Lieferdienst, außer der Text nennt klar ein Restaurant) ist ein Geschäftsessen (Besprechung):'))
+    assert.ok(meal().includes('category = "Bewirtung", cost_account_id = das Konto namens "Besprechungskosten" aus der Kontenliste (gibt es keines, ein Bewirtungskonto wie "Bewirtungskosten"), deductibility_amount_percent = 50, requires_invoice = true.'))
+  })
+  test('never „Privatentnahme“, a single weekday lunch neither; not unsure of private or BA for that — the owner sets „Privatentnahme“ by hand', () => {
+    assert.ok(meal().includes('NIE "Privatentnahme", auch nicht für ein einzelnes Mittagessen an einem Wochentag; deshalb uncertain.private = false und uncertain.ba = false (war es privat, wählt der Nutzer selbst "Privatentnahmen (allgemein)").'))
+  })
+  test('a restaurant by the payee, the bank text and what Claude knows of the name; unsure whether it is one at all → the other rules as before', () => {
+    for (const word of ['"Restaurant"', '"Gasthaus"', '"Beisl"', '"Café"', '"Bar"', '"Pizzeria"', '"Sushi"', '"Asian"']) assert.ok(meal().includes(word), word)
+    assert.ok(meal().includes('Ein Restaurant erkennst du am Empfänger und am Buchungstext'))
+    assert.ok(meal().includes('und an deinem Wissen über den Namen. Bist du nicht sicher, ob der Empfänger überhaupt ein Restaurant ist, gelten die übrigen Regeln wie bisher (Zweifel am Konto: uncertain.accounts = true).'))
+  })
+  test('rule 7’s tax stays Bookmatic’s, before the business meal: Austria REGEL 0, abroad REGEL 0c, no rates guessed without a Beleg', () => {
+    const tax = rule7().slice(0, rule7().indexOf('GESCHÄFTSESSEN:'))
+    assert.ok(tax.startsWith('7. Bewirtung (Restaurants): 50% abzugsfähig, deductibility_amount_percent = 50. Steuer: Restaurant in Österreich → REGEL 0; Restaurant im Ausland → REGEL 0c (0 %, "Keine Vorsteuer"), nie Reverse Charge. Ohne RECHNUNGSTEXT (kein Beleg) keine Steuersätze raten: tax_percent = 0, "Keine Vorsteuer", uncertain.vat_rate = true — die Sätze (Speisen 10 %, Getränke 20 %, Trinkgeld 0 %) kommen vom Beleg.\n'), tax)
+    assert.ok(meal().includes('Die Steuer wie oben.'))
+  })
+  test('rule 1’s private cases leave out a meal or a drink at a restaurant', () => {
+    const rule = section(prompt(), '1. PRIVATE', '2. SOZIALVERSICHERUNG')
+    const privat = rule.slice(rule.indexOf('Privat ist eine Zahlung, wenn ihr ZWECK privat ist'), rule.indexOf('- Dann: title'))
+    assert.ok(privat.includes('Essen oder Trinken in einem Restaurant, Café, einer Bar, einem Beisl/Gasthaus oder Imbiss ist NIE privat, auch nicht ein einzelnes Mittagessen an einem Wochentag: das ist ein Geschäftsessen (Regel 7).'), privat)
+  })
+  test('the answer’s `uncertain`: BA no longer asks whether a meal was a business meal; neither BA nor private for a restaurant', () => {
+    assert.doesNotMatch(UNCERTAIN_NOTES.ba, /ob eine Bewirtung ein Geschäftsessen war/)
+    assert.match(UNCERTAIN_NOTES.ba, /; nicht bei einem Restaurant \(Regel 7: ein Geschäftsessen, 50 %\); sonst false$/)
+    assert.match(UNCERTAIN_NOTES.private, /; nicht bei einem Restaurant \(Regel 7: ein Geschäftsessen\); sonst false$/)
+    const answer = section(prompt(), '"uncertain": {', '"skip":')
+    assert.ok(answer.includes(`"ba": <${UNCERTAIN_NOTES.ba}>`) && answer.includes(`"private": <${UNCERTAIN_NOTES.private}>`))
+  })
+})
+
 describe('the system blocks and the row: the stable part cached, the row on its own', () => {
   const OTHER: EasybankTransaction = {
     date: '2026-08-03', counterparty: 'MUSTER VERLAG GMBH\\WIEN', amount: 49.9, type: 'expense', currency: 'EUR',
@@ -664,7 +700,9 @@ describe('the system blocks and the row: the stable part cached, the row on its 
   })
   test('no „certainty“ left anywhere: every former „niedrig“ is a part of `uncertain`', () => {
     assert.doesNotMatch(prompt(), /certainty|"niedrig"|"hoch"/)
-    assert.equal((prompt().match(/uncertain\.(?:accounts|vat_rate|ba|receipt_needed|private) = true/g) ?? []).length, 12)
+    // Bookmatic's 12, and D21's (rule 7: a payee that may not be a restaurant at all → the
+    // accounts uncertain)
+    assert.equal((prompt().match(/uncertain\.(?:accounts|vat_rate|ba|receipt_needed|private) = true/g) ?? []).length, 13)
   })
 })
 
