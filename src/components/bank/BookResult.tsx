@@ -208,7 +208,8 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
               return (
                 <li key={r.id}>
                   <p className="break-words">
-                    {l ? `${day(l.date)} · ${l.title} · ${money(l.amount)}` : r.title}{' — '}
+                    {/* the amount in one piece („-€ 1.234,56“ never breaks after its minus) */}
+                    {l ? <>{day(l.date)} · {l.title} · <span className="whitespace-nowrap">{money(l.amount)}</span></> : r.title}{' — '}
                     <span className="text-green-700 dark:text-green-400">{t('expenses.resultBooked', { id: r.bookingId })}</span>
                   </p>
                   {[...r.corrections, ...(r.receiptError ? [r.receiptError] : [])].map((note, i) => (

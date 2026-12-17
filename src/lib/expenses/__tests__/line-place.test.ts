@@ -14,7 +14,7 @@ import { aiInputsHash, lineAiInputs, AI_UNREADABLE_NOTE, HAND_RECEIPT_AI_NOTE } 
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { LINE_TEXT, type LineResult } from '../book'
 import {
-  bookedRange, currencyGate, doneGroupOf, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, nextInGroup, okayOf, placeOf, problemField,
+  bookedRange, booksHere, currencyGate, doneGroupOf, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, nextInGroup, okayOf, placeOf, problemField,
   resultHead, reviewKey, rowReason, samePins, say, shortProblem, sortPlaces, summaryOf, UNSETTLED_CODES, warnNotes,
   type Pin, type Place, type PlaceCtx, type PlaceLine, type ProblemCode, type Text, type TodoItem,
 } from '../line-place'
@@ -430,6 +430,22 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     assert.deepEqual(needsOf(F.receiptRate(), { group: 'done' }, ctx), [])
     // held in „Braucht dich“ while it is „Bereit“ now: nothing left to do
     assert.deepEqual(needsOf(F.ready(), { group: 'needs' }, ctx), [])
+  })
+
+  test('booksHere: an open line with no gate and no Mado document — never one booked or skipped', () => {
+    // placeOf puts a booked or skipped line in „Erledigt“ before a hint or „Zu tun“ names a problem,
+    // so the status is asked of booksHere itself: a line Mado does not book asks for no field
+    const blocking = F.blocking()
+    assert.ok(blocking.problems.some(pr => pr.blocking))
+    assert.equal(booksHere(blocking), true)
+    const as = (status: BankLine['status']): PlaceLine => ({ ...blocking, v: { ...blocking.v, line: { ...blocking.v.line, status } } })
+    assert.equal(booksHere(as('booked')), false)
+    assert.equal(booksHere(as('skipped')), false)
+    assert.equal(booksHere(F.booked()), false)
+    assert.equal(booksHere(F.skipped()), false)
+    assert.equal(booksHere(F.currency()), false)
+    assert.equal(booksHere(F.beforeSwitch()), false)
+    assert.equal(booksHere(F.madoDocument()), false)
   })
 
   test('Claude line with its Beleg: reviewAi only', () => {

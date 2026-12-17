@@ -31,6 +31,7 @@ import Link from 'next/link'
 import { AlertTriangle, BookmarkPlus, Check, ChevronRight, Eye, FileSearch, Info, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -218,8 +219,16 @@ const NOTE_CLS: Record<'error' | 'warn' | 'info', string> = {
 // „Zu tun“: an item's number, red where something is wrong, else amber
 const TODO_RED: ReadonlySet<TodoItem['kind']> = new Set<TodoItem['kind']>(['notBooked', 'checkFailed', 'invalid', 'problem', 'aiError'])
 const TODO_NUM_CLS = 'mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums'
-// A fold's header: one toggle; buttons sit beside it, never inside
-const FOLD_HEAD_CLS = 'flex min-w-0 flex-1 items-center gap-2 text-left text-sm rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800'
+// A fold's header: one toggle; buttons sit beside it, never inside. The toggle is as wide as its title
+// (flex-auto, not a basis of 0): buttons that do not fit beside it go below it, never over it. Its
+// title and „Unsicher“ wrap under each other where even they do not fit (FOLD_TITLE_CLS); the peek
+// takes what room is left and adds none (FOLD_PEEK_CLS)
+const FOLD_HEAD_CLS = 'flex min-w-0 flex-auto items-center gap-2 text-left text-sm rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800'
+const FOLD_TITLE_CLS = 'flex flex-wrap items-center gap-x-2 gap-y-1'
+const FOLD_PEEK_CLS = 'hidden sm:block min-w-0 flex-1 truncate contain-inline-size text-neutral-500 dark:text-neutral-400'
+// A phone (down to 268 px): a small button in the open row wraps its words rather than stick out of the
+// row. Small ones only: a default button („Passt — ankreuzen“) keeps its 40 px touch height
+const PHONE_BUTTONS_CLS = 'max-sm:[&_[data-slot=button][data-size=sm]]:h-auto max-sm:[&_[data-slot=button][data-size=sm]]:min-h-7 max-sm:[&_[data-slot=button][data-size=sm]]:py-1 max-sm:[&_[data-slot=button][data-size=sm]]:shrink max-sm:[&_[data-slot=button][data-size=sm]]:whitespace-normal'
 const FOLD_BOX_CLS = 'rounded-lg border border-neutral-200 dark:border-neutral-800'
 // While a book bar shows: what the keyboard focuses or a scroll brings into view stays above it (and
 // above a phone's tab bar); counted, as both lists may show one
@@ -1420,7 +1429,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // Gmail search — unless „Zu tun › Beleg“ holds those; „Ohne Beleg buchen“ once per row
     const hasReceiptItem = todo.some(x => x.kind === 'receipt')
     const upload = !locked && !v.line.receipt_path && (
-      <label className={`${buttonVariants({ variant: 'outline', size: 'sm' })} cursor-pointer focus-within:ring-3 focus-within:ring-ring/50`}>
+      // as the Buttons beside it: merged by cn (buttonVariants alone keeps its transparent border, which
+      // wins over the outline's: no border in light mode), and its data-slot and data-size, so a phone wraps it as them
+      <label data-slot="button" data-size="sm" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50')}>
         <Upload size={12} aria-hidden /> {t('expenses.receiptUpload')}
         <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,application/pdf,image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) void uploadReceipt(p, f); e.target.value = '' }} />
       </label>
@@ -1641,8 +1652,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         </div>
         {choices.length > 1 && !hasChoiceItem && rulesOpen && ruleButtons}
         {fields}
-        <div className="grid grid-cols-2 sm:grid-cols-[2fr_1fr_1fr_1fr] gap-3">
-          {field('title', textField(t('expenses.title'), ov.title ?? payload.title, set('title'), locked), { cls: 'col-span-2 sm:col-span-1' })}
+        {/* the title and the dates: four columns from 1024 px only (a date field needs its width; at
+            640–1023 px four cut the Lieferdatum off) */}
+        <div className="grid grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr] gap-3">
+          {field('title', textField(t('expenses.title'), ov.title ?? payload.title, set('title'), locked), { cls: 'col-span-2 lg:col-span-1' })}
           {field('date', textField(t('expenses.bookingDate'), ov.date ?? payload.date, set('date'), locked, 'date'))}
           {field('date_invoice', textField(t('expenses.invoiceDate'), ov.date_invoice ?? payload.date_invoice ?? '', set('date_invoice'), locked, 'date'))}
           {/* D24 review: one cleared shows the date that is sent (a reverse charge always sends one) */}
@@ -1673,9 +1686,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           <div className={FOLD_BOX_CLS}>
             <button type="button" aria-expanded={notesOpen} onClick={() => fold(id, 'notes', !notesOpen)} className={`${FOLD_HEAD_CLS} w-full px-3 py-2`}>
               {chevron(notesOpen)}
-              <span className="shrink-0 font-semibold">{t('expenses.details.notes')}</span>
-              <span className="shrink-0 rounded-full bg-neutral-100 dark:bg-neutral-800 px-1.5 text-xs tabular-nums text-neutral-600 dark:text-neutral-400">{noteList.length}</span>
-              {!notesOpen && <span className="hidden sm:inline min-w-0 truncate text-neutral-500 dark:text-neutral-400">{noteList[0].text}</span>}
+              <span className={FOLD_TITLE_CLS}>
+                <span className="font-semibold">{t('expenses.details.notes')}</span>
+                <span className="shrink-0 rounded-full bg-neutral-100 dark:bg-neutral-800 px-1.5 text-xs tabular-nums text-neutral-600 dark:text-neutral-400">{noteList.length}</span>
+              </span>
+              {!notesOpen && <span className={FOLD_PEEK_CLS}>{noteList[0].text}</span>}
             </button>
             {notesOpen && (
               <ul className="border-t border-neutral-200 dark:border-neutral-800 px-3 py-2 space-y-1.5">
@@ -1687,9 +1702,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         <div className={FOLD_BOX_CLS}>
           <button type="button" aria-expanded={moreOpen} onClick={() => fold(id, 'more', !moreOpen)} className={`${FOLD_HEAD_CLS} w-full px-3 py-2`}>
             {chevron(moreOpen)}
-            <span className="shrink-0 font-semibold">{v.kind === 'expense' ? t('expenses.details.more') : t('expenses.description')}</span>
+            <span className="font-semibold">{v.kind === 'expense' ? t('expenses.details.more') : t('expenses.description')}</span>
             {v.kind === 'expense' && (
-              <span className="hidden sm:inline text-neutral-500 dark:text-neutral-400">
+              <span className={FOLD_PEEK_CLS}>
                 {splits.length ? t('expenses.details.lines', { count: splits.length }) : t('expenses.details.oneLine')}
               </span>
             )}
@@ -1699,7 +1714,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               {textField(t('expenses.description'), ov.description ?? payload.description, set('description'), locked)}
               {v.kind === 'expense' && field('split', (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('expenses.splitTitle')}</p>
                     <div className="flex gap-2">
                       {splits.length > 0 && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setSplits([])}>{t('expenses.splitRemove')}</Button>}
@@ -1764,7 +1779,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         <Button type="button" className="ml-auto" disabled={busy || lineBusy(v.line.id)} onClick={() => looksRight(p)}><Check size={14} aria-hidden /> {t('expenses.looksRight')}</Button>
       )
     )
-    const editorCls = 'space-y-4 px-4 sm:pl-[4.625rem] sm:pr-6 pb-5 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800 rounded-md'
+    const editorCls = `space-y-4 px-4 sm:pl-[4.625rem] sm:pr-6 pb-5 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800 rounded-md ${PHONE_BUTTONS_CLS}`
 
     if (done) {
       // „Erledigt“: what happened to the line, its actions, and the rest behind one fold
@@ -1889,13 +1904,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           <button type="button" aria-expanded={open} onClick={() => fold(id, 'ai', !open)} className={FOLD_HEAD_CLS}>
             <ChevronRight size={14} aria-hidden className={`shrink-0 text-neutral-400 transition-transform ${open ? 'rotate-90' : ''}`} />
             <Sparkles size={13} aria-hidden className="shrink-0 text-violet-600 dark:text-violet-400" />
-            <span className="shrink-0 font-semibold">{t('expenses.ai.title')}</span>
-            {unsure && (
-              <span className={`${UNSURE_CLS} shrink-0`} title={p.unsure.length ? t('expenses.ai.unsureParts', { parts: p.unsure.map(x => t(`expenses.ai.part.${x}`)).join(', ') }) : t('expenses.ai.unsureHint')}>
-                {t('expenses.ai.unsure')}
-              </span>
-            )}
-            <span className="hidden sm:inline min-w-0 truncate text-neutral-500 dark:text-neutral-400">{s ? t('expenses.details.aiPeek') : lead?.text}</span>
+            <span className={FOLD_TITLE_CLS}>
+              <span className="font-semibold">{t('expenses.ai.title')}</span>
+              {unsure && (
+                <span className={`${UNSURE_CLS} shrink-0`} title={p.unsure.length ? t('expenses.ai.unsureParts', { parts: p.unsure.map(x => t(`expenses.ai.part.${x}`)).join(', ') }) : t('expenses.ai.unsureHint')}>
+                  {t('expenses.ai.unsure')}
+                </span>
+              )}
+            </span>
+            <span className={FOLD_PEEK_CLS}>{s ? t('expenses.details.aiPeek') : lead?.text}</span>
           </button>
           {buttons}
         </div>

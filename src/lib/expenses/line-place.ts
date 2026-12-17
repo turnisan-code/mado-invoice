@@ -224,7 +224,7 @@ const hasRuleFact = (note: string | null | undefined): boolean => noteParts(note
 
 // A line Mado books: open, no gate (switch-over, currency, account), not a Mado document's money —
 // only its problems are said (as the field rings and „Hinweise“ say them)
-const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
+export const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
 
 // The first blocking problem, short, red — as the hint's second part (§3.1 notes)
 function withProblem(p: PlaceLine, parts: HintPart[], kind: NeedsKind): HintPart[] {

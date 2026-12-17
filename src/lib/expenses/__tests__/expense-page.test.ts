@@ -79,6 +79,13 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(book, /await onChanged\(\)\n\s+setResults\(r => r && \{ \.\.\.r, reloaded: true \}\)/)
   })
 
+  test('the result keeps each line\'s review as read again: an edit here since drops it', () => {
+    // without it last.review is null and lastResultOf keeps a result the owner has edited past
+    // („Trotzdem buchen“ would stay „Nicht gebucht“; line-place.test.ts tests lastResultOf itself)
+    assert.match(page, /if \(results\?\.reloaded && !results\.seen\) \{\n\s+setResults\(\{ \.\.\.results, seen: Object\.fromEntries\(lines\.map\(l => \[l\.line\.id, l\.line\.updated_at\]\)\), reviewed: Object\.fromEntries\(lines\.map\(l => \[l\.line\.id, reviewKey\(reviewOf\(l\)\)\]\)\) \}\)/)
+    assert.match(page, /seen: results\.seen\?\.\[r\.id\] \?\? null, review: results\.reviewed\?\.\[r\.id\] \?\? null \}\]\)\) : null, \[results\]\)/)
+  })
+
   test('skip-all: one save, one PATCH per line, one reload', () => {
     const at = page.indexOf('async function skipAll(')
     assert.ok(at > 0)
@@ -234,6 +241,51 @@ describe('the open row (redesign 3/5)', () => {
     assert.match(notes, /pr\.line == null && problemField\(pr\.code, v\.kind\)/)
     assert.match(notes, /inTodo\.has\(pr\)/)
   })
+
+  test('a fold\'s head: the toggle as wide as its title, buttons that do not fit go below it, never over it', () => {
+    // a basis of 0 (flex-1) let the buttons share its line and cover „Vorschlag von Claude“ and
+    // „Unsicher“ (one button: every Einnahmen row; English with both from about 360 px; 640–700 px)
+    const head = page.slice(page.indexOf('const FOLD_HEAD_CLS = '), page.indexOf('\n', page.indexOf('const FOLD_HEAD_CLS = ')))
+    assert.match(head, /^const FOLD_HEAD_CLS = 'flex min-w-0 flex-auto items-center /)
+    assert.doesNotMatch(head, /\bflex-1\b|\bbasis-0\b/)
+    // its title and „Unsicher“ wrap under each other where even they do not fit; the peek takes the
+    // room left and adds none
+    assert.match(page, /const FOLD_TITLE_CLS = 'flex flex-wrap items-center gap-x-2 gap-y-1'\n/)
+    assert.match(page, /const FOLD_PEEK_CLS = 'hidden sm:block min-w-0 flex-1 truncate contain-inline-size /)
+    const fold = slice('function claudeFold(', 'function noReceiptBox(')
+    assert.match(fold, /onClick=\{\(\) => fold\(id, 'ai', !open\)\} className=\{FOLD_HEAD_CLS\}>/)
+    assert.match(fold, /<span className=\{FOLD_TITLE_CLS\}>\n\s+<span className="font-semibold">\{t\('expenses\.ai\.title'\)\}<\/span>\n\s+\{unsure && \(/)
+    assert.match(fold, /<span className=\{FOLD_PEEK_CLS\}>\{s \? t\('expenses\.details\.aiPeek'\) : lead\?\.text\}<\/span>\n\s+<\/button>\n\s+\{buttons\}/)
+    assert.equal(count(page, 'className={FOLD_PEEK_CLS}'), 3)
+    // no fold title that cannot wrap („Hinweise“, „Beschreibung, Aufteilung“)
+    assert.match(page, /<span className=\{FOLD_TITLE_CLS\}>\n\s+<span className="font-semibold">\{t\('expenses\.details\.notes'\)\}<\/span>/)
+    assert.match(page, /\{chevron\(moreOpen\)\}\n\s+<span className="font-semibold">\{v\.kind === 'expense' \? t\('expenses\.details\.more'\)/)
+  })
+
+  test('a phone wraps the words of a small button in the open row, and the split\'s head', () => {
+    // small ones only: a default button („Passt — ankreuzen“) keeps its 40 px touch height
+    const sm = '\\[&_\\[data-slot=button\\]\\[data-size=sm\\]\\]'
+    assert.match(page, new RegExp(`const PHONE_BUTTONS_CLS = 'max-sm:${sm}:h-auto max-sm:${sm}:min-h-7 max-sm:${sm}:py-1 max-sm:${sm}:shrink max-sm:${sm}:whitespace-normal'\\n`))
+    assert.doesNotMatch(page, /\[&_\[data-slot=button\]\]:/)
+    assert.match(read('../ui/button.tsx'), /data-slot="button"\n\s+data-size=\{size\}\n/)
+    assert.match(page, /const editorCls = `space-y-4 [^`\n]* \$\{PHONE_BUTTONS_CLS\}`/)
+    assert.match(page, /<div className="flex flex-wrap items-center justify-between gap-2">\n\s+<p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">\{t\('expenses\.splitTitle'\)\}<\/p>/)
+  })
+
+  test('the title and the dates: four columns from 1024 px only', () => {
+    // four from 640 px cut the Lieferdatum off up to 1023 px
+    assert.match(page, /<div className="grid grid-cols-2 lg:grid-cols-\[2fr_1fr_1fr_1fr\] gap-3">\n\s+\{field\('title', [^\n]*\{ cls: 'col-span-2 lg:col-span-1' \}\)\}/)
+    assert.doesNotMatch(page, /sm:grid-cols-\[2fr_1fr_1fr_1fr\]/)
+  })
+
+  test('„Beleg hochladen“ looks like the buttons beside it, in both themes', () => {
+    // buttonVariants alone keeps its border-transparent, which wins over the outline's border-border
+    // (no border in light mode): merged by cn, as Button merges it
+    assert.match(page, /import \{ cn \} from '@\/lib\/utils'/)
+    assert.match(page, /<label data-slot="button" data-size="sm" className=\{cn\(buttonVariants\(\{ variant: 'outline', size: 'sm' \}\), 'cursor-pointer focus-within:border-ring /)
+    assert.doesNotMatch(page, /\$\{buttonVariants\(/)
+    assert.equal(count(page, 'buttonVariants('), 1)
+  })
 })
 
 describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
@@ -340,6 +392,15 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.match(card, /\{present\(r\.id\) && \(/)
     assert.match(card, /disabled=\{busy \|\| lineBusy\(r\.id\)\} onClick=\{\(\) => onBookAnyway\(r\.id, r\.existing\.id\)\}/)
     assert.match(page, /onBookAnyway=\{ackDuplicate\}/)
+  })
+
+  test('an amount in the card is never broken', () => {
+    // the bookings' fold: „-€ 1.234,56“ in one piece (a line may break after the minus sign)
+    assert.match(card, /\{l \? <>\{day\(l\.date\)\} · \{l\.title\} · <span className="whitespace-nowrap">\{money\(l\.amount\)\}<\/span><\/> : r\.title\}/)
+    // a line's amount: a span of its own that never shrinks
+    assert.match(card, /<span className="shrink-0 tabular-nums font-medium"><span className="sr-only"> · <\/span>\{money\(l\.amount\)\}<\/span>/)
+    // and no other amount in the card
+    assert.equal(count(card, 'money('), 2)
   })
 })
 
