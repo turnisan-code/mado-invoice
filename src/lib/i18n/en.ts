@@ -1864,7 +1864,10 @@ export const en = {
     // The page header's “How does this work?”: the page's explanations, folded
     howLink: 'How does this work?',
     how: {
-      groups: '“Needs you”: something is missing — a receipt, a check or a choice. “Ready to book”: rule and receipt match, already ticked. “Done”: booked, already in Bookamat, before the switch-over (Bookmatic books it) or not booked here.',
+      groups: '“Needs you”: something is missing — a receipt, a check or a choice. “Ready to book”: rule and receipt match, already ticked. “Done”: booked, already in Bookamat, skipped, before the switch-over (Bookmatic books it) or not booked here.',
+      // The strip “Drop receipts” (with Claude's reader and a switch-over date): a mouse drags, a phone chooses
+      drop: '“Drop receipts” (at the top of “Needs you”): drag PDFs there or choose them — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
+      dropTouch: '“Drop receipts” (at the top of “Needs you”): choose PDFs — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
     },
     tabIncome: 'Income',
     tabExpenses: 'Expenses',
@@ -2005,6 +2008,7 @@ export const en = {
     forget: 'Forget booking…',
     discard: 'Discard open attempt',
     noReceipt: 'Book without a receipt',
+    noReceiptHintToggle: 'About “Book without a receipt”',
     noReceiptHint: 'Only when there is none (e.g. a fee or a contribution without an invoice): Mado then books the line on the business account without a receipt. Otherwise attach the receipt.',
     ai: {
       ask: 'Ask AI',
@@ -2145,7 +2149,7 @@ export const en = {
       reason: {
         noTime: 'ran out of time — book again',
         receipt: 'attach the receipt again',
-        receiptLoad: 'Receipt can’t be loaded right now — book again later',
+        receiptLoad: 'receipt can’t be loaded right now — book again later',
         duplicate: 'already in Bookamat #{id} — skip or book anyway',
       },
       currency: 'In {currency} — book it in Bookamat yourself, then skip it',
@@ -2153,7 +2157,7 @@ export const en = {
       possible: 'Maybe already #{id} — skip or book anyway',
       invalid: 'Fix an entry',
       choice: 'Pick one of the {count} matching rules',
-      receiptNet: 'Attach the receipt or choose “without receipt”',
+      receiptNet: 'Attach the receipt or choose “Book without a receipt”',
       receiptTick: 'Attach the receipt — or tick to book without one',
       receipt: 'Attach the receipt',
       amazon: 'Waiting for the Amazon receipt — drop the PDF above',
@@ -2190,7 +2194,9 @@ export const en = {
       noSwitch: 'No switch-over date yet — Mado books nothing here',
       of: '{done} of {total} debits in this statement done',
       openOnly: 'Open debits from earlier statements',
-      aria: '{booked} booked, {other} otherwise done, {ready} ready, {needs} need you',
+      aria: '{booked} booked, {other} otherwise done, {ready} ready, {needs}',
+      ariaNeedsOne: '1 needs you',
+      ariaNeedsOther: '{count} need you',
       // While Gmail, Claude or a receipt read works on lines (they may still move)
       workingOne: 'Mado is checking 1 line …',
       workingOther: 'Mado is checking {count} lines …',
@@ -2217,9 +2223,12 @@ export const en = {
     },
     // The lines before the switch-over, skipped together (they stay with this statement)
     skipAll: 'Skip all {count}…',
+    skipAllOne: 'Skip the line…',
     skipAllTitle: 'Skip {count} lines?',
+    skipAllTitleOne: 'Skip 1 line?',
     skipAllText: 'They leave the open lines and Claude’s list. With this statement loaded they can be reopened.',
     skipAllFailed: 'Not skipped: {lines}',
+    skipAllUnsaved: 'change not saved',
     done: {
       booked: '{count} booked',
       bookmatic: '{count} for Bookmatic',
@@ -2278,6 +2287,8 @@ export const en = {
       all: '{count} booked',
       mixed: '{booked} booked · {failed} not booked',
       none: 'Nothing booked · {count} lines',
+      noneOne: 'Nothing booked · 1 line',
+      noneBare: 'Nothing booked',
       noTime: 'Ran out of time — nothing sent: book again',
       openPart: '{count} open',
       // The Ergebnis card (redesign 4/5): its parts, „Die … wieder ankreuzen“ (lines out of time, bookable

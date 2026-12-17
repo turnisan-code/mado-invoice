@@ -77,7 +77,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
     const link = present(lineId)
     const body = (
       <>
-        <span className={`min-w-0 flex-1 truncate ${link ? 'underline underline-offset-2 decoration-neutral-400 dark:decoration-neutral-500 group-hover/line:decoration-current' : ''}`}>{l?.title ?? lineId}</span>
+        <span className={`min-w-0 flex-1 break-words max-sm:line-clamp-2 sm:truncate ${link ? 'underline underline-offset-2 decoration-neutral-400 dark:decoration-neutral-500 group-hover/line:decoration-current' : ''}`}>{l?.title ?? lineId}</span>
         {l && <span className="max-sm:sr-only shrink-0 tabular-nums text-neutral-500 dark:text-neutral-400"><span className="sr-only"> · </span>{day(l.date)}</span>}
         {l && <span className="shrink-0 tabular-nums font-medium"><span className="sr-only"> · </span>{money(l.amount)}</span>}
       </>
@@ -88,7 +88,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
   }
 
   return (
-    <section id={id} aria-labelledby={`${id}-head`} className={`mx-4 sm:mx-6 rounded-lg border px-3 sm:px-4 py-3 space-y-3 text-sm ${tone.box}`}>
+    <section id={id} aria-labelledby={`${id}-head`} className={`mx-4 sm:mx-6 scroll-mt-20 md:scroll-mt-4 rounded-lg border px-3 sm:px-4 py-3 space-y-3 text-sm ${tone.box}`}>
       <div className="flex items-start gap-2">
         <tone.Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${tone.icon}`} />
         <h3 id={`${id}-head`} tabIndex={-1} className="flex-1 font-semibold outline-none">{head.parts.map(x => say(t, x)).join(' · ')}</h3>

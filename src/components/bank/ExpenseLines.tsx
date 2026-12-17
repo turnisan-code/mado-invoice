@@ -66,7 +66,7 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, okayOf, placeOf, problemField, resultHead, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
   type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
@@ -169,6 +169,8 @@ const CHIP_DONE = 'text-neutral-500 dark:text-neutral-400'
 const CHIP_DONE_BOOKED = 'text-green-700 dark:text-green-400'
 const chipCls = (tone: ChipTone): string => (tone === 'done' ? CHIP_DONE : tone === 'doneBooked' ? CHIP_DONE_BOOKED : PILL_CLS[tone])
 const GROUP_KEY: Record<Group, DictKey> = { needs: 'expenses.group.needs', ready: 'expenses.group.ready', done: 'expenses.group.done' }
+// A group's count by its name (legible in light: neutral-400 on white is too faint)
+const COUNT_CLS = 'text-neutral-500 dark:text-neutral-400'
 const GROUP_DOT: Record<Group, string> = { needs: 'bg-amber-500', ready: 'bg-blue-500', done: 'bg-neutral-400 dark:bg-neutral-500' }
 const DONE_HEAD: Record<DoneKind, DictKey> = {
   inBookamat: 'expenses.doneHead.inBookamat', booked: 'expenses.pill.booked', skipped: 'expenses.pill.skipped',
@@ -180,6 +182,8 @@ const DONE_ROWS = 8
 const NO_HINTS: Record<string, string> = {}
 // The ids a state record marks
 const idsOn = (r: Record<string, boolean>): string[] => Object.keys(r).filter(k => r[k])
+// A field's label: its words muted, never the value under it (a Select or Input keeps the text colour)
+const LABEL_CLS = 'text-neutral-500 dark:text-neutral-400'
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
 const UNSURE_CLS = 'inline-block text-[10px] leading-none px-1.5 py-0.5 rounded-full font-medium text-amber-800 bg-amber-100 dark:bg-amber-950 dark:text-amber-300'
 // How each note the page knows is shown (its words: lib/expenses/line-place.ts NOTE_KEY)
@@ -194,6 +198,8 @@ const FIELD_LABEL: Record<ProblemField, DictKey> = {
   date_invoice: 'expenses.invoiceDate', split: 'expenses.details.more', revenue_account_id: 'expenses.revenueAccount',
   vat_account_id: 'expenses.vatAccount', vat_percent: 'expenses.rate',
 }
+// A phone gives an account's select the whole row (two columns cut its name)
+const ACCOUNT_CELL = 'max-sm:col-span-2'
 const PICK_FIELDS: ReadonlySet<ProblemField> = new Set<ProblemField>(['cost_account_id', 'purchasetax_account_id', 'tax_percent', 'revenue_account_id', 'vat_account_id', 'vat_percent'])
 // A field a problem names: its control ringed in the problem's tone (the split editor: the whole block)
 const FIELD_RING: Record<'error' | 'warn', string> = {
@@ -215,6 +221,10 @@ const TODO_NUM_CLS = 'mt-px flex h-5 w-5 shrink-0 items-center justify-center ro
 // A fold's header: one toggle; buttons sit beside it, never inside
 const FOLD_HEAD_CLS = 'flex min-w-0 flex-1 items-center gap-2 text-left text-sm rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800'
 const FOLD_BOX_CLS = 'rounded-lg border border-neutral-200 dark:border-neutral-800'
+// While a book bar shows: what the keyboard focuses or a scroll brings into view stays above it (and
+// above a phone's tab bar); counted, as both lists may show one
+const BAR_PADDING = ['scroll-pb-[calc(8rem+env(safe-area-inset-bottom))]', 'md:scroll-pb-20']
+let barsShown = 0
 // The folds of an open row, each open or closed while the page is open
 type FoldKey = 'ai' | 'notes' | 'more' | 'done' | 'rules' | 'hint'
 const SAVE_DELAY_MS = 600
@@ -343,7 +353,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // The last booking's results; `reloaded`: the lines were read again after it, `seen`: each line's
   // updated_at as read then — a line edited since no longer stands as „Nicht gebucht“ (line-place.ts);
   // `closed`: its card hidden (✕, or the next booking running), the rows keep their place
-  const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, ResultLabel>; reloaded: boolean; seen: Record<string, string> | null; closed: boolean } | null>(null)
+  const [results, setResults] = useState<{
+    items: LineResult[]; labels: Record<string, ResultLabel>; reloaded: boolean; seen: Record<string, string> | null; reviewed?: Record<string, string>; closed: boolean
+  } | null>(null)
   // D24: how many lines „N buchen“ sends again by itself right now (a request had no time for them)
   const [continuing, setContinuing] = useState<number | null>(null)
   const [saving, setSaving] = useState<Record<string, 'saving' | 'saved' | 'failed'>>({})
@@ -396,8 +408,6 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const [folds, setFolds] = useState<Record<string, Partial<Record<FoldKey, boolean>>>>({})
   // Aborted when the list leaves the page: its searches stop
   const alive = useRef(new AbortController())
-  // The lines as read again after a booking: what each line was then (an edit since is newer)
-  if (results?.reloaded && !results.seen) setResults({ ...results, seen: Object.fromEntries(lines.map(l => [l.line.id, l.line.updated_at])) })
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
   const money = (amount: number) => formatMoney(amount, 'EUR', lang)
   // The switch-over date: the page's, for both lists (a credit's list has no `gmail`)
@@ -435,6 +445,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     return local && localReviewShown({ unsaved: !!unsaved[v.line.id], savedAt: savedAt[v.line.id], same: sameReview(local, v.line.review) }, v.line.updated_at)
       ? local : v.line.review ?? {}
   }, [reviews, unsaved, savedAt])
+  // The lines as read again after a booking: what each line was then, as read and as the owner set it
+  // here (an edit since, saved or not, is newer: „Trotzdem buchen“ included)
+  if (results?.reloaded && !results.seen) {
+    setResults({ ...results, seen: Object.fromEntries(lines.map(l => [l.line.id, l.line.updated_at])), reviewed: Object.fromEntries(lines.map(l => [l.line.id, reviewKey(reviewOf(l))])) })
+  }
 
   // Each line's booking as it would be posted, and what stops it (lib/expenses/line-state.ts: the
   // rules Claude's batches keep to as well)
@@ -530,8 +545,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }
 
   // „Alle {count} überspringen…“ (Q2): the lines before the switch-over, Bookmatic's, skipped one
-  // after the other as „Überspringen“ skips one — saved first, one toast naming those not skipped,
-  // the lines read again once. A line Gmail, Claude or a read works on is left.
+  // after the other as „Überspringen“ skips one — each saved first (a line whose edit cannot be
+  // saved is left, the others skipped), one toast naming those not skipped with why, the lines read
+  // again once. A line Gmail, Claude or a read works on is left (and not counted).
   async function skipAll(ids: readonly string[]) {
     const todo = ids.filter(id => !lineBusy(id))
     const nameOf = (id: string) => {
@@ -539,15 +555,16 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       return p ? `„${p.payload.title || p.row.transaction.counterparty || '—'}“` : id
     }
     setBusy(true)
-    if (await saved(todo)) {
-      const failed: string[] = []
-      for (const id of todo) {
-        const res = await fetch(`/api/bank-lines/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped' }) }).catch(() => null)
-        if (!res?.ok) failed.push(id)
-      }
-      if (failed.length) toast.error(t('expenses.skipAllFailed', { lines: failed.map(nameOf).join(', ') }))
-      await onChanged()
+    const invalid = new Set(prepared.filter(p => todo.includes(p.v.line.id) && p.invalid).map(p => p.v.line.id))
+    const unsavedIds = new Set([...invalid, ...await autosave.flush(todo.filter(id => !invalid.has(id)))])
+    const failed: string[] = [...unsavedIds].map(id => `${nameOf(id)} (${t('expenses.skipAllUnsaved')})`)
+    for (const id of todo) {
+      if (unsavedIds.has(id)) continue
+      const res = await fetch(`/api/bank-lines/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped' }) }).catch(() => null)
+      if (!res?.ok) failed.push(`${nameOf(id)} (${await failText(t, res)})`)
     }
+    if (failed.length) toast.error(t('expenses.skipAllFailed', { lines: failed.join(', ') }))
+    await onChanged()
     setSkipAllIds(null)
     setBusy(false)
     // The button is gone with its lines: the focus goes to „Erledigt“ (after the dialog gave it back)
@@ -789,7 +806,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // ─── Where each line stands (redesign 2/5, lib/expenses/line-place.ts) ─────
 
   // Each line's group, chip and hint, with the last booking's result for the lines it did not book
-  const lastResults = useMemo(() => results ? new Map(results.items.map(r => [r.id, { result: r, seen: results.seen?.[r.id] ?? null }])) : null, [results])
+  const lastResults = useMemo(() => results ? new Map(results.items.map(r => [r.id, { result: r, seen: results.seen?.[r.id] ?? null, review: results.reviewed?.[r.id] ?? null }])) : null, [results])
   const placeCtx = useMemo<PlaceCtx>(() => ({ switchFrom: switchDate, claudeReady, lastResults, pageHints: hints, day: (iso: string) => formatDate(iso, lang) }), [switchDate, claudeReady, lastResults, hints, lang])
   const places = useMemo(() => prepared.map(p => placeOf(p, placeCtx)), [prepared, placeCtx])
   const byId = useMemo(() => new Map(prepared.map(p => [p.v.line.id, p])), [prepared])
@@ -799,16 +816,46 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const held = useMemo(() => new Set([...(open ? [open] : []), ...idsOn(searching), ...idsOn(asking), ...idsOn(reading)]), [open, searching, asking, reading])
   const [pinned, setPinned] = useState<Record<string, Pin>>({})
   const hold = useMemo(() => holdPlaces(places, held, pinned), [places, held, pinned])
+  // A row that leaves its group while the owner works on it (open, or the focus in it): the focus
+  // follows it, or — gone into „Erledigt“ (closed) — goes to the row after it in its old group,
+  // else to „Erledigt“; given once the rows are drawn, only if it was lost
+  const [moveFocus, setMoveFocus] = useState<{ to: string; n: number } | null>(null)
   if (!samePins(hold.pins, pinned)) {
     setPinned(hold.pins)
-    if (hold.moved.length) setAnnouncement(hold.moved.map(m => t('expenses.group.moved', { group: t(GROUP_KEY[m.group]) })).join(' '))
+    if (hold.moved.length) {
+      setAnnouncement(hold.moved.map(m => t('expenses.group.moved', { group: t(GROUP_KEY[m.group]) })).join(' '))
+      const active = typeof document === 'undefined' ? null : document.activeElement
+      const m = hold.moved.find(x => open === x.id || (!!active && !!document.getElementById(`line-${x.id}`)?.contains(active)))
+      const at = m && hold.shown.find(pl => pl.id === m.id)
+      if (m && at) {
+        const after = nextInGroup(sortPlaces(hold.shown), { id: m.id, date: at.date, group: m.from.group, rank: m.from.rank })
+        const to = m.group !== 'done' ? `line-${m.id}-toggle` : after ? `line-${after}-toggle` : `done-${kind}`
+        setMoveFocus(f => ({ to, n: (f?.n ?? 0) + 1 }))
+      }
+    }
   }
+  useEffect(() => {
+    if (!moveFocus) return
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body) document.getElementById(moveFocus.to)?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [moveFocus])
   const shown = useMemo(() => sortPlaces(hold.shown), [hold])
   // Counted from the rows as shown, so the summary, the group heads and the badge agree
   const summary = useMemo(() => summaryOf(shown, { file: auto, noSwitch: kind === 'expense' && !switchDate }), [shown, auto, kind, switchDate])
   const { needs, ready, done, booked } = summary
   useEffect(() => { onCounts?.({ needs, ready, done, booked }) }, [onCounts, needs, ready, done, booked])
   useEffect(() => () => onCounts?.(null), [onCounts])
+  // The book bar shows while lines are ticked or a booking runs
+  const barShown = chosen.length > 0 || booking
+  useEffect(() => {
+    if (!barShown) return
+    const root = document.documentElement
+    if (barsShown++ === 0) root.classList.add(...BAR_PADDING)
+    return () => { if (--barsShown === 0) root.classList.remove(...BAR_PADDING) }
+  }, [barShown])
   // The lines Gmail, Claude or a Beleg read works on now (the open row aside)
   const working = held.size - (open && !searching[open] && !asking[open] && !reading[open] ? 1 : 0)
 
@@ -1210,13 +1257,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // data-ai)
   const aiMark = <Sparkles size={11} aria-hidden className="hidden shrink-0 text-violet-600 dark:text-violet-400 in-data-[ai]:inline-block" />
   const fieldLabel = (label: string, unsure?: boolean) => (
-    <span className="flex flex-wrap items-center gap-1.5 font-medium">{label}{aiMark}{unsure && unsureBadge()}</span>
+    <span className={`flex flex-wrap items-center gap-1.5 font-medium ${LABEL_CLS}`}>{label}{aiMark}{unsure && unsureBadge()}</span>
   )
 
   function accountSelect(value: number, list: BookamatAccount[], onChange: (id: string) => void, label: string, disabled: boolean, unsure?: boolean) {
     const known = list.some(a => a.id === value)
     return (
-      <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <label className="block text-xs space-y-1">
         {fieldLabel(label, unsure)}
         <Select value={value ? String(value) : ''} disabled={disabled} onChange={e => onChange(e.target.value)}>
           <option value="">{t('expenses.choose')}</option>
@@ -1229,8 +1276,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   function textField(label: string, value: string, onChange: (v: string) => void, disabled: boolean, type: 'text' | 'date' = 'text', placeholder?: string) {
     return (
-      <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-        <span className="flex items-center gap-1.5 font-medium">{label}{aiMark}</span>
+      <label className="block text-xs space-y-1">
+        <span className={`flex items-center gap-1.5 font-medium ${LABEL_CLS}`}>{label}{aiMark}</span>
         <Input type={type} value={value} placeholder={placeholder} disabled={disabled} onChange={e => onChange(e.target.value)} />
       </label>
     )
@@ -1238,7 +1285,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   function percentField(label: string, value: number, locked: number | null, onChange: (v: string) => void, disabled: boolean, unsure?: boolean) {
     return (
-      <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <label className="block text-xs space-y-1">
         {fieldLabel(label, unsure && locked === null)}
         {locked !== null
           ? <p className="text-sm text-neutral-700 dark:text-neutral-200 py-2">{t('expenses.locked', { value: locked })}</p>
@@ -1250,7 +1297,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   function rateSelect(value: number, rates: number[], onChange: (v: string) => void, label: string, disabled: boolean, unsure?: boolean) {
     const list = [...new Set([...rates, value])].sort((a, b) => b - a)
     return (
-      <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <label className="block text-xs space-y-1">
         {fieldLabel(label, unsure)}
         <Select value={String(value)} disabled={disabled} onChange={e => onChange(e.target.value)}>
           {list.map(r => <option key={r} value={r}>{r} %</option>)}
@@ -1313,8 +1360,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       const s = p.ai as AiSuggestion | null
       return (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {field('cost_account_id', accountSelect(d.costAccountId, lists?.cost_accounts ?? [], set('cost_account_id'), t('expenses.costAccount'), locked, unsureCost('cost_account_id')), { ai: claudes('cost_account_id') })}
-          {field('purchasetax_account_id', accountSelect(d.purchasetaxAccountId, pool, set('purchasetax_account_id'), t('expenses.taxAccount'), locked, unsureCost('purchasetax_account_id')), { ai: claudes('purchasetax_account_id') })}
+          {field('cost_account_id', accountSelect(d.costAccountId, lists?.cost_accounts ?? [], set('cost_account_id'), t('expenses.costAccount'), locked, unsureCost('cost_account_id')), { ai: claudes('cost_account_id'), cls: ACCOUNT_CELL })}
+          {field('purchasetax_account_id', accountSelect(d.purchasetaxAccountId, pool, set('purchasetax_account_id'), t('expenses.taxAccount'), locked, unsureCost('purchasetax_account_id')), { ai: claudes('purchasetax_account_id'), cls: ACCOUNT_CELL })}
           {field('tax_percent', rateSelect(d.taxPercent, rates(d.purchasetaxAccountId), set('tax_percent'), t('expenses.rate'), locked, unsureCost('tax_percent')), { ai: claudes('tax_percent') })}
           {field('deductibility_amount_percent', percentField(t('expenses.baAmount'), d.deductAmountPercent, d.locks.amount, set('deductibility_amount_percent'), locked, unsureCost('deductibility_amount_percent')), { ai: claudes('deductibility_amount_percent') && d.locks.amount === null })}
           {field('deductibility_tax_percent', percentField(t('expenses.baTax'), d.deductTaxPercent, d.locks.tax, set('deductibility_tax_percent'), locked))}
@@ -1330,8 +1377,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       const s = p.ai as AiIncomeRowSuggestion | null
       return (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {field('revenue_account_id', accountSelect(d.revenueAccountId, lists?.revenue_accounts ?? [], set('revenue_account_id'), t('expenses.revenueAccount'), locked, unsureIncome('revenue_account_id')), { ai: claudes('revenue_account_id') })}
-          {field('vat_account_id', accountSelect(d.vatAccountId, pool, set('vat_account_id'), t('expenses.vatAccount'), locked, unsureIncome('vat_account_id')), { ai: claudes('vat_account_id') })}
+          {field('revenue_account_id', accountSelect(d.revenueAccountId, lists?.revenue_accounts ?? [], set('revenue_account_id'), t('expenses.revenueAccount'), locked, unsureIncome('revenue_account_id')), { ai: claudes('revenue_account_id'), cls: ACCOUNT_CELL })}
+          {field('vat_account_id', accountSelect(d.vatAccountId, pool, set('vat_account_id'), t('expenses.vatAccount'), locked, unsureIncome('vat_account_id')), { ai: claudes('vat_account_id'), cls: ACCOUNT_CELL })}
           {field('vat_percent', rateSelect(d.vatPercent, rates(d.vatAccountId), set('vat_percent'), t('expenses.rate'), locked, unsureIncome('vat_percent')), { ai: claudes('vat_percent') })}
           {field('vatin', textField(t('expenses.vatin'), ov.vatin ?? d.vatin, set('vatin'), locked), { ai: !!s?.vatin && claudes('vatin') })}
           {field('country', textField(t('expenses.country'), ov.country ?? d.country, set('country'), locked, 'text', 'AT'), { ai: !!s?.country && claudes('country') })}
@@ -1627,7 +1674,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             <button type="button" aria-expanded={notesOpen} onClick={() => fold(id, 'notes', !notesOpen)} className={`${FOLD_HEAD_CLS} w-full px-3 py-2`}>
               {chevron(notesOpen)}
               <span className="shrink-0 font-semibold">{t('expenses.details.notes')}</span>
-              <span className="shrink-0 rounded-full bg-neutral-100 dark:bg-neutral-800 px-1.5 text-xs tabular-nums text-neutral-500 dark:text-neutral-400">{noteList.length}</span>
+              <span className="shrink-0 rounded-full bg-neutral-100 dark:bg-neutral-800 px-1.5 text-xs tabular-nums text-neutral-600 dark:text-neutral-400">{noteList.length}</span>
               {!notesOpen && <span className="hidden sm:inline min-w-0 truncate text-neutral-500 dark:text-neutral-400">{noteList[0].text}</span>}
             </button>
             {notesOpen && (
@@ -1666,8 +1713,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                   {splits.map((s, i) => (
                     <div key={i} className="grid grid-cols-[1fr_7rem_6rem_2.5rem] gap-2 items-end">
                       {textField(t('expenses.splitLabel'), s.label, value => setSplits(splits.map((x, k) => (k === i ? { ...x, label: value } : x))), locked)}
-                      <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-                        <span className="block font-medium">{t('expenses.splitAmount')}</span>
+                      <label className="block text-xs space-y-1">
+                        <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
                         <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
                       </label>
                       {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? { ...x, vat_percent: Number(value) } : x))), t('expenses.rate'), locked)}
@@ -1892,7 +1939,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               onChange={e => setNoReceipt(p, e.target.checked)} />
             <span>{t('expenses.noReceipt')}</span>
           </label>
-          <button type="button" title={hint} aria-expanded={shown} onClick={() => fold(v.line.id, 'hint', !shown)}
+          <button type="button" aria-label={t('expenses.noReceiptHintToggle')} aria-expanded={shown} aria-controls={hintId} onClick={() => fold(v.line.id, 'hint', !shown)}
             className="rounded-full text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800">
             <Info size={14} aria-hidden />
           </button>
@@ -2032,18 +2079,23 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // its row (held there while open), „Die n wieder ankreuzen“ ticks the lines out of time again
   const resultCard = results && results.items.length > 0 && !results.closed && (
     <BookResult id={`book-result-${kind}`} items={results.items} labels={results.labels} worded={resultError}
-      now={id => { const p = byId.get(id); return p ? { bookable: p.bookable, checked: isChecked(p) } : null }}
+      now={id => { const p = byId.get(id); return p ? { bookable: p.bookable && !lineBusy(id), checked: isChecked(p) } : null }}
       kindOf={id => { const p = byId.get(id); return p ? { kind: p.v.kind, year: p.year } : null }}
       present={id => lines.some(l => l.line.id === id)} busy={busy} lineBusy={lineBusy}
       onOpen={id => {
         openLine(id)
+        // Its row's head in view and focused (the editor under it may be taller than the screen) — a
+        // row in „Erledigt“ (a line left out) with „Erledigt“ opened first
         requestAnimationFrame(() => {
-          document.getElementById(`line-${id}`)?.scrollIntoView({ block: 'center' })
-          document.getElementById(`line-${id}-toggle`)?.focus({ preventScroll: true })
+          const toggle = document.getElementById(`line-${id}-toggle`)
+          const fold = toggle?.closest('details')
+          if (fold && !fold.open) fold.open = true
+          toggle?.scrollIntoView({ block: 'start' })
+          toggle?.focus({ preventScroll: true })
         })
       }}
       onRetick={ids => {
-        tickLines(true, lines.filter(l => ids.includes(l.line.id)))
+        tickLines(true, lines.filter(l => ids.includes(l.line.id) && !lineBusy(l.line.id)))
         // The button goes with the ticks: the focus to „N buchen“, which the ticks bring
         requestAnimationFrame(() => document.getElementById(`book-${kind}`)?.focus())
       }}
@@ -2079,7 +2131,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       />
       <ConfirmDialog
         open={!!skipAllIds}
-        title={t('expenses.skipAllTitle', { count: skipAllIds?.length ?? 0 })}
+        title={skipAllIds ? plural(skipAllIds.filter(id => !lineBusy(id)).length, 'expenses.skipAllTitleOne', 'expenses.skipAllTitle') : ''}
         description={t('expenses.skipAllText')}
         confirmLabel={t('expenses.skip')}
         busy={busy}
@@ -2096,7 +2148,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const drop = kind === 'expense' && (
     <div className="px-4 sm:px-6 empty:hidden">
       <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
-        amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact />
+        amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact level={lines.length ? 4 : 3} />
     </div>
   )
 
@@ -2171,7 +2223,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <h3 id={`group-${g}-${kind}`} tabIndex={-1} className="flex items-center gap-2 text-sm font-semibold outline-none">
         <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${GROUP_DOT[g]}`} />
         {t(GROUP_KEY[g])}
-        <span className="font-normal text-neutral-400 tabular-nums">{count}</span>
+        <span className={`font-normal tabular-nums ${COUNT_CLS}`}>{count}</span>
       </h3>
     </div>
   )
@@ -2179,13 +2231,16 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const needsRows = shown.filter(pl => pl.group === 'needs')
   const readyRows = shown.filter(pl => pl.group === 'ready')
   const doneRows = shown.filter(pl => pl.group === 'done')
-  // „alle“: the „Bereit“ group's lines, ticked and unticked together
-  const readyLines = readyRows.flatMap(pl => byId.get(pl.id) ?? [])
+  // „alle“: the „Bereit“ group's lines that can be booked and are „Bereit“ (today's bulk: bookable,
+  // pill 'ready'), ticked and unticked together — never a row only held there (one booked, skipped,
+  // edited past booking, or of another pill)
+  const readyLines = readyRows.flatMap(pl => byId.get(pl.id) ?? []).filter(p => p.bookable && p.pill === 'ready')
   const allChecked = readyLines.length > 0 && readyLines.every(isChecked)
   // „Erledigt“ by sub-group, in their order; a sub-group shows 8 rows (and the row open) until „weitere anzeigen“
   const doneGroups = DONE_ORDER.map(k => ({ k, rows: doneRows.filter(pl => doneGroupOf(pl) === k) })).filter(g => g.rows.length > 0)
   const doneParts = DONE_LINE_ORDER.filter(k => summary.doneBy[k] > 0)
-  const skipIds = beforeSwitchIds(shown)
+  // „Alle {count} überspringen…“: the lines it skips (not one Gmail, Claude or a read works on)
+  const skipIds = beforeSwitchIds(shown).filter(id => !lineBusy(id))
   const showMore = (k: DoneKind, rows: readonly Place[]) => {
     // The first row shown now takes the focus from the button, which goes
     const next = rows.find((pl, i) => i >= DONE_ROWS && pl.id !== open)
@@ -2247,11 +2302,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
               <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                 <ChevronRight size={14} aria-hidden className="text-neutral-400 transition-transform group-open/done:rotate-90" />
               </span>
-              <span className="flex items-center gap-2">
+              {/* a heading (allowed in a summary), so the sub-groups' h4s stand under „Erledigt“ */}
+              <h3 id={`group-done-${kind}`} className="flex items-center gap-2 text-sm font-normal">
                 <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${GROUP_DOT.done}`} />
                 <span className="font-semibold">{t('expenses.group.done')}</span>
-                <span className="text-neutral-400 tabular-nums">{doneRows.length}</span>
-              </span>
+                <span className={`tabular-nums ${COUNT_CLS}`}>{doneRows.length}</span>
+              </h3>
               <span className="order-last basis-full pl-7 sm:order-none sm:basis-auto sm:pl-0 text-xs sm:text-sm text-neutral-500 dark:text-neutral-400">
                 {summary.doneLine.map((part, i) => (
                   <span key={doneParts[i]}>
@@ -2273,13 +2329,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                   <div key={k} className="divide-y divide-neutral-100 dark:divide-neutral-800">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 sm:pl-[3.25rem] sm:pr-6 py-2 bg-neutral-50/60 dark:bg-neutral-800/30">
                       <h4 className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">
-                        {k === 'beforeSwitch' ? t(DONE_HEAD[k], { date: formatDate(switchDate ?? '', lang) }) : t(DONE_HEAD[k])}
-                        <span className="ml-2 font-normal text-neutral-400 tabular-nums">{rows.length}</span>
+                        {k === 'beforeSwitch' ? t(DONE_HEAD[k], { date: formatDate(switchDate ?? '', lang) }) : t(DONE_HEAD[k])}{' '}
+                        <span className={`ml-1.5 font-normal tabular-nums ${COUNT_CLS}`}>{rows.length}</span>
                       </h4>
                       {k === 'beforeSwitch' && skipIds.length > 0 && (
                         <button type="button" disabled={busy} onClick={() => setSkipAllIds(skipIds)}
                           className="ml-auto text-xs text-neutral-600 dark:text-neutral-300 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100 disabled:opacity-50">
-                          {t('expenses.skipAll', { count: skipIds.length })}
+                          {plural(skipIds.length, 'expenses.skipAllOne', 'expenses.skipAll')}
                         </button>
                       )}
                     </div>
@@ -2303,15 +2359,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       {/* The book bar (redesign 4/5): while a line is ticked or a booking runs, at the bottom of the
           screen (above a phone's tab bar) until the list ends; in it D24's status while „N buchen“
           goes on by itself with the lines a request had no time for */}
-      {(chosen.length > 0 || booking) && (
-        <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-px px-4 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center gap-3">
+      {barShown && (
+        <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-px -mt-[calc(0.75rem+1px)] px-4 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center gap-3">
           <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
             {booking ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
           </Button>
           <span className="text-sm tabular-nums">{money(Math.round(chosen.reduce((s, p) => s + Number(p.v.line.amount), 0) * 100) / 100)}</span>
-          <span title={t('expenses.bookHint')} aria-hidden className="text-neutral-400 dark:text-neutral-500"><Info size={14} aria-hidden /></span>
+          <span title={t('expenses.bookHint')} aria-hidden className="max-sm:hidden text-neutral-400 dark:text-neutral-500"><Info size={14} aria-hidden /></span>
           <span id={`book-hint-${kind}`} className="sr-only">{t('expenses.bookHint')}</span>
-          <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
+          <p role="status" className="empty:sr-only text-xs text-neutral-500 dark:text-neutral-400">
             {busy && continuing ? plural(continuing, 'expenses.bookContinueOne', 'expenses.bookContinueOther') : null}
           </p>
         </div>

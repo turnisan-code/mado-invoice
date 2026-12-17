@@ -1863,7 +1863,10 @@ export const de = {
     // The page header's „Wie funktioniert das?“: the page's explanations, folded
     howLink: 'Wie funktioniert das?',
     how: {
-      groups: '„Braucht dich“: hier fehlt etwas — ein Beleg, eine Prüfung oder eine Wahl. „Bereit zum Buchen“: Regel und Beleg passen, schon angekreuzt. „Erledigt“: gebucht, schon in Bookamat, vor der Umstellung (bucht Bookmatic) oder nicht hier zu buchen.',
+      groups: '„Braucht dich“: hier fehlt etwas — ein Beleg, eine Prüfung oder eine Wahl. „Bereit zum Buchen“: Regel und Beleg passen, schon angekreuzt. „Erledigt“: gebucht, schon in Bookamat, übersprungen, vor der Umstellung (bucht Bookmatic) oder nicht hier zu buchen.',
+      // The strip „Belege ablegen“ (with Claude's reader and a switch-over date): a mouse drags, a phone chooses
+      drop: '„Belege ablegen“ (oben in „Braucht dich“): PDFs dorthin ziehen oder auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
+      dropTouch: '„Belege ablegen“ (oben in „Braucht dich“): PDFs auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
     },
     tabIncome: 'Einnahmen',
     tabExpenses: 'Ausgaben',
@@ -2004,6 +2007,8 @@ export const de = {
     forget: 'Buchung vergessen…',
     discard: 'Offenen Versuch verwerfen',
     noReceipt: 'Ohne Beleg buchen',
+    // The ⓘ beside „Ohne Beleg buchen“ (its name; the hint is in the panel it opens)
+    noReceiptHintToggle: 'Hinweis zu „Ohne Beleg buchen“',
     noReceiptHint: 'Nur wenn es keinen Beleg gibt (z. B. eine Gebühr oder ein Beitrag ohne Rechnung): Mado bucht die Zeile dann ohne Beleg auf das betriebliche Konto. Sonst den Beleg anhängen.',
     ai: {
       ask: 'KI fragen',
@@ -2189,7 +2194,9 @@ export const de = {
       noSwitch: 'Noch kein Umstellungsdatum — Mado bucht hier nichts',
       of: '{done} von {total} Abbuchungen dieses Auszugs erledigt',
       openOnly: 'Offene Abbuchungen früherer Auszüge',
-      aria: '{booked} gebucht, {other} sonst erledigt, {ready} bereit, {needs} brauchen dich',
+      aria: '{booked} gebucht, {other} sonst erledigt, {ready} bereit, {needs}',
+      ariaNeedsOne: '1 braucht dich',
+      ariaNeedsOther: '{count} brauchen dich',
       // While Gmail, Claude or a receipt read works on lines (they may still move)
       workingOne: 'Mado prüft gerade 1 Zeile …',
       workingOther: 'Mado prüft gerade {count} Zeilen …',
@@ -2216,9 +2223,13 @@ export const de = {
     },
     // The lines before the switch-over, skipped together (they stay with this statement)
     skipAll: 'Alle {count} überspringen…',
+    skipAllOne: 'Die Zeile überspringen…',
     skipAllTitle: '{count} Zeilen überspringen?',
+    skipAllTitleOne: '1 Zeile überspringen?',
     skipAllText: 'Sie verschwinden aus den offenen Zeilen und aus Claudes Liste. Mit diesem Auszug lassen sie sich wieder öffnen.',
     skipAllFailed: 'Nicht übersprungen: {lines}',
+    // Why a line was not skipped: its edit could not be saved (or the server would refuse it)
+    skipAllUnsaved: 'Änderung nicht gespeichert',
     done: {
       booked: '{count} gebucht',
       bookmatic: '{count} bucht Bookmatic',
@@ -2277,6 +2288,9 @@ export const de = {
       all: '{count} gebucht',
       mixed: '{booked} gebucht · {failed} nicht gebucht',
       none: 'Nichts gebucht · {count} Zeilen',
+      noneOne: 'Nichts gebucht · 1 Zeile',
+      // Nothing booked and none failed (left out, or Bookamat may hold them: „{n} offen“)
+      noneBare: 'Nichts gebucht',
       noTime: 'Keine Zeit mehr — nichts gesendet: erneut buchen',
       openPart: '{count} offen',
       // The Ergebnis card (redesign 4/5): its parts, „Die … wieder ankreuzen“ (lines out of time, bookable

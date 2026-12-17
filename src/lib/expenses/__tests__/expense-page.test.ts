@@ -36,9 +36,23 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(page, /box=\{p\.bookable \? \{ checked: isChecked\(p\)/)
   })
 
-  test('„alle“ ticks and unticks the „Bereit“ group only', () => {
+  test('„alle“ ticks and unticks the „Bereit“ group\'s lines that can be booked only', () => {
     assert.match(page, /tickLines\(e\.target\.checked, readyLines\.map\(p => p\.v\)\)/)
     assert.doesNotMatch(page, /e\.target\.checked \? bulk : prepared/)
+    // today's bulk within the group: bookable and „Bereit“ — never a row only held there (booked,
+    // edited past booking), so „alle“ never waits on a box that cannot be ticked
+    assert.match(page, /const readyLines = readyRows\.flatMap\(pl => byId\.get\(pl\.id\) \?\? \[\]\)\.filter\(p => p\.bookable && p\.pill === 'ready'\)\n/)
+    assert.match(page, /const allChecked = readyLines\.length > 0 && readyLines\.every\(isChecked\)/)
+  })
+
+  test('a row that leaves its group while worked on keeps the focus on the page', () => {
+    const pins = page.slice(page.indexOf('if (!samePins(hold.pins, pinned))'), page.indexOf('const shown = useMemo('))
+    // the row open or holding the focus: its own toggle, else (gone into „Erledigt“) the next row of
+    // its old group, else „Erledigt“ — only once the rows are drawn and only if the focus was lost
+    assert.match(pins, /const m = hold\.moved\.find\(x => open === x\.id \|\| /)
+    assert.match(pins, /nextInGroup\(sortPlaces\(hold\.shown\), \{ id: m\.id, date: at\.date, group: m\.from\.group, rank: m\.from\.rank \}\)/)
+    assert.match(pins, /const to = m\.group !== 'done' \? `line-\$\{m\.id\}-toggle` : after \? `line-\$\{after\}-toggle` : `done-\$\{kind\}`/)
+    assert.match(pins, /if \(!active \|\| active === document\.body\) document\.getElementById\(moveFocus\.to\)\?\.focus\(\)/)
   })
 
   test('the badge\'s counts are given and taken back', () => {
@@ -70,7 +84,14 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.ok(at > 0)
     const skip = page.slice(at)
     const body = skip.slice(0, skip.indexOf('async function ', 1))
-    assert.equal(count(body, 'saved('), 1)
+    // each line saved first; one that cannot be saved is left and named with why, the rest skipped
+    assert.equal(count(body, 'saved('), 0)
+    assert.equal(count(body, 'autosave.flush('), 1)
+    assert.match(body, /const invalid = new Set\(prepared\.filter\(p => todo\.includes\(p\.v\.line\.id\) && p\.invalid\)/)
+    assert.match(body, /`\$\{nameOf\(id\)\} \(\$\{t\('expenses\.skipAllUnsaved'\)\}\)`/)
+    assert.match(body, /if \(unsavedIds\.has\(id\)\) continue/)
+    // the server's reason with the name
+    assert.match(body, /if \(!res\?\.ok\) failed\.push\(`\$\{nameOf\(id\)\} \(\$\{await failText\(t, res\)\}\)`\)/)
     assert.equal(count(body, 'onChanged()'), 1)
     assert.match(body, /status: 'skipped'/)
     assert.match(body, /const todo = ids\.filter\(id => !lineBusy\(id\)\)/)
@@ -82,6 +103,11 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.ok(at > page.indexOf('async function forgetBooking(') || at < page.indexOf('async function book('))
     // its dialog, and the focus once its button is gone
     assert.match(page, /onConfirm=\{\(\) => \{ if \(skipAllIds\) void skipAll\(skipAllIds\) \}\}/)
+    // the button and the dialog count what is skipped (not a line Gmail, Claude or a read works on),
+    // one line in the singular
+    assert.match(page, /const skipIds = beforeSwitchIds\(shown\)\.filter\(id => !lineBusy\(id\)\)\n/)
+    assert.match(page, /\{plural\(skipIds\.length, 'expenses\.skipAllOne', 'expenses\.skipAll'\)\}/)
+    assert.match(page, /title=\{skipAllIds \? plural\(skipAllIds\.filter\(id => !lineBusy\(id\)\)\.length, 'expenses\.skipAllTitleOne', 'expenses\.skipAllTitle'\) : ''\}/)
     assert.match(body, /requestAnimationFrame\(\(\) => \(document\.getElementById\(`done-\$\{kind\}`\) \?\? document\.getElementById\(`group-needs-\$\{kind\}`\)\)\?\.focus\(\)\)/)
   })
 
@@ -106,11 +132,28 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(row, /\{box && \(/)
   })
 
+  test('names a screen reader reads apart; counts legible in light mode', () => {
+    const row = read('ExpenseRow.tsx')
+    // the hint's parts: the „ · “ is hidden, a comma said instead
+    assert.match(row, /<span aria-hidden className="text-neutral-400"> · <\/span><span className="sr-only">, <\/span>/)
+    // a sub-group's head: a space before its count
+    assert.match(page, /: t\(DONE_HEAD\[k\]\)\}\{' '\}\n\s+<span className=\{`ml-1\.5 font-normal tabular-nums \$\{COUNT_CLS\}`\}>\{rows\.length\}<\/span>/)
+    // the counts by a group's name: neutral-500 in light (neutral-400 on white is too faint)
+    assert.match(page, /const COUNT_CLS = 'text-neutral-500 dark:text-neutral-400'\n/)
+    assert.equal(count(page, '${COUNT_CLS}'), 3)
+    assert.doesNotMatch(page, /"font-normal text-neutral-400 tabular-nums"|"text-neutral-400 tabular-nums"|ml-2 font-normal text-neutral-400/)
+    assert.match(page, /px-1\.5 text-xs tabular-nums text-neutral-600 dark:text-neutral-400">\{noteList\.length\}/)
+    // a phone shows a whole title (two lines), in „Erledigt“ too
+    assert.doesNotMatch(row, /max-sm:line-clamp-1/)
+  })
+
   test('„Erledigt“ opens and closes without React state', () => {
     assert.match(page, /<details className="group\/done">/)
     assert.match(page, /<span className="group-open\/done:hidden">\{t\('expenses\.group\.show'\)\}<\/span>/)
     assert.match(page, /<span className="hidden group-open\/done:inline">\{t\('expenses\.group\.hide'\)\}<\/span>/)
     assert.match(page, /<summary id=\{`done-\$\{kind\}`\}/)
+    // a heading in the summary, so the sub-groups' h4s stand under „Erledigt“
+    assert.match(page, /<h3 id=\{`group-done-\$\{kind\}`\} className="flex items-center gap-2 text-sm font-normal">/)
     // „weitere anzeigen“ goes: the first row it shows takes the focus
     assert.match(page, /requestAnimationFrame\(\(\) => document\.getElementById\(`line-\$\{next\.id\}-toggle`\)\?\.focus\(\)\)/)
   })
@@ -128,6 +171,15 @@ describe('the open row (redesign 3/5)', () => {
 
   test('„Zu tun“ lists what needsOf says is missing', () => {
     assert.match(page, /const todo = needsOf\(p, pl, placeCtx\)/)
+    // the field labels muted, never the value in a Select or Input under them
+    assert.doesNotMatch(page, /<label className="block text-xs text-neutral-500 dark:text-neutral-400/)
+    assert.match(page, /<span className=\{`flex flex-wrap items-center gap-1\.5 font-medium \$\{LABEL_CLS\}`\}>/)
+    // a phone gives an account's select the whole row
+    assert.match(page, /const ACCOUNT_CELL = 'max-sm:col-span-2'\n/)
+    assert.equal(count(page, 'cls: ACCOUNT_CELL'), 4)
+    // the inline ⓘ: a short name, its hint in the panel it opens
+    assert.match(page, /<button type="button" aria-label=\{t\('expenses\.noReceiptHintToggle'\)\} aria-expanded=\{shown\} aria-controls=\{hintId\}/)
+    assert.doesNotMatch(page, /title=\{hint\} aria-expanded/)
     assert.match(page, /\{todo\.map\(\(item, i\) => \(/)
   })
 
@@ -206,7 +258,21 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.equal(count(statement, 'overflow-clip'), 2)
     assert.doesNotMatch(statement, /overflow-hidden/)
     // above a phone's tab bar, at the bottom from md up; while a line is ticked or a booking runs
-    assert.match(page, /\{\(chosen\.length > 0 \|\| booking\) && \(\n\s+<div className="sticky bottom-\[calc\(3\.5rem_\+_env\(safe-area-inset-bottom\)\)\] md:bottom-0 /)
+    assert.match(page, /const barShown = chosen\.length > 0 \|\| booking\n/)
+    assert.match(page, /\{barShown && \(\n\s+<div className="sticky bottom-\[calc\(3\.5rem_\+_env\(safe-area-inset-bottom\)\)\] md:bottom-0 /)
+    // at the list's end it covers the list's bottom border (one rule, not two); on a phone one line:
+    // the ⓘ (its text is the button's description) and the empty status take no room
+    assert.match(page, /md:bottom-0 z-10 -mx-px -mt-\[calc\(0\.75rem\+1px\)\] /)
+    assert.match(page, /<span title=\{t\('expenses\.bookHint'\)\} aria-hidden className="max-sm:hidden /)
+    assert.match(page, /<p role="status" className="empty:sr-only /)
+  })
+
+  test('while the bar shows, what the keyboard focuses stays above it', () => {
+    assert.match(page, /const BAR_PADDING = \['scroll-pb-\[calc\(8rem\+env\(safe-area-inset-bottom\)\)\]', 'md:scroll-pb-20'\]\n/)
+    const effect = page.slice(page.indexOf('const barShown = '), page.indexOf('}, [barShown])'))
+    assert.match(effect, /if \(!barShown\) return/)
+    assert.match(effect, /if \(barsShown\+\+ === 0\) root\.classList\.add\(\.\.\.BAR_PADDING\)/)
+    assert.match(effect, /return \(\) => \{ if \(--barsShown === 0\) root\.classList\.remove\(\.\.\.BAR_PADDING\) \}/)
   })
 
   test('the bar says the re-check to a screen reader as well', () => {
@@ -251,12 +317,26 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.match(page, /const openLine = \(id: string\) => \{\n\s+openRef\.current = id\n\s+setOpen\(id\)\n\s+\}/)
     assert.match(page, /onOpen=\{id => \{\n\s+openLine\(id\)/)
     assert.match(card, /onClick=\{\(\) => onOpen\(lineId\)\}/)
+    // a row in „Erledigt“ (a line left out): „Erledigt“ opened first; the row's head at the top
+    // (its editor may be taller than the screen), below a phone's header
+    const open = page.slice(page.indexOf('onOpen={id => {'), page.indexOf('onRetick={'))
+    assert.match(open, /const fold = toggle\?\.closest\('details'\)\n\s+if \(fold && !fold\.open\) fold\.open = true/)
+    assert.match(open, /toggle\?\.scrollIntoView\(\{ block: 'start' \}\)/)
+    assert.doesNotMatch(open, /block: 'center'/)
+    const row = read('ExpenseRow.tsx')
+    assert.match(row, /id=\{`line-\$\{id\}-toggle`\} aria-expanded=\{expanded\} onClick=\{onToggle\}\n\s+className="[^"]* scroll-mt-20 md:scroll-mt-4 /)
+    // the card itself, scrolled to after a booking, below a phone's header too
+    assert.match(card, /className=\{`mx-4 sm:mx-6 scroll-mt-20 md:scroll-mt-4 /)
+    // a phone shows a line's whole title (two lines)
+    assert.match(card, /max-sm:line-clamp-2 sm:truncate/)
   })
 
   test('„Die n wieder ankreuzen“ ticks what groupFailures offers; „Trotzdem buchen“ as before', () => {
     assert.match(card, /groupFailures\(items, worded, now, kindOf\)/)
     assert.match(card, /onClick=\{\(\) => onRetick\(g\.retick\)\}/)
-    assert.match(page, /onRetick=\{ids => \{\n\s+tickLines\(true, lines\.filter\(l => ids\.includes\(l\.line\.id\)\)\)/)
+    // never a line Gmail, Claude or a read works on (its tick is off meanwhile): not offered, not ticked
+    assert.match(page, /now=\{id => \{ const p = byId\.get\(id\); return p \? \{ bookable: p\.bookable && !lineBusy\(id\), checked: isChecked\(p\) \} : null \}\}/)
+    assert.match(page, /onRetick=\{ids => \{\n\s+tickLines\(true, lines\.filter\(l => ids\.includes\(l\.line\.id\) && !lineBusy\(l\.line\.id\)\)\)/)
     assert.match(card, /\{present\(r\.id\) && \(/)
     assert.match(card, /disabled=\{busy \|\| lineBusy\(r\.id\)\} onClick=\{\(\) => onBookAnyway\(r\.id, r\.existing\.id\)\}/)
     assert.match(page, /onBookAnyway=\{ackDuplicate\}/)
@@ -271,11 +351,17 @@ describe('file card, strip and help (redesign 5/5)', () => {
 
   test('the strip keeps the tested markup and adds compact', () => {
     assert.match(drop, /compact\?: boolean/)
-    assert.match(drop, /compact = false \}: Props\)/)
+    assert.match(drop, /compact = false, level = 3 \}: Props\)/)
     // one line: 📎, the title, „— PDFs hierher ziehen oder“ on a pointer device, „PDFs auswählen“
     assert.match(drop, /<span className="hidden pointer-fine:inline /)
     assert.match(drop, /t\('expenses\.drop\.stripPointer'\)/)
-    assert.match(drop, /title=\{compact \? t\('expenses\.drop\.hint'\) : undefined\}/)
+    // the long hint as the line's tooltip — not over the PDFs' results under it
+    assert.match(drop, /<div className="flex flex-wrap items-center gap-x-2 gap-y-1" title=\{t\('expenses\.drop\.hint'\)\}>/)
+    assert.doesNotMatch(drop, /title=\{compact \? t\('expenses\.drop\.hint'\) : undefined\}/)
+    // its title an h4 under „Braucht dich“ (an h3); „PDFs auswählen“ ringed when the keyboard is on it
+    assert.match(drop, /const Title = level === 4 \? 'h4' : 'h3'/)
+    assert.match(drop, /focus-within:ring-3 focus-within:ring-ring\/50 focus-within:border-ring/)
+    assert.match(page, /compact level=\{lines\.length \? 4 : 3\} \/>/)
     // the Amazon line short, its long text as the title
     assert.match(drop, /title=\{n\(amazonWaiting, t\('expenses\.drop\.amazonWaitsOne'\), t\('expenses\.drop\.amazonWaits', \{ count: amazonWaiting \}\)\)\}>/)
     assert.match(drop, /n\(amazonWaiting, t\('expenses\.drop\.waitingOne'\), t\('expenses\.drop\.waitingOther', \{ count: amazonWaiting \}\)\)/)
@@ -287,13 +373,18 @@ describe('file card, strip and help (redesign 5/5)', () => {
     assert.match(drop, /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
     assert.match(drop, /import \{ FileUp, Loader2, Paperclip, RotateCcw, Trash2 \} from 'lucide-react'/)
     // ExpenseLines asks for the strip, after the pinned props
-    assert.match(page, /amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length : 0\} compact \/>/)
+    assert.match(page, /amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length : 0\} compact level=/)
     assert.match(page, /const drop = kind === 'expense' && \(\n\s+<div className="px-4 sm:px-6 empty:hidden">\n\s+<ReceiptDrop reader=\{!!gmail\?\.reader\} switchFrom=\{switchFrom\}/)
   })
 
   test('one privacy sentence before the upload, the full text behind „Datenschutz“', () => {
     assert.match(file, /t\('bankImport\.privacyShort'\)/)
     assert.match(file, /aria-expanded=\{privacyOpen\} onClick=\{\(\) => setPrivacyOpen\(o => !o\)\}/)
+    // the card's parts a gap apart, none after the last (the hidden input takes none); a phone
+    // shows the whole file name
+    assert.match(file, /p-4 flex flex-col gap-3">/)
+    assert.doesNotMatch(file, /space-y-3/)
+    assert.match(file, /<p className="text-sm font-medium truncate max-sm:whitespace-normal max-sm:break-words">\{statement\?\.fileName\}<\/p>/)
     // the full text, unchanged, only once „Datenschutz“ is open
     assert.match(file, /\{privacyOpen && <p[^>]*>\{t\('bankImport\.privacy'\)\}<\/p>\}/)
     assert.equal(count(file, "t('bankImport.privacy')"), 1)
@@ -316,9 +407,28 @@ describe('file card, strip and help (redesign 5/5)', () => {
     assert.match(route, /t\('statement\.howLink'\)/)
     assert.doesNotMatch(route, /'use client'/)
     // the page's explanations, the intro no longer under the title
-    for (const key of ['statement.intro', 'statement.how.groups', 'expenses.bookHint', 'expenses.drop.hint']) assert.equal(count(route, `t('${key}')`), 1, key)
-    assert.match(route, /gmail\.switchFrom \? t\('statement\.switchFrom', \{ date: formatDate\(gmail\.switchFrom, lang\) \}\) : t\('expenses\.gmailAutoHint'\)/)
+    for (const key of ['statement.intro', 'statement.how.groups', 'expenses.bookHint', 'statement.how.drop', 'statement.how.dropTouch']) assert.equal(count(route, `t('${key}')`), 1, key)
+    // the switch-over: its date, else „only on In Gmail suchen“ with Gmail to read, else nothing
+    assert.match(route, /const switchNote = gmail\.switchFrom \? t\('statement\.switchFrom', \{ date: formatDate\(gmail\.switchFrom, lang\) \}\) : gmail\.read \? t\('expenses\.gmailAutoHint'\) : null\n/)
+    assert.match(route, /\{switchNote && <li>\{switchNote\}<\/li>\}/)
+    // „Belege ablegen“ only where the strip reads PDFs; a mouse drags, a phone chooses
+    assert.equal(count(route, "t('expenses.drop.hint')"), 0)
+    assert.match(route, /\{claude && gmail\.switchFrom && \(\n\s+<li>\n\s+<span className="hidden pointer-fine:inline">\{t\('statement\.how\.drop'\)\}<\/span>\n\s+<span className="pointer-fine:hidden">\{t\('statement\.how\.dropTouch'\)\}<\/span>/)
+    for (const dict of [de, en]) {
+      assert.ok(dict.statement.how.drop.includes(dict.expenses.drop.title), 'the strip named')
+      assert.ok(dict.statement.how.dropTouch.includes(dict.expenses.drop.title), 'the strip named')
+    }
+    // „Erledigt“ holds the skipped lines as well
+    assert.match(de.statement.how.groups, /übersprungen/)
+    assert.match(en.statement.how.groups, /skipped/)
     assert.ok(route.indexOf('<details') < route.indexOf("t('statement.intro')"))
+  })
+
+  test('the English hints fit where they stand', () => {
+    // a reason follows „Not booked:“, in lower case as its siblings
+    for (const [key, text] of Object.entries(en.expenses.hint.reason)) assert.match(text, /^[a-z]/, key)
+    // the control it names, by its label
+    assert.ok(en.expenses.hint.receiptNet.includes(`“${en.expenses.noReceipt}”`), en.expenses.hint.receiptNet)
   })
 
   test('texts no page shows are gone', () => {

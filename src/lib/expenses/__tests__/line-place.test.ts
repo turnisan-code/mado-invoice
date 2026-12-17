@@ -14,8 +14,8 @@ import { aiInputsHash, lineAiInputs, AI_UNREADABLE_NOTE, HAND_RECEIPT_AI_NOTE } 
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { LINE_TEXT, type LineResult } from '../book'
 import {
-  bookedRange, currencyGate, doneGroupOf, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, okayOf, placeOf, problemField,
-  resultHead, rowReason, samePins, say, shortProblem, sortPlaces, summaryOf, UNSETTLED_CODES, warnNotes,
+  bookedRange, currencyGate, doneGroupOf, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, nextInGroup, okayOf, placeOf, problemField,
+  resultHead, reviewKey, rowReason, samePins, say, shortProblem, sortPlaces, summaryOf, UNSETTLED_CODES, warnNotes,
   type Pin, type Place, type PlaceCtx, type PlaceLine, type ProblemCode, type Text, type TodoItem,
 } from '../line-place'
 import { UNSETTLED_CODES as MCP_UNSETTLED } from '@/lib/mcp/actions/book-expenses'
@@ -217,6 +217,14 @@ describe('placeOf: one case per §3.1 row', () => {
     assert.deepEqual([placeOf(edited, { ...ctx, lastResults: last(line, result, NOW) }).group, placeOf(edited, { ...ctx, lastResults: last(line, result, NOW) }).kind], ['ready', 'ready'])
     // not read again yet: still the result's
     assert.equal(placeOf(edited, { ...ctx, lastResults: last(line, result, null) }).kind, 'failedBooking')
+    // edited here since, saved or not (its updated_at as read then): its own place again — the
+    // review as set then kept by its content, not its keys' order
+    const set = { override: { title: 'Cloudspeicher Muster 12/2026', tax_percent: '20' } }
+    const seenAs = (review: unknown) => ({ ...ctx, lastResults: new Map([[line.id, { result, seen: NOW, review: reviewKey(review) }]]) })
+    const typed = shown({ ...line, review: set }, [CLOUD])
+    assert.equal(placeOf(typed, seenAs({ override: { tax_percent: '20', title: 'Cloudspeicher Muster 12/2026' } })).kind, 'failedBooking')
+    assert.equal(placeOf(typed, seenAs({})).kind, 'ready')
+    assert.equal(placeOf(p, seenAs(set)).kind, 'ready')
     // booked meanwhile, or a booked result: not a failure
     assert.equal(placeOf(F.booked(), { ...ctx, lastResults: last(F.booked(), result) }).kind, 'booked')
     const bookedResult: LineResult = { id: line.id, status: 'booked', bookingId: '900001', year: 2026, date: '2026-12-09', title: 't', corrections: [], receiptError: null }
@@ -263,6 +271,23 @@ describe('placeOf: one case per §3.1 row', () => {
     assert.deepEqual([pl.group, pl.kind, pl.rank, pl.chip.tone, say(de, pl.chip.text)], ['needs', 'currency', 6, 'blocked', 'Nicht hier'])
     assert.equal(say(de, pl.hint[0].text), 'In USD — selbst in Bookamat buchen, dann überspringen')
     assert.deepEqual(needsOf(p, pl, ctx), [{ kind: 'currency', currency: 'USD' }])
+    // a line Mado does not book asks for no field: a USD debit without a rule (no accounts), a CHF
+    // rule line with 19 %, an open attempt before the switch-over — and its hint names no problem
+    const usd = bankLine(card(5, 'MUSTER IMBISS'), { currency: 'USD' })
+    usd.cells[5] = 'USD'
+    const bare = shown(usd, [], { gate: LINE_TEXT.currency('USD'), accountGate: LINE_TEXT.currency('USD') })
+    assert.ok(bare.problems.some(pr => pr.blocking))
+    assert.deepEqual(needsOf(bare, placeOf(bare, ctx), ctx), [{ kind: 'currency', currency: 'USD' }])
+    const chfLine = bankLine(card(5, 'CLOUDSPEICHER MUSTER'), { currency: 'CHF', review: { override: { tax_percent: '19' } } })
+    chfLine.cells[5] = 'CHF'
+    const chf19 = shown(chfLine, [CLOUD], { gate: LINE_TEXT.currency('CHF'), accountGate: LINE_TEXT.currency('CHF') })
+    assert.ok(chf19.problems.some(pr => pr.blocking && pr.code === 'rate'))
+    assert.deepEqual(needsOf(chf19, placeOf(chf19, ctx), ctx), [{ kind: 'currency', currency: 'CHF' }])
+    const early = shown(bankLine(card(4, 'MUSTER IMBISS'), { bookamat_pending: PENDING }, -9, '06.10.2026'), [], { gate: LINE_TEXT.beforeSwitch(SWITCH) })
+    assert.ok(early.problems.some(pr => pr.blocking))
+    const earlyPl = placeOf(early, ctx)
+    assert.deepEqual([earlyPl.group, earlyPl.kind, hintOf(earlyPl)], ['needs', 'pending', [['warn', 'expenses.hint.pending']]])
+    assert.deepEqual(needsOf(early, earlyPl, ctx), [{ kind: 'pending' }])
     const chf = placeOf(F.currency('CHF'), ctx)
     assert.deepEqual([chf.kind, say(en, chf.hint[0].text)], ['currency', 'In CHF — book it in Bookamat yourself, then skip it'])
     // the account is not a business account: that gate wins, the currency aside
@@ -394,6 +419,19 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     assert.deepEqual(needsOf(F.booked(), placeOf(F.booked(), ctx), ctx), [])
   })
 
+  test('„Zu tun“ from the line\'s own place, not the one it is held in', () => {
+    // held in „Bereit“, then edited past booking (19 %): its problem is listed
+    const edited = F.blocking()
+    assert.equal(edited.bookable, false)
+    assert.deepEqual(needsOf(edited, { group: 'ready' }, ctx).map(i => i.kind), ['problem'])
+    // held in „Braucht dich“ once booked or skipped: nothing; in „Erledigt“'s layout: nothing
+    assert.deepEqual(needsOf(F.booked(), { group: 'needs' }, ctx), [])
+    assert.deepEqual(needsOf(F.skipped(), { group: 'needs' }, ctx), [])
+    assert.deepEqual(needsOf(F.receiptRate(), { group: 'done' }, ctx), [])
+    // held in „Braucht dich“ while it is „Bereit“ now: nothing left to do
+    assert.deepEqual(needsOf(F.ready(), { group: 'needs' }, ctx), [])
+  })
+
   test('Claude line with its Beleg: reviewAi only', () => {
     const p = F.claude()
     const pl = placeOf(p, ctx)
@@ -504,7 +542,7 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
   test('warnNotes: ⚠ parts, rule fact, hand receipt, no text, non-blocking problems but the Rechnungsdatum; the page hint first', () => {
     const p = F.ready()
     const note = [
-      'Regel: Cloudspeicher Muster', '⚠ Beleg mit 4,99 € gefunden — nicht angehängt', '⚠ Buchungsregel „Cloudspeicher Muster“: 20 % laut Regel, Beleg sagt 0 %',
+      'Regel: Cloudspeicher Muster', '⚠ Beleg mit 7,77 € gefunden — nicht angehängt', '⚠ Buchungsregel „Cloudspeicher Muster“: 20 % laut Regel, Beleg sagt 0 %',
       HAND_RECEIPT_AI_NOTE, RECEIPT_NO_TEXT_NOTE, AI_UNREADABLE_NOTE,
     ].join(' · ')
     const problems: BookingProblem[] = [
@@ -514,7 +552,7 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     ]
     assert.deepEqual(warnNotes({ row: { ...p.row, match_note: note }, problems }, 'Evtl. Zahlung zu Rechnung 2026-0099'), [
       { raw: 'Evtl. Zahlung zu Rechnung 2026-0099' },
-      { raw: '⚠ Beleg mit 4,99 € gefunden — nicht angehängt' },
+      { raw: '⚠ Beleg mit 7,77 € gefunden — nicht angehängt' },
       { raw: '⚠ Buchungsregel „Cloudspeicher Muster“: 20 % laut Regel, Beleg sagt 0 %' },
       { key: 'expenses.ai.note.handReceipt' },
       { key: 'expenses.ai.note.noText' },
@@ -579,6 +617,8 @@ describe('a statement of 36 made-up debits', () => {
     assert.equal(say(de, s.sub), '33 von 36 Abbuchungen dieses Auszugs erledigt')
     assert.deepEqual(s.doneLine.map(x => say(de, x)), ['13 gebucht', '19 bucht Bookmatic', '1 schon in Bookamat'])
     assert.equal(say(de, s.aria), '13 gebucht, 20 sonst erledigt, 0 bereit, 3 brauchen dich')
+    assert.equal(say(de, summaryOf(places.slice(2), { file: true }).aria), '13 gebucht, 20 sonst erledigt, 0 bereit, 1 braucht dich')
+    assert.equal(say(en, summaryOf(places.slice(2), { file: true }).aria), '13 booked, 20 otherwise done, 0 ready, 1 needs you')
     assert.equal(say(en, s.headline), '3 lines still need you')
     // the open lines of earlier statements only
     assert.deepEqual(summaryOf(places, { file: false }).sub, { key: 'expenses.sum.openOnly' })
@@ -720,7 +760,7 @@ describe('order and pinning', () => {
     const p = F.receiptTick()
     const pl = placeOf(p, ctx)
     const first = holdPlaces([pl], new Set([pl.id]), {})
-    assert.deepEqual(first.pins, { [pl.id]: { group: 'needs', rank: 5 } })
+    assert.deepEqual(first.pins, { [pl.id]: { group: 'needs', rank: 5, status: 'open' } })
     assert.deepEqual([first.shown[0], first.moved], [pl, []])
     // its Beleg came: „Bereit“ now, but it stays where it was while open
     const nowReady: Place = { ...pl, group: 'ready', kind: 'ready', rank: 0, hint: [] }
@@ -729,34 +769,76 @@ describe('order and pinning', () => {
     assert.deepEqual(second.pins, first.pins)
     // closed: it moves, said once
     const third = holdPlaces([nowReady], new Set(), second.pins)
-    assert.deepEqual([third.shown[0], third.moved, third.pins], [nowReady, [{ id: pl.id, group: 'ready' }], {}])
+    assert.deepEqual([third.shown[0], third.moved, third.pins], [nowReady, [{ id: pl.id, group: 'ready', from: first.pins[pl.id] }], {}])
     assert.deepEqual(holdPlaces([nowReady], new Set(), third.pins).moved, [])
   })
 
   test('a held done row that becomes bookable leaves done at once', () => {
     const pl = placeOf(F.skipped(), ctx)
     const first = holdPlaces([pl], new Set([pl.id]), {})
-    assert.deepEqual(first.pins[pl.id], { group: 'done', rank: 2 })
-    // „Wieder öffnen“: open and bookable now
+    assert.deepEqual(first.pins[pl.id], { group: 'done', rank: 2, status: 'skipped' })
+    // „Wieder öffnen“: open and bookable now — still held, it is pinned where it stands now
     const reopened = placeOf(F.receiptTick(), ctx)
     const moved = { ...reopened, id: pl.id }
     const second = holdPlaces([moved], new Set([pl.id]), first.pins)
-    assert.deepEqual([second.shown[0].group, second.shown[0].kind, second.pins, second.moved], ['needs', 'receipt', {}, [{ id: pl.id, group: 'needs' }]])
-    // not bookable: it stays in „Erledigt“ while held
-    const stays = holdPlaces([{ ...placeOf(F.receiptRate(), ctx), id: pl.id }], new Set([pl.id]), first.pins)
-    assert.deepEqual([stays.shown[0].group, stays.shown[0].rank], ['done', 2])
+    assert.deepEqual([second.shown[0].group, second.shown[0].kind, second.pins, second.moved],
+      ['needs', 'receipt', { [pl.id]: { group: 'needs', rank: 5, status: 'open' } }, [{ id: pl.id, group: 'needs', from: first.pins[pl.id] }]])
+    assert.deepEqual(holdPlaces([moved], new Set([pl.id]), second.pins).moved, [])
+    // not bookable: opened again all the same, it leaves „Erledigt“ at once (its status changed)
+    const reopenedRate = holdPlaces([{ ...placeOf(F.receiptRate(), ctx), id: pl.id }], new Set([pl.id]), first.pins)
+    assert.deepEqual([reopenedRate.shown[0].group, reopenedRate.moved.map(m => m.group)], ['needs', ['needs']])
+  })
+
+  test('a held row that is booked or skipped leaves its pin at once, counted where it stands', () => {
+    // the open row in „Bereit“, booked: in „Erledigt › Gebucht“ at once, the counts with it
+    const ready = placeOf(F.ready(), ctx)
+    const held = new Set([ready.id])
+    const first = holdPlaces([ready], held, {})
+    assert.deepEqual(first.pins[ready.id], { group: 'ready', rank: 0, status: 'open' })
+    const bookedNow = { ...placeOf(F.booked(), ctx), id: ready.id }
+    const second = holdPlaces([bookedNow], held, first.pins)
+    assert.deepEqual([second.shown[0].group, second.shown[0].kind, second.moved], ['done', 'booked', [{ id: ready.id, group: 'done', from: first.pins[ready.id] }]])
+    const sum = summaryOf(second.shown, { file: true })
+    assert.deepEqual([sum.ready, sum.booked, sum.done], [0, 1, 1])
+    assert.equal(say(de, sum.headline), '✓ Alles erledigt')
+    // the open row in „Braucht dich“, skipped: in „Erledigt › Übersprungen“ at once
+    const needs = placeOf(F.receiptRate(), ctx)
+    const pinned = holdPlaces([needs], new Set([needs.id]), {}).pins
+    const skippedNow = holdPlaces([{ ...placeOf(F.skipped(), ctx), id: needs.id }], new Set([needs.id]), pinned)
+    assert.deepEqual([skippedNow.shown[0].group, skippedNow.shown[0].kind, summaryOf(skippedNow.shown, { file: true }).needs], ['done', 'skipped', 0])
+    assert.equal(say(de, summaryOf(skippedNow.shown, { file: true }).sub), '1 von 1 Abbuchungen dieses Auszugs erledigt')
+    // another change while held (its Beleg came): it keeps its place
+    const nowReady = { ...placeOf(F.ready(), ctx), id: needs.id }
+    assert.deepEqual(holdPlaces([nowReady], new Set([needs.id]), pinned).shown[0].group, 'needs')
+  })
+
+  test('nextInGroup: the row after a place in its group as shown, where it stood when it left', () => {
+    const at = (id: string, group: Place['group'], rank: number, date: string) => ({ id, group, rank, date })
+    const shownNow = sortPlaces([
+      at('n1', 'needs', 5, '2026-12-01'), at('n3', 'needs', 5, '2026-12-05'), at('n4', 'needs', 7, '2026-12-02'),
+      at('r1', 'ready', 0, '2026-12-03'), at('n2', 'done', 2, '2026-12-03'),
+    ])
+    // n2 stood in „Braucht dich“ (rank 5, 03.12.) and was skipped: the next is n3
+    assert.equal(nextInGroup(shownNow, at('n2', 'needs', 5, '2026-12-03')), 'n3')
+    assert.equal(nextInGroup(shownNow, at('n3', 'needs', 5, '2026-12-05')), 'n4')
+    // the last of its group: none
+    assert.equal(nextInGroup(shownNow, at('n4', 'needs', 7, '2026-12-02')), null)
+    assert.equal(nextInGroup(shownNow, at('x', 'ready', 0, '2026-12-09')), null)
   })
 
   test('samePins and doneGroupOf', () => {
-    const a: Record<string, Pin> = { x: { group: 'needs', rank: 5 }, y: { group: 'done', rank: 1 } }
-    assert.equal(samePins(a, { y: { group: 'done', rank: 1 }, x: { group: 'needs', rank: 5 } }), true)
+    const x: Pin = { group: 'needs', rank: 5, status: 'open' }
+    const y: Pin = { group: 'done', rank: 1, status: 'booked' }
+    const a: Record<string, Pin> = { x, y }
+    assert.equal(samePins(a, { y: { ...y }, x: { ...x } }), true)
     assert.equal(samePins({}, {}), true)
-    assert.equal(samePins(a, { x: { group: 'needs', rank: 5 } }), false)
-    assert.equal(samePins(a, { x: { group: 'needs', rank: 5 }, z: { group: 'done', rank: 1 } }), false)
-    assert.equal(samePins(a, { x: { group: 'needs', rank: 4 }, y: { group: 'done', rank: 1 } }), false)
-    assert.equal(samePins(a, { x: { group: 'ready', rank: 5 }, y: { group: 'done', rank: 1 } }), false)
+    assert.equal(samePins(a, { x }), false)
+    assert.equal(samePins(a, { x, z: y }), false)
+    assert.equal(samePins(a, { x: { ...x, rank: 4 }, y }), false)
+    assert.equal(samePins(a, { x: { ...x, group: 'ready' }, y }), false)
+    assert.equal(samePins(a, { x: { ...x, status: 'skipped' }, y }), false)
     // an inherited key is not the pin's own
-    const inherited = Object.assign(Object.create({ y: { group: 'done', rank: 1 } }), { x: { group: 'needs', rank: 5 }, z: 1 })
+    const inherited = Object.assign(Object.create({ y }), { x, z: 1 })
     assert.equal(samePins(a, inherited), false)
     assert.equal(doneGroupOf({ group: 'needs', kind: 'receipt', rank: 5 }), null)
     assert.equal(doneGroupOf({ group: 'done', kind: 'booked', rank: 1 }), 'booked')
@@ -853,14 +935,21 @@ describe('Ergebnis', () => {
     assert.deepEqual(head, { tone: 'mixed', parts: [{ key: 'expenses.result.all', params: { count: 2 } }, { key: 'expenses.result.openPart', params: { count: 1 } }] })
     assert.equal(head.parts.map(x => say(de, x)).join(' · '), '2 gebucht · 1 offen')
     assert.deepEqual(groupFailures(items, r => r.error, () => null, expense), [])
-    assert.deepEqual(resultHead([err('c', 'unconfirmed', LINE_TEXT.unconfirmed)]), {
-      tone: 'none', parts: [{ key: 'expenses.result.none', params: { count: 1 } }, { key: 'expenses.result.openPart', params: { count: 1 } }],
-    })
+    // nothing booked, nothing failed: „Nichts gebucht · 1 offen“ (not „· 1 Zeilen“)
+    const unsettledOnly = resultHead([err('c', 'unconfirmed', LINE_TEXT.unconfirmed)])
+    assert.deepEqual(unsettledOnly, { tone: 'none', parts: [{ key: 'expenses.result.noneBare' }, { key: 'expenses.result.openPart', params: { count: 1 } }] })
+    assert.equal(unsettledOnly.parts.map(x => say(de, x)).join(' · '), 'Nichts gebucht · 1 offen')
+    assert.equal(say(de, resultHead([err('c', 'db_write', 'x')]).parts[0]), 'Nichts gebucht')
   })
 
   test('resultHead ok / none / mixed', () => {
     assert.deepEqual(resultHead([booked('900016'), booked('900017')]), { tone: 'ok', parts: [{ key: 'expenses.result.all', params: { count: 2 } }] })
     assert.deepEqual(resultHead([err('a', 'timeout'), err('b', 'refused')]), { tone: 'none', parts: [{ key: 'expenses.result.none', params: { count: 2 } }] })
+    // „{n} Zeilen“ counts the lines not booked — not those left out (skipped) — and has a singular
+    const one = resultHead([err('a', 'timeout'), { id: 'b', status: 'skipped', reason: 'Bereits gebucht' } as LineResult])
+    assert.deepEqual(one, { tone: 'none', parts: [{ key: 'expenses.result.noneOne', params: { count: 1 } }] })
+    assert.deepEqual([say(de, one.parts[0]), say(en, one.parts[0])], ['Nichts gebucht · 1 Zeile', 'Nothing booked · 1 line'])
+    assert.deepEqual(resultHead([{ id: 'b', status: 'skipped', reason: 'Bereits gebucht' } as LineResult]), { tone: 'none', parts: [{ key: 'expenses.result.noneBare' }] })
     const mixed = resultHead([booked('900016'), err('a', 'timeout'), { id: 'b', status: 'duplicate', existing: { ...dupOf(900105, true) } }])
     assert.deepEqual(mixed, { tone: 'mixed', parts: [{ key: 'expenses.result.mixed', params: { booked: 1, failed: 2 } }] })
     assert.equal(say(de, mixed.parts[0]), '1 gebucht · 2 nicht gebucht')

@@ -601,18 +601,26 @@ is blocked before it is sent.
 - **The Ausgaben list in three groups:** where each debit stands is decided in one place
   (`src/lib/expenses/line-place.ts`). „Braucht dich“ holds the lines Mado cannot book without
   the owner (a booking that was not posted, a problem, no account, no Beleg), the most urgent
-  first; „Bereit zum Buchen“ the lines that can be booked as they are — „alle“ ticks this group
-  only, and „⚠ n Hinweise“ marks what the check noticed; „Erledigt“
+  first; „Bereit zum Buchen“ the lines that can be booked as they are — „alle“ ticks only this
+  group's lines that can be booked, and „⚠ n Hinweise“ marks what the check noticed; „Erledigt“
   (folded, 8 rows per part and „n weitere anzeigen“) the rest: schon in Bookamat, gebucht,
   übersprungen, nicht hier zu buchen, and the lines before the switch-over date that Bookmatic
-  books, with „Alle n überspringen…“ (one confirmation, then one save per line and one reload;
-  the lines not skipped are named in one message). Above the groups: a headline, the counts and
-  a bar. The tab „Ausgaben“ counts „Braucht dich“ and „Bereit“ (amber while a line needs the
-  owner, else blue). A line stays where it is while it is open or Gmail, Claude or a Beleg read
-  works on it, and moves when it is let go („In „…“ verschoben“ is announced). A booked line
-  whose Beleg is missing in Bookamat („Gebucht, Beleg fehlt in Bookamat“) shows only with a
+  books, with „Alle n überspringen…“ (one confirmation, then each line saved and skipped, one
+  reload; a line whose edit cannot be saved is left, and the lines not skipped are named in one
+  message with why). Above the groups: a headline, the counts and a bar. The tab „Ausgaben“
+  counts „Braucht dich“ and „Bereit“ (amber while a line needs the owner, else blue). A line stays
+  where it is while it is open or Gmail, Claude or a Beleg read works on it, and moves when it is
+  let go — at once when it is booked, skipped or opened again („In „…“ verschoben“ is announced;
+  an open row's focus goes with it, or to the next row). A booked line whose Beleg is missing in
+  Bookamat („Gebucht, aber der Beleg fehlt in Bookamat — Beleg anhängen“) shows only with a
   statement file: without one the page lists the open debits of earlier statements, which never
   include a booked line.
+- **The open row:** the bank's line and the Beleg (attached, read, or „keiner“) on top; for a
+  line in „Braucht dich“, „Zu tun“ lists what still stops the booking, numbered, each with its fix
+  beside it („{Feld} eintragen ↓“ brings the field into view); the fields a problem names are
+  ringed. Claude's suggestion, „Hinweise“ and „Beschreibung, Aufteilung“ are folds. „Passt —
+  ankreuzen“ (only once the line can be booked) ticks it, closes the row and moves the focus to the
+  next row in „Braucht dich“ — nothing is booked before „N buchen“.
 - **The book bar and the Ergebnis card:** while a line is ticked or a booking runs, „N Zeilen in
   Bookamat buchen“ sits in a bar at the bottom of the screen (above a phone's tab bar) with the
   sum of the ticked lines — „Buchen…“ only while the booking runs, „Keine Zeit mehr in diesem
@@ -630,9 +638,10 @@ is blocked before it is sent.
   „Braucht dich“ — „PDFs auswählen“ on the right, the long hint as its tooltip and „n
   Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
   versions without the reader or the switch-over date are as before. The page's explanations —
-  what it does, from when Mado books (or that Gmail is searched by itself only from the switch-over
-  date), the three groups, the re-check before booking and how dropped PDFs are assigned — are
-  behind „Wie funktioniert das?“ beside the title.
+  what it does, from when Mado books (or, with Gmail connected, that Gmail is searched by itself
+  only from the switch-over date), the three groups, the re-check before booking and how „Belege
+  ablegen“ assigns PDFs (where the strip reads them) — are behind „Wie funktioniert das?“ beside
+  the title.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each

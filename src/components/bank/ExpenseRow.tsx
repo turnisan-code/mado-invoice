@@ -69,7 +69,7 @@ export default function ExpenseRow({ id, zone, title, titleAttr, chip, doneIcon,
           )}
         </div>
         <button type="button" id={`line-${id}-toggle`} aria-expanded={expanded} onClick={onToggle}
-          className="flex-1 min-w-0 flex items-start gap-1 text-left rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800">
+          className="flex-1 min-w-0 flex items-start gap-1 scroll-mt-20 md:scroll-mt-4 text-left rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-300 dark:focus-visible:ring-blue-800">
           {expanded
             ? <ChevronDown size={14} aria-hidden className="shrink-0 mt-[3px] text-neutral-400" />
             : <ChevronRight size={14} aria-hidden className="shrink-0 mt-[3px] text-neutral-400" />}
@@ -77,7 +77,7 @@ export default function ExpenseRow({ id, zone, title, titleAttr, chip, doneIcon,
             <span className="min-w-0 flex flex-col">
               {/* A phone flows the title and its markers as text (up to 2 lines, ✦ right after the last
                   word); from 640 px the title is one truncated line with the markers beside it */}
-              <span className={`min-w-0 text-sm leading-5 break-words ${done ? 'max-sm:line-clamp-1' : 'max-sm:line-clamp-2'} sm:flex sm:items-start sm:gap-1.5`}>
+              <span className={`min-w-0 text-sm leading-5 break-words max-sm:line-clamp-2 sm:flex sm:items-start sm:gap-1.5`}>
                 <span title={titleAttr} className={`sm:min-w-0 sm:truncate ${done ? 'text-neutral-600 dark:text-neutral-300' : 'font-medium'}`}>{title}</span>
                 {ai && (
                   <span className="ml-1 sm:ml-0 inline-block align-[-1px] sm:shrink-0 sm:mt-1 text-violet-600 dark:text-violet-400">
@@ -97,7 +97,7 @@ export default function ExpenseRow({ id, zone, title, titleAttr, chip, doneIcon,
                   {live && <><Loader2 size={12} className="inline-block mr-1 align-[-2px] animate-spin" aria-hidden />{live}</>}
                 </span>
                 {!live && hint.map((h, i) => (
-                  <span key={i} className={HINT_CLS[h.tone]}>{i > 0 && <span aria-hidden className="text-neutral-400"> · </span>}{h.text}</span>
+                  <span key={i} className={HINT_CLS[h.tone]}>{i > 0 && <><span aria-hidden className="text-neutral-400"> · </span><span className="sr-only">, </span></>}{h.text}</span>
                 ))}
                 {warnEl && <span className="sm:hidden ml-1.5">{warnEl}</span>}
               </span>

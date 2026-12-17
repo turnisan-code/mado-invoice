@@ -46,7 +46,7 @@ export default function StatementFile({ statement, onStatement }: { statement: L
   )
 
   return (
-    <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 space-y-3">
+    <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 flex flex-col gap-3">
       {!parsed ? (
         <>
           <div
@@ -72,7 +72,7 @@ export default function StatementFile({ statement, onStatement }: { statement: L
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <FileText size={16} className="text-neutral-400 dark:text-neutral-500 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium truncate">{statement?.fileName}</p>
+            <p className="text-sm font-medium truncate max-sm:whitespace-normal max-sm:break-words">{statement?.fileName}</p>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
               {parsed.format === 'camt' ? t('bankImport.formatCamt') : parsed.format === 'easybank' ? t('bankImport.formatEasybank') : t('bankImport.formatCsv')}
               {' · '}

@@ -14,7 +14,7 @@ import { blockingProblems } from './booking-validation'
 import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
-import { OUT_OF_TIME_CODES } from './statement-page'
+import { canonical, OUT_OF_TIME_CODES } from './statement-page'
 
 export type Key = DictKey
 export type { ProblemCode }
@@ -132,13 +132,20 @@ export type Place = {
   chip: Chip
   hint: HintPart[]
   date: string
+  // The line's status: a row held while it is booked, skipped or opened again leaves its pin at once
+  status: LineView['line']['status']
   bookable: boolean
   ticked: boolean
 }
 
 // The last booking's result for a line on this visit; `seen`: the line's updated_at once the
-// page had read the lines again after it (null until then) — an edit since makes it none
-export type LastResult = { result: LineResult; seen: string | null }
+// page had read the lines again after it (null until then), `review`: the line's review then
+// (reviewKey) — an edit since makes it none, made elsewhere (updated_at) or here (its review, e.g.
+// „Trotzdem buchen“), saved or not
+export type LastResult = { result: LineResult; seen: string | null; review?: string | null }
+
+// A review as LastResult keeps it (the review the owner typed, saved or not; its keys in one order)
+export const reviewKey = (review: unknown): string => JSON.stringify(canonical(review ?? {}))
 
 export type PlaceCtx = {
   // StatementView.switchFrom (settings.expenses_from)
@@ -184,10 +191,10 @@ export const attachLaterDue = (v: Pick<LineView, 'receiptDropped' | 'booking'> &
 export const beforeSwitch = (v: Pick<LineView, 'gate' | 'accountGate'> & { line: Pick<LineView['line'], 'booked_on'> }, switchFrom: string | null): boolean =>
   !!v.gate && v.gate !== v.accountGate && !!switchFrom && String(v.line.booked_on) < switchFrom
 
-export function lastResultOf(p: Pick<PlaceLine, 'v' | 'pendingLine'>, ctx: Pick<PlaceCtx, 'lastResults'>): Extract<LineResult, { status: 'error' | 'duplicate' }> | null {
+export function lastResultOf(p: Pick<PlaceLine, 'v' | 'pendingLine' | 'typed'>, ctx: Pick<PlaceCtx, 'lastResults'>): Extract<LineResult, { status: 'error' | 'duplicate' }> | null {
   const last = ctx.lastResults?.get(p.v.line.id)
   if (!last || p.v.line.status !== 'open' || p.pendingLine) return null
-  if (last.seen !== null && last.seen !== p.v.line.updated_at) return null
+  if (last.seen !== null && (last.seen !== p.v.line.updated_at || (last.review != null && last.review !== reviewKey(p.typed)))) return null
   const r = last.result
   return r.status === 'error' || r.status === 'duplicate' ? r : null
 }
@@ -215,8 +222,13 @@ export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'lists' |
 
 const hasRuleFact = (note: string | null | undefined): boolean => noteParts(note).some(x => noteKind(x) === 'ruleFact')
 
+// A line Mado books: open, no gate (switch-over, currency, account), not a Mado document's money —
+// only its problems are said (as the field rings and „Hinweise“ say them)
+const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
+
 // The first blocking problem, short, red — as the hint's second part (§3.1 notes)
 function withProblem(p: PlaceLine, parts: HintPart[], kind: NeedsKind): HintPart[] {
+  if (!booksHere(p)) return parts
   const first = blockingProblems(p.problems).find(pr => !(kind === 'unknown' && !!pr.code && ACCOUNTS_MISSING.has(pr.code)))
   return first ? [...parts, { text: shortProblem(first, p.v.kind, p.year), tone: 'error' }] : parts
 }
@@ -233,7 +245,7 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
     const pageHint = group !== 'done' ? ctx.pageHints?.[line.line_key] : undefined
     return {
       id: line.id, group, kind, chip, hint: pageHint ? [...hint, { text: { raw: pageHint }, tone: 'warn' }] : hint,
-      date: String(line.booked_on), bookable: p.bookable, ticked: p.ticked,
+      date: String(line.booked_on), status: line.status, bookable: p.bookable, ticked: p.ticked,
       rank: group === 'needs' ? NEEDS_RANK[kind as NeedsKind] : group === 'done' ? DONE_ORDER.indexOf(kind as DoneKind) : 0,
     }
   }
@@ -343,37 +355,46 @@ export const placeOrder = (a: Sortable, b: Sortable): number =>
   || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 export const sortPlaces = <P extends Sortable>(places: readonly P[]): P[] => [...places].sort(placeOrder)
 
-export type Pin = { group: Group; rank: number }
+export type Pin = { group: Group; rank: number; status: Place['status'] }
 
 /**
  * Pinning: a held line (the open row; one Gmail, Claude or a Beleg read works on) keeps the group
  * and rank it had when it was first held, until it is no longer held — never in „Erledigt“ once
- * it can be booked. `pins`: the pins of the render before (ExpenseLines keeps them in state).
- * `moved`: the lines that leave their pinned group now (for the sr-only announcement).
+ * it can be booked, and never past a change of its status: booked, skipped or opened again, it
+ * leaves its pin at once (and is pinned where it stands now while still held). `pins`: the pins
+ * of the render before (ExpenseLines keeps them in state). `moved`: the lines that leave their
+ * pinned group now (for the sr-only announcement), with the pin they leave.
  */
 export function holdPlaces<P extends Place>(places: readonly P[], held: ReadonlySet<string>, pins: Readonly<Record<string, Pin>>): {
-  shown: P[]; pins: Record<string, Pin>; moved: { id: string; group: Group }[]
+  shown: P[]; pins: Record<string, Pin>; moved: { id: string; group: Group; from: Pin }[]
 } {
   const next: Record<string, Pin> = {}
-  const moved: { id: string; group: Group }[] = []
+  const moved: { id: string; group: Group; from: Pin }[] = []
   const shown = places.map(pl => {
     const pin = pins[pl.id]
-    const keep = held.has(pl.id) ? pin ?? { group: pl.group, rank: pl.rank } : null
-    if (keep && !(keep.group === 'done' && pl.bookable)) {
+    const keep = held.has(pl.id) ? pin ?? { group: pl.group, rank: pl.rank, status: pl.status } : null
+    if (keep && keep.status === pl.status && !(keep.group === 'done' && pl.bookable)) {
       next[pl.id] = keep
       return keep.group === pl.group && keep.rank === pl.rank ? pl : { ...pl, group: keep.group, rank: keep.rank }
     }
-    if (pin && pin.group !== pl.group) moved.push({ id: pl.id, group: pl.group })
+    if (pin && pin.group !== pl.group) moved.push({ id: pl.id, group: pl.group, from: pin })
+    // let go of its pin while still held: pinned where it stands now
+    if (keep) next[pl.id] = { group: pl.group, rank: pl.rank, status: pl.status }
     return pl
   })
   return { shown, pins: next, moved }
+}
+
+// The row after a place in its group as shown (a row that left it: after where it stood), else null
+export function nextInGroup(shown: readonly Sortable[], at: Sortable): string | null {
+  return shown.find(pl => pl.group === at.group && pl.id !== at.id && placeOrder(at, pl) < 0)?.id ?? null
 }
 
 // The same pins (ExpenseLines sets them in render only when they changed)
 export const samePins = (a: Readonly<Record<string, Pin>>, b: Readonly<Record<string, Pin>>): boolean => {
   const keys = Object.keys(a)
   if (keys.length !== Object.keys(b).length) return false
-  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) && a[k].group === b[k].group && a[k].rank === b[k].rank)
+  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) && a[k].group === b[k].group && a[k].rank === b[k].rank && a[k].status === b[k].status)
 }
 
 // The „Erledigt“ sub-group a shown place stands in: its own kind, else (held there with another
@@ -422,7 +443,7 @@ export function summaryOf(places: readonly Pick<Place, 'group' | 'kind' | 'rank'
       : { key: 'expenses.sum.allDone' },
     sub: opts.file ? { key: 'expenses.sum.of', params: { done, total: places.length } } : { key: 'expenses.sum.openOnly' },
     doneLine: DONE_LINE_ORDER.filter(k => doneBy[k] > 0).map(k => ({ key: DONE_LINE_KEY[k], params: { count: doneBy[k] } })),
-    aria: { key: 'expenses.sum.aria', params: { booked, other: done - booked, ready, needs } },
+    aria: { key: 'expenses.sum.aria', params: { booked, other: done - booked, ready, needs: plural(needs, 'expenses.sum.ariaNeedsOne', 'expenses.sum.ariaNeedsOther') } },
   }
 }
 
@@ -442,7 +463,9 @@ export function resultHead(items: readonly LineResult[]): ResultHead {
   const open = items.filter(unsettled).length
   const failed = items.filter(r => r.status === 'duplicate' || (r.status === 'error' && !unsettled(r))).length
   const openPart: Text[] = open ? [{ key: 'expenses.result.openPart', params: { count: open } }] : []
-  if (!booked) return { tone: 'none', parts: [{ key: 'expenses.result.none', params: { count: items.length } }, ...openPart] }
+  // „Nichts gebucht · {n} Zeilen“: the lines not booked (§7.2 {f}) — not those left out, nor those
+  // Bookamat may hold (openPart says them)
+  if (!booked) return { tone: 'none', parts: [failed ? plural(failed, 'expenses.result.noneOne', 'expenses.result.none') : { key: 'expenses.result.noneBare' }, ...openPart] }
   if (!failed && !open) return { tone: 'ok', parts: [{ key: 'expenses.result.all', params: { count: booked } }] }
   return { tone: 'mixed', parts: [failed ? { key: 'expenses.result.mixed', params: { booked, failed } } : { key: 'expenses.result.all', params: { count: booked } }, ...openPart] }
 }
@@ -493,7 +516,7 @@ export function groupFailures(
 export type NoteGroup = { text: string; ids: string[] }
 
 // A booking's corrections and Belege not attached, each text once with its lines (§7.2 (4));
-// its ISO dates set aside, so „… Zahlungsdatum 2026-12-02 eingesetzt …“ on four lines is one
+// its ISO dates set aside, so „… Zahlungsdatum JJJJ-MM-TT eingesetzt …“ on several lines is one
 export const withoutDates = (text: string): string => text.replace(/\s*\d{4}-\d{2}-\d{2}/g, '')
 
 export function groupCorrections(items: readonly LineResult[]): { corrections: NoteGroup[]; receiptErrors: NoteGroup[] } {
@@ -565,10 +588,13 @@ export type TodoItem =
 
 /**
  * The open row's „Zu tun“ (§6 item 2), in this order, for a line in „Braucht dich“ only (none
- * elsewhere): each says what is missing; the page puts its fix next to it.
+ * elsewhere): each says what is missing; the page puts its fix next to it. Read from the line's
+ * own place now, not the one it is held in (`shown`: the row as shown — none in „Erledigt“'s
+ * layout): a row held in „Bereit“ that can no longer be booked lists why.
  */
-export function needsOf(p: PlaceLine, pl: Pick<Place, 'group' | 'kind'>, ctx: PlaceCtx): TodoItem[] {
-  if (pl.group !== 'needs') return []
+export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx): TodoItem[] {
+  const pl = placeOf(p, ctx)
+  if (shown.group === 'done' || pl.group !== 'needs') return []
   const { v, row, pill } = p
   if (pl.kind === 'attachLater') return [{ kind: 'attachLater', bookingId: v.booking!.booking_id }]
   const out: TodoItem[] = []
@@ -592,7 +618,8 @@ export function needsOf(p: PlaceLine, pl: Pick<Place, 'group' | 'kind'>, ctx: Pl
       && !(row as MatchedTransaction).gmail_candidates?.length
     out.push({ kind: 'receipt', box, tickWithout: !box && p.bookable && !receiptAttached(v), amazon, unsure: openUnsure(p).receipt, gmail, none })
   }
-  for (const pr of blockingProblems(p.problems)) {
+  // A line Mado does not book (another currency, an attempt before the switch-over) asks for no field
+  for (const pr of booksHere(p) ? blockingProblems(p.problems) : []) {
     if (pill === 'unknown' && pr.code && ACCOUNTS_MISSING.has(pr.code)) continue
     out.push({ kind: 'problem', problem: pr, short: shortProblem(pr, v.kind, p.year), field: pr.line != null ? 'split' : problemField(pr.code, v.kind) })
   }

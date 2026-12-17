@@ -76,6 +76,9 @@ export default async function StatementRoute() {
     reader: claude,
     switchFrom: (settings?.expenses_from as string | null | undefined) ?? null,
   }
+  // The help's note on the switch-over: its date, else — with Gmail to read — that Mado searches
+  // only on „In Gmail suchen“ until there is one
+  const switchNote = gmail.switchFrom ? t('statement.switchFrom', { date: formatDate(gmail.switchFrom, lang) }) : gmail.read ? t('expenses.gmailAutoHint') : null
 
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-6">
@@ -97,10 +100,16 @@ export default async function StatementRoute() {
             <p className="font-medium mb-2">{t('statement.howLink')}</p>
             <ul className="list-disc pl-5 space-y-1 text-neutral-600 dark:text-neutral-300">
               <li>{t('statement.intro')}</li>
-              <li>{gmail.switchFrom ? t('statement.switchFrom', { date: formatDate(gmail.switchFrom, lang) }) : t('expenses.gmailAutoHint')}</li>
+              {switchNote && <li>{switchNote}</li>}
               <li>{t('statement.how.groups')}</li>
               <li>{t('expenses.bookHint')}</li>
-              <li>{t('expenses.drop.hint')}</li>
+              {/* „Belege ablegen“ only where the strip reads PDFs (Claude's reader, a switch-over date) */}
+              {claude && gmail.switchFrom && (
+                <li>
+                  <span className="hidden pointer-fine:inline">{t('statement.how.drop')}</span>
+                  <span className="pointer-fine:hidden">{t('statement.how.dropTouch')}</span>
+                </li>
+              )}
             </ul>
           </div>
         </details>
