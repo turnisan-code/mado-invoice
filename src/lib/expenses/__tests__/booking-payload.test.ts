@@ -1,10 +1,16 @@
 import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildExpenseBookingPayload, buildIncomeBookingPayload, rowInvoiceDate } from '../booking-payload'
-import { fifteenDayLoose } from '../booking-dates'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext, rowInvoiceDate } from '../booking-payload'
+import { fifteenDayLoose, isReverseChargeAccount } from '../booking-dates'
 import { resolveExpenseDefaults } from '../row-defaults'
-import type { AiIncomeSuggestion, AiSuggestion, MatchedIncomeTransaction, MatchedTransaction, Vendor } from '@/lib/expenses/types'
+import { rowWithHandRead } from '../hand-receipt'
+import { payloadFingerprint } from '../fingerprint'
+import type { BankLineHandRead } from '@/types'
+import type { AiIncomeSuggestion, AiSuggestion, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction, Vendor } from '@/lib/expenses/types'
 
 // The booking route builds every CSV payload with these two functions and the
 // account context it loaded from bookamat; the review row uses the same resolver.
@@ -132,5 +138,141 @@ describe('resolveExpenseDefaults — AI category', () => {
   test('the AI category „Bewirtung“ counts even when the account name does not say so', () => {
     const d = resolveExpenseDefaults({ vendor: null, ai_suggested: ai({ cost_account_id: 28230, category: 'Bewirtung', deductibility_amount_percent: 50 }) }, {}, ctx.costAccountName)
     assert.equal(d.deductTaxPercent, 100)
+  })
+})
+
+describe('D24: the Lieferdatum goes with the first post of a reverse charge', () => {
+  // A year's lists, made up: Bookamat's group says the side; one purchase-side account of each
+  // reverse charge, the domestic and the zero one, and sales-side accounts named alike
+  const LISTS: BookamatAccounts = {
+    cost_accounts: [{ id: 501, name: 'Wareneinkauf', group: '2' }, { id: 502, name: 'Lizenzgebühren', group: '2' }],
+    revenue_accounts: [],
+    bank_accounts: [{ id: 701, name: 'Geschäftskonto - Musterbank' }],
+    purchasetax_accounts: [
+      { id: 601, name: 'Vorsteuer Inland', group: '2' }, { id: 602, name: 'IG Erwerb von Lieferungen', group: '2' },
+      { id: 603, name: 'IG Erwerb von Leistungen', group: '2' }, { id: 604, name: 'Drittland Erwerb von Leistungen', group: '2' },
+      { id: 605, name: 'Keine Vorsteuer', group: '2' }, { id: 606, name: 'IG Lieferungen', group: '1' },
+      { id: 607, name: 'IG Erwerb von Lieferungen', group: '1' }, { id: 608, name: 'Einfuhrumsatzsteuer', group: '2' },
+    ],
+  } as unknown as BookamatAccounts
+  const rc = { ...payloadContext(LISTS), csvBankId: 701 }
+  const shop = { date: '2026-09-14', counterparty: 'Musterteile Versand GmbH', amount: 84.2, type: 'expense' as const, currency: 'EUR', reference: 'Bestellung 4711', raw: {} }
+  const row = (taxId: number, patch: Partial<MatchedTransaction> = {}) => expenseRow({
+    transaction: shop, title: 'Musterteile – September 2026',
+    ai_suggested: ai({ cost_account_id: 501, purchasetax_account_id: taxId, bank_account_id: 701, tax_percent: 20, country: 'DE', vatin: 'DE000000000' }),
+    ...patch,
+  } as Partial<MatchedTransaction>)
+  // A Beleg uploaded by hand and read (D23), made up
+  const hand = (date: string | null): BankLineHandRead => ({
+    path: 'line-1/hand-0000-beleg.pdf', sha256: 'f'.repeat(64), at: '2026-09-20T08:00:00Z', via: 'upload', pages: 1, text: 'Rechnung RE-0001',
+    read: { amount: 84.2, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: 'RE-0001', date, vatin: 'DE000000000', document_type: 'invoice' },
+    unread: null,
+  } as BankLineHandRead)
+
+  test('„IG Erwerb von Lieferungen“ with the invoice date read from the Beleg: that date — read by hand (D23) as from Gmail', () => {
+    const byHand = buildExpenseBookingPayload(rowWithHandRead(row(602), hand('2026-09-02')), {}, rc)
+    assert.deepEqual([byHand.date, byHand.date_invoice, byHand.date_delivery], ['2026-09-14', '2026-09-02', '2026-09-02'])
+    const fromGmail = buildExpenseBookingPayload(row(602, { extracted_invoice_date: '2026-09-05' }), {}, rc)
+    assert.deepEqual([fromGmail.date_invoice, fromGmail.date_delivery], ['2026-09-05', '2026-09-05'])
+    // The Rechnungsdatum the owner set is the row's invoice date
+    assert.equal(buildExpenseBookingPayload(row(602, { extracted_invoice_date: '2026-09-05' }), { date_invoice: '2026-09-07' }, rc).date_delivery, '2026-09-07')
+  })
+
+  test('without an invoice date: the Buchungsdatum (the day of payment it books)', () => {
+    assert.equal(buildExpenseBookingPayload(rowWithHandRead(row(602), hand(null)), {}, rc).date_delivery, '2026-09-14')
+    assert.equal(buildExpenseBookingPayload(row(602), {}, rc).date_delivery, '2026-09-14')
+    assert.equal(buildExpenseBookingPayload(row(602), { date: '2026-09-12' }, rc).date_delivery, '2026-09-12')
+  })
+
+  test('„IG Erwerb von Leistungen“ and „Drittland Erwerb von Leistungen“ too', () => {
+    for (const id of [603, 604]) assert.equal(buildExpenseBookingPayload(row(id, { extracted_invoice_date: '2026-09-01' }), {}, rc).date_delivery, '2026-09-01', String(id))
+  })
+
+  test('„Vorsteuer Inland“, „Keine Vorsteuer“, an Einfuhr account: none, as before (the heal stays for those)', () => {
+    for (const id of [601, 605, 608]) assert.equal(buildExpenseBookingPayload(row(id, { extracted_invoice_date: '2026-09-01' }), {}, rc).date_delivery, null, String(id))
+  })
+
+  test('a sales-side account is never one, whatever its name („IG Lieferungen“, or one named „IG Erwerb …“ in group 1)', () => {
+    for (const id of [606, 607]) assert.equal(buildExpenseBookingPayload(row(id, { extracted_invoice_date: '2026-09-01' }), {}, rc).date_delivery, null, String(id))
+    assert.equal(isReverseChargeAccount({ id: 607, name: 'IG Erwerb von Lieferungen', group: '1' }), false)
+    assert.equal(isReverseChargeAccount({ id: 602, name: 'IG Erwerb von Lieferungen', group: '2' }), true)
+    // A list without groups: by name, as the 15-day question reads it
+    assert.equal(isReverseChargeAccount({ id: 9, name: 'Drittland Erwerb von Leistungen' }), true)
+    assert.equal(isReverseChargeAccount({ id: 9, name: 'IG Lieferungen' }), false)
+    assert.equal(isReverseChargeAccount(undefined), false)
+  })
+
+  test('a split with one reverse-charge amount: set; a split with none: none', () => {
+    const lines = (taxId: number) => [
+      { label: 'Ware', amount_gross: 80, vat_percent: 20, purchasetax_account_id: taxId },
+      { label: 'Bankspesen', amount_gross: 4.2, vat_percent: 0, cost_account_id: 502, purchasetax_account_id: 605 },
+    ]
+    const split = (taxId: number) => row(601, { extracted_invoice_date: '2026-09-03', booking_lines: lines(taxId) } as Partial<MatchedTransaction>)
+    assert.equal(buildExpenseBookingPayload(split(602), {}, rc).date_delivery, '2026-09-03')
+    assert.equal(buildExpenseBookingPayload(split(601), {}, rc).date_delivery, null)
+    // D24 review: the reverse-charge amount second, after one on „Keine Vorsteuer“
+    const second = row(601, { extracted_invoice_date: '2026-09-03', booking_lines: [...lines(602)].reverse() } as Partial<MatchedTransaction>)
+    const p = buildExpenseBookingPayload(second, {}, rc)
+    assert.deepEqual(p.amounts.map(a => a.purchasetaxaccount), [605, 602])
+    assert.equal(p.date_delivery, '2026-09-03')
+  })
+
+  test('the owner’s own Lieferdatum always wins; one cleared (\'\') is none of theirs', () => {
+    const r = row(602, { extracted_invoice_date: '2026-09-02' })
+    assert.equal(buildExpenseBookingPayload(r, { date_delivery: '2026-08-30' }, rc).date_delivery, '2026-08-30')
+    assert.equal(buildExpenseBookingPayload(r, { date_delivery: '' }, rc).date_delivery, '2026-09-02')
+    // On any other account the owner's is sent as before
+    assert.equal(buildExpenseBookingPayload(row(601), { date_delivery: '2026-08-30' }, rc).date_delivery, '2026-08-30')
+  })
+
+  test('D24 review: the Lieferdatum field shows what is sent — one cleared shows the date that goes, never empty while a date is posted', () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /textField\(t\('expenses\.deliveryDate'\), ov\.date_delivery \|\| payload\.date_delivery \|\| '', set\('date_delivery'\)/)
+    // The field's value as the page shows it
+    const shown = (ov: Record<string, string>, payload: { date_delivery?: string | null }) => ov.date_delivery || payload.date_delivery || ''
+    for (const [id, ov] of [[602, {}], [602, { date_delivery: '' }], [602, { date_delivery: '2026-08-30' }], [601, {}], [601, { date_delivery: '' }], [601, { date_delivery: '2026-08-30' }]] as const) {
+      const p = buildExpenseBookingPayload(row(id, { extracted_invoice_date: '2026-09-02' }), ov, rc)
+      assert.equal(shown(ov, p), p.date_delivery ?? '', `${id} ${JSON.stringify(ov)}`)
+    }
+  })
+
+  test('an invoice of December for a payment booked in January: the invoice date is kept (the 15-day case)', () => {
+    const jan = { ...shop, date: '2027-01-05' }
+    const p = buildExpenseBookingPayload(row(602, { transaction: jan, extracted_invoice_date: '2026-12-28' }), {}, rc)
+    assert.deepEqual([p.date, p.date_invoice, p.date_delivery], ['2027-01-05', '2026-12-28', '2026-12-28'])
+  })
+
+  test('the fingerprint: a reverse charge\'s changes (a batch prepared before is refused as changed); no other line\'s', () => {
+    const without = { ...rc, purchaseTaxAccount: undefined }
+    for (const id of [601, 605, 606, 607, 608]) {
+      const r = row(id, { extracted_invoice_date: '2026-09-01' })
+      assert.equal(payloadFingerprint(buildExpenseBookingPayload(r, {}, rc)), payloadFingerprint(buildExpenseBookingPayload(r, {}, without)), String(id))
+    }
+    const r = row(602, { extracted_invoice_date: '2026-09-01' })
+    assert.notEqual(payloadFingerprint(buildExpenseBookingPayload(r, {}, rc)), payloadFingerprint(buildExpenseBookingPayload(r, {}, without)))
+    // The owner's own Lieferdatum: as before
+    assert.equal(payloadFingerprint(buildExpenseBookingPayload(r, { date_delivery: '2026-08-30' }, rc)), payloadFingerprint(buildExpenseBookingPayload(r, { date_delivery: '2026-08-30' }, without)))
+    // Income is never touched
+    assert.equal(buildIncomeBookingPayload({ transaction: { ...shop, type: 'income' }, title: 'x', ai_suggested: null } as unknown as MatchedIncomeTransaction, {}, rc).date_delivery, undefined)
+  })
+
+  test('every builder of an expense booking passes the year\'s lists through payloadContext: the page and the server build one payload', () => {
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) { if (name !== '__tests__') walk(path) } else if (/\.tsx?$/.test(name)) files.push(path)
+      }
+    }
+    walk(src)
+    const callers = files.filter(f => /buildExpenseBookingPayload\(/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f)).sort()
+    assert.deepEqual(callers, ['lib/expenses/book.ts', 'lib/expenses/booking-payload.ts', 'lib/expenses/line-state.ts'])
+    for (const f of ['lib/expenses/book.ts', 'lib/expenses/line-state.ts']) {
+      assert.match(readFileSync(join(src, f), 'utf8'), /const ctx = \{ \.\.\.payloadContext\((yearLists|lists)\), csvBankId: [^}]+\}(?:\n[^\n]*){1,2}?buildExpenseBookingPayload\([^)]*, ctx\)/, f)
+    }
+    assert.match(readFileSync(join(src, 'lib/expenses/booking-payload.ts'), 'utf8'), /purchaseTaxAccount: byId\(pt\),/)
+    // The page's Lieferdatum field shows the payload's when the owner set none (or cleared it)
+    assert.match(readFileSync(join(src, 'components/bank/ExpenseLines.tsx'), 'utf8'), /ov\.date_delivery \|\| payload\.date_delivery \|\| ''/)
   })
 })

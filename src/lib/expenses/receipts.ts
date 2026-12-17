@@ -37,6 +37,7 @@ import { madoDocumentText, namedDocument, readMadoNumbers } from './mado-numbers
 import { cardSettlement } from './card-settlement'
 import { amazonRefOf } from './amazon-ref'
 import { ownTransfer } from './own-transfer'
+import { downloadReceipt } from './receipt-load'
 import { gmailAttachable, noTextLayer, ownClaimKeys, rowLabel, shaKey, type ReceiptRead } from './receipt-match'
 import { matchRules } from './rule-match'
 import { vendorsOf } from './rules'
@@ -102,6 +103,8 @@ export const READ_TEXT = { notDebit: 'Nur Ausgaben bekommen einen Beleg', notOpe
 export const HAND_TEXT = {
   notHand: 'Nur ein von Hand hochgeladener Beleg wird hier gelesen',
   gone: 'Der Beleg ist nicht mehr da — Seite neu laden',
+  // D24: the storage failed to give the copy, both tries (lib/expenses/receipt-load.ts)
+  loadFailed: (detail: string) => `Der Beleg lässt sich gerade nicht laden (Speicher nicht erreichbar: ${detail}) — später erneut versuchen`,
 } as const
 export const READER_MISSING = 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY fehlt) — Beleg nicht gelesen'
 
@@ -112,7 +115,9 @@ export class ReceiptError extends Error {
   constructor(
     readonly code: 'line_changed' | 'not_searchable' | 'not_attachable' | 'claimed' | 'not_listed'
       // D23: a Beleg by hand not read, a reader not set up, a copy gone; the drop's (receipt-drop.ts)
-      | 'not_readable' | 'not_hand' | 'reader_missing' | 'receipt_gone' | 'no_switch' | 'not_candidate' | 'has_receipt',
+      | 'not_readable' | 'not_hand' | 'reader_missing' | 'receipt_gone' | 'no_switch' | 'not_candidate' | 'has_receipt'
+      // D24: the storage failed to give a copy, both tries (lib/expenses/receipt-load.ts bucketFile)
+      | 'receipt_load_failed',
     message: string, readonly status: number,
   ) {
     super(message)
@@ -145,6 +150,17 @@ export const bucketStorage = (supabase: SupabaseClient): ReceiptStorage => ({
     if (error) console.error('[receipts] old copy not removed:', error.message)
   },
 })
+
+// D24: a file of the bucket as the hand read and the drop load it (lib/expenses/receipt-deps.ts
+// handDeps): tried twice by `deadline` (lib/expenses/receipt-load.ts); null for a copy not there;
+// a 0-byte copy as it is („kein PDF“); a storage failure thrown with its words (503), never said
+// as „nicht mehr da“
+export const bucketFile = (supabase: SupabaseClient, opts: { deadline?: number } = {}) => async (path: string): Promise<Uint8Array | null> => {
+  const got = await downloadReceipt(supabase, path, { deadline: opts.deadline })
+  if (got.ok) return got.bytes
+  if (got.reason === 'missing') return null
+  throw new ReceiptError('receipt_load_failed', HAND_TEXT.loadFailed(got.detail), 503)
+}
 
 // The paths a line's receipt is searched on (Bookmatic lib/matcher.ts enrichExpense), or why none.
 // D23: an Amazon debit's order number and Zahlungsreferenz after a rule's senders (tied rules are

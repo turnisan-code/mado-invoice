@@ -2088,11 +2088,17 @@ export const en = {
     bookOne: 'Book {count} line in Bookamat',
     bookOther: 'Book {count} lines in Bookamat',
     bookHint: 'Every line is checked again before it is booked — also for a booking Bookamat already has.',
+    // D24: „N buchen“ sends the lines a request had no time for again by itself
+    bookContinueOne: 'No time left in this run — Mado books the line left in a new one…',
+    bookContinueOther: 'No time left in this run — Mado books the {count} lines left in a new one…',
     resultTitle: 'Result',
     resultBooked: 'booked (#{id})',
     resultReceiptUnavailable: 'The receipt cannot be attached — nothing booked: attach the receipt again, then book.',
     resultReceiptUnavailableWhy: 'The receipt cannot be attached ({reason}) — nothing booked: attach the receipt again, then book.',
     resultReceiptNoTime: 'No time left to book and attach the receipt — nothing sent: book again.',
+    // D24: the storage failed to give the Beleg, twice ({reason}: its words)
+    resultReceiptLoadFailed: 'The receipt cannot be loaded right now — nothing booked: book again later.',
+    resultReceiptLoadFailedWhy: 'The receipt cannot be attached (storage not reachable: {reason}) — nothing booked: book again later.',
     forgetTitle: 'Forget booking?',
     forgetText: 'Only once booking #{id} is deleted in Bookamat: Mado asks Bookamat and reopens the line.',
     notConfigured: 'Bookamat is not set up (Settings → Bookamat).',

@@ -572,6 +572,33 @@ nothing else is corrected: the line says
 Bookamat's own words, and nothing is booked. A booking of more than 10 lines (Bookamat takes 10)
 is blocked before it is sent.
 
+- **„N buchen“ goes on by itself (D24):** a request has 50 s; a line it has no time left for
+  („Keine Zeit mehr …“: nothing sent, its claim and journal cleared) is sent again in a new
+  request, with the fingerprint the page showed, until none is left. Only while the request
+  before settled a line, and at most three more requests per 15 lines; a line still without time
+  keeps its „Keine Zeit mehr …“; a line a request ran for but did not answer has no result. An
+  open outcome, a changed line or any other answer is never sent again by itself. Claude's
+  batches are not affected: they run with 4 minutes.
+- **The Lieferdatum up front (D24):** a debit on a reverse-charge Vorsteuerkonto („IG Erwerb von
+  Lieferungen/Leistungen“, „Drittland Erwerb …“, on any of its lines) is posted with its
+  Lieferdatum: the one you set, else the invoice date read from its Beleg (from Gmail or uploaded
+  by hand), else the Buchungsdatum. The editor shows it (a cleared field shows the date that is
+  sent), a December invoice paid in January keeps its date, and nothing is healed or noted for
+  it. Any other account Bookamat asks one of is still
+  healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
+  change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
+- **A Beleg that does not load is tried again, and its error said (D24):** Mado's copy of a Beleg
+  (the booking, „Beleg anhängen“, Claude's batches, „Beleg lesen“, „Belege ablegen“) is loaded
+  once more half a second after the storage failed it, never more often, and never in the time a
+  booking keeps for its post and attach (none left: „Keine Zeit mehr …“, sent again by itself).
+  Still not loaded: „nicht gefunden — Beleg neu anhängen“ only when both tries were told it is not
+  there; else the storage's own words and „später erneut buchen“ (`receipt_load_failed`: nothing
+  sent, never sent again by itself). Each failed try is logged (`[receipts]`, the line's folder,
+  the status and message — never the file's name). A try the storage leaves unanswered for 10 s is
+  such a failure (tried again, „keine Antwort in 10 s“); „Beleg anhängen“, „Beleg lesen“ and
+  „Belege ablegen“ load within their request's 50 s. A file stored empty (0 bytes) is never
+  attached: „leere Datei — Beleg neu anhängen“, and „kein PDF“ for a read.
+
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each
 year's books, so nothing is picked again in January —, rate, BA Betrag and BA USt, title and

@@ -1,8 +1,8 @@
 import type { BookamatAccount, BookingPayload, MatchedIncomeTransaction, MatchedTransaction } from '@/lib/expenses/types'
 import { lineDefaults, resolveExpenseDefaults, resolveIncomeDefaults, type AccountLookup } from './row-defaults'
 import { csvBankAccountId } from './bank-account'
-import { bookingDateOf } from './booking-dates'
-import { keineVorsteuerOf } from './tax-accounts'
+import { bookingDateOf, isReverseChargeAccount } from './booking-dates'
+import { keineVorsteuerOf, type TaxAccountLike } from './tax-accounts'
 
 // ─── Build bookamat booking payload from matched transaction ──────────────────
 //
@@ -15,8 +15,9 @@ import { keineVorsteuerOf } from './tax-accounts'
 // What the builders need from bookamat's account lists: the Steuerkonto names
 // (Bewirtung is recognised by its account), the CSV's own bank account
 // (lib/bank-account.ts, the default for any row that has none), each account's
-// locked BA values, and the zero-rate tax accounts. The booking route and the review
-// page build it with payloadContext from the same lists, so both get one payload.
+// locked BA values, the zero-rate tax accounts, and (D24) the Vorsteuerkonten. The booking
+// route and the review page build it with payloadContext from the same lists, so both get one
+// payload.
 export type PayloadContext = {
   costAccountName?: (id: number) => string | undefined
   csvBankId?: number
@@ -26,6 +27,9 @@ export type PayloadContext = {
   // on an expense, „Keine Umsatzsteuer“ on income
   keineVorsteuerId?: number
   keineUmsatzsteuerId?: number
+  // D24: the year's Vorsteuer- and Umsatzsteuerkonten (bookamat's group says the side): an
+  // expense on a reverse-charge one carries its Lieferdatum up front
+  purchaseTaxAccount?: (id: number) => TaxAccountLike | undefined
 }
 
 export type AccountLists = {
@@ -49,6 +53,7 @@ export function payloadContext(lists: AccountLists | null | undefined): PayloadC
     revenueAccount: byId(lists?.revenue_accounts),
     keineVorsteuerId: keineVorsteuerOf(pt)?.id,
     keineUmsatzsteuerId: pt.find(a => /keine\s*umsatzsteuer/i.test(a.name))?.id,
+    purchaseTaxAccount: byId(pt),
   }
 }
 
@@ -134,15 +139,24 @@ export function buildExpenseBookingPayload(
       })
     : [single]
 
+  // The Buchungsdatum the row shows and lets the owner change; without one, the day of
+  // payment when it lies in an earlier month (lib/booking-dates.ts): a 30.12. card
+  // payment posted 04.01. is booked on 30.12.; so is a transfer valued 31.12.
+  const date = bookingDateOf(matched.transaction, ov, 'expense')
+  // The row carries its receipt's date as the page resolved it (rowInvoiceDate)
+  const dateInvoice = rowInvoiceDate(ov['date_invoice'], matched.extracted_invoice_date, null, false)
+  // D24: Bookamat asks a reverse-charge Vorsteuerkonto (IG / Drittland Erwerb, on any amount) for
+  // the Lieferdatum, and refused the first post without it (adapt-payload.ts healed it with the
+  // Buchungsdatum, a second post): it goes with the first — the owner's, else the invoice date
+  // the row read from its Beleg (Gmail or by hand, D23), else the Buchungsdatum. An invoice date
+  // in another year is kept, as Mado's own sync sends a document's (lib/bookamat.ts).
+  const reverseCharge = amounts.some(a => isReverseChargeAccount(ctx.purchaseTaxAccount?.(Number(a.purchasetaxaccount) || 0)))
+
   return {
     title: (ov['title'] || defaultTitle).slice(0, 50),
-    // The Buchungsdatum the row shows and lets the owner change; without one, the day of
-    // payment when it lies in an earlier month (lib/booking-dates.ts): a 30.12. card
-    // payment posted 04.01. is booked on 30.12.; so is a transfer valued 31.12.
-    date: bookingDateOf(matched.transaction, ov, 'expense'),
-    // The row carries its receipt's date as the page resolved it (rowInvoiceDate)
-    date_invoice: rowInvoiceDate(ov['date_invoice'], matched.extracted_invoice_date, null, false),
-    date_delivery: ov['date_delivery'] || null,
+    date,
+    date_invoice: dateInvoice,
+    date_delivery: ov['date_delivery'] || (reverseCharge ? dateInvoice || date : null),
     amounts,
     vatin: d.vatin,
     country: d.country,

@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { dropReceipt, DROP_TEXT, type DropDeps, type DropRequest, type InboxStorage } from '../receipt-drop'
-import { ReceiptError, type AccountGate } from '../receipts'
+import { bucketFile, ReceiptError, type AccountGate } from '../receipts'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredLine } from '../lines'
 import type { PdfInvoiceData } from '../pdf-reader'
 import type { BankLineReceiptSearch } from '@/types'
@@ -114,7 +115,7 @@ function setup(w: Partial<World> = {}) {
   }
   const drop = (req: Partial<DropRequest> = {}, opts: { expensesFrom?: string | null; accountGate?: AccountGate } = {}) =>
     dropReceipt(db.client, { path: PATH, name: 'Rechnung Amazon.pdf', ...req }, deps, { expensesFrom: FROM, now: () => NOW, ...opts })
-  return { world, steps, log, kept, drop, db }
+  return { world, steps, log, kept, drop, db, deps }
 }
 const refusal = (code: string, status: number) => (err: unknown) => err instanceof ReceiptError && err.code === code && err.status === status
 
@@ -217,6 +218,39 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const out = await s.drop()
     assert.deepEqual(out, { status: 'open', reason: 'not_pdf', read: null, suggestions: [] })
     assert.deepEqual([s.log.texts, s.log.reads], [0, 0])
+  })
+})
+
+describe('D24: a dropped PDF the storage fails to give', () => {
+  test('tried again; failing twice is said with the storage\'s words (503), never „nicht mehr da — Seite neu laden“, nothing read or kept; the page shows those words', async () => {
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const failing = (times: number) => {
+        let n = 0
+        const error = Object.assign(new Error('Service Unavailable'), { name: 'StorageApiError', status: 503, statusCode: '503' })
+        return { storage: { from: () => ({ download: async () => (n++ < times ? { data: null, error } : { data: new Blob([bytesOf('amazon')]), error: null }) }) } } as unknown as SupabaseClient
+      }
+      let s = setup()
+      s.deps.load = bucketFile(failing(2))
+      await assert.rejects(s.drop(), (err: unknown) => refusal('receipt_load_failed', 503)(err)
+        && (err as Error).message === 'Der Beleg lässt sich gerade nicht laden (Speicher nicht erreichbar: 503 Service Unavailable) — später erneut versuchen')
+      assert.deepEqual([s.log.texts, s.log.reads, s.log.saved, s.log.uploads, s.steps.length, s.log.inboxRemoves], [0, 0, [], [], 0, []])
+      // Once: the second try gives it, the PDF is attached as ever
+      s = setup()
+      s.deps.load = bucketFile(failing(1))
+      assert.equal((await s.drop()).status, 'attached')
+      // D24 review: a 0-byte file (empty twice) is „kein PDF“ as before, never a 503 „später“
+      let asked = 0
+      s = setup()
+      s.deps.load = bucketFile({ storage: { from: () => ({ download: async () => { asked++; return { data: new Blob([]), error: null } } }) } } as unknown as SupabaseClient)
+      assert.deepEqual(await s.drop(), { status: 'open', reason: 'not_pdf', read: null, suggestions: [] })
+      assert.deepEqual([asked, s.log.texts, s.log.reads], [2, 0, 0])
+    } finally {
+      console.error = quiet
+    }
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ReceiptDrop.tsx'), 'utf8')
+    assert.match(page, /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
   })
 })
 

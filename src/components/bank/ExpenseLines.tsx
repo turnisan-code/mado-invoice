@@ -20,6 +20,7 @@
 // D23: a PDF uploaded on a debit is read (Claude reads it, „Beleg lesen“ again), and a line read on
 // this visit is asked about again once Claude's answer is outdated by it; several PDFs dropped at
 // once („Belege ablegen“, ReceiptDrop) go to the debits they belong to, „N buchen“ waiting meanwhile.
+// D24: „N buchen“ sends the lines a request had no time for again by itself (bookInTurns).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Eye, FileSearch, Loader2, Mail, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
@@ -54,7 +55,7 @@ import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, ownerDecided
 import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
-  copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
+  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 
 interface Props {
@@ -116,11 +117,13 @@ const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'lin
 // its claim lasts 90 s), and the owner's UID is not set in Einstellungen (no line is asked until it is)
 const AI_IN_PROGRESS = 'ai_in_progress'
 const UID_MISSING = 'uid_missing'
-// A booking's results the page words itself: the Beleg the line needs could not be loaded, or no
-// time was left to post and attach it — nothing was posted either way
-const RESULT_TEXT = new Map<string, DictKey>([
-  ['receipt_unavailable', 'expenses.resultReceiptUnavailable'],
-  ['receipt_no_time', 'expenses.resultReceiptNoTime'],
+// A booking's results the page words itself: the Beleg the line needs is not there (or not a file
+// bookamat keeps), the storage failed to give it (D24), or no time was left to post and attach it
+// — nothing was posted either way. `why`: with the result's `reason`
+const RESULT_TEXT = new Map<string, { text: DictKey; why?: DictKey }>([
+  ['receipt_unavailable', { text: 'expenses.resultReceiptUnavailable', why: 'expenses.resultReceiptUnavailableWhy' }],
+  ['receipt_load_failed', { text: 'expenses.resultReceiptLoadFailed', why: 'expenses.resultReceiptLoadFailedWhy' }],
+  ['receipt_no_time', { text: 'expenses.resultReceiptNoTime' }],
 ])
 
 
@@ -278,6 +281,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const openRef = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<{ items: LineResult[]; labels: Record<string, string> } | null>(null)
+  // D24: how many lines „N buchen“ sends again by itself right now (a request had no time for them)
+  const [continuing, setContinuing] = useState<number | null>(null)
   const [saving, setSaving] = useState<Record<string, 'saving' | 'saved' | 'failed'>>({})
   const [forget, setForget] = useState<LineView | null>(null)
   const [forceDiscard, setForceDiscard] = useState<LineView | null>(null)
@@ -524,16 +529,18 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     setResults(null)
     if (!await saved(now.map(p => p.v.line.id))) { setBusy(false); return }
     const entries = now.map(p => ({ id: p.v.line.id, fingerprint: payloadFingerprint(p.payload) }))
-    const items: LineResult[] = []
-    for (let i = 0; i < entries.length; i += BOOK_CHUNK) {
-      const res = await fetch('/api/bank-lines/book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: entries.slice(i, i + BOOK_CHUNK) }) }).catch(() => null)
+    // D24: the lines a request had no time for go again by themselves (bookInTurns), each line's
+    // last result shown
+    const { items } = await bookInTurns(entries, async lines => {
+      const res = await fetch('/api/bank-lines/book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines }) }).catch(() => null)
       if (!res?.ok) {
         toast.error(t('expenses.bookFailed', { error: await failText(t, res) }))
-        break
+        return null
       }
       const body = await res.json().catch(() => null) as { results?: LineResult[] } | null
-      items.push(...(body?.results ?? []))
-    }
+      return body?.results ?? []
+    }, { chunk: BOOK_CHUNK, onContinue: setContinuing })
+    setContinuing(null)
     setResults({ items, labels })
     setSelection({})
     await onChanged()
@@ -1173,7 +1180,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           {textField(t('expenses.title'), ov.title ?? payload.title, set('title'), locked)}
           {textField(t('expenses.bookingDate'), ov.date ?? payload.date, set('date'), locked, 'date')}
           {textField(t('expenses.invoiceDate'), ov.date_invoice ?? payload.date_invoice ?? '', set('date_invoice'), locked, 'date')}
-          {textField(t('expenses.deliveryDate'), ov.date_delivery ?? payload.date_delivery ?? '', set('date_delivery'), locked, 'date')}
+          {/* D24 review: one cleared shows the date that is sent (a reverse charge always sends one) */}
+          {textField(t('expenses.deliveryDate'), ov.date_delivery || payload.date_delivery || '', set('date_delivery'), locked, 'date')}
         </div>
         {textField(t('expenses.description'), ov.description ?? payload.description, set('description'), locked)}
 
@@ -1446,9 +1454,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   // A booking's error as the page words it (the Beleg's own reason kept), else as the server put it
   const resultError = (r: Extract<LineResult, { status: 'error' }>): string => {
-    const key = r.code ? RESULT_TEXT.get(r.code) : undefined
-    if (!key) return r.error
-    return r.code === 'receipt_unavailable' && r.reason ? t('expenses.resultReceiptUnavailableWhy', { reason: r.reason }) : t(key)
+    const own = r.code ? RESULT_TEXT.get(r.code) : undefined
+    if (!own) return r.error
+    return own.why && r.reason ? t(own.why, { reason: r.reason }) : t(own.text)
   }
 
   const resultList = results && results.items.length > 0 && (
@@ -1606,7 +1614,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         <Button type="button" disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4">
           {busy ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
         </Button>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.bookHint')}</p>
+        {/* D24: while „N buchen“ goes on by itself with the lines a request had no time for */}
+        <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
+          {busy && continuing ? plural(continuing, 'expenses.bookContinueOne', 'expenses.bookContinueOther') : t('expenses.bookHint')}
+        </p>
       </div>
 
       {resultList}

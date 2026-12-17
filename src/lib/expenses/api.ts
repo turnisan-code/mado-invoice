@@ -12,12 +12,13 @@ export function expenseError(err: unknown): NextResponse {
   if (err instanceof ClassifyError) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
   if (err instanceof BookamatError) {
     const status = err.code === 'database' || err.code === 'db_write' ? 500
-      : err.code === 'forget_not_found' || err.code === 'not_found' ? 404
+      : err.code === 'forget_not_found' || err.code === 'not_found' || err.code === 'receipt_gone' ? 404
       : err.code === 'in_progress' || err.code === 'unknown_outcome' || err.code === 'forget_still_booked' || err.code === 'unconfirmed' || err.code === 'held' ? 409
       : err.code === 'preview' ? 403
       : err.code === 'timeout' || err.code === 'network' || (err.code === 'bookamat' && err.status >= 500) ? 502
-      // Bookamat busy or at its limit: nothing was booked, it takes requests again later
-      : err.code === 'busy' || err.code === 'rate_limited' ? 503
+      // Bookamat busy or at its limit: nothing was booked, it takes requests again later; D24: the
+      // storage failed to give a Beleg („Beleg anhängen“), it may give it later
+      : err.code === 'busy' || err.code === 'rate_limited' || err.code === 'receipt_load_failed' ? 503
       : 400
     return NextResponse.json({ error: err.message, code: err.code, detail: err.detail, details: err.detail }, { status })
   }

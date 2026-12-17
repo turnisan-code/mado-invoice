@@ -2087,11 +2087,17 @@ export const de = {
     bookOne: '{count} Zeile in Bookamat buchen',
     bookOther: '{count} Zeilen in Bookamat buchen',
     bookHint: 'Jede Zeile wird vor dem Buchen erneut geprüft — auch auf eine vorhandene Buchung in Bookamat.',
+    // D24: „N buchen“ sends the lines a request had no time for again by itself
+    bookContinueOne: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrige Zeile in einem neuen…',
+    bookContinueOther: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrigen {count} Zeilen in einem neuen…',
     resultTitle: 'Ergebnis',
     resultBooked: 'gebucht (#{id})',
     resultReceiptUnavailable: 'Der Beleg lässt sich nicht anhängen — nichts gebucht: Beleg neu anhängen, dann buchen.',
     resultReceiptUnavailableWhy: 'Der Beleg lässt sich nicht anhängen ({reason}) — nichts gebucht: Beleg neu anhängen, dann buchen.',
     resultReceiptNoTime: 'Keine Zeit mehr, um zu buchen und den Beleg anzuhängen — nichts gesendet: erneut buchen.',
+    // D24: the storage failed to give the Beleg, twice ({reason}: its words)
+    resultReceiptLoadFailed: 'Der Beleg lässt sich gerade nicht laden — nichts gebucht: später erneut buchen.',
+    resultReceiptLoadFailedWhy: 'Der Beleg lässt sich nicht anhängen (Speicher nicht erreichbar: {reason}) — nichts gebucht: später erneut buchen.',
     forgetTitle: 'Buchung vergessen?',
     forgetText: 'Nur wenn Buchung #{id} in Bookamat gelöscht ist: Mado fragt Bookamat und öffnet die Zeile wieder.',
     notConfigured: 'Bookamat ist nicht eingerichtet (Einstellungen → Bookamat).',

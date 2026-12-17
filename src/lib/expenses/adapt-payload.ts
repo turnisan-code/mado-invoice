@@ -96,6 +96,8 @@ export function adaptBookingPayload(p: BookingPayload, errText: string): Payload
     next.date_invoice = next.date
     notes.push(`Rechnungsdatum fehlte — Zahlungsdatum ${next.date} eingesetzt, bitte prüfen`)
   }
+  // D24: an IG / Drittland Erwerb carries its Lieferdatum from the first post
+  // (booking-payload.ts); this stays for any other account Bookamat asks one of
   if (/Date delivery is required/i.test(errText) && !next.date_delivery) {
     next.date_delivery = next.date
     notes.push(`Lieferdatum fehlte — Zahlungsdatum ${next.date} eingesetzt, bitte prüfen`)

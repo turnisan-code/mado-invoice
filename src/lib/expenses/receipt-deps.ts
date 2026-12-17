@@ -11,7 +11,7 @@ import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { gmailApiOf, gmailSearches } from './gmail'
 import { gmailReceiptDeps, pdfTextOf, type GmailReceiptDeps } from './gmail-receipt'
 import { pdfReaderConfigured, readPdfInvoice, ReceiptUnreadableError } from './pdf-reader'
-import { READER_MISSING, type AccountGate, type AttachDeps, type HandReadDeps } from './receipts'
+import { bucketFile, READER_MISSING, type AccountGate, type AttachDeps, type HandReadDeps } from './receipts'
 import { accountGate } from './statement'
 import { readBankAccounts } from './accounts'
 import { credentialsOf } from '@/lib/bookamat'
@@ -63,16 +63,16 @@ export function attachDeps(settings: ReceiptSettings, supabase: SupabaseClient, 
   }
 }
 
-// D23: a Beleg by hand read — its copy from the private bucket (as lib/expenses/receipt-load.ts
-// loads it), its text, Claude's read as „Anhängen“ reads (none without the key: the read says so),
-// all within `signal` (the route's 50 s). Gmail is not needed.
+// D23: a Beleg by hand read — its copy from the private bucket (D24: tried twice, as
+// lib/expenses/receipt-load.ts loads every copy; a storage failure is said, not „nicht mehr da“),
+// its text, Claude's read as „Anhängen“ reads (none without the key: the read says so), all within
+// `signal` (the route's 50 s). Gmail is not needed.
+// D24 review: the copy within HAND_LOAD_MS of now (made with `signal`): a slow storage leaves one
+// read's time, and its failure is said („Speicher nicht erreichbar: …“), never the route's end
+const HAND_LOAD_MS = ATTACH_DEADLINE_MS - ATTACH_READ.timeoutMs
 export function handDeps(settings: Pick<ReceiptSettings, 'uid_number'>, supabase: SupabaseClient, signal: AbortSignal): HandReadDeps {
   return {
-    load: async path => {
-      const { data, error } = await supabase.storage.from('receipts').download(path)
-      if (error || !data) return null
-      return new Uint8Array(await data.arrayBuffer())
-    },
+    load: bucketFile(supabase, { deadline: Date.now() + HAND_LOAD_MS }),
     pdfText: pdfTextOf,
     readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : Promise.resolve(null)),
   }
