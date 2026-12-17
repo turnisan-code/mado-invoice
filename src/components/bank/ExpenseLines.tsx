@@ -2096,7 +2096,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const drop = kind === 'expense' && (
     <div className="px-4 sm:px-6 empty:hidden">
       <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
-        amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} />
+        amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact />
     </div>
   )
 
@@ -2216,7 +2216,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border-y border-neutral-100 dark:border-neutral-800">
         {(kind === 'expense' || needsRows.length > 0) && (
           <section aria-labelledby={`group-needs-${kind}`} className="divide-y divide-neutral-100 dark:divide-neutral-800">
-            <div>
+            {/* the strip „Belege ablegen“ under the head, with room below it when it shows */}
+            <div className="[&>div+div:not(:empty)]:pb-3">
               {groupHead('needs', needsRows.length)}
               {drop}
             </div>

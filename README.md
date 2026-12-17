@@ -416,7 +416,7 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - for a debit, also: its receipt's text, the IBANs of the owner's other business accounts, up to
     12 Buchungsregeln as examples, and the vendor hints.
 
-  The upload's privacy note says so.
+  The upload's privacy note says so (in full behind „Datenschutz“ in the file card).
 - **Past bookings as examples:**
   - **Which ones:** from the last 12 months, the newest first. Mado asks each year's books those
     months touch for their newest bookings, the newest year first, until it has 50 for a debit or
@@ -622,6 +622,17 @@ is blocked before it is sent.
   the ones to look up in Bookamat, the duplicates with „Trotzdem buchen“, the lines left out, each
   correction once with its lines, and the bookings folded. ✕ hides it; a line not booked keeps its
   „Nicht gebucht: …“ until it is edited or booked again.
+- **The file card, „Belege ablegen“ and „Wie funktioniert das?“:** with a statement the file card
+  is one line (name, format and number of lines, „Datenschutz“, ✕). Before a file is chosen, one
+  sentence under the drop zone says what is read where; „Datenschutz“ opens the full privacy text,
+  word for word as before. What the parser could not read is one amber line („Hinweise beim Lesen
+  der Datei (n)“) that opens to the list. „Belege ablegen“ is a one-line strip at the top of
+  „Braucht dich“ — „PDFs auswählen“ on the right, the long hint as its tooltip and „n
+  Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
+  versions without the reader or the switch-over date are as before. The page's explanations —
+  what it does, from when Mado books (or that Gmail is searched by itself only from the switch-over
+  date), the three groups, the re-check before booking and how dropped PDFs are assigned — are
+  behind „Wie funktioniert das?“ beside the title.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each

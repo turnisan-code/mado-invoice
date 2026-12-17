@@ -1,8 +1,8 @@
 import Link from 'next/link'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, CircleHelp } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
-import { calcTotals, roundCents } from '@/lib/utils/document'
+import { calcTotals, formatDate, roundCents } from '@/lib/utils/document'
 import { isBookamatConfigured } from '@/lib/public-settings'
 import StatementPage from '@/components/bank/StatementPage'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
@@ -14,10 +14,11 @@ const INVOICE_COLS = 'id, number, date, due_date, tax_treatment, discount_type, 
 
 // „Kontoauszug“ (PR 9a, decision D5): the bank statement once, its credits recorded on the
 // invoices they pay („Einnahmen“), everything else booked straight into Bookamat („Ausgaben“,
-// „Andere Gutschriften“).
+// „Andere Gutschriften“). The page's explanations sit behind „Wie funktioniert das?“ (a <details>,
+// server-rendered).
 export default async function StatementRoute() {
   const supabase = await createClient()
-  const { t } = await getT()
+  const { t, lang } = await getT()
 
   const [{ data: docs }, { data: closedDocs }, { data: refs }, { data: settings }, { data: lineBooked }] = await Promise.all([
     supabase.from('documents').select(INVOICE_COLS).eq('type', 'invoice').in('status', ['sent', 'overdue']).not('number', 'is', null).order('date', { ascending: true }),
@@ -78,14 +79,31 @@ export default async function StatementRoute() {
 
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-6">
-      <div className="flex items-start gap-3">
-        <Link href="/invoices" aria-label={t('bankImport.backToInvoices')} className="h-11 w-11 -m-3.5 mt-[-0.5rem] inline-flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors shrink-0">
-          <ArrowLeft size={16} />
-        </Link>
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-semibold">{t('statement.title')}</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('statement.intro')}</p>
+      <div className="relative">
+        <div className="flex items-start gap-3 pr-44 sm:pr-56">
+          <Link href="/invoices" aria-label={t('bankImport.backToInvoices')} className="h-11 w-11 -m-3.5 mt-[-0.5rem] inline-flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors shrink-0">
+            <ArrowLeft size={16} />
+          </Link>
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-semibold">{t('statement.title')}</h1>
+          </div>
         </div>
+        {/* „Wie funktioniert das?“: on the right of the title; open, a card under the header */}
+        <details className="group">
+          <summary className="absolute right-0 top-1 list-none cursor-pointer inline-flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 underline underline-offset-4 hover:text-neutral-700 dark:hover:text-neutral-200 group-open:text-neutral-700 dark:group-open:text-neutral-200 [&::-webkit-details-marker]:hidden">
+            <CircleHelp size={16} aria-hidden /> {t('statement.howLink')}
+          </summary>
+          <div className="mt-4 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 text-sm">
+            <p className="font-medium mb-2">{t('statement.howLink')}</p>
+            <ul className="list-disc pl-5 space-y-1 text-neutral-600 dark:text-neutral-300">
+              <li>{t('statement.intro')}</li>
+              <li>{gmail.switchFrom ? t('statement.switchFrom', { date: formatDate(gmail.switchFrom, lang) }) : t('expenses.gmailAutoHint')}</li>
+              <li>{t('statement.how.groups')}</li>
+              <li>{t('expenses.bookHint')}</li>
+              <li>{t('expenses.drop.hint')}</li>
+            </ul>
+          </div>
+        </details>
       </div>
       <StatementPage
         invoices={invoices}

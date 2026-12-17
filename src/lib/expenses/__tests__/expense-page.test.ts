@@ -3,12 +3,15 @@
 // with the last booking's results, a tick still gated by what can be booked, „alle“ for the „Bereit“
 // group only, the tab's badge given and taken back, pinning kept in state, „Alle überspringen…“ as
 // one save, one PATCH per line and one reload, and the switch-over date for both lists. The open
-// row (3/5); the book bar and the Ergebnis card (4/5).
+// row (3/5); the book bar and the Ergebnis card (4/5); the file card, the „Belege ablegen“ strip,
+// „Wie funktioniert das?“ and the texts no page shows any more (5/5).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { de } from '@/lib/i18n/de'
+import { en } from '@/lib/i18n/en'
 
 const BANK = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
 const read = (file: string) => readFileSync(join(BANK, file), 'utf8')
@@ -257,5 +260,86 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.match(card, /\{present\(r\.id\) && \(/)
     assert.match(card, /disabled=\{busy \|\| lineBusy\(r\.id\)\} onClick=\{\(\) => onBookAnyway\(r\.id, r\.existing\.id\)\}/)
     assert.match(page, /onBookAnyway=\{ackDuplicate\}/)
+  })
+})
+
+describe('file card, strip and help (redesign 5/5)', () => {
+  const page = read('ExpenseLines.tsx')
+  const drop = read('ReceiptDrop.tsx')
+  const file = read('StatementFile.tsx')
+  const route = readFileSync(join(BANK, '..', '..', 'app', '(app)', 'bank', 'page.tsx'), 'utf8')
+
+  test('the strip keeps the tested markup and adds compact', () => {
+    assert.match(drop, /compact\?: boolean/)
+    assert.match(drop, /compact = false \}: Props\)/)
+    // one line: 📎, the title, „— PDFs hierher ziehen oder“ on a pointer device, „PDFs auswählen“
+    assert.match(drop, /<span className="hidden pointer-fine:inline /)
+    assert.match(drop, /t\('expenses\.drop\.stripPointer'\)/)
+    assert.match(drop, /title=\{compact \? t\('expenses\.drop\.hint'\) : undefined\}/)
+    // the Amazon line short, its long text as the title
+    assert.match(drop, /title=\{n\(amazonWaiting, t\('expenses\.drop\.amazonWaitsOne'\), t\('expenses\.drop\.amazonWaits', \{ count: amazonWaiting \}\)\)\}>/)
+    assert.match(drop, /n\(amazonWaiting, t\('expenses\.drop\.waitingOne'\), t\('expenses\.drop\.waitingOther', \{ count: amazonWaiting \}\)\)/)
+    // the box without compact as before (pinned in ai-page.test.ts and receipt-drop.test.ts too)
+    assert.match(drop, /className="hidden pointer-fine:block /)
+    assert.match(drop, /className="pointer-fine:hidden /)
+    assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
+    assert.match(drop, /const DROPS_AT_ONCE = 2\n/)
+    assert.match(drop, /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
+    assert.match(drop, /import \{ FileUp, Loader2, Paperclip, RotateCcw, Trash2 \} from 'lucide-react'/)
+    // ExpenseLines asks for the strip, after the pinned props
+    assert.match(page, /amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length : 0\} compact \/>/)
+    assert.match(page, /const drop = kind === 'expense' && \(\n\s+<div className="px-4 sm:px-6 empty:hidden">\n\s+<ReceiptDrop reader=\{!!gmail\?\.reader\} switchFrom=\{switchFrom\}/)
+  })
+
+  test('one privacy sentence before the upload, the full text behind „Datenschutz“', () => {
+    assert.match(file, /t\('bankImport\.privacyShort'\)/)
+    assert.match(file, /aria-expanded=\{privacyOpen\} onClick=\{\(\) => setPrivacyOpen\(o => !o\)\}/)
+    // the full text, unchanged, only once „Datenschutz“ is open
+    assert.match(file, /\{privacyOpen && <p[^>]*>\{t\('bankImport\.privacy'\)\}<\/p>\}/)
+    assert.equal(count(file, "t('bankImport.privacy')"), 1)
+    for (const dict of [de, en]) {
+      assert.ok(dict.bankImport.privacyShort.length > 0)
+      assert.ok(dict.bankImport.privacyToggle.length > 0)
+    }
+    // the parser's notes: one line that opens to the list, closed again for the next file
+    assert.match(file, /aria-expanded=\{warningsFoldOpen\} onClick=\{\(\) => setWarningsFoldOpen\(o => !o\)\}/)
+    assert.match(file, /\{warningsFoldOpen && \(\n\s+<ul /)
+    const load = file.slice(file.indexOf('async function loadFile('), file.indexOf('onStatement({ parsed: next'))
+    assert.match(load, /setWarningsOpen\(false\)\n\s+setWarningsFoldOpen\(false\)/)
+    // the harness and the owner choose the file through this input, as before
+    assert.match(file, /accept="\.xml,\.csv,\.txt,text\/csv,text\/xml,application\/xml,text\/plain"/)
+  })
+
+  test('the help panel is server-rendered', () => {
+    assert.match(route, /<details/)
+    assert.match(route, /<summary className="absolute right-0 top-1 /)
+    assert.match(route, /t\('statement\.howLink'\)/)
+    assert.doesNotMatch(route, /'use client'/)
+    // the page's explanations, the intro no longer under the title
+    for (const key of ['statement.intro', 'statement.how.groups', 'expenses.bookHint', 'expenses.drop.hint']) assert.equal(count(route, `t('${key}')`), 1, key)
+    assert.match(route, /gmail\.switchFrom \? t\('statement\.switchFrom', \{ date: formatDate\(gmail\.switchFrom, lang\) \}\) : t\('expenses\.gmailAutoHint'\)/)
+    assert.ok(route.indexOf('<details') < route.indexOf("t('statement.intro')"))
+  })
+
+  test('texts no page shows are gone', () => {
+    const GONE = ['statement.expensesHint', 'statement.expensesOpenHint', 'expenses.selectAllHint', 'expenses.ai.label',
+      'expenses.resultTitle', 'bankImport.warningsTitle', 'expenses.choiceOther']
+    const at = (dict: unknown, key: string): unknown =>
+      key.split('.').reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), dict)
+    const SRC = join(BANK, '..', '..')
+    // every component and module, the dictionaries and the tests (this one names them) left out
+    const sources = (readdirSync(SRC, { recursive: true }) as string[])
+      .filter(f => /\.tsx?$/.test(f) && !/(^|\/)(__tests__|i18n)\//.test(f)).map(f => readFileSync(join(SRC, f), 'utf8'))
+    assert.ok(sources.length > 100)
+    for (const key of GONE) {
+      assert.equal(at(de, key), undefined, `de ${key}`)
+      assert.equal(at(en, key), undefined, `en ${key}`)
+      assert.ok(!sources.some(text => text.includes(`'${key}'`)), key)
+    }
+    // kept: the help panel, the ⓘ and the strip's titles read them
+    for (const key of ['statement.intro', 'statement.switchFrom', 'expenses.gmailAutoHint', 'expenses.bookHint', 'expenses.drop.hint', 'expenses.drop.amazonWaits', 'expenses.choiceOtherLink']) {
+      assert.equal(typeof at(de, key), 'string', key)
+      assert.equal(typeof at(en, key), 'string', key)
+    }
   })
 })

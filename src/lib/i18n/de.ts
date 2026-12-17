@@ -1860,13 +1860,16 @@ export const de = {
     rulesLink: 'Buchungsregeln bearbeiten',
     title: 'Kontoauszug',
     intro: 'Den Kontoauszug der Bank hochladen: Gutschriften werden offenen Rechnungen zugeordnet und als Zahlungen erfasst, Ausgaben und andere Gutschriften direkt in Bookamat gebucht.',
+    // The page header's „Wie funktioniert das?“: the page's explanations, folded
+    howLink: 'Wie funktioniert das?',
+    how: {
+      groups: '„Braucht dich“: hier fehlt etwas — ein Beleg, eine Prüfung oder eine Wahl. „Bereit zum Buchen“: Regel und Beleg passen, schon angekreuzt. „Erledigt“: gebucht, schon in Bookamat, vor der Umstellung (bucht Bookmatic) oder nicht hier zu buchen.',
+    },
     tabIncome: 'Einnahmen',
     tabExpenses: 'Ausgaben',
     otherCreditsTitle: 'Andere Gutschriften',
     otherCreditsHint: 'Gutschriften, die keine Rechnung bezahlen (z. B. eine Privateinlage): direkt in Bookamat buchen. Rückerstattungen von Ausgaben werden nur angezeigt.',
     expensesTitle: 'Ausgaben',
-    expensesHint: 'Die Abbuchungen dieses Auszugs. Nur „Bereit“-Zeilen sind angekreuzt; jede andere nach Prüfung selbst ankreuzen.',
-    expensesOpenHint: 'Die noch offenen Abbuchungen aus früher hochgeladenen Auszügen. Einen Kontoauszug hochladen, um neue zu sehen.',
     unreadable: '{count} Zeile(n) des Auszugs nicht lesbar — nicht übernommen',
   },
   expenses: {
@@ -1874,7 +1877,6 @@ export const de = {
     unsavedLines: 'Änderungen an {lines} nicht gespeichert — nichts gebucht. Bitte korrigieren oder nochmals versuchen.',
     unsaved: 'Nicht alle Änderungen sind gespeichert — nichts gebucht. Bitte nochmals versuchen.',
     chosen: 'gewählt',
-    choiceOther: 'Andere passende Buchungsregel anwenden:',
     // The open row's link in „Buchung“: shows the rules that fit as well
     choiceOtherLink: 'Andere passende Buchungsregel anwenden',
     attach: 'Beleg anhängen',
@@ -1991,6 +1993,10 @@ export const de = {
       noSwitch: 'Erst das Umstellungsdatum unter Buchungsregeln setzen:',
       amazonWaitsOne: '1 Amazon-Abbuchung ohne Beleg: Mado fragt Claude erst, wenn ihr Beleg hier abgelegt ist (oder auf „KI fragen“).',
       amazonWaits: '{count} Amazon-Abbuchungen ohne Beleg: Mado fragt Claude erst, wenn ihr Beleg hier abgelegt ist (oder auf „KI fragen“).',
+      // The strip at the top of „Braucht dich“ (compact): one line; the long texts are its titles
+      stripPointer: '— PDFs hierher ziehen oder',
+      waitingOne: '1 Amazon-Abbuchung wartet auf ihren Beleg',
+      waitingOther: '{count} Amazon-Abbuchungen warten auf ihren Beleg',
     },
     skip: 'Überspringen',
     reopen: 'Wieder öffnen',
@@ -2022,7 +2028,6 @@ export const de = {
       noneCredit: 'Claude kann Ertragskonto, USt und Titel vorschlagen.',
       missing: 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY) — keine KI-Vorschläge: Konten selbst wählen.',
       reasoning: 'Begründung',
-      label: 'Claude',
       rateOf: 'USt {value} %',
       baOf: 'BA {value} %',
       vatinOf: 'UID {value}',
@@ -2082,7 +2087,6 @@ export const de = {
     noDebits: 'Keine Abbuchungen.',
     noOtherCredits: 'Keine anderen Gutschriften.',
     selectAll: 'Alle „Bereit“-Zeilen auswählen',
-    selectAllHint: 'Alle „Bereit“-Zeilen',
     select: 'Zum Buchen auswählen',
     fee: 'Spesen {amount}',
     booking: 'Buchen…',
@@ -2092,7 +2096,6 @@ export const de = {
     // D24: „N buchen“ sends the lines a request had no time for again by itself
     bookContinueOne: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrige Zeile in einem neuen…',
     bookContinueOther: 'Keine Zeit mehr in diesem Durchgang — Mado bucht die übrigen {count} Zeilen in einem neuen…',
-    resultTitle: 'Ergebnis',
     resultBooked: 'gebucht (#{id})',
     resultReceiptUnavailable: 'Der Beleg lässt sich nicht anhängen — nichts gebucht: Beleg neu anhängen, dann buchen.',
     resultReceiptUnavailableWhy: 'Der Beleg lässt sich nicht anhängen ({reason}) — nichts gebucht: Beleg neu anhängen, dann buchen.',
@@ -2381,6 +2384,9 @@ export const de = {
     title: 'Kontoauszug importieren',
     intro: 'CAMT.053-XML oder CSV-Export der Bank hochladen. Gutschriften werden offenen Rechnungen zugeordnet und nach Bestätigung als Zahlungen erfasst.',
     privacy: 'Die Datei wird im Browser gelesen und nicht hochgeladen. Mado speichert die Zeilen eines easybank-Auszugs, um Ausgaben und andere Gutschriften in Bookamat zu buchen; Zahlungen auf Rechnungen werden erst nach Bestätigung erfasst. Belege zu Ausgaben sucht Mado in deinem Gmail; gefundene PDFs und PDFs, die du an einer Zeile hochlädst oder unter „Belege ablegen“ ablegst, liest Claude (Anthropic) — abgelegte schon, bevor Mado sie einer Zeile zuordnet. Nicht zugeordnete bleiben in Mados privatem Speicher, bis du sie verwirfst. Für eine Zeile, die keine Buchungsregel abdeckt, bekommt Claude (Anthropic), um die Konten vorzuschlagen: Buchungsdatum, Betrag, Name des Empfängers oder Auftraggebers und Buchungstext der Zeile (ohne die IBAN deines eigenen Kontos), deinen Namen und deine UID-Nummer, deine Bookamat-Konten sowie frühere Bookamat-Buchungen als Beispiele; nur bei einer Abbuchung außerdem den Text ihres Belegs, die IBANs deiner anderen Geschäftskonten, bis zu 12 deiner Buchungsregeln und deine Lieferanten-Hinweise. Hast du Claude die Berechtigung „Kontoauszug“ erteilt (Konto → Verbundene Apps), bekommt dein Claude-Chat (Anthropic) die offenen Abbuchungen, nach denen Claude fragt: Datum, Empfänger, Betrag und Buchungstext jeder Zeile (IBANs gekürzt), ihren Status, ihre Konten, den Namen ihres Belegs und Claudes früheren Vorschlag, nie den Text eines Belegs. Ein Stapel, den Claude vorbereitet, behält seine Karte (Buchung, Konten und Belegname jeder Zeile) bei der Aktion, bis zu 90 Tage lang.',
+    // The file card: one sentence before the upload, the full text behind „Datenschutz“
+    privacyShort: 'Die Datei wird im Browser gelesen, nicht hochgeladen. Belege und Zeilen ohne Buchungsregel liest Claude (Anthropic).',
+    privacyToggle: 'Datenschutz',
     backToInvoices: 'Zurück zu den Rechnungen',
     dropzone: 'Kontoauszug hier ablegen oder Datei wählen',
     dropzoneHint: 'CAMT.053-XML oder CSV-Export (.xml, .csv, .txt)',
@@ -2392,7 +2398,7 @@ export const de = {
     formatEasybank: 'easybank-CSV',
     transactionsOne: '{count} Buchung',
     transactionsOther: '{count} Buchungen',
-    warningsTitle: 'Hinweise beim Lesen der Datei',
+    warningsFold: 'Hinweise beim Lesen der Datei ({count})',
     moreWarningsOne: '… und ein weiterer',
     moreWarningsOther: '… und {count} weitere',
     warn: {

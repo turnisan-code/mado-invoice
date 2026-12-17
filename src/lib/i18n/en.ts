@@ -1861,13 +1861,16 @@ export const en = {
     rulesLink: 'Edit booking rules',
     title: 'Bank statement',
     intro: 'Upload the bank statement: credits are matched to open invoices and recorded as payments; expenses and other credits are booked straight into Bookamat.',
+    // The page header's “How does this work?”: the page's explanations, folded
+    howLink: 'How does this work?',
+    how: {
+      groups: '“Needs you”: something is missing — a receipt, a check or a choice. “Ready to book”: rule and receipt match, already ticked. “Done”: booked, already in Bookamat, before the switch-over (Bookmatic books it) or not booked here.',
+    },
     tabIncome: 'Income',
     tabExpenses: 'Expenses',
     otherCreditsTitle: 'Other credits',
     otherCreditsHint: 'Credits that pay no invoice (e.g. a private deposit): book them straight into Bookamat. Refunds of expenses are only shown.',
     expensesTitle: 'Expenses',
-    expensesHint: 'This statement\'s debits. Only “Ready” lines are ticked; tick any other yourself once checked.',
-    expensesOpenHint: 'The debits still open from statements uploaded earlier. Upload a statement to see new ones.',
     unreadable: '{count} line(s) of the statement could not be read — not taken over',
   },
   expenses: {
@@ -1875,7 +1878,6 @@ export const en = {
     unsavedLines: 'Changes to {lines} not saved — nothing booked. Please correct them or try again.',
     unsaved: 'Not every change is saved — nothing was booked. Please try again.',
     chosen: 'chosen',
-    choiceOther: 'Apply another fitting booking rule:',
     // The open row's link in „Buchung“: shows the rules that fit as well
     choiceOtherLink: 'Apply another fitting booking rule',
     attach: 'Attach receipt',
@@ -1992,6 +1994,10 @@ export const en = {
       noSwitch: 'Set the switch-over date under booking rules first:',
       amazonWaitsOne: '1 Amazon debit without a receipt: Mado asks Claude once its receipt is dropped here (or on “Ask AI”).',
       amazonWaits: '{count} Amazon debits without a receipt: Mado asks Claude once their receipt is dropped here (or on “Ask AI”).',
+      // The strip at the top of “Needs you” (compact): one line; the long texts are its titles
+      stripPointer: '— drag PDFs here or',
+      waitingOne: '1 Amazon debit waits for its receipt',
+      waitingOther: '{count} Amazon debits wait for their receipt',
     },
     skip: 'Skip',
     reopen: 'Reopen',
@@ -2023,7 +2029,6 @@ export const en = {
       noneCredit: 'Claude can suggest the revenue account, the VAT and a title.',
       missing: 'Claude is not set up (ANTHROPIC_API_KEY) — no AI suggestions: choose the accounts yourself.',
       reasoning: 'Reasoning',
-      label: 'Claude',
       rateOf: 'VAT {value} %',
       baOf: 'business share {value} %',
       vatinOf: 'VAT ID {value}',
@@ -2083,7 +2088,6 @@ export const en = {
     noDebits: 'No debits.',
     noOtherCredits: 'No other credits.',
     selectAll: 'Select all “Ready” lines',
-    selectAllHint: 'All “Ready” lines',
     select: 'Select for booking',
     fee: 'Charges {amount}',
     booking: 'Booking…',
@@ -2093,7 +2097,6 @@ export const en = {
     // D24: „N buchen“ sends the lines a request had no time for again by itself
     bookContinueOne: 'No time left in this run — Mado books the line left in a new one…',
     bookContinueOther: 'No time left in this run — Mado books the {count} lines left in a new one…',
-    resultTitle: 'Result',
     resultBooked: 'booked (#{id})',
     resultReceiptUnavailable: 'The receipt cannot be attached — nothing booked: attach the receipt again, then book.',
     resultReceiptUnavailableWhy: 'The receipt cannot be attached ({reason}) — nothing booked: attach the receipt again, then book.',
@@ -2382,6 +2385,9 @@ export const en = {
     title: 'Import bank statement',
     intro: 'Upload a CAMT.053 XML or CSV export from your bank. Credits are matched to open invoices and recorded as payments once you confirm them.',
     privacy: 'The file is read in your browser and not uploaded. Mado stores the lines of an easybank statement to book expenses and other credits in Bookamat; payments on invoices are recorded only once you confirm them. Mado searches your Gmail for the receipts of expenses; Claude (Anthropic) reads the PDFs it finds and the PDFs you upload on a line or drop under “Drop receipts” — dropped ones before Mado assigns them to a line. Unassigned ones stay in Mado’s private storage until you discard them. For a line no booking rule covers, Claude (Anthropic) receives, to suggest the accounts: the line’s booking date, amount, payee’s or payer’s name and bank text (without your own account’s IBAN), your name and your VAT ID, your Bookamat accounts and past Bookamat bookings as examples; for a debit only, also its receipt’s text, the IBANs of your other business accounts, up to 12 of your booking rules and your vendor hints. Where you allowed Claude the “Bank statement” permission (Account → Connected apps), your Claude chat (Anthropic) receives the open debits it asks for: each line’s date, payee, amount and bank text (IBANs cut short), its state, its accounts, its receipt’s name and Claude’s earlier suggestion, never a receipt’s text. A batch Claude prepares keeps its card (each line’s booking, accounts and receipt’s name) with the action, for up to 90 days.',
+    // The file card: one sentence before the upload, the full text behind “Privacy”
+    privacyShort: 'The file is read in your browser, not uploaded. Claude (Anthropic) reads receipts and lines no booking rule covers.',
+    privacyToggle: 'Privacy',
     backToInvoices: 'Back to invoices',
     dropzone: 'Drop a statement here or choose a file',
     dropzoneHint: 'CAMT.053 XML or CSV export (.xml, .csv, .txt)',
@@ -2393,7 +2399,7 @@ export const en = {
     formatEasybank: 'easybank CSV',
     transactionsOne: '{count} transaction',
     transactionsOther: '{count} transactions',
-    warningsTitle: 'Notes while reading the file',
+    warningsFold: 'Notes while reading the file ({count})',
     moreWarningsOne: '… and one more',
     moreWarningsOther: '… and {count} more',
     warn: {
