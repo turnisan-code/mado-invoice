@@ -26,7 +26,7 @@ export function tickOf(tick: Tick | undefined, aiAt: string | null | undefined):
 }
 
 // A value with its objects' keys in one order (the database keeps its own): reviews compared as data
-const canonical = (v: unknown): unknown => (Array.isArray(v) ? v.map(canonical)
+export const canonical = (v: unknown): unknown => (Array.isArray(v) ? v.map(canonical)
   : v && typeof v === 'object'
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical((v as Record<string, unknown>)[k])]))
     : v)

@@ -17,10 +17,15 @@ import type { PayDay } from './booking-dates'
 // The most amounts (lines) Bookamat takes in one booking, as it states since 30 Nov 2026
 export const MAX_AMOUNTS = 10
 
+// What the page says of a problem, short (lib/expenses/line-place.ts); the server ignores it
+export type ProblemCode = 'vatin_missing' | 'cost_account_missing' | 'tax_account_missing' | 'account_gone'
+  | 'rate' | 'ba' | 'ba_tax' | 'split_sum' | 'year' | 'invoice_date_missing'
+
 export type BookingProblem = {
   line?: number        // 0-based line of a split; unset = the booking as a whole
   message: string
   blocking: boolean    // false = shown, but booked as it is
+  code?: ProblemCode   // set only on the problems the page words itself
 }
 
 export type ValidationLists = {
@@ -186,7 +191,7 @@ export function validatePayload(
   opts: ValidationOptions = {},
 ): BookingProblem[] {
   const out: BookingProblem[] = []
-  const add = (message: string, blocking = true, line?: number) => out.push({ line, message, blocking })
+  const add = (message: string, blocking = true, line?: number, code?: ProblemCode) => out.push({ line, message, blocking, ...(code ? { code } : {}) })
   const income = kind === 'income'
 
   const banks = indexOf(lists?.bank_accounts)
@@ -207,7 +212,7 @@ export function validatePayload(
   if (!isoDate.test(p.date || '')) add('Buchungsdatum fehlt oder ist ungültig')
   else {
     const yp = bookingYearProblem(p.date, opts)
-    if (yp) add(yp.message, yp.blocking)
+    if (yp) add(yp.message, yp.blocking, undefined, 'year')
   }
   // Booked on the bank date unless the owner looks: the card date was not found. Expenses
   // only: a card credit is a refund, never booked here.
@@ -227,24 +232,24 @@ export function validatePayload(
   let inlandAtRate = false
 
   p.amounts.forEach((a, k) => {
-    const line = (message: string, blocking = true) => add(message, blocking, k)
+    const line = (message: string, blocking = true, code?: ProblemCode) => add(message, blocking, k, code)
 
     // Zahlungsmittelkonto
     const bankId = Number(a.bankaccount) || 0
     if (!bankId) line('Zahlungsmittelkonto fehlt')
-    else if (banks && !banks.has(bankId)) line(`Zahlungsmittelkonto #${bankId} gibt es in ${books} nicht — neu wählen`)
+    else if (banks && !banks.has(bankId)) line(`Zahlungsmittelkonto #${bankId} gibt es in ${books} nicht — neu wählen`, true, 'account_gone')
 
     // Steuer-/Ertragskonto
     const accountId = Number(a.costaccount) || 0
     const account = accountId ? own?.get(accountId) : undefined
-    if (!accountId) line(`${accountWord} fehlt`)
+    if (!accountId) line(`${accountWord} fehlt`, true, 'cost_account_missing')
     else if (own && !account) {
       const wrongKind = other?.get(accountId)
       if (wrongKind) {
         line(income
           ? `${q(wrongKind.name)} ist ein Aufwandskonto — für eine Einnahme ein Ertragskonto wählen`
           : `${q(wrongKind.name)} ist ein Ertragskonto — für eine Ausgabe ein Steuerkonto wählen`)
-      } else line(`${accountWord} #${accountId} gibt es in ${books} nicht — neu wählen`)
+      } else line(`${accountWord} #${accountId} gibt es in ${books} nicht — neu wählen`, true, 'account_gone')
     }
 
     // Vorsteuer-/Umsatzsteuerkonto: required on every line, the right side, and one
@@ -256,12 +261,12 @@ export function validatePayload(
       if (income) {
         line(rate !== 0 ? `${taxWord} fehlt`
           : foreign ? `${taxWord} fehlt — Kunde in der EU mit UID: „IG Leistungen“ (UID eintragen); außerhalb der EU: „Drittland Leistungen“`
-          : `${taxWord} fehlt — bei 0 % USt „Keine Umsatzsteuer“`)
+          : `${taxWord} fehlt — bei 0 % USt „Keine Umsatzsteuer“`, true, 'tax_account_missing')
       } else if (rate === 0 && foreign) {
-        line('Vorsteuerkonto fehlt — Reverse Charge (Rechnung ohne USt)? Dann „IG Erwerb …“ bzw. „Drittland Erwerb von Leistungen“ mit 20 %; ausländische USt verrechnet? Dann „Keine Vorsteuer“ mit 0 %')
-      } else line(rate === 0 ? 'Vorsteuerkonto fehlt — bei 0 % USt „Keine Vorsteuer“' : 'Vorsteuerkonto fehlt')
+        line('Vorsteuerkonto fehlt — Reverse Charge (Rechnung ohne USt)? Dann „IG Erwerb …“ bzw. „Drittland Erwerb von Leistungen“ mit 20 %; ausländische USt verrechnet? Dann „Keine Vorsteuer“ mit 0 %', true, 'tax_account_missing')
+      } else line(rate === 0 ? 'Vorsteuerkonto fehlt — bei 0 % USt „Keine Vorsteuer“' : 'Vorsteuerkonto fehlt', true, 'tax_account_missing')
     } else if (taxes && !taxAccount) {
-      line(`${taxWord} #${taxId} gibt es in ${books} nicht — neu wählen`)
+      line(`${taxWord} #${taxId} gibt es in ${books} nicht — neu wählen`, true, 'account_gone')
     } else if (taxAccount) {
       usedTaxAccounts.push(taxAccount)
       const allowed = account?.purchasetaxaccounts ?? []
@@ -281,7 +286,7 @@ export function validatePayload(
         line(`${q(taxAccount.name)} ist mit dem ${accountWord} ${q(account.name)} nicht erlaubt — erlaubt: ${allowed.map(x => x.name).join(', ')}`)
       } else if (Number.isFinite(rate)) {
         const wrongRate = rateProblem(taxAccount, rate, income)
-        if (wrongRate) line(wrongRate)
+        if (wrongRate) line(wrongRate, true, 'rate')
         else if (!income && rate > 0 && side === 'purchase' && DOMESTIC_RATE.test(taxAccount.name.trim())) inlandAtRate = true
       }
     }
@@ -289,17 +294,18 @@ export function validatePayload(
     // Amount, rate, BA values
     const amount = Number(a.amount)
     if (!Number.isFinite(amount) || amount === 0) line('Betrag fehlt')
-    if (!Number.isFinite(rate) || rate < 0 || rate > 100) line('USt-Satz ungültig')
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) line('USt-Satz ungültig', true, 'rate')
     for (const [field, label] of [['deductibility_tax_percent', 'BA USt'], ['deductibility_amount_percent', 'BA Betrag']] as const) {
       const raw = a[field]
       if (raw == null || raw === '') continue
       const v = Number(raw)
-      if (!Number.isFinite(v) || v < 0 || v > 100) { line(`${label} ungültig`); continue }
+      const code = field === 'deductibility_tax_percent' ? 'ba_tax' : 'ba'
+      if (!Number.isFinite(v) || v < 0 || v > 100) { line(`${label} ungültig`, true, code); continue }
       // A value the account locks is booked as locked, whatever is sent: a different
       // one means the row shows something other than what bookamat books
       const lock = account ? locksOf(account)[field === 'deductibility_tax_percent' ? 'tax' : 'amount'] : null
       if (lock != null && Math.abs(v - lock) > 0.001) {
-        line(`${label}: ${q(account!.name)} gibt ${pctText(lock)} vor (gesendet ${pctText(v)})`)
+        line(`${label}: ${q(account!.name)} gibt ${pctText(lock)} vor (gesendet ${pctText(v)})`, true, code)
       }
     }
   })
@@ -315,7 +321,8 @@ export function validatePayload(
     if (ig) {
       add(income
         ? `${q(ig.name)} braucht die UID des Kunden — UID eintragen oder ein anderes Umsatzsteuerkonto wählen`
-        : `${q(ig.name)} braucht die UID des Lieferanten (steht auf der Rechnung) — UID eintragen oder ein anderes Vorsteuerkonto wählen`)
+        : `${q(ig.name)} braucht die UID des Lieferanten (steht auf der Rechnung) — UID eintragen oder ein anderes Vorsteuerkonto wählen`,
+      true, undefined, income ? undefined : 'vatin_missing')
     }
   } else if (income) {
     // Income on „IG Leistungen/Lieferungen“: the customer's UID of another EU state
@@ -354,14 +361,14 @@ export function validatePayload(
   // payment date is booked and reported afterwards
   if (!income && !p.date_invoice) {
     const rc = usedTaxAccounts.find(t => taxAccountSide(t) === 'purchase' && NEEDS_INVOICE_DATE.test(t.name))
-    if (rc) add(`Rechnungsdatum fehlt — bookamat verlangt es für ${q(rc.name)}; sonst wird das Buchungsdatum eingesetzt`, false)
+    if (rc) add(`Rechnungsdatum fehlt — bookamat verlangt es für ${q(rc.name)}; sonst wird das Buchungsdatum eingesetzt`, false, undefined, 'invoice_date_missing')
   }
 
   // A split must add up to what left the account
   if (opts.expectedTotal != null && p.amounts.length > 1) {
     const sum = Math.round(p.amounts.reduce((s, a) => s + (Number(a.amount) || 0), 0) * 100) / 100
     if (Math.abs(sum - opts.expectedTotal) > 0.02) {
-      add(`Die Zeilen ergeben ${eur(sum)}, abgebucht wurden ${eur(opts.expectedTotal)} — Aufteilung anpassen`)
+      add(`Die Zeilen ergeben ${eur(sum)}, abgebucht wurden ${eur(opts.expectedTotal)} — Aufteilung anpassen`, true, undefined, 'split_sum')
     }
   }
 
@@ -384,7 +391,7 @@ function collapseLines(problems: BookingProblem[], lineCount: number): BookingPr
     if (pr.line == null) { out.push(pr); continue }
     const same = byMessage.get(pr.message)!
     if (same.length === lineCount) {
-      if (!said.has(pr.message)) { said.add(pr.message); out.push({ message: pr.message, blocking: pr.blocking }) }
+      if (!said.has(pr.message)) { said.add(pr.message); out.push({ message: pr.message, blocking: pr.blocking, ...(pr.code ? { code: pr.code } : {}) }) }
       continue
     }
     out.push({ ...pr, message: `Zeile ${pr.line + 1}: ${pr.message}` })

@@ -7,10 +7,11 @@
 // belong to („Zu …“, „Verwerfen“); several invoices of one debit are said as its parts. PDFs an
 // earlier visit left in the inbox are listed again („Erneut zuordnen“) — and, without the reader
 // or the switch-over date, still listed to discard. While PDFs are being assigned, „N buchen“
-// waits (onRunning); the lines are read again after each run (onDone).
+// waits (onRunning); the lines are read again after each run (onDone). `compact`: the strip at the
+// top of „Braucht dich“ — one line, the long hint and the Amazon text as its titles.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { FileUp, Loader2, RotateCcw, Trash2 } from 'lucide-react'
+import { FileUp, Loader2, Paperclip, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase/client'
@@ -33,6 +34,11 @@ interface Props {
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
+  // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
+  // reader or the switch-over date stay as they are)
+  compact?: boolean
+  // Its title's level: 4 under the group head „Braucht dich“ (an h3), else 3
+  level?: 3 | 4
 }
 
 // Requests at a time (each a read of up to a minute)
@@ -97,7 +103,7 @@ async function failText(t: TFn, res: Response | null): Promise<string> {
   return apiErrorMessage(t, body)
 }
 
-export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone }: Props) {
+export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, compact = false, level = 3 }: Props) {
   const { t } = useT()
   const [items, setItems] = useState<Item[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -263,7 +269,8 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     </div>
   )
 
-  const title = <h3 className="text-sm font-medium">{t('expenses.drop.title')}</h3>
+  const Title = level === 4 ? 'h4' : 'h3'
+  const title = <Title className="text-sm font-medium">{t('expenses.drop.title')}</Title>
   if (!reader) {
     return leftoverList ? (
       <div className="rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-600 p-4 space-y-1">
@@ -284,9 +291,23 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     )
   }
 
+  // „PDFs auswählen“ and the progress: in the box, or at the end of the strip's line (compact)
+  const choose = (
+    <label className={`inline-flex ${compact ? 'min-h-11 sm:min-h-9 ml-auto' : 'min-h-11'} items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 text-sm font-medium focus-within:ring-3 focus-within:ring-ring/50 focus-within:border-ring ${busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}>
+      <FileUp size={16} aria-hidden /> {t('expenses.drop.choose')}
+      <input type="file" multiple accept=".pdf,application/pdf" className="sr-only" disabled={busy}
+        onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void take(files) }} />
+    </label>
+  )
+  const progressLine = (
+    <p aria-live="polite" className="inline-flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+      {running && progress && <><Loader2 size={12} className="animate-spin" aria-hidden /> {t('expenses.drop.progress', { done: progress.done, total: progress.total })}</>}
+    </p>
+  )
+
   return (
     <div
-      className={`rounded-lg border-2 border-dashed p-4 space-y-3 transition-colors ${over ? 'border-blue-400 bg-blue-50/50 dark:border-blue-500 dark:bg-blue-950/20' : 'border-neutral-300 dark:border-neutral-600'}`}
+      className={`rounded-lg border-2 border-dashed ${compact ? 'p-2 sm:px-3 space-y-2' : 'p-4 space-y-3'} transition-colors ${over ? 'border-blue-400 bg-blue-50/50 dark:border-blue-500 dark:bg-blue-950/20' : 'border-neutral-300 dark:border-neutral-600'}`}
       onDragOver={e => {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
@@ -303,28 +324,40 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
         void take(Array.from(e.dataTransfer.files))
       }}
     >
-      <div className="space-y-1">
-        {title}
-        <p className="hidden pointer-fine:block text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.drop.hint')}</p>
-        <p className="pointer-fine:hidden text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.drop.hintTouch')}</p>
-      </div>
+      {compact ? (
+        // One line: 📎 „Belege ablegen“ — on a pointer device „PDFs hierher ziehen oder“ — the
+        // progress and „PDFs auswählen“ on the right; the hint as its tooltip (not the results' under it)
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={t('expenses.drop.hint')}>
+          <Paperclip size={14} aria-hidden className="shrink-0 text-neutral-500 dark:text-neutral-400" />
+          {title}
+          <span className="hidden pointer-fine:inline text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.drop.stripPointer')}</span>
+          {progressLine}
+          {choose}
+        </div>
+      ) : (
+        <>
+          <div className="space-y-1">
+            {title}
+            <p className="hidden pointer-fine:block text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.drop.hint')}</p>
+            <p className="pointer-fine:hidden text-xs text-neutral-500 dark:text-neutral-400">{t('expenses.drop.hintTouch')}</p>
+          </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 text-sm font-medium ${busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}>
-          <FileUp size={16} aria-hidden /> {t('expenses.drop.choose')}
-          <input type="file" multiple accept=".pdf,application/pdf" className="sr-only" disabled={busy}
-            onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void take(files) }} />
-        </label>
-        <p aria-live="polite" className="inline-flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
-          {running && progress && <><Loader2 size={12} className="animate-spin" aria-hidden /> {t('expenses.drop.progress', { done: progress.done, total: progress.total })}</>}
+          <div className="flex flex-wrap items-center gap-3">
+            {choose}
+            {progressLine}
+          </div>
+        </>
+      )}
+
+      {amazonWaiting > 0 && (compact ? (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400" title={n(amazonWaiting, t('expenses.drop.amazonWaitsOne'), t('expenses.drop.amazonWaits', { count: amazonWaiting }))}>
+          {n(amazonWaiting, t('expenses.drop.waitingOne'), t('expenses.drop.waitingOther', { count: amazonWaiting }))}
         </p>
-      </div>
-
-      {amazonWaiting > 0 && (
+      ) : (
         <p className="text-xs text-amber-700 dark:text-amber-400">
           {n(amazonWaiting, t('expenses.drop.amazonWaitsOne'), t('expenses.drop.amazonWaits', { count: amazonWaiting }))}
         </p>
-      )}
+      ))}
 
       {items.length > 0 && (
         <ul className="space-y-2">

@@ -331,7 +331,7 @@ describe('what the page shows of a row', () => {
 })
 
 describe('the page’s modules stay client-safe', () => {
-  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts, drop-match.ts and everything they load import no package, no node module and no server module', () => {
+  test('ai-page.ts, rule-from-row.ts, statement-page.ts, vendor-hints.ts, drop-match.ts, line-place.ts and everything they load import no package, no node module and no server module', () => {
     const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
     const find = (base: string) => ['', '.ts', '/index.ts'].map(s => base + s).find(f => existsSync(f) && statSync(f).isFile())
     const seen = new Set<string>()
@@ -350,8 +350,8 @@ describe('the page’s modules stay client-safe', () => {
         else outside.push(`${spec} (${file.slice(src.length)})`)
       }
     }
-    // D23: drop-match.ts, „Belege ablegen“'s
-    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts', 'drop-match.ts']) walk(join(src, 'lib/expenses', f))
+    // D23: drop-match.ts, „Belege ablegen“'s; the redesign: line-place.ts, where each line stands
+    for (const f of ['ai-page.ts', 'rule-from-row.ts', 'statement-page.ts', 'vendor-hints.ts', 'drop-match.ts', 'line-place.ts']) walk(join(src, 'lib/expenses', f))
     assert.deepEqual(outside, [])
     for (const f of ['classifier.ts', 'classify.ts', 'lines.ts', 'statement.ts', 'input.ts', 'book.ts', 'receipts.ts', 'receipt-drop.ts']) {
       assert.ok(!seen.has(join(src, 'lib/expenses', f)), f)

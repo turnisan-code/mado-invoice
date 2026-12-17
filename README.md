@@ -416,7 +416,7 @@ Claude Opus 5.5, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - for a debit, also: its receipt's text, the IBANs of the owner's other business accounts, up to
     12 Buchungsregeln as examples, and the vendor hints.
 
-  The upload's privacy note says so.
+  The upload's privacy note says so (in full behind „Datenschutz“ in the file card).
 - **Past bookings as examples:**
   - **Which ones:** from the last 12 months, the newest first. Mado asks each year's books those
     months touch for their newest bookings, the newest year first, until it has 50 for a debit or
@@ -598,6 +598,50 @@ is blocked before it is sent.
   such a failure (tried again, „keine Antwort in 10 s“); „Beleg anhängen“, „Beleg lesen“ and
   „Belege ablegen“ load within their request's 50 s. A file stored empty (0 bytes) is never
   attached: „leere Datei — Beleg neu anhängen“, and „kein PDF“ for a read.
+- **The Ausgaben list in three groups:** where each debit stands is decided in one place
+  (`src/lib/expenses/line-place.ts`). „Braucht dich“ holds the lines Mado cannot book without
+  the owner (a booking that was not posted, a problem, no account, no Beleg), the most urgent
+  first; „Bereit zum Buchen“ the lines that can be booked as they are — „alle“ ticks only this
+  group's lines that can be booked, and „⚠ n Hinweise“ marks what the check noticed; „Erledigt“
+  (folded, 8 rows per part and „n weitere anzeigen“) the rest: schon in Bookamat, gebucht,
+  übersprungen, nicht hier zu buchen, and the lines before the switch-over date that Bookmatic
+  books, with „Alle n überspringen…“ (one confirmation, then each line saved and skipped, one
+  reload; a line whose edit cannot be saved is left, and the lines not skipped are named in one
+  message with why). Above the groups: a headline, the counts and a bar. The tab „Ausgaben“
+  counts „Braucht dich“ and „Bereit“ (amber while a line needs the owner, else blue). A line stays
+  where it is while it is open or Gmail, Claude or a Beleg read works on it, and moves when it is
+  let go — at once when it is booked, skipped or opened again („In „…“ verschoben“ is announced;
+  an open row's focus goes with it, or to the next row). A booked line whose Beleg is missing in
+  Bookamat („Gebucht, aber der Beleg fehlt in Bookamat — Beleg anhängen“) shows only with a
+  statement file: without one the page lists the open debits of earlier statements, which never
+  include a booked line.
+- **The open row:** the bank's line and the Beleg (attached, read, or „keiner“) on top; for a
+  line in „Braucht dich“, „Zu tun“ lists what still stops the booking, numbered, each with its fix
+  beside it („{Feld} eintragen ↓“ brings the field into view); the fields a problem names are
+  ringed. Claude's suggestion, „Hinweise“ and „Beschreibung, Aufteilung“ are folds. „Passt —
+  ankreuzen“ (only once the line can be booked) ticks it, closes the row and moves the focus to the
+  next row in „Braucht dich“ — nothing is booked before „N buchen“.
+- **The book bar and the Ergebnis card:** while a line is ticked or a booking runs, „N Zeilen in
+  Bookamat buchen“ sits in a bar at the bottom of the screen (above a phone's tab bar) with the
+  sum of the ticked lines — „Buchen…“ only while the booking runs, „Keine Zeit mehr in diesem
+  Durchgang — …“ between its requests, the re-check behind ⓘ. After a booking the Ergebnis card
+  under the summary says the outcome (✓ all booked, ⚠ some not, ⊗ none) and, in this order, the
+  lines not booked by reason (each opens its row; „Die n wieder ankreuzen“ for those out of time),
+  the ones to look up in Bookamat, the duplicates with „Trotzdem buchen“, the lines left out, each
+  correction once with its lines, and the bookings folded. ✕ hides it; a line not booked keeps its
+  „Nicht gebucht: …“ until it is edited or booked again.
+- **The file card, „Belege ablegen“ and „Wie funktioniert das?“:** with a statement the file card
+  is one line (name, format and number of lines, „Datenschutz“, ✕). Before a file is chosen, one
+  sentence under the drop zone says what is read where; „Datenschutz“ opens the full privacy text,
+  word for word as before. What the parser could not read is one amber line („Hinweise beim Lesen
+  der Datei (n)“) that opens to the list. „Belege ablegen“ is a one-line strip at the top of
+  „Braucht dich“ — „PDFs auswählen“ on the right, the long hint as its tooltip and „n
+  Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
+  versions without the reader or the switch-over date are as before. The page's explanations —
+  what it does, from when Mado books (or, with Gmail connected, that Gmail is searched by itself
+  only from the switch-over date), the three groups, the re-check before booking and how „Belege
+  ablegen“ assigns PDFs (where the strip reads them) — are behind „Wie funktioniert das?“ beside
+  the title.
 
 **Buchungsregeln** (Einstellungen → Buchungsregeln, `/settings/rules`): keywords that recognise a
 recurring debit (and an amount range), its accounts by their Bookamat title — looked up in each
