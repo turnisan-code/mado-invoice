@@ -1,5 +1,5 @@
 // What the receipt routes read Gmail and PDFs with (PR 9b): Mado's Google connection (with
-// gmail.readonly, decision D4) and Claude Opus 5.5 (decision D3). Server only; it loads
+// gmail.readonly, decision D4) and Claude Opus 5.6 (decision D3). Server only; it loads
 // googleapis and Next (lib/google/client.ts), so the engine's tests pass stand-ins instead.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Settings } from '@/types'
@@ -26,6 +26,10 @@ export { READER_MISSING }
 const ATTACH_READ = { timeoutMs: 20_000, maxRetries: 1 }
 // What „Anhängen“ may take in all (maxDuration 60 s: the copy is stored after)
 export const ATTACH_DEADLINE_MS = 50_000
+// D25 review: the read's options at its start — a second try after a schema miss ends by the
+// route's 50 s (`until`, made with the route's signal), as the signal would end it
+const attachRead = (signal: AbortSignal, until: number, ownVatin: string) =>
+  ({ ...ATTACH_READ, signal, withinMs: until - Date.now(), ownVatin })
 
 // Why Gmail can't be read for receipts, as the routes answer it: not connected, or a grant from
 // before gmail.readonly
@@ -56,10 +60,11 @@ export function searchDeps(settings: ReceiptSettings, supabase: SupabaseClient, 
 // `signal` (the route's 50 s): a read cut off is „nicht lesbar“, and the PDF is attached anyway
 export function attachDeps(settings: ReceiptSettings, supabase: SupabaseClient, signal: AbortSignal): AttachDeps {
   const searches = gmailSearches(gmailOf(settings, supabase))
+  const until = Date.now() + ATTACH_DEADLINE_MS
   return {
     fetchPdf: (messageId, partId) => searches.getPdfAttachment(messageId, partId, { signal }),
     pdfText: pdfTextOf,
-    readPdf: async base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : null),
+    readPdf: async base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, attachRead(signal, until, settings.uid_number ?? '')) : null),
   }
 }
 
@@ -71,10 +76,11 @@ export function attachDeps(settings: ReceiptSettings, supabase: SupabaseClient, 
 // read's time, and its failure is said („Speicher nicht erreichbar: …“), never the route's end
 const HAND_LOAD_MS = ATTACH_DEADLINE_MS - ATTACH_READ.timeoutMs
 export function handDeps(settings: Pick<ReceiptSettings, 'uid_number'>, supabase: SupabaseClient, signal: AbortSignal): HandReadDeps {
+  const until = Date.now() + ATTACH_DEADLINE_MS
   return {
     load: bucketFile(supabase, { deadline: Date.now() + HAND_LOAD_MS }),
     pdfText: pdfTextOf,
-    readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, { ...ATTACH_READ, signal, ownVatin: settings.uid_number ?? '' }) : Promise.resolve(null)),
+    readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, attachRead(signal, until, settings.uid_number ?? '')) : Promise.resolve(null)),
   }
 }
 

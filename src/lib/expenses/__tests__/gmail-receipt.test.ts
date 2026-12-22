@@ -103,7 +103,7 @@ describe('findGmailReceipt — a Buchungsregel’s sender', () => {
     // the query asks for the bank text's number as it is written there
     assert.equal(log.params[0].invoiceNumber, '910000000123')
     assert.deepEqual(log.gmailOptions, [{ limit: run.gmailLimit, signal: run.signal }])
-    assert.deepEqual(log.readOptions, [{ timeoutMs: 22_500, maxRetries: 1, signal: run.signal }])
+    assert.deepEqual(log.readOptions, [{ timeoutMs: 22_500, maxRetries: 1, signal: run.signal, tryMinMs: 15_000 }])
     assert.equal(run.reads.left, 149)
   })
   test('the window: from the day of payment less 10 days — a card payment of 29.12. posted on 04.01. too —, to the bank date plus 3', () => {

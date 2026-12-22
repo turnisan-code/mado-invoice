@@ -195,7 +195,7 @@ function claude(o: { expense?: Awaited<ReturnType<ClassifyDeps['expense']>>; inc
     expense: async (input, opts) => { calls.push({ kind: 'expense', input, opts }); return o.expense === undefined ? { suggestion: null, answer: ANSWER as never, model: 'claude-opus-5-5' } : o.expense },
     income: async (input, opts) => {
       calls.push({ kind: 'income', input, opts })
-      return o.income ?? { answer: INCOME as never, suggestion: null as never, status: 'unknown', note: null }
+      return o.income ?? { answer: INCOME as never, model: 'claude-opus-5-5', suggestion: null as never, status: 'unknown', note: null }
     },
   }
   return { deps, calls }
@@ -318,6 +318,8 @@ describe('classifyLine — one line asked of Claude, its answer kept', () => {
     assert.ok(http.some(h => /limit=100/.test(h.path)))
     const kept = keptOf(db)
     assert.deepEqual([kept.kind, kept.answer], ['income', INCOME])
+    // D25 review: the model that answered (here a refusal fallback's), as for an expense
+    assert.equal(kept.model, 'claude-opus-5-5')
     assert.equal(kept.inputs, aiInputsHash(lineAiInputs(line, 'income', 2026)))
     const row = r.row as MatchedIncomeTransaction
     assert.deepEqual([row.status, row.ai_suggested?.revenue_account_id, row.ai_suggested?.uncertain], ['needs_review', 32, []])

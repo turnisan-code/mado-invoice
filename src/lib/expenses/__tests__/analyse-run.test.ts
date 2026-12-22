@@ -6,6 +6,7 @@ import {
   CLASSIFIER_MIN_MS, GMAIL_STOP_MS, MAX_READS_PER_RUN, READ_STOP_MS, READ_MAX_MS, READ_END_MS, READ_TRY_MIN_MS, RUN_CONCURRENCY, RUN_MARGIN_S,
 } from '../analyse-run'
 import { rowLabel } from '../receipt-match'
+import { schemaRetryOptions } from '../ai-call'
 import type { EasybankTransaction } from '@/lib/expenses/types'
 
 // One Analyse's deadline, its rows' claims and its budget of reads (PR „Job 1 fixes“ § 2.1 E,
@@ -49,15 +50,18 @@ describe('newAnalyseRun — the run of one Analyse', () => {
     const at = (s: number) => { clock.ms = s * 1000; return { gmail: gmailMayStart(run), read: readOptions(run), ai: classifierOptions(run) } }
     const signal = run.signal
     // 50 s left: two tries of 22,5 s each, ending by 45 s
-    assert.deepEqual(at(0), { gmail: true, read: { timeoutMs: 22_500, maxRetries: 1, signal }, ai: { timeoutMs: 30_000, maxRetries: 1, signal } })
-    assert.deepEqual(at(10).read, { timeoutMs: 17_500, maxRetries: 1, signal })
+    // D25 review: a read's second try after a schema miss gets at least 15 s too; the classifier's
+    // ends by the deadline less 3 s, as its first does
+    const tryMinMs = READ_TRY_MIN_MS
+    assert.deepEqual(at(0), { gmail: true, read: { timeoutMs: 22_500, maxRetries: 1, signal, tryMinMs }, ai: { timeoutMs: 30_000, maxRetries: 1, signal, withinMs: 47_000 } })
+    assert.deepEqual(at(10).read, { timeoutMs: 17_500, maxRetries: 1, signal, tryMinMs })
     // two tries while each gets 15 s; then one, of what is left less 5 s, at most 25 s
-    assert.deepEqual(at(15).read, { timeoutMs: 15_000, maxRetries: 1, signal })
-    assert.deepEqual(at(15.001).read, { timeoutMs: 25_000, maxRetries: 0, signal })
+    assert.deepEqual(at(15).read, { timeoutMs: 15_000, maxRetries: 1, signal, tryMinMs })
+    assert.deepEqual(at(15.001).read, { timeoutMs: 25_000, maxRetries: 0, signal, tryMinMs })
     assert.equal(at(20).gmail, true)
     assert.equal(at(20.001).gmail, false)
-    assert.deepEqual(at(25).read, { timeoutMs: 20_000, maxRetries: 0, signal })
-    assert.deepEqual(at(35).read, { timeoutMs: 10_000, maxRetries: 0, signal })
+    assert.deepEqual(at(25).read, { timeoutMs: 20_000, maxRetries: 0, signal, tryMinMs })
+    assert.deepEqual(at(35).read, { timeoutMs: 10_000, maxRetries: 0, signal, tryMinMs })
     assert.equal(at(35.001).read, null)
     // every read ends before the deadline less 5 s, its retry included
     for (let ms = 0; ms <= 35_000; ms += 250) {
@@ -65,7 +69,14 @@ describe('newAnalyseRun — the run of one Analyse', () => {
       assert.ok(ms + o.timeoutMs! * ((o.maxRetries ?? 0) + 1) <= 45_000, String(ms))
     }
     // the classifier: what is left less 3 s, from 8 s left on
-    assert.deepEqual(at(42).ai, { timeoutMs: 5_000, maxRetries: 0, signal })
+    assert.deepEqual(at(10).ai, { timeoutMs: 30_000, maxRetries: 0, signal, withinMs: 37_000 })
+    assert.deepEqual(at(42).ai, { timeoutMs: 5_000, maxRetries: 0, signal, withinMs: 5_000 })
+    // the classifier's schema retry: within 47 s, so no second try once the first took 42 s+
+    assert.deepEqual(schemaRetryOptions(at(0).ai!, 20_000), { timeoutMs: 27_000, maxRetries: 0, signal, withinMs: 47_000 })
+    assert.equal(schemaRetryOptions(at(0).ai!, 42_001), null)
+    // a read's: at least 15 s
+    assert.equal(schemaRetryOptions(at(0).read!, 30_001), null)
+    assert.deepEqual(schemaRetryOptions(at(0).read!, 30_000), { timeoutMs: 15_000, maxRetries: 0, signal, tryMinMs })
     assert.equal(at(42.001).ai, null)
     assert.deepEqual([GMAIL_STOP_MS, READ_STOP_MS, READ_MAX_MS, READ_END_MS, READ_TRY_MIN_MS, CLASSIFIER_MIN_MS], [30_000, 15_000, 25_000, 5_000, 15_000, 8_000])
   })
@@ -100,7 +111,7 @@ describe('runRead — one PDF read of the run', () => {
     const run = newAnalyseRun([], { maxDurationS: 60, now: () => clock.now() })
     const seen: unknown[] = []
     assert.deepEqual(await runRead(run, async opts => { seen.push(opts); return 'gelesen' }), { ok: 'gelesen' })
-    assert.deepEqual(seen, [{ timeoutMs: 22_500, maxRetries: 1, signal: run.signal }])
+    assert.deepEqual(seen, [{ timeoutMs: 22_500, maxRetries: 1, signal: run.signal, tryMinMs: READ_TRY_MIN_MS }])
     assert.equal(run.reads.left, MAX_READS_PER_RUN - 1)
     run.reads.left = 0
     assert.deepEqual(await runRead(run, async () => 'nie'), { notRead: 'budget' })

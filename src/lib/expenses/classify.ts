@@ -1,4 +1,4 @@
-// „KI fragen“ for one statement line (PR 9c „KI-Vorschläge“): Claude Opus 5.5 classifies a debit no
+// „KI fragen“ for one statement line (PR 9c „KI-Vorschläge“): Claude Opus 5.6 classifies a debit no
 // Buchungsregel and no fixed rule books (lib/expenses/classifier.ts), or a credit that pays no Mado
 // invoice and follows no fixed rule (lib/expenses/income-classifier.ts). One line per request
 // (src/app/api/bank-lines/[id]/classify, maxDuration 60 s).
@@ -441,7 +441,7 @@ export async function classifyLine(
       const r = await deps.income(input, call)
       answer = 'error' in r
         ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
-        : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
+        : { kind: 'income', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
     }
     // A failure counts the asks of the line that failed in a row (`auto` stops after three)
     if (answer.error) answer.attempts = failedAttempts(line.ai_answer?.kind === answer.kind ? line.ai_answer : null) + 1

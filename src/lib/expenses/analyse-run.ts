@@ -10,7 +10,7 @@
  * signal aborts every Gmail and AI call still running then: the SDK and googleapis send a
  * request that timed out again, so without it one call could outlast the route. Before it:
  * - no Gmail search starts in the last 30 s (after 20 s);
- * - no PDF read starts in the last 15 s (after 35 s); a read of Claude Opus 5.5 gets at most
+ * - no PDF read starts in the last 15 s (after 35 s); a read of Claude Opus 5.6 gets at most
  *   25 s and never runs past 5 s before the deadline; it is tried again only while both tries
  *   fit, each in at least 15 s (each then gets half the time left);
  * - the classifier (PR 9c) is asked only with 8 s left, for at most 30 s and 1 retry while more
@@ -121,16 +121,19 @@ export function readOptions(run: Pick<AnalyseRun, 'deadline' | 'now' | 'signal'>
   const left = remaining(run)
   if (left < READ_STOP_MS) return null
   const usable = left - READ_END_MS
+  // D25 review: a second try after a schema miss, too, gets at least READ_TRY_MIN_MS
   return usable >= 2 * READ_TRY_MIN_MS
-    ? { timeoutMs: Math.min(READ_MAX_MS, Math.floor(usable / 2)), maxRetries: 1, signal: run.signal }
-    : { timeoutMs: Math.min(READ_MAX_MS, usable), maxRetries: 0, signal: run.signal }
+    ? { timeoutMs: Math.min(READ_MAX_MS, Math.floor(usable / 2)), maxRetries: 1, signal: run.signal, tryMinMs: READ_TRY_MIN_MS }
+    : { timeoutMs: Math.min(READ_MAX_MS, usable), maxRetries: 0, signal: run.signal, tryMinMs: READ_TRY_MIN_MS }
 }
 
 // The options of the classifier asked now, or null when there is no time left for it
 export function classifierOptions(run: Pick<AnalyseRun, 'deadline' | 'now' | 'signal'>): AiCallOptions | null {
   const left = remaining(run)
   if (left < CLASSIFIER_MIN_MS) return null
-  return { timeoutMs: Math.min(30_000, left - 3_000), maxRetries: left > 40_000 ? 1 : 0, signal: run.signal }
+  // D25 review: a second try after a schema miss ends by the deadline less 3 s, as the first
+  // try does (its SDK retry alone allows 2 × 30 s)
+  return { timeoutMs: Math.min(30_000, left - 3_000), maxRetries: left > 40_000 ? 1 : 0, signal: run.signal, withinMs: left - 3_000 }
 }
 
 /**

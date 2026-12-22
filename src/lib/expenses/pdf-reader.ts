@@ -1,11 +1,11 @@
-// The PDF reader of PR 9b („Belege aus Gmail“, decision D3a): Claude Opus 5.5 reads a PDF found
+// The PDF reader of PR 9b („Belege aus Gmail“, decision D3a): Claude Opus 5.6 reads a PDF found
 // in Gmail for what proves it is a debit's receipt — its total, the amount due, the currency (and
 // the total when it is another currency), the invoice number and date, the seller's UID and what
 // the document is. Ported from Bookmatic's lib/ai-extractor.ts (475072f: pdfInvoicePrompt,
 // pdfInvoiceFields, extractPdfInvoiceData); the receipt-photo reader there is Job 2's (item 10).
 //
 // What changed on the way: the free-text JSON of Haiku 4.5 is now a structured output (the
-// answer's shape is the schema below), Opus 5.5 thinks at low effort (its thinking cannot be
+// answer's shape is the schema below), Opus 5.6 thinks at low effort (its thinking cannot be
 // turned off), and a refusal is retried on Anthropic's fallback model server-side
 // (`fallbacks: 'default'`). A refusal of the whole chain, a cut-off answer or one without the
 // fields is „nicht lesbar“ (ReceiptUnreadableError); an API error, a timeout or an abort is thrown
@@ -15,11 +15,11 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
-import { aiRequestOptions, untilAborted, type AiCallOptions } from './ai-call'
+import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { isForeignCurrency } from './vat-origin'
 import { OWN_VATIN } from './vatin'
 
-export const PDF_READER_MODEL = 'claude-opus-5-5'
+export const PDF_READER_MODEL = 'claude-opus-5-6'
 // The server-side refusal fallback (decision D3a)
 export const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 // Structured outputs on the beta messages API, as the SDK's own parse() asks for them
@@ -156,8 +156,9 @@ export function readerRequest(pdfBase64: string, ownVatin: string = OWN_VATIN) {
 }
 
 export type ReaderRequest = ReturnType<typeof readerRequest>
-// What a read gets back: how it ended and its content
-export type ReaderAnswer = { stop_reason: string | null; content?: readonly { type: string; text?: string }[] | null }
+// What a read gets back: how it ended and its content; and the model that gave it (with the
+// refusal fallback, the fallback's own)
+export type ReaderAnswer = { stop_reason: string | null; content?: readonly { type: string; text?: string }[] | null; model?: string }
 // The SDK's beta messages API as the reader calls it; tests pass a stand-in, so nothing reaches
 // the network
 export type PdfReaderMessages = {
@@ -177,12 +178,13 @@ const sdkMessages = (): PdfReaderMessages => ({
 // The answer as the schema holds it, or why it can't be used: how it ended first, then its text
 export function readerAnswer(msg: ReaderAnswer): Record<string, unknown> {
   if (msg.stop_reason === 'refusal') throw new ReceiptUnreadableError('Claude hat das Lesen abgelehnt')
+  if (msg.stop_reason === SCHEMA_FAILED) throw new ReceiptUnreadableError(SCHEMA_FAILED_TEXT)
   if (msg.stop_reason !== 'end_turn') {
     throw new ReceiptUnreadableError(msg.stop_reason === 'max_tokens'
       ? 'Antwort der KI abgeschnitten'
       : `Antwort der KI unvollständig (${msg.stop_reason ?? 'ohne Grund'})`)
   }
-  const text = (msg.content ?? []).map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
+  const text = answerText(msg.content)
   let json: unknown
   try {
     json = JSON.parse(text)
@@ -205,6 +207,7 @@ export async function readPdfInvoice(
   messages: PdfReaderMessages = sdkMessages(),
 ): Promise<PdfInvoiceData> {
   const { ownVatin, ...call } = opts
-  const msg = await untilAborted(messages.create(readerRequest(pdfBase64, ownVatin ?? OWN_VATIN), aiRequestOptions(call)), call.signal)
+  const request = readerRequest(pdfBase64, ownVatin ?? OWN_VATIN)
+  const msg = await withSchemaRetry(options => messages.create(request, options), call)
   return pdfInvoiceFields(readerAnswer(msg))
 }
