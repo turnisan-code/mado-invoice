@@ -7,26 +7,31 @@
 // (set_line_receipt), and the inbox file goes; any other stays in the inbox, listed on the page
 // until the owner assigns („Zu …“) or discards it. One PDF never goes to two lines.
 //
+// Job 2: a Beleg removed from a line lies here again (lib/expenses/receipt-back.ts), with the lines
+// it was removed from beside it (`<path>.data.json`). It never goes back to one by itself, but each
+// that is free is offered first, whatever the file is and whatever line it was: a file Mado cannot
+// read, a credit, a debit before the switch-over date.
+//
 // Server only: the route passes the bucket and the reader (deps); tests pass stand-ins.
 import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BankLineHandRead } from '@/types'
+import type { BankLineHandRead, ReceiptData } from '@/types'
 import { BookamatError } from '@/lib/bookamat'
 import { CLAIM_TTL_MS } from './book'
 import { lineTransaction, LINE_COLUMNS, type StoredLine } from './lines'
 import { ownTransfer } from './own-transfer'
 import { cardSettlement } from './card-settlement'
 import { rowLabel, shaKey, type ReceiptRead } from './receipt-match'
-import { sniffAttachmentType } from './attachment'
+import { contentTypeOf, sniffAttachmentType } from './attachment'
 import { downloadReceipt } from './receipt-load'
 import { PDF_MAX_BYTES } from './limits'
 import {
-  claimHolder, readHandPdf, receiptRefusal, searchWithHand, setLineReceipt, thrownStep, ReceiptError, READ_TEXT,
-  type AccountGate, type HandPdf, type HandReadDeps, type ReceiptStorage,
+  bucketStorage, claimHolder, readHandPdf, receiptRefusal, searchWithHand, setLineReceipt, thrownStep, HAND_TEXT, ReceiptError, READ_TEXT,
+  type AccountGate, type HandPdf, type HandReadDeps, type ReceiptStorage, type SaveFile,
 } from './receipts'
 import {
-  inboxName, matchDrop, storedName, SIDECAR,
-  type DropCandidate, type DropDecision, type DropLineState, type DropOpen, type DropResponse,
+  inboxName, matchDrop, storedName, withSidecars, DATA_SIDECAR, DROP_SUGGESTIONS, SIDECAR,
+  type DropCandidate, type DropDecision, type DropLineState, type DropOpen, type DropResponse, type DropSuggestion,
 } from './drop-match'
 
 const BUCKET = 'receipts'
@@ -41,21 +46,25 @@ export const DROP_TEXT = {
 } as const
 
 // The inbox in the private bucket (tests pass a stand-in): a read kept as JSON beside its PDF.
-// `loadText`: null for none kept yet — D24: or the storage failed it twice (logged; read again)
+// `loadText`: null for none kept yet — D24: or the storage failed it twice (logged; read again),
+// which `strict` throws (503): what cannot be read again must not pass as not there
 export type InboxStorage = {
-  loadText: (path: string) => Promise<string | null>
+  loadText: (path: string, opts?: { strict?: boolean }) => Promise<string | null>
   saveJson: (path: string, value: unknown) => Promise<void>
+  saveFile: SaveFile
   remove: (paths: string[]) => Promise<void>
 }
 export const bucketInbox = (supabase: SupabaseClient): InboxStorage => ({
-  loadText: async path => {
+  loadText: async (path, { strict = false } = {}) => {
     const got = await downloadReceipt(supabase, path, { missingOk: true })
+    if (!got.ok && strict && got.reason !== 'missing') throw new ReceiptError('receipt_load_failed', HAND_TEXT.loadFailed(got.detail), 503)
     return got.ok ? new TextDecoder().decode(got.bytes) : null
   },
   saveJson: async (path, value) => {
     const { error } = await supabase.storage.from(BUCKET).upload(path, Buffer.from(JSON.stringify(value)), { upsert: true, contentType: 'application/json' })
     if (error) throw new Error(error.message)
   },
+  saveFile: bucketStorage(supabase).upload,
   remove: async paths => {
     const { error } = await supabase.storage.from(BUCKET).remove(paths)
     if (error) console.error('[drop] inbox file not removed:', error.message)
@@ -66,16 +75,31 @@ export type DropDeps = HandReadDeps & { inbox: InboxStorage; storage: ReceiptSto
 // `lineId`: the owner's „Zu …“; `discard`: „Verwerfen“
 export type DropRequest = { path: string; name?: string | null; lineId?: string | null; discard?: boolean }
 
-// What was read of a dropped PDF, beside it in the inbox: its name as dropped too
-type Sidecar = HandPdf & { v: 1; name: string; at: string }
+// What was read of a dropped PDF, beside it in the inbox: its name as dropped too. Without `read`
+// and `unread` nothing read it yet: a Beleg removed from its line before its read (receipt-back.ts)
+export type Sidecar = Pick<HandPdf, 'sha256'> & Partial<HandPdf> & { v: 1; name: string; at: string }
 function keptRead(json: string | null, sha256: string): { hand: HandPdf | null; name: string | null } {
   let s: Partial<Sidecar> | null = null
   try { s = json ? JSON.parse(json) as Partial<Sidecar> : null } catch { s = null }
   if (!s || s.v !== 1 || s.sha256 !== sha256) return { hand: null, name: null }
   const name = typeof s.name === 'string' && s.name.trim() ? s.name.trim() : null
   // Read again only when it failed (as „Beleg lesen“ does)
-  if (s.unread === 'failed') return { hand: null, name }
-  return { hand: { sha256, pages: s.pages ?? null, text: s.text ?? null, read: s.read ?? null, unread: s.unread ?? null }, name }
+  if (s.unread === 'failed' || (!s.read && !s.unread)) return { hand: null, name }
+  return {
+    hand: {
+      sha256, pages: s.pages ?? null, text: s.text ?? null, read: s.read ?? null, unread: s.unread ?? null,
+      ...(s.photo !== undefined ? { photo: s.photo } : {}),
+    },
+    name,
+  }
+}
+// What travels with the file (its other sidecar), every field kept: one Mado does not know yet is
+// not its to drop. Another file's, or none: null
+function keptData(json: string | null, sha256: string): ReceiptData | null {
+  let d: Partial<ReceiptData> | null = null
+  try { d = json ? JSON.parse(json) as Partial<ReceiptData> : null } catch { d = null }
+  if (!d || d.v !== 1 || d.sha256 !== sha256) return null
+  return { ...d, v: 1, sha256, not_lines: Array.isArray(d.not_lines) ? d.not_lines.filter(id => typeof id === 'string') : [] }
 }
 
 // What a debit has: a booking, a skip, a booking running (its claim younger than 3 minutes, as
@@ -94,7 +118,8 @@ const summary = (r: ReceiptRead | null): DropOpen['read'] =>
  * One dropped PDF: discarded, or read and attached to the debit it belongs to (the owner's
  * `lineId`: whatever was read), else left in the inbox with why and the debits it may belong to.
  * Without a switch-over date, nothing is matched (409 'no_switch'). A PDF another line holds is
- * never read; one that is no PDF or over 10 MB is not read either.
+ * never read; one that is no PDF or over 10 MB is not read either — on the owner's `lineId` it is
+ * attached unread. A line it was removed from takes it back only on the owner's `lineId`.
  */
 export async function dropReceipt(
   supabase: SupabaseClient, req: DropRequest, deps: DropDeps,
@@ -102,7 +127,7 @@ export async function dropReceipt(
 ): Promise<DropResponse> {
   const sidecar = `${req.path}${SIDECAR}`
   if (req.discard) {
-    await deps.inbox.remove([req.path, sidecar])
+    await deps.inbox.remove(withSidecars(req.path))
     return { status: 'discarded' }
   }
   if (!opts.expensesFrom) throw new ReceiptError('no_switch', DROP_TEXT.noSwitch, 409)
@@ -111,34 +136,62 @@ export async function dropReceipt(
   if (!bytes) throw new ReceiptError('receipt_gone', DROP_TEXT.gone, 404)
   const buf = Buffer.from(bytes)
   const sha256 = createHash('sha256').update(buf).digest('hex')
-  let read: ReceiptRead | null = null
-  const open = (reason: DropOpen['reason'], more: Partial<DropOpen> = {}): DropOpen => ({ status: 'open', reason, read: summary(read), suggestions: [], ...more })
-  if (sniffAttachmentType(buf) !== 'pdf') return open('not_pdf')
-  if (buf.length > PDF_MAX_BYTES) return open('too_large')
-  // On a line already: never read again
-  const key = shaKey(sha256)
-  const holder = await claimHolder(supabase, key)
-  if (holder) return open('duplicate', { line: holder.label || 'einer anderen Zeile' })
+  const isPdf = sniffAttachmentType(buf) === 'pdf'
+  const data = keptData(await deps.inbox.loadText(`${req.path}${DATA_SIDECAR}`, { strict: true }), sha256)
 
   // Every debit from the switch-over date on, booked ones too (one the PDF names that has its Beleg
   // or booking is said, never passed over for another)
-  const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS)
+  const { data: debits, error } = await supabase.from('bank_lines').select(LINE_COLUMNS)
     .lt('amount', 0).gte('booked_on', opts.expensesFrom).order('booked_on', { ascending: false }).order('id').limit(DROP_CANDIDATES)
   if (error) throw new BookamatError('database', error.message)
-  const rows: { line: StoredLine; c: DropCandidate }[] = []
-  for (const line of (data ?? []) as StoredLine[]) {
-    let tx
-    try { tx = lineTransaction(line) } catch { continue }
-    if (ownTransfer(tx) || cardSettlement(tx)) continue
-    rows.push({ line, c: { id: line.id, tx, label: rowLabel(tx), state: stateOf(line, now()) } })
+  type Row = { line: StoredLine; c: DropCandidate }
+  const rowOf = (line: StoredLine): Row | null => {
+    try {
+      const tx = lineTransaction(line)
+      return { line, c: { id: line.id, tx, label: rowLabel(tx), state: stateOf(line, now()) } }
+    } catch { return null }
   }
-  // The owner's „Zu …“: a debit without a Beleg, open, no booking running
-  const chosen = req.lineId ? rows.find(r => r.c.id === req.lineId) : null
+  const rows = ((debits ?? []) as StoredLine[]).flatMap(line => rowOf(line) ?? []).filter(r => !ownTransfer(r.c.tx) && !cardSettlement(r.c.tx))
+  // The lines it was removed from, the last one first: also those that are no candidate
+  const notLines = [...(data?.not_lines ?? [])].reverse()
+  const others = notLines.filter(id => !rows.some(r => r.c.id === id))
+  const { data: more, error: moreErr } = others.length ? await supabase.from('bank_lines').select(LINE_COLUMNS).in('id', others) : { data: [], error: null }
+  if (moreErr) throw new BookamatError('database', moreErr.message)
+  const known = [...rows, ...((more ?? []) as StoredLine[]).flatMap(line => rowOf(line) ?? [])]
+  const removedFrom = notLines.flatMap(id => known.find(r => r.c.id === id) ?? [])
+
+  // Each of them that is free is offered first, whatever else is said — one the match suggests too
+  // keeps its reason (partsOf counts it)
+  let read: ReceiptRead | null = null
+  const open = (reason: DropOpen['reason'], { suggestions = [], ...rest }: Partial<DropOpen> = {}): DropOpen => {
+    const back = removedFrom.filter(r => r.c.state === 'free').map(({ c }): DropSuggestion =>
+      suggestions.find(s => s.lineId === c.id) ?? { lineId: c.id, label: c.label, why: 'removed', amount: c.tx.amount })
+    return {
+      status: 'open', reason, read: summary(read), ...rest,
+      suggestions: [...back, ...suggestions.filter(s => !back.some(b => b.lineId === s.lineId))].slice(0, DROP_SUGGESTIONS),
+    }
+  }
+
+  // The owner's „Zu …“: a debit without a Beleg, open, no booking running — or a line it was on
+  const before = req.lineId ? removedFrom.find(r => r.c.id === req.lineId) : undefined
+  const chosen = req.lineId ? before ?? rows.find(r => r.c.id === req.lineId) : null
   if (req.lineId) {
     if (!chosen) throw new ReceiptError('not_candidate', DROP_TEXT.notCandidate, 409)
     if (chosen.c.state === 'has_receipt') throw new ReceiptError('has_receipt', DROP_TEXT.hasReceipt(chosen.c.label), 409)
     if (chosen.c.state !== 'free') throw new ReceiptError('not_candidate', DROP_TEXT.notCandidate, 409)
   }
+  // On a line already: never read again. A PDF goes back beside it to a line it was on, unclaimed as
+  // it was there (one invoice, two debits: receipts.ts claimHandReceipt); any other file goes to one
+  // line only, so none is offered for it
+  const key = shaKey(sha256)
+  const holder = await claimHolder(supabase, key)
+  const duplicate = (label: string): DropOpen => {
+    const out = open('duplicate', { line: label || 'einer anderen Zeile' })
+    return isPdf ? out : { ...out, suggestions: [] }
+  }
+  if (holder && !(before && isPdf)) return duplicate(holder.label)
+  if (!chosen && !isPdf) return open('not_pdf')
+  if (!chosen && buf.length > PDF_MAX_BYTES) return open('too_large')
 
   // Read once: the read kept beside it, else the reader (a failed read is read again); its name as
   // the page dropped it (an inbox file sent again comes without)
@@ -154,14 +207,15 @@ export async function dropReceipt(
 
   const decision: DropDecision | { kind: 'attach'; lineId: string; on: 'owner' } = chosen
     ? { kind: 'attach', lineId: chosen.c.id, on: 'owner' }
-    : matchDrop({ fileName: name, text: hand.text, read }, rows.map(r => r.c))
+    : matchDrop({ fileName: name, text: hand.text, read, notLines }, rows.map(r => r.c))
   if (decision.kind === 'open') {
     const reason = decision.reason === 'unreadable' && hand.unread === 'pages' ? 'pages' : decision.reason
     return open(reason, { suggestions: decision.suggestions, ...(decision.taken ? { taken: decision.taken } : {}) })
   }
 
-  const target = rows.find(r => r.c.id === decision.lineId)!
-  const refused = await receiptRefusal(supabase, target.line, target.c.tx, opts.accountGate, READ_TEXT)
+  const target = chosen ?? rows.find(r => r.c.id === decision.lineId)!
+  // A line it was on had it whatever Mado books there: back without asking
+  const refused = before ? null : await receiptRefusal(supabase, target.line, target.c.tx, opts.accountGate, READ_TEXT)
   if (refused) {
     if (chosen) throw new ReceiptError('not_attachable', refused, 409)
     return open('not_bookable', { text: refused })
@@ -170,20 +224,25 @@ export async function dropReceipt(
   // then the one step; refused, the copy goes and the PDF stays in the inbox
   const at = new Date(now()).toISOString()
   const copy = `${target.line.id}/drop-${randomUUID().slice(0, 8)}-${sha256.slice(0, 8)}-${storedName(name)}`
-  await deps.storage.upload(copy, buf)
-  const handRead: BankLineHandRead = { path: copy, via: 'drop', at, sha256, pages: hand.pages, text: hand.text, read: hand.read, unread: hand.unread }
+  await deps.storage.upload(copy, buf, contentTypeOf(buf))
+  const handRead: BankLineHandRead = {
+    path: copy, via: 'drop', at, sha256, pages: hand.pages, text: hand.text, read: hand.read, unread: hand.unread,
+    ...(hand.photo !== undefined ? { photo: hand.photo } : {}),
+    ...(data ? { data: { ...data, not_lines: data.not_lines.filter(id => id !== target.line.id) } } : {}),
+  }
   const step = await setLineReceipt(supabase, target.line, {
-    keys: [key], label: target.c.label, path: copy, name, search: searchWithHand(target.line.receipt_search, handRead), gmail: null,
+    keys: holder ? [] : [key], label: target.c.label, path: copy, name, search: searchWithHand(target.line.receipt_search, handRead), gmail: null,
   }).catch(thrownStep(supabase, deps.storage, target.line.id, copy))
   if (step.status === 'ok') {
-    await deps.inbox.remove([req.path, sidecar])
+    await deps.inbox.remove(withSidecars(req.path))
     return { status: 'attached', line_id: target.line.id, label: target.c.label, on: decision.on }
   }
   await deps.storage.remove([copy])
-  if (step.status === 'held') return open('duplicate', { line: step.label || 'einer anderen Zeile' })
+  if (step.status === 'held') return duplicate(step.label)
   // Changed meanwhile: booked, a booking running (critic 9: „wird gerade gebucht“), a Beleg now, or else
   const { data: again } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('id', target.line.id).maybeSingle()
   const state = again ? stateOf(again as StoredLine, now()) : 'free'
+  target.c.state = state
   if (state === 'pending') return open('booking', { line: target.c.label })
   if (state !== 'free') return open('taken', { taken: { label: target.c.label, state } })
   return open('changed')

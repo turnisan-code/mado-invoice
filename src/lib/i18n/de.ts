@@ -1950,6 +1950,8 @@ export const de = {
       failed: 'nicht lesbar',
     },
     receiptAlsoOn: 'Dieser Beleg hängt auch an {line}',
+    // Job 2: a Beleg removed from its line goes back into the inbox
+    receiptBack: '„{file}“ liegt wieder unter „Belege ablegen“.',
     // D23: PDFs dropped on „Kontoauszug“ (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Belege ablegen',
@@ -1985,11 +1987,14 @@ export const de = {
         booking: '{line} wird gerade gebucht — danach erneut zuordnen',
         changed: 'Zeile hat sich inzwischen geändert — erneut zuordnen',
         notBookable: 'Mado bucht diese Zeile nicht: {reason}',
+        removed: 'von dieser Zeile entfernt — bitte zuordnen',
       },
       refusedNotPdf: 'kein PDF — Fotos an der Zeile hochladen',
       failed: 'Nicht zugeordnet: {error}',
       assign: 'Zu {line}',
       discard: 'Verwerfen',
+      discardTitle: 'Beleg verwerfen?',
+      discardText: '„{file}“ und was Mado davon gelesen hat, wird gelöscht.',
       retryAll: 'Erneut zuordnen',
       leftover: 'Noch nicht zugeordnet ({count})',
       tooMany: 'Höchstens {max} PDFs auf einmal.',

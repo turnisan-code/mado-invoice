@@ -45,6 +45,7 @@ const LINES = () => [
 // A dropped PDF: its bytes name it, so the reader's stand-ins know which it is
 const PATH = 'inbox/0123456789abcdef-Rechnung_Amazon.pdf'
 const SIDE = `${PATH}.read.json`
+const DATA = `${PATH}.data.json`
 const bytesOf = (label: string) => new Uint8Array(Buffer.from(`%PDF-1.4 ${label}`))
 const shaOf = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const labelOf = (base64: string) => Buffer.from(base64, 'base64').toString().replace('%PDF-1.4 ', '')
@@ -72,6 +73,7 @@ function setup(w: Partial<World> = {}) {
   const steps: StepArgs[] = []
   const db = fakeSupabase((op: Op) => {
     if (op.table === 'bank_lines' && op.action === 'select') {
+      if (hasFilter(op, 'in', 'id')) return { data: world.lines.filter(l => (value(op, 'in', 'id') as string[]).includes(l.id)) }
       if (hasFilter(op, 'eq', 'id')) return { data: world.lines.find(l => l.id === value(op, 'eq', 'id')) ?? null }
       const from = value(op, 'gte', 'booked_on') as string | undefined
       return { data: world.lines.filter(l => (!hasFilter(op, 'lt', 'amount', 0) || l.amount < 0) && (!from || l.booked_on >= from)) }
@@ -104,6 +106,7 @@ function setup(w: Partial<World> = {}) {
   const inbox: InboxStorage = {
     loadText: async path => kept.get(path) ?? null,
     saveJson: async (path, v) => { log.saved.push(path); kept.set(path, JSON.stringify(v)) },
+    saveFile: async (path, bytes) => { world.files[path] = new Uint8Array(bytes) },
     remove: async paths => { log.inboxRemoves.push(paths); for (const p of paths) { kept.delete(p); delete world.files[p] } },
   }
   const deps: DropDeps = {
@@ -133,7 +136,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const step = s.steps[0]
     assert.deepEqual([step.p_line, step.p_keys, step.p_path, step.p_name, step.p_gmail], [AMZ_ID, [`sha:${sha}`], copy, 'Rechnung Amazon.pdf', null])
     assert.deepEqual([step.p_search?.hand?.via, step.p_search?.hand?.path, step.p_search?.hand?.sha256, step.p_search?.hand?.read?.amount], ['drop', copy, sha, 95.4])
-    assert.deepEqual([s.log.inboxRemoves, s.log.removes, s.log.reads], [[[PATH, SIDE]], [], 1])
+    assert.deepEqual([s.log.inboxRemoves, s.log.removes, s.log.reads], [[[PATH, SIDE, DATA]], [], 1])
     assert.deepEqual(s.world.claims?.map(c => [c.key, c.bank_line_id]), [[`sha:${sha}`, AMZ_ID]])
   })
   test('a PDF another line holds: „duplicate“, never read, nothing kept', async () => {
@@ -162,7 +165,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const owner = await s.drop({ name: undefined, lineId: TEL_ID })
     assert.deepEqual(owner.status === 'attached' && [owner.line_id, owner.on], [TEL_ID, 'owner'])
     assert.deepEqual([s.log.reads, s.log.texts, s.steps[0].p_name], [1, 1, 'Rechnung Amazon.pdf'])
-    assert.deepEqual(s.log.inboxRemoves, [[PATH, SIDE]])
+    assert.deepEqual(s.log.inboxRemoves, [[PATH, SIDE, DATA]])
   })
   test('the owner’s „Zu …“ on the amount alone: attached; on a line with a Beleg: 409 „has_receipt“; a booked one: 409 „not_candidate“', async () => {
     const s = setup({ files: { [PATH]: bytesOf('amount') } })
@@ -187,7 +190,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
   test('„Verwerfen“: the PDF and its read go, nothing read', async () => {
     const s = setup()
     assert.deepEqual(await s.drop({ discard: true }, { expensesFrom: null }), { status: 'discarded' })
-    assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE]], [], 0, 0])
+    assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE, DATA]], [], 0, 0])
   })
   test('D23 review: a debit Mado never books (no business account): „not_bookable“, nothing attached; the owner’s „Zu …“ on it: 409 „not_attachable“', async () => {
     const gate: AccountGate = async () => 'Kein Geschäftskonto'

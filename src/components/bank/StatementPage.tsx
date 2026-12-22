@@ -66,6 +66,9 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     waiters.current.push(resolve)
     setReloads(r => r + 1)
   }), [])
+  // Belege removed from a line, of either list: „Belege ablegen“ lists its inbox again
+  const [inboxChanges, setInboxChanges] = useState(0)
+  const receiptBack = useCallback(() => setInboxChanges(n => n + 1), [])
 
   useEffect(() => {
     if (!bookamatConfigured) return
@@ -198,7 +201,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
             {state() ?? (view && (
               <>
                 {banner}
-                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude}
+                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} onReceiptBack={receiptBack} inboxChanges={inboxChanges} claude={claude}
                   switchOver={view.switchFrom} />
               </>
             ))}
@@ -219,7 +222,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           </div>
           {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
           {state() ?? (view && (
-            <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement}
+            <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} onReceiptBack={receiptBack} inboxChanges={inboxChanges} gmail={gmail} claude={claude} auto={!!statement}
               switchOver={view.switchFrom} onCounts={setCounts} notices={<>{reloadFailed}{switchMissing}{unreadable}</>} />
           ))}
         </section>

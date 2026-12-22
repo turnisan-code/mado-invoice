@@ -22,7 +22,9 @@
 // D23: a Beleg uploaded by hand is read as a Gmail receipt is (readHandReceipt): its text layer
 // and the PDF reader's read are kept on the line (receipt_search.hand, no migration), and its
 // bytes are claimed unless another line holds them. A PDF dropped on „Kontoauszug“ becomes a
-// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts).
+// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts). Job 2: the bytes are claimed
+// already when the Beleg is uploaded (claimHandReceipt), read or not; one removed goes back into
+// the inbox (lib/expenses/receipt-back.ts).
 //
 // Gmail is only read. Server only: the route passes the Gmail API and the reader (deps).
 import { createHash, randomUUID } from 'node:crypto'
@@ -96,6 +98,7 @@ export const RECEIPT_TEXT = {
   notPdf: 'Die Datei aus Gmail ist kein PDF — nicht angehängt',
   gone: 'Der Beleg ist in Gmail nicht mehr zu finden — erneut suchen',
   claimed: (label: string) => `Dieser Beleg hängt schon an ${label} — dort entfernen, dann hier anhängen`,
+  hasNow: 'An dieser Zeile hängt schon ein Beleg — Seite neu laden',
   changed: 'Die Zeile hat sich inzwischen geändert (gebucht, ein Buchungsversuch läuft, oder ihr Beleg ist ein anderer) — Seite neu laden',
 } as const
 // D23: why a Beleg by hand is not read (receiptRefusal's first three; the rest as a search's)
@@ -135,13 +138,14 @@ export type LineSearchResult =
   }
 
 // The storage the copies go to (tests pass a stand-in)
+export type SaveFile = (path: string, bytes: Buffer, contentType: string) => Promise<void>
 export type ReceiptStorage = {
-  upload(path: string, bytes: Buffer): Promise<void>
+  upload: SaveFile
   remove(paths: string[]): Promise<void>
 }
 export const bucketStorage = (supabase: SupabaseClient): ReceiptStorage => ({
-  upload: async (path, bytes) => {
-    const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, { upsert: true, contentType: 'application/pdf' })
+  upload: async (path, bytes, contentType) => {
+    const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, { upsert: true, contentType })
     if (error) throw new BookamatError('database', `Beleg nicht gespeichert: ${error.message}`)
   },
   remove: async paths => {
@@ -181,7 +185,7 @@ export function searchPaths(tx: EasybankTransaction, vendors: readonly Vendor[])
 export const ownReceipt = (line: Pick<BankLine, 'receipt_path' | 'receipt_search' | 'receipt_gmail'>): boolean =>
   !!line.receipt_gmail || (!!line.receipt_path && !line.receipt_search?.chosen)
 
-async function loadLine(supabase: SupabaseClient, lineId: string): Promise<StoredLine> {
+export async function loadLine(supabase: SupabaseClient, lineId: string): Promise<StoredLine> {
   const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('id', lineId).maybeSingle()
   if (error) throw new BookamatError('database', error.message)
   if (!data) throw new BookamatError('not_found', 'Kontozeile nicht gefunden', 404)
@@ -356,7 +360,7 @@ export async function searchLineReceipt(
   if (chosen && found.chosenBase64) {
     const bytes = Buffer.from(found.chosenBase64, 'base64')
     const path = copyPath(line.id, chosen.sha256 ?? createHash('sha256').update(bytes).digest('hex'), chosen.fileName)
-    await storage.upload(path, bytes)
+    await storage.upload(path, bytes, 'application/pdf')
     const step = await setLineReceipt(supabase, line, { keys: found.pick.claimKeys, label: run.labels[0], path, name: chosen.fileName, search, gmail: null })
       .catch(thrownStep(supabase, storage, line.id, path))
     if (step.status === 'ok') {
@@ -422,7 +426,7 @@ export async function attachGmailCandidate(
   const storage = opts.storage ?? bucketStorage(supabase)
   const name = pdf.filename || c.file_name || 'Beleg.pdf'
   const path = copyPath(line.id, sha256, name)
-  await storage.upload(path, bytes)
+  await storage.upload(path, bytes, 'application/pdf')
   const gmail: BankLineGmailReceipt = {
     candidate: c, name, sha256, text: cap(text, RECEIPT_TEXT_MAX), unreadable: !read,
     extracted: { invoice_number: read?.invoice_number ?? null, date: read?.date ?? null, amount: read?.amount ?? null },
@@ -439,20 +443,6 @@ export async function attachGmailCandidate(
   if (step.status === 'held') throw new ReceiptError('claimed', RECEIPT_TEXT.claimed(step.label || 'einer anderen Zeile'), 409)
   throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
 }
-
-/**
- * „Beleg entfernen“, or a Beleg uploaded by hand in its place (the line's PATCH): the line's claims
- * go, a receipt from Gmail is forgotten (its list stays), in one step against the line as loaded.
- * The copies in the bucket are the page's to remove.
- */
-export async function setHandReceipt(
-  supabase: SupabaseClient, line: Loaded, receipt: { path: string; name: string } | null,
-): Promise<ReceiptStep> {
-  return setLineReceipt(supabase, line, {
-    keys: [], label: '', path: receipt?.path ?? null, name: receipt?.name ?? null, search: withoutChosen(line.receipt_search), gmail: null,
-  })
-}
-
 
 // ─── D23: a Beleg uploaded by hand, read ─────────────────────────────────────
 
@@ -471,7 +461,36 @@ export type HandReadDeps = {
   pdfText: GmailReceiptDeps['pdfText']
   readPdf: (base64: string) => Promise<PdfInvoiceData | null>
 }
-export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read' | 'unread'>
+export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read' | 'unread' | 'photo'>
+
+/**
+ * A Beleg the page uploaded at a line (the line's PATCH; Job 2): set on it with its bytes claimed in
+ * the one step, before anything reads it — so the same photo never lands on two lines, whatever
+ * happens to its read. A PDF another line holds is attached all the same, unclaimed: one invoice
+ * paid in two debits is real, and its read says so (readHandReceipt `alsoOn`). Never in place of
+ * another Beleg: only a tab opened before that one came would ask it. The same path again (the
+ * answer lost on the way) is done already.
+ */
+export async function claimHandReceipt(
+  supabase: SupabaseClient, lineId: string, receipt: { path: string; name: string }, deps: Pick<HandReadDeps, 'load'>,
+): Promise<void> {
+  const line = await loadLine(supabase, lineId)
+  if (line.receipt_path === receipt.path) return
+  if (line.receipt_path) throw new ReceiptError('has_receipt', RECEIPT_TEXT.hasNow, 409)
+  const bytes = await deps.load(receipt.path)
+  if (!bytes) throw new ReceiptError('receipt_gone', HAND_TEXT.gone, 404)
+  const label = rowLabel(lineTransaction(line))
+  const step = (keys: string[]) => setLineReceipt(supabase, line, {
+    keys, label, path: receipt.path, name: receipt.name, search: withoutChosen(line.receipt_search), gmail: null,
+  })
+  let result = await step([shaKey(createHash('sha256').update(bytes).digest('hex'))])
+  if (result.status === 'held') {
+    if (sniffAttachmentType(bytes) !== 'pdf') throw new ReceiptError('claimed', RECEIPT_TEXT.claimed(result.label || 'einer anderen Zeile'), 409)
+    result = await step([])
+  }
+  if (result.status === 'not_found') throw new BookamatError('not_found', 'Kontozeile nicht gefunden', 404)
+  if (result.status !== 'ok') throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
+}
 
 /**
  * A PDF's bytes read as a Gmail receipt's are: no PDF or over 10 MB is not read at all; more than
@@ -524,7 +543,9 @@ export async function readHandReceipt(
   const bytes = await deps.load(path)
   if (!bytes) throw new ReceiptError('receipt_gone', HAND_TEXT.gone, 404)
   const pdf = await readHandPdf(bytes, deps)
-  const hand: BankLineHandRead = { path, via: done?.via ?? 'upload', at: new Date((opts.now ?? Date.now)()).toISOString(), ...pdf }
+  const hand: BankLineHandRead = {
+    path, via: done?.via ?? 'upload', at: new Date((opts.now ?? Date.now)()).toISOString(), ...pdf, ...(done?.data ? { data: done.data } : {}),
+  }
   const key = shaKey(pdf.sha256)
   const holder = await claimHolder(supabase, key)
   let alsoOn = holder && holder.bank_line_id !== line.id ? holder.label || 'einer anderen Zeile' : null

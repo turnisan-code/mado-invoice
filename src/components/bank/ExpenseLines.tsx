@@ -49,6 +49,7 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
+import { inboxName } from '@/lib/expenses/drop-match'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
@@ -82,6 +83,10 @@ interface Props {
   hints?: Record<string, string>
   // Reads the lines again; resolves once they are there
   onChanged: () => Promise<void>
+  // A Beleg removed from a line lies in the inbox of „Belege ablegen“ again: the page counts it
+  // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it
+  onReceiptBack: () => void
+  inboxChanges: number
   // Debits only (PR 9b): whether Mado may read Gmail (gmail.readonly granted), whether Claude can
   // read what it finds (ANTHROPIC_API_KEY), and the switch-over date from which it searches by itself
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
@@ -347,7 +352,7 @@ function useAutosave(save: (id: string, review: BankLineReview) => Promise<strin
   return { queue, hold, flush, isUnsaved, unsaved, savedAt }
 }
 
-export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = NO_HINTS, onChanged, gmail, claude, auto = false, switchOver, notices, onCounts }: Props) {
+export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = NO_HINTS, onChanged, onReceiptBack, inboxChanges, gmail, claude, auto = false, switchOver, notices, onCounts }: Props) {
   const { t, lang } = useT()
   // The owner's own copy of each line's review they changed here (shown while it is newer than the
   // lines as read: localReviewShown), and their ticks, each with the Claude answer it was given under
@@ -590,14 +595,14 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     tickLines(true, [v])
   }
 
-  // D23: a name of its own (never over another copy), the copy it replaces removed; a PDF on an
-  // open debit Mado books is read by itself — not one booked on a Privatentnahme only (its
-  // „Beleg lesen“ stays)
+  // D23: a name of its own (never over another copy), never in place of another Beleg (the server
+  // refuses it, a tab from before that one came); a PDF on an open debit Mado books is read by
+  // itself — not one booked on a Privatentnahme only (its „Beleg lesen“ stays). A tick given before
+  // the Beleg was there goes, here and wherever else one comes: it may change what is booked
   async function uploadReceipt(p: Prepared, file: File) {
     if (file.size > 15 * 1024 * 1024) { toast.error(t('expenses.receiptTooLarge')); return }
     setBusy(true)
     const id = p.v.line.id
-    const old = p.v.line.receipt_path
     const path = `${id}/hand-${crypto.randomUUID().slice(0, 8)}-${safeName(file.name)}`
     const bucket = createClient().storage.from('receipts')
     const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
@@ -607,7 +612,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     else {
       const res = await patchRes(id, { receipt: { path, name: file.name } })
       attached = !!res?.ok
-      if (attached && old && old !== path) await bucket.remove([old])
+      if (attached) setSelection(s => without(s, [id]))
       // D23 review: the copy goes only on a refusal; no answer or a 5xx may have set it on the
       // line — it stays, and the line read again shows which Beleg it has
       if (!attached && copyRefused(res)) await bucket.remove([path])
@@ -631,17 +636,28 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     } else {
       if (typeof body.also_on === 'string' && body.also_on) toast.info(t('expenses.receiptAlsoOn', { line: body.also_on }))
       readThisVisit.current.add(id)
+      setSelection(s => without(s, [id]))
     }
     if (!alive.current.signal.aborted) await onChanged()
     readingRef.current.delete(id)
     setReading(s => without(s, [id]))
   }
 
+  // „Beleg entfernen“: one by hand goes back into the inbox, where only „Verwerfen“ deletes it (the
+  // server's step, lib/expenses/receipt-back.ts); the path this page shows says which Beleg is meant
   async function removeReceipt(p: Prepared) {
-    if (!p.v.line.receipt_path) return
+    const id = p.v.line.id
+    const seen = p.v.line.receipt_path
+    if (!seen) return
     setBusy(true)
-    if (await saved([p.v.line.id]) && await patch(p.v.line.id, { receipt: null })) {
-      await createClient().storage.from('receipts').remove([p.v.line.receipt_path])
+    const res = await saved([id]) ? await patchRes(id, { receipt: null, receipt_seen: seen }) : null
+    if (res?.ok) {
+      const { back } = await res.json().catch(() => ({})) as { back?: unknown }
+      setSelection(s => without(s, [id]))
+      if (typeof back === 'string') {
+        toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
+        onReceiptBack()
+      }
       await onChanged()
     }
     setBusy(false)
@@ -1107,6 +1123,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23: a drop's run is over — the lines its PDFs were attached to count as read on this visit (asked
   // about again by the effect above, once their answer is outdated), then the lines are read again
   const dropDone = useCallback(async (attached: string[]) => {
+    setSelection(s => without(s, attached))
     for (const id of attached) readThisVisit.current.add(id)
     if (!alive.current.signal.aborted) await onChanged()
   }, [onChanged])
@@ -2164,7 +2181,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23 review: also without the reader — the inbox's PDFs are listed to discard (none: nothing shown)
   const drop = kind === 'expense' && (
     <div className="px-4 sm:px-6 empty:hidden">
-      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
+      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone} inboxChanges={inboxChanges}
         amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact level={lines.length ? 4 : 3} />
     </div>
   )

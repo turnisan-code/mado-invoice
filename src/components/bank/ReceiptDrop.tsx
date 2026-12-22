@@ -6,7 +6,8 @@
 // meanwhile is sent once more. What is not attached is listed with why and the debits it may
 // belong to („Zu …“, „Verwerfen“); several invoices of one debit are said as its parts. PDFs an
 // earlier visit left in the inbox are listed again („Erneut zuordnen“) — and, without the reader
-// or the switch-over date, still listed to discard. While PDFs are being assigned, „N buchen“
+// or the switch-over date, still listed to discard; so is a Beleg removed from its line. „Verwerfen“
+// asks first: what lies here may be the only copy. While PDFs are being assigned, „N buchen“
 // waits (onRunning); the lines are read again after each run (onDone). `compact`: the strip at the
 // top of „Braucht dich“ — one line, the long hint and the Amazon text as its titles.
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -14,6 +15,7 @@ import Link from 'next/link'
 import { FileUp, Loader2, Paperclip, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
@@ -34,6 +36,8 @@ interface Props {
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
+  // Counts up when a Beleg was removed from a line: the inbox is listed again
+  inboxChanges: number
   // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
   // reader or the switch-over date stay as they are)
   compact?: boolean
@@ -79,6 +83,7 @@ const REASON_KEY: Partial<Record<DropOpen['reason'], DictKey>> = {
   too_large: 'expenses.drop.reason.tooLarge',
   pages: 'expenses.drop.reason.pages',
   changed: 'expenses.drop.reason.changed',
+  removed: 'expenses.drop.reason.removed',
 }
 // The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice);
 // D23 review: 'taken' too — once the line's Beleg is removed, its booking failed or it is open again
@@ -103,7 +108,7 @@ async function failText(t: TFn, res: Response | null): Promise<string> {
   return apiErrorMessage(t, body)
 }
 
-export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, compact = false, level = 3 }: Props) {
+export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, inboxChanges, compact = false, level = 3 }: Props) {
   const { t } = useT()
   const [items, setItems] = useState<Item[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -111,11 +116,13 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   const [over, setOver] = useState(false)
   // The inbox's PDFs (paths), as last listed
   const [inbox, setInbox] = useState<string[]>([])
+  // The file „Verwerfen“ asks about
+  const [discarding, setDiscarding] = useState<{ path: string; name: string; key?: string } | null>(null)
   const runningRef = useRef(false)
 
   const update = (key: string, patch: Partial<Item>) => setItems(list => list.map(i => (i.key === key ? { ...i, ...patch } : i)))
 
-  // The inbox, its reads (sidecars) left out: on mount and after each run
+  // The inbox, its reads (sidecars) left out: on mount, after each run and once a Beleg came back
   const listInbox = useCallback(async () => {
     const paths = await inboxPaths()
     if (paths) setInbox(paths)
@@ -126,7 +133,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     let live = true
     void inboxPaths().then(paths => { if (live && paths) setInbox(paths) })
     return () => { live = false }
-  }, [])
+  }, [inboxChanges])
 
   // One PDF to the drop route; an answer of a line changed meanwhile is asked once more
   type Posted = { result: DropResponse } | { error: string }
@@ -225,7 +232,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     setItems(list => [...fresh, ...list])
     void inTurn(fresh.map(item => ({ go: () => send(item.key, { path: item.path }) })))
   }
-  // „Verwerfen“: the PDF and its read leave the inbox
+  // „Verwerfen“, confirmed: the PDF and its read leave the inbox
   async function discard(path: string, key?: string) {
     if (key) update(key, { busy: true })
     const out = await post({ path, discard: true })
@@ -260,13 +267,28 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
         {leftovers.map(path => (
           <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
             <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => void discard(path)}>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
               <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
             </Button>
           </li>
         ))}
       </ul>
     </div>
+  )
+
+  const discardDialog = (
+    <ConfirmDialog
+      open={!!discarding}
+      title={t('expenses.drop.discardTitle')}
+      description={discarding ? t('expenses.drop.discardText', { file: discarding.name }) : ''}
+      confirmLabel={t('expenses.drop.discard')}
+      destructive
+      onConfirm={() => {
+        if (discarding) void discard(discarding.path, discarding.key)
+        setDiscarding(null)
+      }}
+      onCancel={() => setDiscarding(null)}
+    />
   )
 
   const Title = level === 4 ? 'h4' : 'h3'
@@ -276,6 +298,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
       <div className="rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-600 p-4 space-y-1">
         {title}
         {leftoverList}
+        {discardDialog}
       </div>
     ) : null
   }
@@ -287,6 +310,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
           {t('expenses.drop.noSwitch')} <Link href="/settings/rules" className="underline underline-offset-2">{t('statement.rulesLink')}</Link>
         </p>
         {leftoverList}
+        {discardDialog}
       </div>
     )
   }
@@ -397,7 +421,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
                         <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
                       </Button>
                     )}
-                    <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9" onClick={() => void discard(item.path!, item.key)}>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9" onClick={() => setDiscarding({ path: item.path!, name: item.name, key: item.key })}>
                       <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
                     </Button>
                   </span>
@@ -409,6 +433,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
       )}
 
       {leftoverList}
+      {discardDialog}
     </div>
   )
 }

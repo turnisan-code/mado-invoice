@@ -1951,6 +1951,8 @@ export const en = {
       failed: 'not readable',
     },
     receiptAlsoOn: 'This receipt is also attached to {line}',
+    // Job 2: a Beleg removed from its line goes back into the inbox
+    receiptBack: '“{file}” is back under “Drop receipts”.',
     // D23: PDFs dropped on “Bank statement” (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Drop receipts',
@@ -1986,11 +1988,14 @@ export const en = {
         booking: '{line} is being booked — assign again afterwards',
         changed: 'the line changed meanwhile — assign again',
         notBookable: 'Mado does not book this line: {reason}',
+        removed: 'removed from this line — please assign',
       },
       refusedNotPdf: 'not a PDF — upload photos on the line',
       failed: 'Not assigned: {error}',
       assign: 'To {line}',
       discard: 'Discard',
+      discardTitle: 'Discard this receipt?',
+      discardText: '“{file}” and what Mado read of it will be deleted.',
       retryAll: 'Assign again',
       leftover: 'Not assigned yet ({count})',
       tooMany: 'At most {max} PDFs at once.',

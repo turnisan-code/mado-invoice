@@ -6,6 +6,7 @@
 export type AttachmentType = 'pdf' | 'jpg' | 'png' | 'gif'
 
 const ALLOWED: AttachmentType[] = ['pdf', 'jpg', 'png', 'gif']
+const CONTENT_TYPE: Record<AttachmentType, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif' }
 
 export function sniffAttachmentType(bytes: Uint8Array): AttachmentType | null {
   const at = (i: number, ...b: number[]) => b.every((x, k) => bytes[i + k] === x)
@@ -17,6 +18,12 @@ export function sniffAttachmentType(bytes: Uint8Array): AttachmentType | null {
     if (at(i, 0x25, 0x50, 0x44, 0x46)) return 'pdf'
   }
   return null
+}
+
+// What a file is stored as, so that „Ansehen“ shows it: by its bytes too
+export const contentTypeOf = (bytes: Uint8Array): string => {
+  const type = sniffAttachmentType(bytes)
+  return type ? CONTENT_TYPE[type] : 'application/octet-stream'
 }
 
 function extensionOf(name: string | null | undefined): AttachmentType | null {

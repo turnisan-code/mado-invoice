@@ -55,11 +55,12 @@ test('a Beleg\'s path is in the line\'s own folder', () => {
 })
 
 // D23: a PDF dropped on „Kontoauszug“ („Belege ablegen“): one file in the inbox
-test('a dropped PDF\'s path is one file in the inbox: never a name of dots, a read\'s sidecar or a line\'s folder', () => {
+test('a dropped PDF\'s path is one file in the inbox: never a name of dots, a sidecar or a line\'s folder', () => {
   assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf'), true)
   assert.equal(dropPathOk('inbox/0123456789abcdef-Rechnung_05_2026.pdf'), true)
   assert.equal(dropPathOk('inbox/0123456789abcdef-..'), false)
   assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf.read.json'), false)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf.data.json'), false)
   assert.equal(dropPathOk('inbox/../x.pdf'), false)
   assert.equal(dropPathOk('inbox/0123456789abcdef-../x.pdf'), false)
   assert.equal(dropPathOk(`${LINE_ID}/x.pdf`), false)

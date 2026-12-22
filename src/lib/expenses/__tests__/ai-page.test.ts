@@ -180,7 +180,7 @@ describe('D23: an Amazon debit is asked about by itself only once its Beleg is t
     assert.match(page, /const drop = kind === 'expense' && \(\n\s+<div className="px-4 sm:px-6 empty:hidden">\n\s+<ReceiptDrop reader=\{!!gmail\?\.reader\} switchFrom=\{switchFrom\}/)
     const drop = readFileSync(join(dir, 'ReceiptDrop.tsx'), 'utf8')
     assert.match(drop, /list\('inbox', \{ limit: INBOX_PAGE, offset, sortBy: \{ column: 'created_at', order: 'asc' \} \}\)/)
-    assert.match(drop, /useEffect\(\(\) => \{\n\s+let live = true\n\s+void inboxPaths\(\)\.then\(paths => \{ if \(live && paths\) setInbox\(paths\) \}\)\n\s+return \(\) => \{ live = false \}\n\s+\}, \[\]\)/)
+    assert.match(drop, /useEffect\(\(\) => \{\n\s+let live = true\n\s+void inboxPaths\(\)\.then\(paths => \{ if \(live && paths\) setInbox\(paths\) \}\)\n\s+return \(\) => \{ live = false \}\n\s+\}, \[inboxChanges\]\)/)
     assert.match(drop, /if \(!reader\) \{\n\s+return leftoverList \? \(/)
     assert.match(drop, /\{t\('statement\.rulesLink'\)\}<\/Link>\n\s+<\/p>\n\s+\{leftoverList\}/)
     // „Erneut zuordnen“ only where it can assign

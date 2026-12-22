@@ -350,7 +350,8 @@ directly):
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
   UID, country, split lines — each booked at the row's BA Betrag and BA USt, a restaurant's at
   50 / 100). A Beleg can be uploaded per line (private `receipts` bucket) and is attached to the
-  booking. „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
+  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“.
+  „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
 
@@ -519,11 +520,24 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       on it and whose amount is its total.
     - Any other PDF is listed with the lines it may belong to, to assign („Zu …“) or discard.
       Unassigned PDFs stay in Mado's private storage and are listed again on the page until
-      discarded, also without the PDF reader or the switch-over date.
+      discarded, also without the PDF reader or the switch-over date. „Verwerfen“ asks first, since
+      it deletes the file.
     - One PDF goes to one line only.
     - Several invoices for one debit are said; merge them into one PDF first.
     - While PDFs are being assigned, „N buchen“ waits.
     - Amazon debits without a Beleg are asked of Claude only once their Beleg is there.
+  - **A Beleg is never lost, nor on two lines by mistake:**
+    - An uploaded Beleg is claimed at once, read or not: the same photo on a second line is refused,
+      with the line that has it. Only a PDF may go to a second line (one invoice paid in two
+      debits); Mado says so when it reads it.
+    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, with what was
+      read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
+      also a credit or a debit before the switch-over date. A receipt from Gmail is only taken off
+      the line; Gmail still has it.
+    - A page opened before the line changed can't replace or remove its Beleg; it says to load the
+      page again.
+    - A line's tick goes when its Beleg by hand comes, is read or is removed: it was given for what
+      the line was before.
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
     „Einnahmen“, with a note to book it in Bookamat as a reduction of the expense. A credit that
     names an order but is paid by someone else is not.
@@ -535,7 +549,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
   - **No migration:** a read is kept in `bank_lines.receipt_search.hand`, and a dropped PDF's read in
-    a `.read.json` file beside it in the inbox.
+    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from in a `.data.json`
+    file there, and in `receipt_search.hand.data` once it is on a line again.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7

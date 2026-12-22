@@ -524,6 +524,10 @@ export interface PhotoRead {
   vat_lines: { label: string; vat_percent: number; amount_gross: number }[]
   vat_unread: boolean            // a line's rate or amount was not readable: `vat_lines` lacks it
 }
+// What travels with a Beleg besides its read (Job 2): the lines it was removed from, which it never
+// goes back to by itself. Beside its file in the inbox (`<path>.data.json`), on the line in
+// receipt_search.hand; `sha256`: the file it belongs to. A field not known here is kept as it is.
+export interface ReceiptData { v: 1; sha256: string; not_lines: string[] }
 // A Beleg uploaded by hand or dropped on „Kontoauszug“ (D23), as Mado read it: valid only while `path` is the
 // line's receipt_path and the line has no Gmail receipt
 export interface BankLineHandRead {
@@ -535,6 +539,7 @@ export interface BankLineHandRead {
   // A photo's own facts. Not there: a PDF, or a file from before Mado read photos; null: tried, no
   // photo Mado reads
   photo?: PhotoRead | null
+  data?: ReceiptData | null
 }
 // A PDF of that list the owner attached („Anhängen“), with what was read of it
 // (lib/expenses/gmail-attach.ts withGmailCandidate)
