@@ -24,16 +24,21 @@ export function possibleTip(photo: PhotoRead, debit: number): boolean {
   return over > 2 && over * 4 <= cents(photo.bill)
 }
 
+const ratesSum = (photo: PhotoRead) => photo.vat_lines.reduce((s, l) => s + cents(l.amount_gross), 0) / 100
+// The rates read are not all of the bill, whatever the reader said: one is missing or misread
+const ratesMissing = (photo: PhotoRead) => photo.bill != null && !!photo.vat_lines.length && !same(ratesSum(photo), photo.bill)
+
 /**
  * Whether the owner must look at the photo before its debit is booked: several rates, a tip, a rate
- * not read, only a card slip, or a bill other than the debit (a tip, or something else in between).
- * Of a restaurant also a bill whose rates or total were not read: neither says there is one rate and
- * no tip.
+ * not read (also one only the sum shows: the rates read are not all of the bill), only a card slip, or
+ * a bill other than the debit (a tip, or something else in between). Of a restaurant also a bill whose
+ * rates or total were not read: neither says there is one rate and no tip.
  */
 export function photoAsks(photo: PhotoRead, debit: number): boolean {
   if (photo.card_slip_only || photo.vat_unread || photo.tip != null) return true
   if (new Set(photo.vat_lines.map(l => l.vat_percent)).size > 1) return true
   if (photo.is_restaurant && (photo.bill == null || !photo.vat_lines.length)) return true
+  if (ratesMissing(photo)) return true
   return photo.bill != null && !same(photo.bill, debit)
 }
 
@@ -111,17 +116,18 @@ export function splitRates({ bill, tip, paid, restaurant, lines }: RateValues, d
 }
 
 // Whether the photo leaves a split to decide: several rates, a tip (named, paid, or only in a
-// restaurant's debit; `goods`: without the bank's SPESEN), a rate not read, only a card slip. Not one
-// rate alone, nor a bill without USt: as one line it is booked right
+// restaurant's debit; `goods`: without the bank's SPESEN), a rate not read or missing, only a card
+// slip. Not one rate alone, nor a bill without USt: as one line it is booked right
 function splitDue(photo: PhotoRead, goods: number): boolean {
   if (photo.card_slip_only || photo.vat_unread) return true
   if (!photo.vat_lines.length) return photo.is_restaurant || photo.tip != null
+  if (ratesMissing(photo)) return true
   const rates = new Set(photo.vat_lines.map(l => l.vat_percent))
   if (![...rates].some(r => r > 0)) return false
-  const sum = photo.vat_lines.reduce((s, l) => s + cents(l.amount_gross), 0)
+  const sum = ratesSum(photo)
   return rates.size > 1 || photo.tip != null
-    || (photo.paid_total != null && Math.abs(cents(photo.paid_total) - sum) > 2)
-    || (photo.is_restaurant && cents(goods) - sum > 2)
+    || (photo.paid_total != null && !same(photo.paid_total, sum))
+    || (photo.is_restaurant && cents(goods) - cents(sum) > 2)
 }
 
 /**

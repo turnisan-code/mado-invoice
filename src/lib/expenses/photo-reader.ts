@@ -150,11 +150,14 @@ type VatLines = Pick<PhotoRead, 'vat_lines' | 'vat_unread'> & { tip: number | nu
 
 // The lines with a rate and a gross amount (one printed without its gross: net and VAT together);
 // one that lacks either is left out and said (`vat_unread`), so nobody takes the rest for the whole
-// bill. The first line called a tip, without a rate or at 0 %, is the tip.
+// bill. The first line called a tip, without a rate or at 0 %, is the tip. A rate printed with nothing
+// on it (many tills list every rate: „10 % 0,00“) is none of the bill's.
 function vatLinesOf(v: unknown): VatLines {
   const out: VatLines = { vat_lines: [], vat_unread: false, tip: null }
   let tipSeen = false
   for (const l of Array.isArray(v) ? v as Record<string, unknown>[] : []) {
+    const printed = [num(l.amount_gross), num(l.amount_net), num(l.amount_vat)]
+    if ((printed[0] === 0 || printed[1] === 0) && printed.every(x => !x)) continue
     const label = str(l.label) ?? ''
     const percent = num(l.vat_percent)
     const net = moneyOf(l.amount_net)

@@ -120,6 +120,18 @@ describe('photoFields — what is kept of the answer', () => {
     const summed = fields({ vat_lines: [FOOD, { ...DRINKS, amount_gross: null }] }).photo
     assert.deepEqual([summed.vat_lines[1].amount_gross, summed.vat_unread], [12.5, false])
   })
+  test('a rate printed with nothing on it is none of the bill’s; one with a figure, or a 0 % line without its amount, is no such', () => {
+    const lines = (l: Record<string, unknown>) => {
+      const { photo } = fields({ vat_lines: [{ ...FOOD, amount_gross: 40 }, { ...DRINKS, ...l }] })
+      return [photo.vat_lines.map(x => x.vat_percent), photo.vat_unread]
+    }
+    assert.deepEqual(lines({ amount_gross: 0, amount_net: 0, amount_vat: 0 }), [[10], false])
+    assert.deepEqual(lines({ amount_gross: null, amount_net: 0, amount_vat: 0 }), [[10], false])
+    assert.deepEqual(lines({ vat_percent: null, amount_gross: 0, amount_net: null, amount_vat: null }), [[10], false])
+    // misread, not empty: kept, so the bill is not taken for one of a single rate
+    assert.deepEqual(lines({ amount_gross: 0 }), [[10, 20], false])
+    assert.deepEqual(lines({ vat_percent: 0, amount_gross: null, amount_net: null, amount_vat: 0 }), [[10], true])
+  })
   test('a 0 % line called a tip is the tip, not a rate; „Pfand“ stays a line', () => {
     for (const vat_percent of [0, null]) {
       const r = fields({ vat_lines: [FOOD, DRINKS, { label: 'Trinkgeld (0 %)', vat_percent, amount_gross: 4, amount_net: null, amount_vat: null }] })

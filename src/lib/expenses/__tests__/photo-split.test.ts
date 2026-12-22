@@ -105,6 +105,11 @@ describe('a Buchungsregel’s row with a photo (Job 2)', () => {
   })
   test('a rate or amount not read; a restaurant’s bill without its rates, or without its total', () => {
     assert.equal(shown(40, reading({ vat_lines: [only(20), { ...only(10), vat_percent: null }] })).ticked, false)
+    // left out without a word: the one read is not all of the bill
+    assert.deepEqual(shown(40, reading({ vat_lines: [only(20, 30)] })), { ticked: false, status: 'needs_review', note: null })
+    assert.equal(shown(40, reading({ vat_lines: [only(20, 39.98)] })).ticked, true)
+    // printed with nothing on it, it is no rate of the bill's
+    assert.deepEqual(shown(40, reading({ vat_lines: [only(20), { ...only(10, 0), amount_net: 0, amount_vat: 0 }] })), { ticked: true, status: 'ready', note: null })
     assert.equal(shown(40, reading({ is_restaurant: true, vat_lines: [] })).ticked, false)
     assert.equal(shown(40, reading({ is_restaurant: true, amount: null })).ticked, false)
   })
@@ -233,6 +238,9 @@ describe('„So buchen“: the lines (splitRates, photoSplit)', () => {
     assert.deepEqual(offered(45, lunch({ tip: 4 })), ['sum', 44])
     // paid what was debited, but not with the tip it names
     assert.deepEqual(offered(45, lunch({ tip: 4, paid_total: 45 })), ['sum', 44])
+    // … of one rate too, in a shop too: another rate the reader left out
+    assert.deepEqual(offered(40, reading({ vat_lines: [only(20, 30)] })), ['sum', 30])
+    assert.deepEqual(offered(40, reading({ vat_lines: [only(0, 30)] })), ['sum', 30])
     // one rate too: more paid in a shop than its bill
     assert.deepEqual(offered(44, reading({ paid_total: 44 })), ['sum', 40])
     // less paid than billed: a voucher, no tip

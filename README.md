@@ -520,7 +520,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     fails, the original is kept, not read.
     - A Buchungsregel's row with a photo is „Bereit“ only if the photo shows nothing but the rule's
       rate and its total is the debit. Several rates, a tip (also one only the debit shows, up to
-      25 % above a restaurant's bill), a rate not read, only a card slip or a photo not read: „Prüfen“.
+      25 % above a restaurant's bill), a rate not read (or rates that don't add up to the bill),
+      only a card slip or a photo not read: „Prüfen“. A rate printed with 0,00 is none.
     - **„So buchen: Speisen 10 % 27,50 · Getränke 20 % 12,50 · Trinkgeld 4,00“** books such a bill
       as split lines: one per VAT rate on „Vorsteuer Inland“, the tip at 0 % on „Keine Vorsteuer“,
       each with the Steuerkonto's 50 % / 100 %. The lines make up the debit exactly. Your tap ticks
