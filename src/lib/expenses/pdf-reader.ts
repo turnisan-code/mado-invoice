@@ -2,7 +2,8 @@
 // in Gmail for what proves it is a debit's receipt — its total, the amount due, the currency (and
 // the total when it is another currency), the invoice number and date, the seller's UID and what
 // the document is. Ported from Bookmatic's lib/ai-extractor.ts (475072f: pdfInvoicePrompt,
-// pdfInvoiceFields, extractPdfInvoiceData); the receipt-photo reader there is Job 2's (item 10).
+// pdfInvoiceFields, extractPdfInvoiceData); the receipt-photo reader there is photo-reader.ts (Job 2),
+// which asks its own request and shares the client, the answer's checks and the field cleaners.
 //
 // What changed on the way: the free-text JSON of Haiku 4.5 is now a structured output (the
 // answer's shape is the schema below), Opus 5.6 thinks at low effort (its thinking cannot be
@@ -59,6 +60,9 @@ export const PDF_READER_ANSWER = z.object({
   document_type: z.string().describe(`One of: ${DOCUMENT_TYPES.join(', ')}`).nullable(),
 })
 
+// What the document itself is, as both readers ask it
+export const DOCUMENT_TYPE_ASK = '"document_type": what the document itself is: "invoice" (Rechnung), "receipt" (Quittung, Kassenbon, payment receipt), "credit_note" (Gutschrift, Storno, credit note, refund), "order_confirmation" (Bestellbestätigung), "reminder" (Mahnung, Zahlungserinnerung), "delivery_note" (Lieferschein), "quote" (Angebot, Kostenvoranschlag) or "other"'
+
 // What the reader asks. Its UID is the seller's, its Austrian one when it prints several, never
 // the buyer's — whose own UID is named (the owner's, from Einstellungen). The amount due proves an
 // invoice as much as its total (a debit of the Zahlbetrag after a credit); an invoice that only
@@ -71,7 +75,7 @@ export function pdfInvoicePrompt(ownVatin: string = OWN_VATIN): string {
   "currency": the ISO 4217 code of that total, e.g. EUR, USD, GBP, or null if not shown
   "amount_due": the amount charged or still to pay as printed (Zahlbetrag, Amount paid, Amount due) as a number when it differs from the gross total, else null
   "vatin": the SELLER's VAT ID exactly as printed (e.g. ATU12345678, DE123456789); if the seller prints several, its Austrian one (ATU…); never the buyer's; null if none
-  "document_type": what the document itself is: "invoice" (Rechnung), "receipt" (Quittung, Kassenbon, payment receipt), "credit_note" (Gutschrift, Storno, credit note, refund), "order_confirmation" (Bestellbestätigung), "reminder" (Mahnung, Zahlungserinnerung), "delivery_note" (Lieferschein), "quote" (Angebot, Kostenvoranschlag) or "other"
+  ${DOCUMENT_TYPE_ASK}
 ${ownVatin ? `The buyer's own VAT ID ${ownVatin} is printed on many invoices (next to "Rechnung an", "Kunde", "Leistungsempfänger", "Ihre UID"): it is never the seller's "vatin".\n` : ''}An invoice that only mentions a credit, a refund or a cancellation is still an "invoice".`
 }
 
@@ -90,24 +94,24 @@ export class ReceiptUnreadableError extends Error {
 
 // The schema holds numbers and strings; anything that isn't one plainly is left out rather than
 // guessed, as the free-text answers were read before
-const num = (v: unknown): number | null => {
+export const num = (v: unknown): number | null => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null
   if (typeof v !== 'string') return null
   const s = v.replace(/[\s%€]/g, '').replace(',', '.')
   return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null
 }
-const str = (v: unknown): string | null => {
+export const str = (v: unknown): string | null => {
   if (typeof v === 'number' && Number.isFinite(v)) return String(v)
   return typeof v === 'string' && v.trim() && !/^null$/i.test(v.trim()) ? v.trim() : null
 }
-const isoDate = (v: unknown): string | null => {
+export const isoDate = (v: unknown): string | null => {
   const s = str(v)
   if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null
   const d = new Date(`${s}T00:00:00Z`)
   return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : null
 }
 // One of DOCUMENT_TYPES as asked (any case, spaces around); anything else is not known
-const documentTypeOf = (v: unknown): DocumentType | null => {
+export const documentTypeOf = (v: unknown): DocumentType | null => {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : ''
   return DOCUMENT_TYPES.find(t => t === s) ?? null
 }
@@ -168,15 +172,16 @@ export type PdfReaderMessages = {
 export { pdfReaderConfigured } from './reader-config'
 
 let client: Anthropic | null = null
+export const readerClient = (): Anthropic => (client ??= new Anthropic())
 const sdkMessages = (): PdfReaderMessages => ({
-  create: (body, options) => {
-    client ??= new Anthropic()
-    return client.beta.messages.create(body, options) as PromiseLike<ReaderAnswer>
-  },
+  create: (body, options) => readerClient().beta.messages.create(body, options) as PromiseLike<ReaderAnswer>,
 })
 
-// The answer as the schema holds it, or why it can't be used: how it ended first, then its text
-export function readerAnswer(msg: ReaderAnswer): Record<string, unknown> {
+// The answer as the schema holds it (the PDF reader's; the photo reader gives its own), or why it
+// can't be used: how it ended first, then its text
+export function readerAnswer(
+  msg: ReaderAnswer, schema: { safeParse(v: unknown): { success: boolean; data?: unknown } } = PDF_READER_ANSWER,
+): Record<string, unknown> {
   if (msg.stop_reason === 'refusal') throw new ReceiptUnreadableError('Claude hat das Lesen abgelehnt')
   if (msg.stop_reason === SCHEMA_FAILED) throw new ReceiptUnreadableError(SCHEMA_FAILED_TEXT)
   if (msg.stop_reason !== 'end_turn') {
@@ -191,7 +196,7 @@ export function readerAnswer(msg: ReaderAnswer): Record<string, unknown> {
   } catch {
     throw new ReceiptUnreadableError('keine gültige Antwort der KI')
   }
-  const out = PDF_READER_ANSWER.safeParse(json)
+  const out = schema.safeParse(json)
   if (!out.success) throw new ReceiptUnreadableError('keine gültige Antwort der KI')
   return out.data as Record<string, unknown>
 }

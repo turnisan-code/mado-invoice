@@ -7,6 +7,7 @@ import './owner'
 // Synthetic answers only.
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import {
   DOCUMENT_TYPES, FALLBACK_BETA, PDF_READER_MAX_TOKENS, PDF_READER_MODEL, STRUCTURED_OUTPUTS_BETA, ReceiptUnreadableError, pdfInvoiceFields, pdfInvoicePrompt,
@@ -100,6 +101,10 @@ const PARSED = { date: '2026-07-15', invoice_number: '910000000123', amount: 25.
 const ok = (parsed: unknown = PARSED): ReaderAnswer => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(parsed) }] })
 
 describe('readPdfInvoice — one read by Claude Opus 5.6 (D3a)', () => {
+  test('the photo reader beside it changed nothing here: the body of a PDF read is byte for byte the one before it', () => {
+    const body = JSON.stringify(readerRequest('JVBERg==', 'ATU00000000'))
+    assert.equal(createHash('sha256').update(body).digest('hex'), '9808cf10988cb62f08084bc828b0b9e9b415d35e3d53e7a6cc7122cce1221a1f')
+  })
   test('the request: Opus 5.6 at low effort, the answer held to the schema, the refusal fallback opted in; the PDF as a document, then the prompt with the owner’s UID', async () => {
     const { messages, calls } = standIn(ok())
     await readPdfInvoice(PDF, { ownVatin: 'ATU00000000' }, messages)
