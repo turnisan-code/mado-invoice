@@ -191,6 +191,10 @@ describe('classifyExpense — one classification by Claude Opus 5.6 (PR 9c)', ()
     assert.ok(hinted && 'suggestion' in hinted && hinted.suggestion)
     assert.match(hinted.suggestion.reasoning, /^⚠ Lieferantensitz weicht ab: hinterlegt „AT", KI erkannte „US"/)
   })
+  test('D25 review: the JSON from the last text block', async () => {
+    const two: ClassifierResponse = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Hier ist die Antwort:' }, { type: 'thinking' }, { type: 'text', text: JSON.stringify(ANSWER) }] }
+    assert.deepEqual(readClassifierResponse(two), ANSWER)
+  })
   test('skip: no suggestion, Claude’s answer kept — no error', async () => {
     const skipped = { ...ANSWER, cost_account_id: null, purchasetax_account_id: null, skip: true }
     assert.deepEqual(await classifyExpense(INPUT, {}, standIn(ok(skipped)).messages), { suggestion: null, answer: skipped, model: 'claude-opus-5-6' })

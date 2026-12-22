@@ -27,7 +27,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { EasybankTransaction } from './types'
-import { withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
+import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA, type ReaderAnswer } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { OWNER_NAME, promptCsvFields } from './own-transfer'
@@ -269,7 +269,7 @@ export function incomeAnswer(msg: ReaderAnswer): IncomeAnswer {
       ? 'Antwort der KI abgeschnitten'
       : `Antwort der KI unvollständig (${msg.stop_reason ?? 'ohne Grund'})`))
   }
-  const text = (msg.content ?? []).map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
+  const text = answerText(msg.content)
   let json: unknown
   try {
     json = JSON.parse(text)
@@ -283,10 +283,11 @@ export function incomeAnswer(msg: ReaderAnswer): IncomeAnswer {
 
 // What one classification gives the row: the answer as it came (to keep: its checks run again
 // on it whenever the row is built, lib/expenses/income-guards.ts incomeOutcomeOf) with the
-// checked suggestion — always „Prüfen“ — or none when it said the credit is not bookable; or the
-// row message of a failure. Either way the row's note.
+// checked suggestion — always „Prüfen“ — or none when it said the credit is not bookable, and the
+// model that gave it (D25 review: a refusal fallback's own, as for an expense); or the row message
+// of a failure. Either way the row's note.
 export type IncomeClassification =
-  | (IncomeOutcome & { answer: IncomeAnswer })
+  | (IncomeOutcome & { answer: IncomeAnswer; model: string })
   | { error: string; status: 'unknown'; note: string | null }
 
 /**
@@ -306,11 +307,14 @@ export async function classifyIncome(
     ({ error, status: 'unknown', note: unsuggestedIncomeNote(input.tx, input.vendors) })
   if (incomeListsMissing(input.lists)) return failed(INCOME_LISTS_MISSING)
   let answer: IncomeAnswer
+  let model: string
   try {
     const request = incomeClassifierRequest(input, { ownerName, ownVatin })
-    answer = incomeAnswer(await withSchemaRetry(options => messages.create(request, options), call))
+    const msg = await withSchemaRetry(options => messages.create(request, options), call)
+    answer = incomeAnswer(msg)
+    model = msg.model || INCOME_CLASSIFIER_MODEL
   } catch (e) {
     return failed(call.signal?.aborted ? CLASSIFIER_TIME_NOTE : e instanceof IncomeClassifierError ? e.message : incomeFailedNote(e))
   }
-  return { answer, ...incomeOutcomeOf(answer, input) }
+  return { answer, model, ...incomeOutcomeOf(answer, input) }
 }

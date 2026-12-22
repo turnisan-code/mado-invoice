@@ -37,7 +37,7 @@ All keys are listed in `.env.example`; on Vercel set the same keys in the projec
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Bypasses RLS for the client portal, the two crons and the Claude connector (its sign-in at consent, OAuth codes and tokens, connections and request log; Claude's own queries run as the owner under RLS). |
 | `CRON_SECRET` | Bearer token Vercel Cron sends; both cron routes refuse to run without it. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client for Gmail (sending, and reading the Belege of the statement's debits) and the Drive archive. |
-| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line or dropped under „Belege ablegen“ (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs the key's Anthropic organization to keep API data for 30 days: under zero data retention every read and KI-Vorschlag fails. |
+| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line or dropped under „Belege ablegen“ (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs 30-day data retention on the key's Anthropic organization and workspace: under zero data retention every read and KI-Vorschlag fails (HTTP 400), unless Anthropic has authorized the organization for Opus 5.6. |
 | `NEXT_PUBLIC_APP_URL` | Public origin, no trailing slash (`http://localhost:3000` locally). Builds the OAuth redirect, links in emails and the Claude connector's URLs. |
 | `MCP_SECRET` | Server only. Secret of the Claude connector, at least 32 random bytes in base64 (`openssl rand -base64 48`). Changing it disconnects Claude. |
 
@@ -418,12 +418,15 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
 
   The upload's privacy note says so (in full behind „Datenschutz“ in the file card).
 - **Model (D25):** Claude Opus 5.6 at low effort, for the KI-Vorschläge and the PDF reader alike
-  (`CLASSIFIER_MODEL`, `INCOME_CLASSIFIER_MODEL`, `PDF_READER_MODEL`). An answer that never matched
-  its schema („schema_enforcement_failed“) is asked once more, within the time the call was given
-  (`src/lib/expenses/ai-call.ts` `withSchemaRetry`: no second try when the caller allows no retry
-  or less than 5 s is left). If that misses too, the line says „… Antwort der KI passte nicht zum
-  Format“; a failed ask is asked again by itself like any other. A suggestion asked before keeps
-  the model that gave it.
+  (`CLASSIFIER_MODEL`, `INCOME_CLASSIFIER_MODEL`, `PDF_READER_MODEL`), with the token limits set for
+  Opus 5.5. An answer that never matched its schema („schema_enforcement_failed“) is asked once
+  more, within the time the call was given and by its route's or Analyse's deadline
+  (`src/lib/expenses/ai-call.ts` `withSchemaRetry`: no second try when the caller allows no retry or
+  less than 5 s is left, 15 s for a PDF read in Analyse). The JSON is read from the answer's last
+  text block. A KI-Vorschlag that misses again says „KI-Vorschlag nicht lesbar — Antwort der KI
+  passte nicht zum Format“ and is asked again by itself like any failed ask; a PDF read that misses
+  again is „nicht lesbar“ like any other failed read. Each suggestion keeps the model that gave it
+  (with the refusal fallback, the fallback's own, for credits too); one asked before keeps its own.
 - **Past bookings as examples:**
   - **Which ones:** from the last 12 months, the newest first. Mado asks each year's books those
     months touch for their newest bookings, the newest year first, until it has 50 for a debit or

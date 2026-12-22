@@ -489,9 +489,22 @@ describe('classifyIncome — a good answer through Bookmatic’s checks in their
     assert.deepEqual([r.suggestion.revenue_account_id, r.suggestion.vat_account_id, r.suggestion.certainty], [PRIVAT.id, KEINE_UST.id, 'niedrig'])
     assert.match(r.suggestion.reasoning, /^⚠ Als Privateinlage eingestuft/)
   })
+  test('D25 review: the model that gave the answer — a refusal fallback’s own; none said: Opus 5.6', async () => {
+    const fallback: ReaderAnswer = { ...ok(), model: 'claude-opus-5-5' }
+    const r = await classifyIncome(input(), {}, standIn(fallback).messages)
+    assert.ok(!('error' in r))
+    assert.equal(r.model, 'claude-opus-5-5')
+    const own = await classifyIncome(input(), {}, standIn(ok()).messages)
+    assert.ok(!('error' in own))
+    assert.equal(own.model, INCOME_CLASSIFIER_MODEL)
+  })
+  test('D25 review: the JSON from the last text block', async () => {
+    const two: ReaderAnswer = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Hier ist die Antwort:' }, { type: 'text', text: JSON.stringify(ANSWER) }] }
+    assert.deepEqual(incomeAnswer(two), ANSWER)
+  })
   test('skip: no suggestion, „Nicht erkannt“ — the row’s questions still asked', async () => {
     const r = await classify(NO_NUMBER, answer({ skip: true }))
-    assert.deepEqual(r, { answer: answer({ skip: true }), suggestion: null, status: 'unknown', note: NO_NUMBER_MADO_NOTE })
+    assert.deepEqual(r, { answer: answer({ skip: true }), model: 'claude-opus-5-6', suggestion: null, status: 'unknown', note: NO_NUMBER_MADO_NOTE })
   })
 })
 

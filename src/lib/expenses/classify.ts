@@ -441,7 +441,7 @@ export async function classifyLine(
       const r = await deps.income(input, call)
       answer = 'error' in r
         ? { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: null, error: signal.aborted ? CLASSIFY_TEXT.timeout : r.error }
-        : { kind: 'income', model: INCOME_CLASSIFIER_MODEL, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
+        : { kind: 'income', model: r.model, at, inputs, answer: r.answer as Record<string, unknown>, error: null }
     }
     // A failure counts the asks of the line that failed in a row (`auto` stops after three)
     if (answer.error) answer.attempts = failedAttempts(line.ai_answer?.kind === answer.kind ? line.ai_answer : null) + 1

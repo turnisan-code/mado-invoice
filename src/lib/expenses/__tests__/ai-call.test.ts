@@ -2,7 +2,7 @@ import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import Anthropic from '@anthropic-ai/sdk'
-import { aiRequestOptions, schemaRetryOptions, untilAborted, withSchemaRetry, SCHEMA_FAILED, SCHEMA_RETRY_MIN_MS, type AiCallOptions } from '../ai-call'
+import { aiRequestOptions, answerText, schemaRetryOptions, untilAborted, withSchemaRetry, SCHEMA_FAILED, SCHEMA_RETRY_MIN_MS, type AiCallOptions } from '../ai-call'
 import { readPdfInvoice, type PdfReaderMessages } from '../pdf-reader'
 
 // The time an AI call with a deadline gets (Bookmatic's PR „Job 1 fixes“ § 3.2, ported for
@@ -179,6 +179,31 @@ describe('D25: withSchemaRetry — an answer that missed its schema, asked once 
     assert.deepEqual(schemaRetryOptions({}, 0), {})
     assert.deepEqual(schemaRetryOptions({ maxRetries: 2 }, 10_000), { maxRetries: 1 })
   })
+  test('D25 review: within the caller’s deadline (withinMs) when that is less, and at least the caller’s tryMinMs', () => {
+    // the classify route with 45 s left: 2 × 30 s allowed, 42 s by the deadline
+    const call = { timeoutMs: 30_000, maxRetries: 1, withinMs: 42_000 }
+    assert.deepEqual(schemaRetryOptions(call, 30_000), { ...call, timeoutMs: 12_000, maxRetries: 0 })
+    assert.equal(schemaRetryOptions(call, 42_000 - SCHEMA_RETRY_MIN_MS + 1), null)
+    // withinMs more than the timeouts allow: the timeouts
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 20_000, maxRetries: 1, withinMs: 50_000 }, 30_000), { timeoutMs: 10_000, maxRetries: 0, withinMs: 50_000 })
+    // withinMs alone: what it leaves, no retries of its own
+    assert.deepEqual(schemaRetryOptions({ withinMs: 50_000 }, 20_000), { timeoutMs: 30_000, maxRetries: 0, withinMs: 50_000 })
+    // a read in Analyse: a try gets 15 s at least; a tryMinMs under 5 s still leaves 5 s
+    assert.equal(schemaRetryOptions({ timeoutMs: 20_000, maxRetries: 1, tryMinMs: 15_000 }, 25_001), null)
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 20_000, maxRetries: 1, tryMinMs: 15_000 }, 25_000), { timeoutMs: 15_000, maxRetries: 0, tryMinMs: 15_000 })
+    assert.equal(schemaRetryOptions({ timeoutMs: 20_000, maxRetries: 1, tryMinMs: 1_000 }, 36_000), null)
+    // no time known to be spent (a clock gone wrong): no second try, never one without a timeout
+    assert.equal(schemaRetryOptions({ timeoutMs: 20_000, maxRetries: 1 }, NaN), null)
+    assert.equal(schemaRetryOptions({ withinMs: 50_000 }, NaN), null)
+    // the least a try gets, of its own timeout: a 10 s timeout never makes a try of 15 s
+    assert.equal(schemaRetryOptions({ timeoutMs: 10_000, maxRetries: 2, tryMinMs: 15_000 }, 0), null)
+    assert.equal(schemaRetryOptions({ timeoutMs: 4_000, maxRetries: 2 }, 0), null)
+    // a timeout past any clock: no number left, so no second try (never one without a timeout)
+    assert.equal(schemaRetryOptions({ timeoutMs: 1e308, maxRetries: 1 }, NaN), null)
+    assert.equal(schemaRetryOptions({ timeoutMs: 1e308, maxRetries: 1 }, Infinity), null)
+    // neither goes to the SDK
+    assert.deepEqual(aiRequestOptions({ timeoutMs: 20_000, maxRetries: 0, withinMs: 40_000, tryMinMs: 15_000 }), { timeout: 20_000, maxRetries: 0 })
+  })
 
   const done = { stop_reason: 'end_turn' }
   const missed = { stop_reason: SCHEMA_FAILED }
@@ -231,5 +256,27 @@ describe('D25: withSchemaRetry — an answer that missed its schema, asked once 
     }
     await assert.rejects(withSchemaRetry(aborting, { timeoutMs: 30_000, maxRetries: 1, signal: controller.signal }), { name: 'AbortError' })
     assert.equal(tries, 2)
+  })
+  test('D25 review: a signal that aborted as the first answer came: that answer, never a second try', async () => {
+    // A signal that turns aborted once the answer is in, without telling its listeners: the moment
+    // between the answer and the check
+    const signal = { aborted: false, addEventListener() {}, removeEventListener() {} } as unknown as AbortSignal
+    let tries = 0
+    const send = () => {
+      tries += 1
+      const answer = Promise.resolve(missed)
+      void answer.then(() => { (signal as { aborted: boolean }).aborted = true })
+      return answer
+    }
+    assert.deepEqual(await withSchemaRetry(send, { timeoutMs: 30_000, maxRetries: 1, signal }), missed)
+    assert.equal(tries, 1)
+  })
+  test('D25 review: answerText — the last text block, where the JSON is; none: empty', () => {
+    assert.equal(answerText([{ type: 'thinking' }, { type: 'text', text: '{"a":1}' }]), '{"a":1}')
+    assert.equal(answerText([{ type: 'text', text: 'Vorab' }, { type: 'thinking' }, { type: 'text', text: '{"a":2}' }]), '{"a":2}')
+    assert.equal(answerText([{ type: 'thinking' }]), '')
+    assert.equal(answerText([]), '')
+    assert.equal(answerText(null), '')
+    assert.equal(answerText([{ type: 'text' }]), '')
   })
 })

@@ -28,7 +28,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { AiSuggestion, BookamatAccounts, EasybankTransaction, Vendor } from './types'
-import { withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
+import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { isPurchaseTaxAccount, isSalesTaxAccount, type TaxAccountLike } from './tax-accounts'
@@ -702,7 +702,7 @@ export function readClassifierResponse(msg: ClassifierResponse): ExpenseAnswer {
       ? 'Antwort der KI abgeschnitten'
       : `Antwort der KI unvollständig (${msg.stop_reason ?? 'ohne Grund'})`)
   }
-  const text = (msg.content ?? []).map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
+  const text = answerText(msg.content)
   let json: unknown
   try {
     json = JSON.parse(text)

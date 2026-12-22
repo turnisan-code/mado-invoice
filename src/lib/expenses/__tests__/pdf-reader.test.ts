@@ -163,6 +163,10 @@ describe('readPdfInvoice — one read by Claude Opus 5.6 (D3a)', () => {
       e instanceof ReceiptUnreadableError && /passte nicht zum Format/.test((e as Error).message))
     assert.equal(once.calls.length, 1)
   })
+  test('D25 review: the JSON from the last text block', async () => {
+    const two: ReaderAnswer = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Hier ist die Antwort:' }, { type: 'text', text: JSON.stringify(PARSED) }] }
+    assert.equal((await readPdfInvoice(PDF, {}, standIn(two).messages)).amount, 25.2)
+  })
   test('answers what pdfInvoiceFields reads', async () => {
     assert.deepEqual(await readPdfInvoice(PDF, {}, standIn(ok()).messages), {
       date: '2026-07-15', invoice_number: '910000000123', amount: 25.2, currency: 'EUR', vatin: null,

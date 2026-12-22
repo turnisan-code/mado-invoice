@@ -4,7 +4,17 @@ import type Anthropic from '@anthropic-ai/sdk'
 // request may take, how often the SDK may send it again, and the signal that aborts it.
 // The SDK sends a request that timed out again, so one call can take timeoutMs ×
 // (maxRetries + 1), plus the pauses between; an aborted call is never sent again.
-export type AiCallOptions = { timeoutMs?: number; maxRetries?: number; signal?: AbortSignal }
+export type AiCallOptions = {
+  timeoutMs?: number
+  maxRetries?: number
+  signal?: AbortSignal
+  // D25 review: the time the whole call has from its start by the caller's deadline, when that
+  // is less than timeoutMs × (maxRetries + 1) — a second try after a schema miss (withSchemaRetry)
+  // stays within it; and the least time such a try may get (never under SCHEMA_RETRY_MIN_MS).
+  // Neither goes to the SDK.
+  withinMs?: number
+  tryMinMs?: number
+}
 
 // The SDK's request options for them, only those given: the SDK refuses `timeout:
 // undefined` („timeout must be an integer“), and with a negative or fractional maxRetries
@@ -53,21 +63,29 @@ export const SCHEMA_RETRY_MIN_MS = 5_000
 /**
  * D25: the options of a second try after an answer missed its schema, within the time the
  * caller gave the call — or null when that allows none. The options allow timeoutMs ×
- * (maxRetries + 1) in all (the SDK's 2 retries when none are given), so the second try gets
- * what the first left of that, at most one request's timeout, and no retries of its own. None
- * when the caller allows no retry (maxRetries 0) or less than SCHEMA_RETRY_MIN_MS is left. No
- * timeout given: the second try is sent as the first, with one retry less when retries were
- * given.
+ * (maxRetries + 1) in all (the SDK's 2 retries when none are given), or withinMs when that is
+ * less, so the second try gets what the first left of that, at most one request's timeout, and
+ * no retries of its own. None when the caller allows no retry (maxRetries 0) or that try would
+ * get less than SCHEMA_RETRY_MIN_MS (or the caller's tryMinMs). Neither a timeout nor withinMs given:
+ * the second try is sent as the first, with one retry less when retries were given.
  */
 export function schemaRetryOptions(opts: AiCallOptions, spentMs: number): AiCallOptions | null {
-  const retries = opts.maxRetries != null && Number.isFinite(opts.maxRetries) ? Math.max(0, Math.floor(opts.maxRetries)) : null
+  const retries = given(opts.maxRetries) ? Math.max(0, Math.floor(opts.maxRetries)) : null
   if (retries === 0) return null
-  const timeout = opts.timeoutMs != null && Number.isFinite(opts.timeoutMs) ? Math.max(1, Math.round(opts.timeoutMs)) : null
-  if (timeout === null) return retries === null ? { ...opts } : { ...opts, maxRetries: retries - 1 }
-  const left = timeout * ((retries ?? 2) + 1) - Math.max(0, spentMs)
-  if (left < SCHEMA_RETRY_MIN_MS) return null
-  return { ...opts, timeoutMs: Math.min(timeout, left), maxRetries: 0 }
+  const timeout = given(opts.timeoutMs) ? Math.max(1, Math.round(opts.timeoutMs)) : null
+  // A clock that read nothing usable: no time is known to be left
+  const spent = Number.isFinite(spentMs) ? Math.max(0, spentMs) : Infinity
+  const left = Math.min(
+    timeout === null ? Infinity : timeout * ((retries ?? 2) + 1) - spent,
+    given(opts.withinMs) ? opts.withinMs - spent : Infinity,
+  )
+  if (left === Infinity) return retries === null ? { ...opts } : { ...opts, maxRetries: retries - 1 }
+  // The try's own time, at least the least a try gets (no number — a timeout past any clock — none)
+  const tryMs = Math.min(timeout ?? left, left)
+  if (!(tryMs >= Math.max(SCHEMA_RETRY_MIN_MS, given(opts.tryMinMs) ? opts.tryMinMs : 0))) return null
+  return { ...opts, timeoutMs: tryMs, maxRetries: 0 }
 }
+const given = (n: number | undefined): n is number => n != null && Number.isFinite(n)
 
 /**
  * D25: one AI call as `send` makes it (with the request options it is given), sent once more
@@ -91,6 +109,13 @@ export async function withSchemaRetry<R extends { stop_reason: string | null }>(
     if (opts.signal?.aborted) throw e
     return first
   }
+}
+
+// D25 review: the text of an answer held to a schema — its last text block, where the JSON is
+// (the reference for structured outputs on Opus 5.6); none: ''
+export function answerText(content: readonly { type: string; text?: string }[] | null | undefined): string {
+  const blocks = (content ?? []).filter(b => b.type === 'text')
+  return blocks.length ? blocks[blocks.length - 1].text ?? '' : ''
 }
 
 // The SDK call the readers and the classifiers make: their client's `messages`. Tests pass

@@ -15,7 +15,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
-import { withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
+import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { isForeignCurrency } from './vat-origin'
 import { OWN_VATIN } from './vatin'
 
@@ -156,8 +156,9 @@ export function readerRequest(pdfBase64: string, ownVatin: string = OWN_VATIN) {
 }
 
 export type ReaderRequest = ReturnType<typeof readerRequest>
-// What a read gets back: how it ended and its content
-export type ReaderAnswer = { stop_reason: string | null; content?: readonly { type: string; text?: string }[] | null }
+// What a read gets back: how it ended and its content; and the model that gave it (with the
+// refusal fallback, the fallback's own)
+export type ReaderAnswer = { stop_reason: string | null; content?: readonly { type: string; text?: string }[] | null; model?: string }
 // The SDK's beta messages API as the reader calls it; tests pass a stand-in, so nothing reaches
 // the network
 export type PdfReaderMessages = {
@@ -183,7 +184,7 @@ export function readerAnswer(msg: ReaderAnswer): Record<string, unknown> {
       ? 'Antwort der KI abgeschnitten'
       : `Antwort der KI unvollständig (${msg.stop_reason ?? 'ohne Grund'})`)
   }
-  const text = (msg.content ?? []).map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
+  const text = answerText(msg.content)
   let json: unknown
   try {
     json = JSON.parse(text)

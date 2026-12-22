@@ -822,6 +822,9 @@ describe('wiring: „Beleg lesen“ (D23)', () => {
     assert.match(deps, /const ATTACH_READ = \{ timeoutMs: 20_000, maxRetries: 1 \}\n/)
     assert.match(deps, /export const ATTACH_DEADLINE_MS = 50_000\n/)
     assert.doesNotMatch(deps, /\.download\(/)
-    assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, \{ \.\.\.ATTACH_READ, signal, ownVatin: settings\.uid_number \?\? '' \}\) : Promise\.resolve\(null\)\)/)
+    assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, attachRead\(signal, until, settings\.uid_number \?\? ''\)\) : Promise\.resolve\(null\)\)/)
+    // D25 review: a second try after a schema miss ends by the route's 50 s, counted from the deps' making
+    assert.match(deps, /const attachRead = \(signal: AbortSignal, until: number, ownVatin: string\) =>\n\s+\(\{ \.\.\.ATTACH_READ, signal, withinMs: until - Date\.now\(\), ownVatin \}\)\n/)
+    assert.equal(deps.match(/const until = Date\.now\(\) \+ ATTACH_DEADLINE_MS\n/g)?.length, 2)
   })
 })
