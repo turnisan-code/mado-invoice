@@ -1,5 +1,5 @@
 import './owner'
-// The income classifier of PR 9c (Claude Opus 5.5) without an API call: the prompt (Bookmatic's,
+// The income classifier of PR 9c (Claude Opus 5.6) without an API call: the prompt (Bookmatic's,
 // with the owner from Einstellungen and PR 105's made-up example), the fix of Bookmatic's audit
 // P2-10 (only Ertragskonten, each with its own Umsatzsteuerkonten, never a Vorsteuerkonto), the
 // request (structured output, low effort, the refusal fallback, the cached system part), the
@@ -94,7 +94,7 @@ const ANSWER = {
 }
 type Answer = typeof ANSWER
 const answer = (over: Partial<Answer> = {}): Answer => ({ ...ANSWER, ...over })
-// Opus 5.5 thinks before it answers: the thinking block (empty, as the API sends it) comes first
+// Opus 5.6 thinks before it answers: the thinking block (empty, as the API sends it) comes first
 const ok = (a: unknown = ANSWER): ReaderAnswer => ({ stop_reason: 'end_turn', content: [{ type: 'thinking' }, { type: 'text', text: JSON.stringify(a) }] })
 
 // A stand-in for the SDK's beta messages API: each call's body and request options kept; it
@@ -284,13 +284,13 @@ describe('P2-10 — only Ertragskonten, each with its own Umsatzsteuerkonten (sa
 
 // ─── The request ─────────────────────────────────────────────────────────────
 
-describe('the request — Opus 5.5, structured output, the refusal fallback, the cached system part', () => {
+describe('the request — Opus 5.6, structured output, the refusal fallback, the cached system part', () => {
   test('model, max tokens, betas, fallbacks, low effort, the schema; no prefill, no sampling parameters', async () => {
     const { messages, calls } = standIn(ok())
     await classifyIncome(input(), {}, messages)
     const [{ body }] = calls
-    assert.equal(body.model, 'claude-opus-5-5')
-    assert.equal(INCOME_CLASSIFIER_MODEL, 'claude-opus-5-5')
+    assert.equal(body.model, 'claude-opus-5-6')
+    assert.equal(INCOME_CLASSIFIER_MODEL, 'claude-opus-5-6')
     assert.equal(body.max_tokens, INCOME_CLASSIFIER_MAX_TOKENS)
     assert.deepEqual(body.betas, ['server-side-fallback-2026-07-01', 'structured-outputs-2025-12-15'])
     assert.equal(body.fallbacks, 'default')
@@ -355,6 +355,22 @@ describe('the request — Opus 5.5, structured output, the refusal fallback, the
     await classifyIncome(input(), {}, plain.messages)
     assert.deepEqual(plain.calls.map(c => c.options), [undefined])
   })
+  test('D25: an answer that never matched the schema is asked once more within the call’s time, and the second answer used; not when the caller allows no retry', async () => {
+    const signal = new AbortController().signal
+    const missed: ReaderAnswer = { stop_reason: 'schema_enforcement_failed', content: [{ type: 'thinking' }] }
+    const twice = standIn(missed, ok())
+    const r = await classifyIncome(input(), { timeoutMs: 30_000, maxRetries: 1, signal }, twice.messages)
+    assert.ok(!('error' in r), JSON.stringify(r))
+    assert.deepEqual(r.answer, ANSWER)
+    assert.equal(twice.calls.length, 2)
+    assert.deepEqual(twice.calls[1].body, twice.calls[0].body)
+    assert.deepEqual(twice.calls.map(c => c.options), [{ timeout: 30_000, maxRetries: 1, signal }, { timeout: 30_000, maxRetries: 0, signal }])
+    const once = standIn(missed, ok())
+    const failed = await classifyIncome(input(), { timeoutMs: 20_000, maxRetries: 0, signal }, once.messages)
+    assert.ok('error' in failed)
+    assert.equal(failed.error, 'KI-Vorschlag nicht lesbar — Antwort der KI passte nicht zum Format')
+    assert.equal(once.calls.length, 1)
+  })
 })
 
 // ─── Failures ────────────────────────────────────────────────────────────────
@@ -365,6 +381,8 @@ describe('failures — never a throw: the row’s message, no suggestion, „Nic
       [{ stop_reason: 'refusal', content: [{ type: 'text', text: 'Das kann ich nicht einordnen.' }] }, 'KI-Vorschlag nicht lesbar — Claude hat die Einordnung abgelehnt'],
       [{ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"revenue_account_id": 381' }] }, 'KI-Vorschlag nicht lesbar — Antwort der KI abgeschnitten'],
       [{ stop_reason: 'pause_turn', content: [] }, 'KI-Vorschlag nicht lesbar — Antwort der KI unvollständig (pause_turn)'],
+      // D25: an answer that never matched the schema (asked once more first: the same again)
+      [{ stop_reason: 'schema_enforcement_failed', content: [{ type: 'thinking' }] }, 'KI-Vorschlag nicht lesbar — Antwort der KI passte nicht zum Format'],
       [{ stop_reason: null }, 'KI-Vorschlag nicht lesbar — Antwort der KI unvollständig (ohne Grund)'],
       [{ stop_reason: 'end_turn', content: [{ type: 'text', text: 'kein JSON' }] }, 'KI-Vorschlag nicht lesbar — keine gültige Antwort der KI'],
       [ok(null), 'KI-Vorschlag nicht lesbar — keine gültige Antwort der KI'],

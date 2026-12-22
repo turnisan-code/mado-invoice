@@ -42,6 +42,57 @@ export function untilAborted<T>(call: PromiseLike<T>, signal?: AbortSignal): Pro
   })
 }
 
+// D25 (Opus 5.6): an answer held to a schema (`output_config.format`) that never matched it
+// ends as „schema_enforcement_failed“ (HTTP 200, no answer to use). Sent again, it can succeed.
+export const SCHEMA_FAILED = 'schema_enforcement_failed'
+// The row's word for it, when the second try missed the schema too (or was not sent)
+export const SCHEMA_FAILED_TEXT = 'Antwort der KI passte nicht zum Format'
+// The least time a second try gets; with less left, the first answer stands
+export const SCHEMA_RETRY_MIN_MS = 5_000
+
+/**
+ * D25: the options of a second try after an answer missed its schema, within the time the
+ * caller gave the call — or null when that allows none. The options allow timeoutMs ×
+ * (maxRetries + 1) in all (the SDK's 2 retries when none are given), so the second try gets
+ * what the first left of that, at most one request's timeout, and no retries of its own. None
+ * when the caller allows no retry (maxRetries 0) or less than SCHEMA_RETRY_MIN_MS is left. No
+ * timeout given: the second try is sent as the first, with one retry less when retries were
+ * given.
+ */
+export function schemaRetryOptions(opts: AiCallOptions, spentMs: number): AiCallOptions | null {
+  const retries = opts.maxRetries != null && Number.isFinite(opts.maxRetries) ? Math.max(0, Math.floor(opts.maxRetries)) : null
+  if (retries === 0) return null
+  const timeout = opts.timeoutMs != null && Number.isFinite(opts.timeoutMs) ? Math.max(1, Math.round(opts.timeoutMs)) : null
+  if (timeout === null) return retries === null ? { ...opts } : { ...opts, maxRetries: retries - 1 }
+  const left = timeout * ((retries ?? 2) + 1) - Math.max(0, spentMs)
+  if (left < SCHEMA_RETRY_MIN_MS) return null
+  return { ...opts, timeoutMs: Math.min(timeout, left), maxRetries: 0 }
+}
+
+/**
+ * D25: one AI call as `send` makes it (with the request options it is given), sent once more
+ * when its answer missed the schema and the caller's time allows (schemaRetryOptions) — never
+ * once the signal aborted. A second try that fails leaves the first answer, whose row message
+ * says why; once the signal aborted, its error is the caller's, as for the first try.
+ */
+export async function withSchemaRetry<R extends { stop_reason: string | null }>(
+  send: (options: Anthropic.RequestOptions | undefined) => PromiseLike<R>,
+  opts: AiCallOptions = {},
+  now: () => number = Date.now,
+): Promise<R> {
+  const started = now()
+  const first = await untilAborted(send(aiRequestOptions(opts)), opts.signal)
+  if (first.stop_reason !== SCHEMA_FAILED || opts.signal?.aborted) return first
+  const again = schemaRetryOptions(opts, now() - started)
+  if (!again) return first
+  try {
+    return await untilAborted(send(aiRequestOptions(again)), opts.signal)
+  } catch (e) {
+    if (opts.signal?.aborted) throw e
+    return first
+  }
+}
+
 // The SDK call the readers and the classifiers make: their client's `messages`. Tests pass
 // a stand-in, so nothing reaches the network. What they read of the answer: how it ended
 // and its content.

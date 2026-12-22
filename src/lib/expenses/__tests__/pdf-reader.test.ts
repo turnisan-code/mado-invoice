@@ -1,5 +1,5 @@
 import './owner'
-// The PDF reader of PR 9b (Claude Opus 5.5, decision D3a) without an API call: the prompt as sent,
+// The PDF reader of PR 9b (Claude Opus 5.6, decision D3a) without an API call: the prompt as sent,
 // the request (structured outputs, low effort, the server-side refusal fallback), and what the
 // search gets back — the fields as Bookmatic's pdfInvoiceFields read them, or „nicht lesbar“: how
 // the answer ended is checked before its text is parsed and held to the schema.
@@ -99,13 +99,13 @@ const PDF = 'JVBERi0xLjQK'
 const PARSED = { date: '2026-07-15', invoice_number: '910000000123', amount: 25.2, currency: 'EUR', amount_due: 21, vatin: null, document_type: 'invoice' }
 const ok = (parsed: unknown = PARSED): ReaderAnswer => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(parsed) }] })
 
-describe('readPdfInvoice — one read by Claude Opus 5.5 (D3a)', () => {
-  test('the request: Opus 5.5 at low effort, the answer held to the schema, the refusal fallback opted in; the PDF as a document, then the prompt with the owner’s UID', async () => {
+describe('readPdfInvoice — one read by Claude Opus 5.6 (D3a)', () => {
+  test('the request: Opus 5.6 at low effort, the answer held to the schema, the refusal fallback opted in; the PDF as a document, then the prompt with the owner’s UID', async () => {
     const { messages, calls } = standIn(ok())
     await readPdfInvoice(PDF, { ownVatin: 'ATU00000000' }, messages)
     const [{ body }] = calls
-    assert.equal(body.model, 'claude-opus-5-5')
-    assert.equal(PDF_READER_MODEL, 'claude-opus-5-5')
+    assert.equal(body.model, 'claude-opus-5-6')
+    assert.equal(PDF_READER_MODEL, 'claude-opus-5-6')
     assert.equal(body.max_tokens, PDF_READER_MAX_TOKENS)
     assert.deepEqual(body.betas, ['server-side-fallback-2026-07-01', 'structured-outputs-2025-12-15'])
     assert.deepEqual([FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA], ['server-side-fallback-2026-07-01', 'structured-outputs-2025-12-15'])
@@ -119,7 +119,7 @@ describe('readPdfInvoice — one read by Claude Opus 5.5 (D3a)', () => {
         { type: 'text', text: pdfInvoicePrompt('ATU00000000') },
       ],
     }])
-    // No prefill, no sampling parameters (Opus 5.5 refuses them)
+    // No prefill, no sampling parameters (Opus 5.6 refuses them)
     assert.ok(!('temperature' in body) && !('top_p' in body) && !('thinking' in body))
   })
   test('the schema: every field required, each a value or null, nothing else', () => {
@@ -150,6 +150,19 @@ describe('readPdfInvoice — one read by Claude Opus 5.5 (D3a)', () => {
     await readPdfInvoice(PDF, {}, plain.messages)
     assert.deepEqual(plain.calls.map(c => c.options), [undefined])
   })
+  test('D25: an answer that never matched the schema is asked once more within the read’s time, and the second answer used; not when the caller allows no retry', async () => {
+    const signal = new AbortController().signal
+    const missed: ReaderAnswer = { stop_reason: 'schema_enforcement_failed', content: [] }
+    const twice = standIn(missed, ok())
+    assert.equal((await readPdfInvoice(PDF, { timeoutMs: 20_000, maxRetries: 1, signal }, twice.messages)).amount, 25.2)
+    assert.equal(twice.calls.length, 2)
+    assert.deepEqual(twice.calls[1].body, twice.calls[0].body)
+    assert.deepEqual(twice.calls.map(c => c.options), [{ timeout: 20_000, maxRetries: 1, signal }, { timeout: 20_000, maxRetries: 0, signal }])
+    const once = standIn(missed, ok())
+    await assert.rejects(readPdfInvoice(PDF, { timeoutMs: 20_000, maxRetries: 0, signal }, once.messages), (e: unknown) =>
+      e instanceof ReceiptUnreadableError && /passte nicht zum Format/.test((e as Error).message))
+    assert.equal(once.calls.length, 1)
+  })
   test('answers what pdfInvoiceFields reads', async () => {
     assert.deepEqual(await readPdfInvoice(PDF, {}, standIn(ok()).messages), {
       date: '2026-07-15', invoice_number: '910000000123', amount: 25.2, currency: 'EUR', vatin: null,
@@ -168,6 +181,8 @@ describe('readPdfInvoice — one read by Claude Opus 5.5 (D3a)', () => {
       [{ stop_reason: 'refusal', content: [{ type: 'text', text: 'Ich kann das nicht lesen.' }] }, /abgelehnt/],
       [{ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"date": "2026-07' }] }, /abgeschnitten/],
       [{ stop_reason: 'pause_turn', content: [] }, /unvollständig \(pause_turn\)/],
+      // D25: an answer that never matched the schema (asked once more first: the same again)
+      [{ stop_reason: 'schema_enforcement_failed', content: [] }, /passte nicht zum Format/],
       [{ stop_reason: null }, /unvollständig \(ohne Grund\)/],
       [ok(null), /keine gültige Antwort/],
       [ok([1, 2]), /keine gültige Antwort/],

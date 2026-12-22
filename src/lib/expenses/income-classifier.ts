@@ -1,4 +1,4 @@
-// The income classifier of PR 9c: Claude Opus 5.5 reads a credit that pays no Mado invoice (the
+// The income classifier of PR 9c: Claude Opus 5.6 reads a credit that pays no Mado invoice (the
 // „Einnahmen“ tab decides that) and proposes its Ertragskonto, Umsatzsteuerkonto, rate, country,
 // the client's UID and a title. Ported from Bookmatic's lib/income-classifier.ts (origin/main
 // 07a0818: classifyIncomeTransaction and its prompt, with PR 105's made-up example).
@@ -9,7 +9,7 @@
 //   whose Umsatzsteuerkonto was not offered with its Ertragskonto is unsure
 //   (lib/expenses/income-guards.ts);
 // - Haiku's free-text JSON (a prefilled „{“, temperature 0, one retry) is a structured output of
-//   Opus 5.5 at low effort (its thinking cannot be turned off), with Anthropic's server-side
+//   Opus 5.6 at low effort (its thinking cannot be turned off), with Anthropic's server-side
 //   refusal fallback (`fallbacks: 'default'`), as the PDF reader (lib/expenses/pdf-reader.ts);
 // - the system part is two blocks, each cached (`cache_control`, ephemeral): the rules with the
 //   year's lists, the same for every credit until the owner changes an account; then the past
@@ -27,7 +27,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { EasybankTransaction } from './types'
-import { aiRequestOptions, untilAborted, type AiCallOptions } from './ai-call'
+import { withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA, type ReaderAnswer } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { OWNER_NAME, promptCsvFields } from './own-transfer'
@@ -42,7 +42,7 @@ import {
 export type { IncomeContext, IncomeExampleBooking, IncomeLists, IncomeOutcome, IncomeSuggestion } from './income-guards'
 export { pdfReaderConfigured }
 
-export const INCOME_CLASSIFIER_MODEL = 'claude-opus-5-5'
+export const INCOME_CLASSIFIER_MODEL = 'claude-opus-5-6'
 // Thinking at low effort and the small answer; what is not used is not billed
 export const INCOME_CLASSIFIER_MAX_TOKENS = 8192
 
@@ -196,10 +196,10 @@ export function incomeCreditPrompt(tx: EasybankTransaction): string {
 export type IncomeClassifierInput = IncomeContext & { examples?: readonly IncomeExampleBooking[] | null }
 
 /**
- * The request one credit sends: Opus 5.5 at low effort, the answer held to INCOME_ANSWER, the
+ * The request one credit sends: Opus 5.6 at low effort, the answer held to INCOME_ANSWER, the
  * refusal fallback opted in; the system part's two blocks each cached (incomeSystemBlocks: the
  * rules with the year's lists, then the past bookings), the credit as the only message. No
- * prefill and no sampling parameters (Opus 5.5 refuses them).
+ * prefill and no sampling parameters (Opus 5.6 refuses them).
  */
 export function incomeClassifierRequest(input: IncomeClassifierInput, owner: { ownerName?: string; ownVatin?: string } = {}) {
   return {
@@ -263,6 +263,7 @@ const sdkMessages = (): IncomeClassifierMessages => ({
 // the whole fallback chain, cut off, any end but end_turn), then its text
 export function incomeAnswer(msg: ReaderAnswer): IncomeAnswer {
   if (msg.stop_reason === 'refusal') throw new IncomeClassifierError(incomeUnreadableNote('Claude hat die Einordnung abgelehnt'))
+  if (msg.stop_reason === SCHEMA_FAILED) throw new IncomeClassifierError(incomeUnreadableNote(SCHEMA_FAILED_TEXT))
   if (msg.stop_reason !== 'end_turn') {
     throw new IncomeClassifierError(incomeUnreadableNote(msg.stop_reason === 'max_tokens'
       ? 'Antwort der KI abgeschnitten'
@@ -307,7 +308,7 @@ export async function classifyIncome(
   let answer: IncomeAnswer
   try {
     const request = incomeClassifierRequest(input, { ownerName, ownVatin })
-    answer = incomeAnswer(await untilAborted(messages.create(request, aiRequestOptions(call)), call.signal))
+    answer = incomeAnswer(await withSchemaRetry(options => messages.create(request, options), call))
   } catch (e) {
     return failed(call.signal?.aborted ? CLASSIFIER_TIME_NOTE : e instanceof IncomeClassifierError ? e.message : incomeFailedNote(e))
   }

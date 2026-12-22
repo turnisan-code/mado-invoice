@@ -1,4 +1,4 @@
-// The expense classifier of PR 9c („KI-Vorschläge“): Claude Opus 5.5 proposes the accounts, the VAT
+// The expense classifier of PR 9c („KI-Vorschläge“): Claude Opus 5.6 proposes the accounts, the VAT
 // and the title for a debit no fixed rule and no Buchungsregel covers, and the guard chain checks
 // the proposal (lib/expenses/classifier-guards.ts applyGuards). Ported from Bookmatic main's
 // lib/ai-classifier.ts (buildExpensePrompt, parseExpenseSuggestion, classifyTransaction and the
@@ -19,7 +19,7 @@
 //   every line is on the business account; the owner sets „Privatentnahme“ by hand when it was);
 // - one „certainty“ became one flag per part of the answer (Bookmatic audit P0-5): `uncertain`;
 // - Haiku's free-text JSON with a prefilled „{“ and a retry at a higher temperature became a
-//   structured output of Opus 5.5 at low effort, with Anthropic's server-side refusal fallback,
+//   structured output of Opus 5.6 at low effort, with Anthropic's server-side refusal fallback,
 //   as lib/expenses/pdf-reader.ts asks (no prefill, no temperature: the model refuses both).
 // Its answer is checked before it is parsed (how it ended, then the schema), and every failure is
 // a German message for the row (`error`), as Bookmatic put it on ai_error. Server only: the key
@@ -28,7 +28,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { AiSuggestion, BookamatAccounts, EasybankTransaction, Vendor } from './types'
-import { aiRequestOptions, untilAborted, type AiCallOptions } from './ai-call'
+import { withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { isPurchaseTaxAccount, isSalesTaxAccount, type TaxAccountLike } from './tax-accounts'
@@ -49,7 +49,7 @@ export {
   type GuardedAnswerInput, type UncertainPart,
 } from './classifier-answer'
 
-export const CLASSIFIER_MODEL = 'claude-opus-5-5'
+export const CLASSIFIER_MODEL = 'claude-opus-5-6'
 // Low-effort thinking plus the answer. The answer is a few hundred tokens and low-effort
 // thinking on these rules rarely runs past 2,000; 8,192 leaves room for a long think on a hard
 // row instead of cutting it off (a cut-off answer is the row's error, and what is not used is
@@ -660,7 +660,7 @@ export function classifierRequest(prompt: ExpensePrompt) {
 
 export type ClassifierRequest = ReturnType<typeof classifierRequest>
 // What a classification gets back: how it ended, the model that answered (with the fallback,
-// not always Opus 5.5) and its content
+// not always Opus 5.6) and its content
 export type ClassifierResponse = {
   stop_reason: string | null
   model?: string
@@ -696,6 +696,7 @@ export class ClassifierAnswerError extends Error {
 // The answer as the schema holds it, or why it can't be used: how it ended first, then its text
 export function readClassifierResponse(msg: ClassifierResponse): ExpenseAnswer {
   if (msg.stop_reason === 'refusal') throw new ClassifierAnswerError('Claude hat den Vorschlag abgelehnt')
+  if (msg.stop_reason === SCHEMA_FAILED) throw new ClassifierAnswerError(SCHEMA_FAILED_TEXT)
   if (msg.stop_reason !== 'end_turn') {
     throw new ClassifierAnswerError(msg.stop_reason === 'max_tokens'
       ? 'Antwort der KI abgeschnitten'
@@ -728,7 +729,7 @@ export type ClassifyResult =
   | { error: string }
 
 /**
- * One classification of a debit by Claude Opus 5.5. `opts`: the time this call may take, its
+ * One classification of a debit by Claude Opus 5.6. `opts`: the time this call may take, its
  * retries and the signal that aborts it (Analyse's run, lib/expenses/analyse-run.ts
  * classifierOptions). null when Claude is not asked: no ANTHROPIC_API_KEY, or an anonymous card
  * row (POS without a merchant). Never throws: a failed call or an answer that can't be used is
@@ -742,7 +743,8 @@ export async function classifyExpense(
   if (!classifierConfigured()) return null
   if (isNonBookable(input.transaction)) return null
   try {
-    const msg = await untilAborted(messages.create(classifierRequest(expensePromptOf(input)), aiRequestOptions(opts)), opts.signal)
+    const request = classifierRequest(expensePromptOf(input))
+    const msg = await withSchemaRetry(options => messages.create(request, options), opts)
     const answer = readClassifierResponse(msg)
     return { suggestion: guardedExpenseSuggestion(answer, input), answer, model: msg.model || CLASSIFIER_MODEL }
   } catch (e) {

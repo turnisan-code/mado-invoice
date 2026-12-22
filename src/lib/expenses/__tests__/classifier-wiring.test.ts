@@ -1,6 +1,6 @@
 import './owner'
 // The expense classifier's one call to Claude (lib/expenses/classifier.ts classifyExpense) without
-// the network: a stand-in for the SDK's beta messages API answers. What is sent (Opus 5.5 at low
+// the network: a stand-in for the SDK's beta messages API answers. What is sent (Opus 5.6 at low
 // effort, the structured output, the refusal fallback, the cached system blocks, no temperature and
 // no prefill), what comes back to the row (the guarded suggestion with Claude's answer, or the
 // row's error), and when Claude is not asked at all. In place of Bookmatic's classifier-wiring
@@ -62,8 +62,8 @@ const ANSWER: ExpenseAnswer = {
   country: 'US', supplier_region: 'third_country', vatin: '', foreign_vat: false, title: 'Muster Software – Juli 2026', category: 'Software',
   reasoning: 'SaaS-Abo eines US-Anbieters: Reverse Charge.', requires_invoice: true, uncertain: SURE, skip: false,
 }
-// An answer as the API gives it: thinking first (empty, as Opus 5.5 omits it), then the text
-const ok = (answer: unknown = ANSWER, model = 'claude-opus-5-5'): ClassifierResponse =>
+// An answer as the API gives it: thinking first (empty, as Opus 5.6 omits it), then the text
+const ok = (answer: unknown = ANSWER, model = 'claude-opus-5-6'): ClassifierResponse =>
   ({ stop_reason: 'end_turn', model, content: [{ type: 'thinking' }, { type: 'text', text: JSON.stringify(answer) }] })
 
 // A stand-in for the SDK's beta messages API: each call's body and request options kept; it
@@ -81,7 +81,7 @@ function standIn(...answers: (ClassifierResponse | Error)[]) {
   return { messages, calls }
 }
 
-describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', () => {
+describe('classifyExpense — one classification by Claude Opus 5.6 (PR 9c)', () => {
   const saved = process.env.ANTHROPIC_API_KEY
   before(() => { process.env.ANTHROPIC_API_KEY = 'sk-ant-test' })
   after(() => {
@@ -89,13 +89,13 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     else process.env.ANTHROPIC_API_KEY = saved
   })
 
-  test('the request: Opus 5.5 at low effort, the answer held to the schema, the refusal fallback opted in; the stable system blocks cached in two steps, the row as the one user message', async () => {
+  test('the request: Opus 5.6 at low effort, the answer held to the schema, the refusal fallback opted in; the stable system blocks cached in two steps, the row as the one user message', async () => {
     const { messages, calls } = standIn(ok())
     await classifyExpense(INPUT, {}, messages)
     assert.equal(calls.length, 1)
     const [{ body }] = calls
-    assert.equal(body.model, 'claude-opus-5-5')
-    assert.equal(CLASSIFIER_MODEL, 'claude-opus-5-5')
+    assert.equal(body.model, 'claude-opus-5-6')
+    assert.equal(CLASSIFIER_MODEL, 'claude-opus-5-6')
     assert.equal(body.max_tokens, CLASSIFIER_MAX_TOKENS)
     assert.ok(CLASSIFIER_MAX_TOKENS >= 4096, 'never less than the PDF reader’s')
     assert.deepEqual(body.betas, ['server-side-fallback-2026-07-01', 'structured-outputs-2025-12-15'])
@@ -114,7 +114,7 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     assert.deepEqual(body.messages, [{ role: 'user', content: prompt.user }])
     assert.match(prompt.user, /^TRANSAKTION:\n- Datum: 2026-07-14\n/)
     // No prefill (one user turn, nothing after it), no sampling parameters, no thinking
-    // parameter: Opus 5.5 refuses the first two and always thinks
+    // parameter: Opus 5.6 refuses the first two and always thinks
     for (const key of ['temperature', 'top_p', 'top_k', 'thinking', 'stop_sequences']) assert.ok(!(key in body), key)
     assert.deepEqual(Object.keys(body).sort(), ['betas', 'fallbacks', 'max_tokens', 'messages', 'model', 'output_config', 'system'])
   })
@@ -127,6 +127,22 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     await classifyExpense(INPUT, {}, plain.messages)
     assert.deepEqual(plain.calls.map(c => c.options), [undefined])
   })
+  test('D25: an answer that never matched the schema is asked once more within the call’s time, and the second answer used; not when the caller allows no retry', async () => {
+    const signal = new AbortController().signal
+    const missed: ClassifierResponse = { stop_reason: 'schema_enforcement_failed', content: [{ type: 'thinking' }] }
+    const twice = standIn(missed, ok())
+    const out = await classifyExpense(INPUT, { timeoutMs: 30_000, maxRetries: 1, signal }, twice.messages)
+    assert.ok(out && 'suggestion' in out && out.suggestion)
+    assert.deepEqual(out.answer, ANSWER)
+    // the same request again, with what the first left of 2 × 30 s: one request's timeout, no retries of its own
+    assert.equal(twice.calls.length, 2)
+    assert.deepEqual(twice.calls[1].body, twice.calls[0].body)
+    assert.deepEqual(twice.calls.map(c => c.options), [{ timeout: 30_000, maxRetries: 1, signal }, { timeout: 30_000, maxRetries: 0, signal }])
+    // Analyse with little time left gives no retry: the first answer is the row's error
+    const once = standIn(missed, ok())
+    assert.deepEqual(await classifyExpense(INPUT, { timeoutMs: 20_000, maxRetries: 0, signal }, once.messages), { error: 'KI-Vorschlag nicht lesbar — Antwort der KI passte nicht zum Format' })
+    assert.equal(once.calls.length, 1)
+  })
   test('a good answer: parsed, marked as the AI’s, on the statement’s own bank account, and checked by the guards — with the answer as it came and the model that gave it', async () => {
     const out = await classifyExpense(INPUT, {}, standIn(ok()).messages)
     assert.ok(out && 'suggestion' in out && out.suggestion)
@@ -137,7 +153,7 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
     assert.match(s.reasoning, /^⚠ Vorsteuerkonto „Drittland Leistungen“ → „Drittland Erwerb von Leistungen“: ein Ausgangskonto/)
     assert.ok(s.reasoning.endsWith('SaaS-Abo eines US-Anbieters: Reverse Charge.'))
     assert.deepEqual(out.answer, ANSWER)
-    assert.equal(out.model, 'claude-opus-5-5')
+    assert.equal(out.model, 'claude-opus-5-6')
     // Answered by the fallback model: its name is kept
     const fallback = await classifyExpense(INPUT, {}, standIn(ok(ANSWER, 'claude-opus-4-8')).messages)
     assert.ok(fallback && 'model' in fallback)
@@ -177,7 +193,7 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
   })
   test('skip: no suggestion, Claude’s answer kept — no error', async () => {
     const skipped = { ...ANSWER, cost_account_id: null, purchasetax_account_id: null, skip: true }
-    assert.deepEqual(await classifyExpense(INPUT, {}, standIn(ok(skipped)).messages), { suggestion: null, answer: skipped, model: 'claude-opus-5-5' })
+    assert.deepEqual(await classifyExpense(INPUT, {}, standIn(ok(skipped)).messages), { suggestion: null, answer: skipped, model: 'claude-opus-5-6' })
   })
   test('an answer that can’t be used is the row’s error: declined, cut off, ended otherwise, not JSON, not of the schema', async () => {
     const cases: [ClassifierResponse, string][] = [
@@ -185,6 +201,8 @@ describe('classifyExpense — one classification by Claude Opus 5.5 (PR 9c)', ()
       [{ stop_reason: 'refusal', content: [{ type: 'text', text: 'Das kann ich nicht einschätzen.' }] }, 'KI-Vorschlag nicht lesbar — Claude hat den Vorschlag abgelehnt'],
       [{ stop_reason: 'max_tokens', content: [{ type: 'thinking' }, { type: 'text', text: '{"cost_account_id": 70' }] }, 'KI-Vorschlag nicht lesbar — Antwort der KI abgeschnitten'],
       [{ stop_reason: 'pause_turn', content: [] }, 'KI-Vorschlag nicht lesbar — Antwort der KI unvollständig (pause_turn)'],
+      // D25: an answer that never matched the schema (asked once more first: the same again)
+      [{ stop_reason: 'schema_enforcement_failed', content: [{ type: 'thinking' }] }, 'KI-Vorschlag nicht lesbar — Antwort der KI passte nicht zum Format'],
       [{ stop_reason: null }, 'KI-Vorschlag nicht lesbar — Antwort der KI unvollständig (ohne Grund)'],
       [{ stop_reason: 'end_turn', content: [{ type: 'text', text: 'kein JSON' }] }, 'KI-Vorschlag nicht lesbar — keine gültige Antwort der KI'],
       [ok(null), 'KI-Vorschlag nicht lesbar — keine gültige Antwort der KI'],

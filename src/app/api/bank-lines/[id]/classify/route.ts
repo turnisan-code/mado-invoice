@@ -8,7 +8,7 @@ import { classifyDeps, classifyLine, type ClassifySettings } from '@/lib/expense
 // the year's lists and the examples within 20 s, Claude's answer within 50 s, then it is kept
 export const maxDuration = 60
 
-// „KI fragen“ / „Erneut fragen“ for one statement line (PR 9c): Claude Opus 5.5 classifies a debit
+// „KI fragen“ / „Erneut fragen“ for one statement line (PR 9c): Claude Opus 5.6 classifies a debit
 // no Buchungsregel and no fixed rule books, or a credit that pays no Mado invoice; its answer is
 // kept on the line and the line's row is answered as the engine builds it. `auto`: the page's run
 // after an upload — only from the switch-over date on, and only for a line not asked yet or whose

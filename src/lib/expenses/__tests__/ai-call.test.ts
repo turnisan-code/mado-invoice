@@ -2,7 +2,7 @@ import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import Anthropic from '@anthropic-ai/sdk'
-import { aiRequestOptions, untilAborted, type AiCallOptions } from '../ai-call'
+import { aiRequestOptions, schemaRetryOptions, untilAborted, withSchemaRetry, SCHEMA_FAILED, SCHEMA_RETRY_MIN_MS, type AiCallOptions } from '../ai-call'
 import { readPdfInvoice, type PdfReaderMessages } from '../pdf-reader'
 
 // The time an AI call with a deadline gets (Bookmatic's PR „Job 1 fixes“ § 3.2, ported for
@@ -154,5 +154,82 @@ describe('what the SDK does with them: the bounds Analyse’s deadline counts on
       assert.ok(out.ms < 500, `${k}: ${out.ms} ms`)
       assert.equal((out.error as Error | null)?.name, 'AbortError', String(k))
     })
+  })
+})
+
+// D25 (Opus 5.6): an answer held to a schema that never matched it ends as
+// „schema_enforcement_failed“; sent again, it can succeed — within the time the caller gave the call
+describe('D25: withSchemaRetry — an answer that missed its schema, asked once more within the call’s time', () => {
+  test('schemaRetryOptions: what the first try left of timeoutMs × (maxRetries + 1), at most one timeout, no retries of its own; the signal kept', () => {
+    const signal = new AbortController().signal
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 1, signal }, 10_000), { timeoutMs: 30_000, maxRetries: 0, signal })
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 1 }, 50_000), { timeoutMs: 10_000, maxRetries: 0 })
+    // the SDK's 2 retries when none are given: three timeouts in all
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 20_000 }, 50_000), { timeoutMs: 10_000, maxRetries: 0 })
+  })
+  test('schemaRetryOptions: none when the caller allows no retry, less than 5 s is left, or the first try took longer than allowed', () => {
+    assert.equal(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 0 }, 0), null)
+    assert.equal(schemaRetryOptions({ maxRetries: 0 }, 0), null)
+    assert.equal(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 1 }, 60_000 - SCHEMA_RETRY_MIN_MS + 1), null)
+    assert.deepEqual(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 1 }, 60_000 - SCHEMA_RETRY_MIN_MS), { timeoutMs: SCHEMA_RETRY_MIN_MS, maxRetries: 0 })
+    // the SDK waited out a rate limit's retry-after: more than the call's time already gone
+    assert.equal(schemaRetryOptions({ timeoutMs: 30_000, maxRetries: 1 }, 90_000), null)
+  })
+  test('schemaRetryOptions: no timeout given: sent as the first, with one retry less when retries were given', () => {
+    assert.deepEqual(schemaRetryOptions({}, 0), {})
+    assert.deepEqual(schemaRetryOptions({ maxRetries: 2 }, 10_000), { maxRetries: 1 })
+  })
+
+  const done = { stop_reason: 'end_turn' }
+  const missed = { stop_reason: SCHEMA_FAILED }
+  // A stand-in for one request: the request options of each try kept; the answers given, one per try
+  function sender(...answers: ({ stop_reason: string | null } | Error)[]) {
+    const options: (Anthropic.RequestOptions | undefined)[] = []
+    const send = async (o: Anthropic.RequestOptions | undefined) => {
+      options.push(o)
+      const a = answers[Math.min(options.length, answers.length) - 1]
+      if (a instanceof Error) throw a
+      return a
+    }
+    return { send, options }
+  }
+  // A clock that reads `first` at the start and `after` once the first try came back
+  const clock = (first: number, after: number) => { let reads = 0; return () => (reads++ ? after : first) }
+
+  test('the second answer, sent with what the first left', async () => {
+    const s = sender(missed, done)
+    assert.deepEqual(await withSchemaRetry(s.send, { timeoutMs: 30_000, maxRetries: 1 }, clock(0, 42_000)), done)
+    assert.deepEqual(s.options, [{ timeout: 30_000, maxRetries: 1 }, { timeout: 18_000, maxRetries: 0 }])
+    // missed again: that answer, for the caller to say so
+    const again = sender(missed, missed)
+    assert.deepEqual(await withSchemaRetry(again.send, {}), missed)
+    assert.deepEqual(again.options, [undefined, undefined])
+  })
+  test('sent once: an answer that ended otherwise, no retry allowed, or too little time left', async () => {
+    for (const end of ['end_turn', 'refusal', 'max_tokens', 'pause_turn', null]) {
+      const s = sender({ stop_reason: end }, done)
+      assert.deepEqual(await withSchemaRetry(s.send, {}), { stop_reason: end })
+      assert.equal(s.options.length, 1, String(end))
+    }
+    const noRetry = sender(missed, done)
+    assert.deepEqual(await withSchemaRetry(noRetry.send, { timeoutMs: 30_000, maxRetries: 0 }), missed)
+    assert.equal(noRetry.options.length, 1)
+    const late = sender(missed, done)
+    assert.deepEqual(await withSchemaRetry(late.send, { timeoutMs: 30_000, maxRetries: 1 }, clock(0, 56_000)), missed)
+    assert.equal(late.options.length, 1)
+  })
+  test('a second try that fails leaves the first answer; once the signal aborted, its error is the caller’s', async () => {
+    const failed = sender(missed, new Anthropic.APIConnectionTimeoutError())
+    assert.deepEqual(await withSchemaRetry(failed.send, { timeoutMs: 30_000, maxRetries: 1 }), missed)
+    assert.equal(failed.options.length, 2)
+    const controller = new AbortController()
+    let tries = 0
+    const aborting = async () => {
+      if (++tries === 1) return missed
+      controller.abort()
+      return new Promise<never>(() => {})
+    }
+    await assert.rejects(withSchemaRetry(aborting, { timeoutMs: 30_000, maxRetries: 1, signal: controller.signal }), { name: 'AbortError' })
+    assert.equal(tries, 2)
   })
 })

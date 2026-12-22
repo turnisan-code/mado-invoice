@@ -1,5 +1,5 @@
 // What the receipt routes read Gmail and PDFs with (PR 9b): Mado's Google connection (with
-// gmail.readonly, decision D4) and Claude Opus 5.5 (decision D3). Server only; it loads
+// gmail.readonly, decision D4) and Claude Opus 5.6 (decision D3). Server only; it loads
 // googleapis and Next (lib/google/client.ts), so the engine's tests pass stand-ins instead.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Settings } from '@/types'

@@ -1,4 +1,4 @@
-// „KI fragen“ for one statement line (PR 9c „KI-Vorschläge“): Claude Opus 5.5 classifies a debit no
+// „KI fragen“ for one statement line (PR 9c „KI-Vorschläge“): Claude Opus 5.6 classifies a debit no
 // Buchungsregel and no fixed rule books (lib/expenses/classifier.ts), or a credit that pays no Mado
 // invoice and follows no fixed rule (lib/expenses/income-classifier.ts). One line per request
 // (src/app/api/bank-lines/[id]/classify, maxDuration 60 s).

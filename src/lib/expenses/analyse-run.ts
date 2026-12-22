@@ -10,7 +10,7 @@
  * signal aborts every Gmail and AI call still running then: the SDK and googleapis send a
  * request that timed out again, so without it one call could outlast the route. Before it:
  * - no Gmail search starts in the last 30 s (after 20 s);
- * - no PDF read starts in the last 15 s (after 35 s); a read of Claude Opus 5.5 gets at most
+ * - no PDF read starts in the last 15 s (after 35 s); a read of Claude Opus 5.6 gets at most
  *   25 s and never runs past 5 s before the deadline; it is tried again only while both tries
  *   fit, each in at least 15 s (each then gets half the time left);
  * - the classifier (PR 9c) is asked only with 8 s left, for at most 30 s and 1 retry while more
