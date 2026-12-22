@@ -4,9 +4,11 @@
 //
 // Pure and client-safe.
 import type { BankLineHandRead, BankLineReview, BankLineSplit, PhotoRead } from '@/types'
-import type { BookamatAccounts, EasybankTransaction } from './types'
+import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
 import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
+import { NOT_INVOICE } from './receipt-match'
+import { handReadOf } from './receipt-state'
 import { keineVorsteuerOf, purchasePool, vorsteuerInlandOf } from './tax-accounts'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
@@ -31,15 +33,19 @@ const ratesMissing = (photo: PhotoRead) => photo.bill != null && !!photo.vat_lin
 /**
  * Whether the owner must look at the photo before its debit is booked: several rates, a tip, a rate
  * not read (also one only the sum shows: the rates read are not all of the bill), only a card slip, or
- * a bill other than the debit (a tip, or something else in between). Of a restaurant also a bill whose
- * rates or total were not read: neither says there is one rate and no tip.
+ * a bill other than the debit (a tip, or something else in between). A total not read is what the
+ * rates add up to; with neither, nothing says that it is the debit — but one in another currency
+ * (`foreign`) is compared by the card's stamp (hand-receipt.ts handReadNote). Of a restaurant also a
+ * bill whose rates or total were not read: neither says there is one rate and no tip.
  */
-export function photoAsks(photo: PhotoRead, debit: number): boolean {
+export function photoAsks(photo: PhotoRead, debit: number, foreign = false): boolean {
   if (photo.card_slip_only || photo.vat_unread || photo.tip != null) return true
   if (new Set(photo.vat_lines.map(l => l.vat_percent)).size > 1) return true
   if (photo.is_restaurant && (photo.bill == null || !photo.vat_lines.length)) return true
   if (ratesMissing(photo)) return true
-  return photo.bill != null && !same(photo.bill, debit)
+  if (foreign) return false
+  const total = photo.bill ?? (photo.vat_lines.length ? ratesSum(photo) : null)
+  return total == null || !same(total, debit)
 }
 
 // ─── „So buchen“ ────────────────────────────────────────────────────────────────
@@ -130,9 +136,18 @@ function splitDue(photo: PhotoRead, goods: number): boolean {
     || (photo.is_restaurant && cents(goods) - cents(sum) > 2)
 }
 
+// The Vorsteuerkonto a split line of a photo names, of those its Steuerkonto allows: „Vorsteuer
+// Inland“, at 0 % „Keine Vorsteuer“
+function taxAccountAt(rate: number, lists: BookamatAccounts | null, costAccountId: number): number | undefined {
+  const pool = purchasePool(lists?.purchasetax_accounts, lists?.cost_accounts?.find(c => c.id === costAccountId)?.purchasetaxaccounts)
+  return (rate > 0 ? vorsteuerInlandOf(pool) : keineVorsteuerOf(pool))?.id
+}
+
 /**
  * „So buchen“ for a debit whose Beleg is a photo Mado read: the lines to book it in, or why Mado
- * offers none. null: nothing to split, or the owner decided it — a split, or a rate by hand.
+ * offers none. null: nothing to split; the owner decided it — a split, a rate by hand, or a
+ * Vorsteuerkonto other than „Vorsteuer Inland“; or the photo is a credit note or no invoice, which
+ * the row asks about first (hand-receipt.ts handReadNote).
  *
  * Only an Austrian bill in euros is split, at Austrian rates, on a business Steuerkonto: abroad there
  * is no Vorsteuer Inland, a car's costs have accounts of their own (no Vorsteuer from most cars), and
@@ -149,6 +164,7 @@ export function photoSplit(a: {
   const photo = hand?.photo
   const read = hand?.read
   if (!hand || !photo || !read || review.lines?.length || review.override?.tax_percent) return null
+  if (read.document_type === 'credit_note' || NOT_INVOICE.includes(read.document_type ?? '')) return null
   if (!splitDue(photo, tx.amount - (tx.fee ?? 0))) return null
   const refused = (why: SplitRefusal, receipt = photo.bill): PhotoSplit => ({ kind: 'refused', why, receipt, debit: tx.amount })
 
@@ -168,10 +184,52 @@ export function photoSplit(a: {
   if (!lists) return null
   const cost = lists.cost_accounts?.find(c => c.id === a.costAccountId)
   if (isPrivateAccountName(cost?.name)) return refused('private')
+  const own = Number(review.override?.purchasetax_account_id) || 0
+  if (own && own !== taxAccountAt(20, lists, a.costAccountId)) return null
   // Each line names its Vorsteuerkonto: left out, it takes the row's (booking-payload.ts), and the
   // food would be booked on the „Keine Vorsteuer“ of an answer given before the photo
-  const pool = purchasePool(lists.purchasetax_accounts, cost?.purchasetaxaccounts)
-  const lines = split.lines.map(l => ({ ...l, purchasetax_account_id: (l.vat_percent > 0 ? vorsteuerInlandOf(pool) : keineVorsteuerOf(pool))?.id }))
+  const lines = split.lines.map(l => ({ ...l, purchasetax_account_id: taxAccountAt(l.vat_percent, lists, a.costAccountId) }))
   if (lines.some(l => !l.purchasetax_account_id)) return refused('no_tax_account')
   return { kind: 'offer', sha256: hand.sha256, lines, tipFrom: split.tipFrom }
+}
+
+/**
+ * photoSplit of a line as it would be booked (`payload`): what the page offers (line-state.ts), and
+ * what the booking checks again (book.ts), so both ask the same.
+ */
+export const lineSplit = (
+  line: Parameters<typeof handReadOf>[0], tx: Pick<EasybankTransaction, 'amount' | 'fee'>, review: BankLineReview,
+  payload: Pick<BookingPayload, 'amounts' | 'country' | 'vatin'>, lists: BookamatAccounts | null,
+): PhotoSplit | null => photoSplit({
+  hand: handReadOf(line), tx, review, lists,
+  costAccountId: Number(payload.amounts[0]?.costaccount) || 0, country: payload.country ?? '', vatin: payload.vatin ?? '',
+})
+
+/**
+ * A split line at the rate the owner gives it. One that names its Vorsteuerkonto („So buchen“) names
+ * the new rate's: the editor shows none for a split line, and the old one would block the booking.
+ * The owner's own lines name none: they take the row's (booking-payload.ts).
+ */
+export const lineAtRate = (l: BankLineSplit, rate: number, lists: BookamatAccounts | null, costAccountId: number): BankLineSplit =>
+  ({ ...l, vat_percent: rate, ...(l.purchasetax_account_id ? { purchasetax_account_id: taxAccountAt(rate, lists, costAccountId) } : {}) })
+
+/**
+ * The review with a split the owner changed: one taken from a photo is theirs now (`split_edited`),
+ * but holds that photo's rates still, so with another Beleg the row is not „Bereit“ (lines.ts). One
+ * they begin themselves, also after the photo's was removed, is no photo's.
+ */
+export const reviewWithSplit = (review: BankLineReview, lines: BankLineSplit[]): BankLineReview =>
+  ({ ...review, lines, ...(lines.length && review.split_from ? { split_edited: true } : { split_from: undefined, split_edited: undefined }) })
+
+/**
+ * The review with a field the owner set (`null`: taken back). Their Vorsteuerkonto for the row is
+ * also its split lines': „So buchen“'s stop naming theirs, or the row would show „Keine Vorsteuer“
+ * and book „Vorsteuer Inland“.
+ */
+export function reviewWithField(review: BankLineReview, key: string, value: string | null): BankLineReview {
+  const override = { ...(review.override ?? {}) }
+  if (value === null) delete override[key]
+  else override[key] = value
+  if (key !== 'purchasetax_account_id' || !review.lines?.length) return { ...review, override }
+  return { ...review, override, lines: review.lines.map(l => ({ ...l, purchasetax_account_id: undefined })) }
 }

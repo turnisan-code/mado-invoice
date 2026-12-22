@@ -2,8 +2,9 @@
 // of „Belege ablegen“ (lib/expenses/receipt-drop.ts), with what was read of it and the lines it was
 // removed from, and only „Verwerfen“ there deletes it. The line's copy is often the only one: a drop
 // takes the file out of the inbox once it is attached. So the inbox has it first, the line is
-// cleared then, and its copy goes last; at every step in between the file is somewhere. A split „So
-// buchen“ took from it goes too, once the line is cleared.
+// cleared then, and its copy goes last; at every step in between the file is somewhere. A copy the
+// storage does not give stays where it is: it has said „not found“ of files it had (receipt-load.ts).
+// A split „So buchen“ took from it goes too, once the line is cleared.
 //
 // A receipt from Gmail is only forgotten: Gmail has it, and the line's list still offers it.
 // Server only: the route passes the bucket (deps); tests pass stand-ins.
@@ -22,20 +23,20 @@ export type BackDeps = Pick<HandReadDeps, 'load'> & { inbox: InboxStorage; stora
 const logged = (what: string) => (err: unknown) => console.error(`[receipts] ${what}:`, err instanceof Error ? err.message : String(err))
 
 // The split „So buchen“ took from this Beleg (review.split_from), gone with it: the line would be
-// booked at the rates of a Beleg it has no more. One the owner changed since is theirs and stays. The
-// line is read again: its review may have been saved since
+// booked at the rates of a Beleg it has no more. One the owner changed since stays, and the row says
+// whose it is (lines.ts). The line is read again: its review may have been saved since
 async function dropSplitOf(supabase: SupabaseClient, lineId: string, sha256: string): Promise<void> {
   const { review } = await loadLine(supabase, lineId)
-  if (review?.split_from !== sha256) return
+  if (review?.split_from !== sha256 || review.split_edited) return
   const { error } = await supabase.from('bank_lines').update({ review: { ...review, lines: undefined, split_from: undefined } })
-    .eq('id', lineId).is('receipt_path', null).eq('review->>split_from', sha256)
+    .eq('id', lineId).is('receipt_path', null).eq('review->>split_from', sha256).is('review->>split_edited', null)
   if (error) throw new Error(error.message)
 }
 
 /**
  * The line's Beleg removed: `seen` is the path the page showed, so a tab opened before never removes
  * another one. `back`: where it lies in the inbox now; null for a receipt from Gmail, or a copy
- * that was gone already. 409 'line_changed' when the line is not as it was seen, booked or being
+ * the storage does not have, or gives empty: then nothing is deleted. 409 'line_changed' when the line is not as it was seen, booked or being
  * booked — then everything is as before. A failure before the line is cleared leaves the line and
  * its copy; one while it is cleared (the answer lost) leaves the file in both places. The split
  * read from it is taken only from a line that was cleared: a booking that runs may be sent again, and
@@ -46,8 +47,10 @@ export async function removeLineReceipt(
 ): Promise<{ back: string | null }> {
   const line = await loadLine(supabase, lineId)
   if (line.receipt_path !== seen) throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
-  // The storage failing to give the copy is thrown (deps.load): only one surely gone is let go
-  const bytes = handReceipt(line) ? await deps.load(seen) : null
+  // The storage failing to give the copy is thrown (deps.load); one it does not have is let go
+  const byHand = handReceipt(line)
+  const loaded = byHand ? await deps.load(seen) : null
+  const bytes = loaded?.length ? loaded : null
   // A name of its own per attempt, never one from the bytes: two removals at once (two tabs) would
   // share it, and the refused one would take the other's file with it
   const back = bytes ? inboxPath(line.receipt_name || 'Beleg.pdf', randomBytes(8).toString('hex')) : null
@@ -86,6 +89,7 @@ export async function removeLineReceipt(
   }
   // Not taken: the row says that its split is another Beleg's (lines.ts)
   if (splitOf) await dropSplitOf(supabase, lineId, splitOf).catch(logged('split not removed'))
-  await deps.storage.remove([seen]).catch(logged('copy not removed'))
+  if (back || !byHand) await deps.storage.remove([seen]).catch(logged('copy not removed'))
+  else console.error(`[receipts] Beleg removed from line ${lineId}, its copy not given by the storage: left in the line's folder`)
   return { back }
 }

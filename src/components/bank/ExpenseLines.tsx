@@ -36,7 +36,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
-import ReceiptDrop from './ReceiptDrop'
+import ReceiptDrop, { type InboxChanges } from './ReceiptDrop'
 import ExpenseRow from './ExpenseRow'
 import LinesSummary from './LinesSummary'
 import BookResult from './BookResult'
@@ -52,7 +52,7 @@ import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '
 import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
-import { TIP_LINE } from '@/lib/expenses/photo-split'
+import { lineAtRate, reviewWithField, reviewWithSplit, TIP_LINE } from '@/lib/expenses/photo-split'
 import { noteOfSplit } from '@/lib/expenses/hand-receipt'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
@@ -88,8 +88,8 @@ interface Props {
   onChanged: () => Promise<void>
   // A Beleg removed from a line lies in the inbox of „Belege ablegen“ again: the page counts it
   // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it
-  onReceiptBack: () => void
-  inboxChanges: number
+  onReceiptBack: (lineId: string) => void
+  inboxChanges: InboxChanges
   // Debits only (PR 9b): whether Mado may read Gmail (gmail.readonly granted), whether Claude can
   // read what it finds (ANTHROPIC_API_KEY), and the switch-over date from which it searches by itself
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
@@ -507,10 +507,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }
 
   const setOverride = (p: Prepared, key: string, value: string | null) => {
-    const override = { ...(p.typed.override ?? {}) }
-    if (value === null) delete override[key]
-    else override[key] = value
-    setReview(p.v.line.id, { ...p.typed, override })
+    setReview(p.v.line.id, reviewWithField(p.typed, key, value))
     // A Buchungsdatum in another year: the line is analysed again with that year's rules and
     // accounts
     if (key === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number(value!.slice(0, 4)) !== p.year) {
@@ -604,7 +601,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   function bookAsRead(p: Prepared) {
     const id = p.v.line.id
     if (p.photoSplit?.kind !== 'offer' || lineBusy(id)) return
-    setReview(id, { ...p.typed, lines: p.photoSplit.lines, split_from: p.photoSplit.sha256 })
+    setReview(id, { ...p.typed, lines: p.photoSplit.lines, split_from: p.photoSplit.sha256, split_edited: undefined })
     tickLines(true, [p.v])
     // The button goes with the offer: the focus stays in the row
     requestAnimationFrame(() => editorBox.current?.focus({ preventScroll: true }))
@@ -672,10 +669,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     if (res?.ok) {
       const { back } = await res.json().catch(() => ({})) as { back?: unknown }
       setSelection(s => without(s, [id]))
-      if (typeof back === 'string') {
-        toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
-        onReceiptBack()
-      }
+      if (typeof back === 'string') toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
+      onReceiptBack(id)
       await onChanged()
     }
     setBusy(false)
@@ -1431,21 +1426,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     })()
 
     const splits = review.lines ?? []
-    // Changed by hand, the split is the owner's: no photo's any more (`split_from`)
-    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, { ...review, lines: next, split_from: undefined })
+    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, reviewWithSplit(review, next))
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
     // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF or a
     // photo not read yet, or whose read failed; shown while it reads). A photo from before Mado read
-    // them (Job 2) is one not read yet
+    // them (Job 2) is one not read yet; on a credit, or of another kind (HEIC), Mado never reads it
+    const readDue = handReadable(v) && !!gmail?.reader && v.line.status === 'open' && !p.pendingLine
     const hand = handReceipt(v.line)
     const handRead = hand ? handReadOf(v.line) : null
     const handTag = !hand ? null
       : handRead && !(handRead.unread === 'not_pdf' && handReadable(v)) ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
-      : !handPdfLike(v.line) ? t('expenses.receiptPhoto') : null
-    const canRead = handReadable(v) && !!gmail?.reader
-      && v.line.status === 'open' && !p.pendingLine && (!!reading[v.line.id] || !locked)
+      : !handPdfLike(v.line) ? t(readDue ? 'expenses.receiptPhoto' : 'expenses.receiptPhotoUnread') : null
+    const canRead = readDue && (!!reading[v.line.id] || !locked)
 
     // 0. The bank's line, and whether the owner's edits are saved
     const meta = (
@@ -1787,7 +1781,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                         <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
                         <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
                       </label>
-                      {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? { ...x, vat_percent: Number(value) } : x))), t('expenses.rate'), locked)}
+                      {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? lineAtRate(x, Number(value), lists, Number(payload.amounts[0]?.costaccount) || 0) : x))), t('expenses.rate'), locked)}
                       <button type="button" aria-label={t('common.remove')} disabled={locked} onClick={() => setSplits(splits.length > 2 ? splits.filter((_, k) => k !== i) : [])} className="h-9 w-9 flex items-center justify-center rounded-md text-neutral-500 hover:text-red-600 disabled:opacity-40">
                         <Trash2 size={14} />
                       </button>

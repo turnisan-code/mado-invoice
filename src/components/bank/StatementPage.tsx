@@ -14,6 +14,7 @@ import { AlertTriangle, Bookmark, Loader2 } from 'lucide-react'
 import BankImport, { type LoadedStatement } from './BankImport'
 import StatementFile from './StatementFile'
 import ExpenseLines from './ExpenseLines'
+import type { InboxChanges } from './ReceiptDrop'
 import type { LineCounts } from '@/lib/expenses/line-place'
 import { matchTransactions, preTicked, type OpenInvoice } from '@/lib/bank/match'
 import { useT } from '@/lib/i18n/client'
@@ -67,8 +68,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     setReloads(r => r + 1)
   }), [])
   // Belege removed from a line, of either list: „Belege ablegen“ lists its inbox again
-  const [inboxChanges, setInboxChanges] = useState(0)
-  const receiptBack = useCallback(() => setInboxChanges(n => n + 1), [])
+  const [inboxChanges, setInboxChanges] = useState<InboxChanges>({ n: 0, lineId: null })
+  const receiptBack = useCallback((lineId: string) => setInboxChanges(c => ({ n: c.n + 1, lineId })), [])
 
   useEffect(() => {
     if (!bookamatConfigured) return

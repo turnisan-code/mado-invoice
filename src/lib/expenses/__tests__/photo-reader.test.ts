@@ -63,6 +63,8 @@ describe('readPhoto — the request', () => {
     assert.ok(p.includes('"card_slip_only": true if only a card terminal slip is shown, no items or tax table'))
     assert.ok(p.includes('the total gross amount before any tip, as a number; if only one with the tip is printed, that one'))
     assert.ok(p.includes('exactly and completely as printed, letters and signs included'))
+    // the only total printed, with the tip in it: named as charged, or the tip would be added to it
+    assert.ok(p.includes('or the bill\'s own printed total when it already includes the tip, as a number; null if not shown'))
   })
   test('an answer outside the schema is „nicht lesbar“; „Running“ is a car cost, not a failed read', async () => {
     const car = await readPhoto('/9j/4A==', 'image/jpeg', {}, standIn(ok(answer({ car_cost: 'Running' }))).messages)
@@ -105,6 +107,8 @@ describe('photoFields — what is kept of the answer', () => {
   test('the amount printed as charged comes first', () => {
     const r = fields({ paid_total: 44.5 })
     assert.deepEqual([r.read.amount, r.photo.bill, r.photo.paid_total, r.photo.tip], [44.5, 40, 44.5, null])
+    // the bill's own total with the tip in it, its table there, not read whole, or missing
+    for (const vat_lines of [[FOOD, DRINKS], [FOOD, { ...DRINKS, amount_gross: null }], []]) assert.equal(fields({ amount: 44, tip: 4, paid_total: 44, vat_lines }).read.amount, 44, String(vat_lines.length))
   })
   test('cash: 50 given, 10 back, 50 read as the total → the bill is 40 and nothing was charged by card', () => {
     const r = fields({ amount: 50, paid_total: 50, cash_given: 50, change: 10 })

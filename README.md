@@ -517,21 +517,28 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **A photo (JPEG, PNG) is read too:** also its VAT rates, the tip, what was charged, whether it
     is a restaurant, a car cost or only a card slip. HEIC, WebP and GIF are kept, not read. A photo
     over 3.7 MB, too large for the reader, is made smaller in the browser before the upload; if that
-    fails, the original is kept, not read.
+    fails, the original is kept, not read. So is a picture over 8000 px long or wide.
     - A Buchungsregel's row with a photo is „Bereit“ only if the photo shows nothing but the rule's
       rate and its total is the debit. Several rates, a tip (also one only the debit shows, up to
       25 % above a restaurant's bill), a rate not read (or rates that don't add up to the bill),
-      only a card slip or a photo not read: „Prüfen“. A rate printed with 0,00 is none.
+      only a card slip or a photo not read: „Prüfen“. A rate printed with 0,00 is none. If the
+      total can't be read, the rates must add up to the debit.
+    - If the rule reclaims Austrian VAT, a bill that shows no VAT rate or comes from abroad is
+      „Prüfen“ too, and the line says so. A reverse-charge rule fits a bill with no VAT or 0 %.
     - **„So buchen: Speisen 10 % 27,50 · Getränke 20 % 12,50 · Trinkgeld 4,00“** books such a bill
       as split lines: one per VAT rate on „Vorsteuer Inland“, the tip at 0 % on „Keine Vorsteuer“,
       each with the Steuerkonto's 50 % / 100 %. The lines make up the debit exactly. Your tap ticks
       the line; it is never ticked by itself, and while the button is there the line can't be booked
-      as one. Your own split, or a rate you set, does the same.
+      as one. Your own split, or a rate you set, does the same. A page opened before the photo was
+      read can't book it as one either.
+    - Correct a rate in the split, and its Vorsteuerkonto follows. Set the line's own Vorsteuerkonto,
+      and it counts for the split too; with one other than „Vorsteuer Inland“ there is no button.
     - A tip not on the bill is the debit minus the bill („Trinkgeld = Abbuchung minus Rechnung“),
       only in a restaurant and up to 25 %.
     - No button, but the reason: only a card slip, a foreign bill, a car cost, bank fees in the
       debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
-      no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is.
+      no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
+      a paper that is no invoice gets no button: the line asks if it is the right Beleg.
   - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is
@@ -551,11 +558,12 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, with what was
       read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
       also a credit or a debit before the switch-over date. A receipt from Gmail is only taken off
-      the line; Gmail still has it.
+      the line; Gmail still has it. If the storage doesn't give Mado the file, it stays in the
+      storage and only the line is freed; the server log names the line.
     - A page opened before the line changed can't replace or remove its Beleg; it says to load the
       page again.
-    - A split „So buchen“ made goes with its photo, unless you changed it. If another Beleg is on
-      the line by then, the line is „Prüfen“ and says whose split it has.
+    - A split „So buchen“ made goes with its photo, unless you changed it. If the line then has
+      another Beleg, or none, and still that split, it is „Prüfen“ and says whose split it has.
     - A line's tick goes when its Beleg by hand comes, is read or is removed: it was given for what
       the line was before.
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never

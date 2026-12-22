@@ -7,11 +7,11 @@
 //
 // Pure and client-safe.
 import type { BankLineHandRead, PhotoRead } from '@/types'
-import type { EasybankTransaction, MatchedTransaction } from './types'
+import type { EasybankTransaction, MatchedTransaction, Vendor } from './types'
 import { amountEvidence, isNegative, NOT_INVOICE, NOT_INVOICE_KIND } from './receipt-match'
 import { eur } from './money'
 import { photoAsks, possibleTip, type PhotoSplit } from './photo-split'
-import { isForeignCurrency } from './vat-origin'
+import { isForeignCurrency, regionOfCountry, vatOrigin } from './vat-origin'
 
 export const HAND_UNREAD_NOTE = '⚠ Hochgeladener Beleg nicht lesbar — „Beleg lesen“ versucht es nochmals'
 export const HAND_CREDIT_NOTE = '⚠ Der hochgeladene Beleg ist eine Gutschrift — richtiger Beleg?'
@@ -24,6 +24,8 @@ export const PHOTO_UNREAD_NOTE = '⚠ Foto nicht gelesen — Steuersätze und Tr
 export const SPLIT_OTHER_NOTE = '⚠ Aufteilung stammt von einem anderen Beleg — prüfen'
 const pct = (n: number) => String(n).replace('.', ',')
 export const rateNote = (shown: number, rule: number): string => `⚠ Beleg zeigt ${pct(shown)} %, die Regel bucht ${pct(rule)} %`
+export const noRateNote = (rule: number): string => `⚠ Kein Steuersatz vom Beleg gelesen, die Regel bucht ${pct(rule)} %`
+export const abroadNote = (country: string): string => `⚠ Ausländischer Beleg (${country}) — keine Vorsteuer Inland`
 
 const escape = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -72,10 +74,25 @@ export function handReadNote(
   return isForeignCurrency(currency) ? handCurrencyNote(currency) : slip
 }
 
-// The photo's one rate, when a Buchungsregel books another (above 0: one at 0 % reclaims nothing)
-function rateSaid(photo: PhotoRead, rule: number): string | null {
+// Whether a Buchungsregel reclaims Austrian VAT: a rate above 0, and a supplier in Austria (one whose
+// Vorsteuerkonto does not fit its country is „Prüfen“ anyway, rule-facts.ts). The others reclaim
+// nothing, or are a reverse charge: 20 % on a bill that rightly shows none, or 0 %
+const reclaims = (rule: Pick<Vendor, 'tax_percent' | 'country'>): boolean => Number(rule.tax_percent) > 0 && regionOfCountry(rule.country) === 'AT'
+
+// What the photo's VAT says against a Buchungsregel's rate: one other rate, or none read (a slip, or
+// a rate not readable, is said or asked by itself)
+function rateSaid(photo: PhotoRead, rule: Vendor): string | null {
+  const percent = Number(rule.tax_percent)
   const rates = [...new Set(photo.vat_lines.map(l => l.vat_percent))]
-  return rates.length === 1 && rule > 0 && rates[0] !== rule ? rateNote(rates[0], rule) : null
+  if (!rates.length) return reclaims(rule) && !photo.card_slip_only && !photo.vat_unread ? noRateNote(percent) : null
+  return rates.length === 1 && percent > 0 && rates[0] !== percent && (rates[0] > 0 || reclaims(rule)) ? rateNote(rates[0], percent) : null
+}
+
+// A bill from abroad, at whatever rate, where the rule reclaims Austrian VAT. By a foreign UID D20's
+// note says it (expense-guards.ts foreignVatVerdict), but not of a car cost
+function abroadSaid(photo: PhotoRead, vatin: string | null | undefined, rule: Vendor): string | null {
+  const from = vatOrigin(photo.country, vatin)
+  return reclaims(rule) && from.origin === 'foreign' && (!from.uidCountry || photo.car_cost) ? abroadNote(from.country) : null
 }
 
 const joined = (...notes: (string | null | undefined)[]): string | null => notes.filter(Boolean).join(' · ') || null
@@ -83,15 +100,18 @@ const joined = (...notes: (string | null | undefined)[]): string | null => notes
 /**
  * The row with what was read of its Beleg by hand: the invoice number (printedInvoiceNumber),
  * date and euro total read, else the row's; the notes last. With a note, or a photo that asks
- * something first (photoAsks; the bank's SPESEN are no difference), „Bereit“ is „Prüfen“ (a
- * duplicate's hold is set later, lib/expenses/analyse.ts annotateDuplicates).
+ * something first (photoAsks; the bank's SPESEN are no difference; a bill in another currency is
+ * none of a rule's that reclaims Austrian VAT), „Bereit“ is „Prüfen“ (a duplicate's hold is set
+ * later, lib/expenses/analyse.ts annotateDuplicates).
  */
 export function rowWithHandRead(row: MatchedTransaction, hand: BankLineHandRead): MatchedTransaction {
   const read = hand.read
   const photo = hand.photo ?? null
   const tx = row.transaction
-  const note = joined(handReadNote(hand, tx), photo && row.vendor ? rateSaid(photo, Number(row.vendor.tax_percent)) : null)
-  const asks = !!photo && [tx.amount, tx.net_amount ?? tx.amount].every(debit => photoAsks(photo, debit))
+  const rule = row.vendor
+  const note = joined(handReadNote(hand, tx), ...(photo && rule ? [rateSaid(photo, rule), abroadSaid(photo, read?.vatin, rule)] : []))
+  const foreign = read?.foreign_total != null && !(rule && reclaims(rule))
+  const asks = !!photo && [tx.amount, tx.net_amount ?? tx.amount].every(debit => photoAsks(photo, debit, foreign))
   return {
     ...row,
     extracted_invoice_number: printedInvoiceNumber(read?.invoice_number, hand.text) || row.extracted_invoice_number,

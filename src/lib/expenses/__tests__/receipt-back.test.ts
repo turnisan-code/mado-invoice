@@ -81,7 +81,8 @@ function setup(lines: StoredLine[] = LINES()) {
       // as the database keeps it: a key without a value is none
       const { review } = JSON.parse(JSON.stringify(op.values)) as Pick<StoredLine, 'review'>
       world.lines = world.lines.map(l => (l.id === value(op, 'eq', 'id') && (!hasFilter(op, 'is', 'receipt_path', null) || l.receipt_path === null)
-        && (!hasFilter(op, 'eq', 'review->>split_from') || l.review.split_from === value(op, 'eq', 'review->>split_from')) ? { ...l, review } : l))
+        && (!hasFilter(op, 'eq', 'review->>split_from') || l.review.split_from === value(op, 'eq', 'review->>split_from'))
+        && (!hasFilter(op, 'is', 'review->>split_edited', null) || !l.review.split_edited) ? { ...l, review } : l))
       return { data: null }
     }
     if (op.table === 'receipt_claims') return { data: world.claims.filter(c => ((value(op, 'in', 'key') ?? []) as string[]).includes(c.key)) }
@@ -237,6 +238,19 @@ describe('removeLineReceipt — a Beleg by hand goes back into the inbox', () =>
     await assert.rejects(down.back(AMZ_ID, kept), refusal('receipt_load_failed', 503))
     assert.deepEqual([down.lineOf(AMZ_ID).receipt_path, down.inbox()], [kept, []])
   })
+  test('„not found“, or an empty answer, for a copy that is there: the line is free, its copy stays, and one log line says of which line', async () => {
+    for (const answer of [null, new Uint8Array()]) {
+      const s = setup()
+      const path = await s.upload(AMZ_ID, pdf('fits'), 'Rechnung.pdf')
+      s.deps.load = async () => answer
+      const said: string[] = []
+      const quiet = console.error
+      console.error = (...args: unknown[]) => { said.push(args.join(' ')) }
+      const out = await s.back(AMZ_ID, path).finally(() => { console.error = quiet })
+      assert.deepEqual([out, s.lineOf(AMZ_ID).receipt_path, s.inbox(), s.world.files.has(path)], [{ back: null }, null, [], true])
+      assert.deepEqual([said.length, said[0]?.includes(AMZ_ID), said[0]?.includes('Rechnung')], [1, true, false])
+    }
+  })
 })
 
 describe('the split „So buchen“ took from a photo goes with it', () => {
@@ -253,10 +267,10 @@ describe('the split „So buchen“ took from a photo goes with it', () => {
     const { s, path } = await split()
     await s.back(AMZ_ID, path)
     assert.deepEqual([s.lineOf(AMZ_ID).receipt_path, s.lineOf(AMZ_ID).review], [null, { rule_id: RULE }])
-    for (const split_from of [undefined, shaOf(HEIC)]) {
-      const own = await split({ split_from })
+    for (const ofOwner of [{ split_from: undefined }, { split_from: shaOf(HEIC) }, { split_edited: true }]) {
+      const own = await split(ofOwner)
       await own.s.back(AMZ_ID, own.path)
-      assert.deepEqual([own.s.lineOf(AMZ_ID).receipt_path, own.s.lineOf(AMZ_ID).review], [null, { rule_id: RULE, lines, split_from }])
+      assert.deepEqual([own.s.lineOf(AMZ_ID).receipt_path, own.s.lineOf(AMZ_ID).review], [null, { rule_id: RULE, lines, split_from: shaOf(JPEG), ...ofOwner }])
       assert.equal(own.s.db.ops.some(o => o.action === 'update'), false)
     }
   })
@@ -289,7 +303,7 @@ describe('the split „So buchen“ took from a photo goes with it', () => {
     await removing
     assert.deepEqual(saved.s.lineOf(AMZ_ID).review, { rule_id: RULE, override: { title: 'Muster' } })
     const op = saved.s.db.ops.find(o => o.table === 'bank_lines' && o.action === 'update')!
-    assert.deepEqual(op.filters, [['eq', 'id', AMZ_ID], ['is', 'receipt_path', null], ['eq', 'review->>split_from', shaOf(JPEG)]])
+    assert.deepEqual(op.filters, [['eq', 'id', AMZ_ID], ['is', 'receipt_path', null], ['eq', 'review->>split_from', shaOf(JPEG)], ['is', 'review->>split_edited', null]])
   })
   test('it can’t be taken off: the Beleg is removed all the same (the row says whose split it is, lines.ts)', async () => {
     const quiet = console.error
@@ -454,11 +468,14 @@ describe('the page and the route', () => {
     const remove = between(page, 'async function removeReceipt(', '\n  async function book(')
     assert.match(remove, /await saved\(\[id\]\) \? await patchRes\(id, \{ receipt: null, receipt_seen: seen \}\) : null/)
     assert.doesNotMatch(remove, /storage/)
-    assert.match(remove, /onReceiptBack\(\)/)
+    assert.match(remove, /onReceiptBack\(id\)/)
     const statement = src('components', 'bank', 'StatementPage.tsx')
     // both lists: a credit's Beleg goes back into the inbox the debits' list shows
     assert.equal(statement.split('onReceiptBack={receiptBack} inboxChanges={inboxChanges}').length - 1, 2)
-    assert.match(src('components', 'bank', 'ReceiptDrop.tsx'), /\}, \[inboxChanges\]\)\n/)
+    assert.match(statement, /const receiptBack = useCallback\(\(lineId: string\) => setInboxChanges\(c => \(\{ n: c\.n \+ 1, lineId \}\)\), \[\]\)/)
+    // … and no result there says any more that a file is attached to that line
+    assert.match(src('components', 'bank', 'ReceiptDrop.tsx'),
+      /void inboxPaths\(\)\.then\(paths => \{\n\s+setItems\(list => list\.filter\(i => !\(i\.result\?\.status === 'attached' && i\.result\.line_id === inboxChanges\.lineId\)\)\)\n[^}]+\}\)\n[^\n]+\n\s+\}, \[inboxChanges\]\)\n/)
   })
   test('a Beleg uploaded, read, dropped or removed takes a tick given before it', () => {
     const page = src('components', 'bank', 'ExpenseLines.tsx')
@@ -467,15 +484,17 @@ describe('the page and the route', () => {
     assert.match(between(page, 'async function removeReceipt(', '\n  async function book('), /setSelection\(s => without\(s, \[id\]\)\)/)
     assert.match(between(page, 'const dropDone = useCallback(', '}, [onChanged])'), /setSelection\(s => without\(s, attached\)\)/)
   })
-  test('„So buchen“ saves the photo’s lines with whose they are and ticks the line, not while it is worked on; an edit of the split makes it the owner’s', () => {
+  test('„So buchen“ saves the photo’s lines with whose they are and ticks the line, not while it is worked on; an edit of the split makes it the owner’s, a rate and the row’s Vorsteuerkonto go with their lines', () => {
     const page = src('components', 'bank', 'ExpenseLines.tsx')
     const tap = between(page, 'function bookAsRead(', '\n  async function uploadReceipt(')
     assert.match(tap, /if \(p\.photoSplit\?\.kind !== 'offer' \|\| lineBusy\(id\)\) return\n/)
-    assert.match(tap, /setReview\(id, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, split_from: p\.photoSplit\.sha256 \}\)\n\s+tickLines\(true, \[p\.v\]\)/)
+    assert.match(tap, /setReview\(id, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, split_from: p\.photoSplit\.sha256, split_edited: undefined \}\)\n\s+tickLines\(true, \[p\.v\]\)/)
     assert.match(page, /onClick=\{\(\) => bookAsRead\(p\)\}/)
     // the one place the editor changes a split
-    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, \{ \.\.\.review, lines: next, split_from: undefined \}\)/)
-    assert.equal(page.match(/\blines: next\b/g)?.length, 1)
+    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, reviewWithSplit\(review, next\)\)/)
+    assert.equal(page.match(/setReview\([^\n]*\blines\b/g)?.length, 1)
+    assert.match(page, /rateSelect\(s\.vat_percent, [^\n]+ \? lineAtRate\(x, Number\(value\), lists, Number\(payload\.amounts\[0\]\?\.costaccount\) \|\| 0\) : x\)/)
+    assert.match(page, /const setOverride = \([^\n]+\n\s+setReview\(p\.v\.line\.id, reviewWithField\(p\.typed, key, value\)\)/)
   })
   test('both „Verwerfen“ ask first', () => {
     const drop = src('components', 'bank', 'ReceiptDrop.tsx')

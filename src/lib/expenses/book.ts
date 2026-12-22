@@ -38,6 +38,7 @@ import { normIban } from './own-transfer'
 import { expenseOwnerOf, setExpenseOwner, type OwnerSettings } from './owner'
 import { madoDocumentText, namedDocument, readMadoNumbers, type MadoNumber } from './mado-numbers'
 import { payloadFingerprint } from './fingerprint'
+import { lineSplit } from './photo-split'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receiptKept, LINE_COLUMNS, type DuplicateCheck, type LineRow, type StoredLine } from './lines'
 import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
@@ -303,6 +304,11 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   const problems = validatePayload(payload, ek, yearLists, { ...(built.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, ek) })
   // What the page showed is what is booked, or nothing
   if (entry.fingerprint && payloadFingerprint(payload) !== entry.fingerprint) return { result: error(line.id, LINE_TEXT.changed, 'changed') }
+  // Job 2: a page opened before the photo was read may book the same (its date not readable, say),
+  // but as one line at one rate, where the page offers „So buchen“ now
+  if (entry.fingerprint && built.kind === 'expense' && lineSplit(line, tx, line.review ?? {}, payload, yearLists)?.kind === 'offer') {
+    return { result: error(line.id, LINE_TEXT.changed, 'changed') }
+  }
 
   // Bookamat's bookings of this payment, as the page showed them
   const checked = dup.rows.get(line.id)

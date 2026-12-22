@@ -1945,6 +1945,7 @@ export const en = {
     receiptReading: 'Reading receipt …',
     receiptReadTag: 'read',
     receiptPhoto: 'photo — not read yet',
+    receiptPhotoUnread: 'photo — not read',
     receiptNotRead: {
       notPdf: 'neither PDF nor JPEG/PNG — not read',
       tooLarge: 'over 10 MB — not read',

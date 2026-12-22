@@ -19,6 +19,7 @@ import { BookamatError } from '@/lib/bookamat'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { MAX_BOOK } from '../limits'
 import { payloadFingerprint } from '../fingerprint'
+import { photoFields } from '../photo-reader'
 import { SVS_CREDIT_NOTE } from '../refunds'
 import { aiInputsHash, lineAiInputs, BELEG_REQUIRED_TEXT } from '../ai-answer'
 import type { BankLine, BankLineAiAnswer, BankLinePending, BookingRule } from '@/types'
@@ -220,6 +221,28 @@ test('only as the page showed it: the fingerprint of the booking must be the ser
   assert.equal(posted.length, 0)
   const fresh = setup({ lines: [RENT] })
   assert.equal((await bookLines(fresh.client, SETTINGS, [{ id: 'l-rent', fingerprint }]))[0].status, 'booked')
+})
+
+test('Job 2: a page opened before the photo was read, whose payload is still the same: „changed“, not the whole debit at one rate; its split books', async () => {
+  // Two rates and no date readable: nothing of the photo is in the booking
+  const vat = (label: string, vat_percent: number, amount_gross: number) => ({ label, vat_percent, amount_gross, amount_net: null, amount_vat: null })
+  const r = photoFields({
+    merchant: 'Muster Software', date: '', invoice_number: '', amount: 40, tip: null, paid_total: null, cash_given: null, change: null, currency: 'EUR', payment_words: '',
+    vatin: '', country: 'AT', is_restaurant: false, car_cost: 'none', card_slip_only: false, document_type: 'receipt', vat_lines: [vat('Handbuch', 10, 27.5), vat('Lizenz', 20, 12.5)],
+  })
+  const path = 'l-soft/hand-0000aaaa-IMG_0001.jpg'
+  const before = bankLine('l-soft', 'Bezahlung Karte MC/900002046|MUSTER SOFTWARE\\\\WIEN', -40, { receipt_path: path, receipt_name: 'IMG_0001.jpg' })
+  const hand = { path, sha256: 'a'.repeat(64), at: OLD, via: 'upload' as const, pages: null, text: null, read: r.read, unread: null, photo: r.photo }
+  const read: BankLine = { ...before, receipt_search: { at: OLD, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand', hand } }
+  const dry = async (line: BankLine, fingerprint?: string) => (await bookLines(setup({ lines: [line] }).client, SETTINGS, [{ id: 'l-soft', fingerprint }], { dryRun: true }))[0]
+  const printOf = (a: LineResult) => (a.status === 'dry_run' ? payloadFingerprint(a.payload) : JSON.stringify(a))
+  const stale = printOf(await dry(before))
+  // without a page's fingerprint (a batch Claude prepares) it is the caller that asks: the same booking
+  assert.equal(printOf(await dry(read)), stale)
+  assert.ok(isError(await dry(read, stale), 'changed'))
+  const lines = [{ label: 'Handbuch', amount_gross: 27.5, vat_percent: 10, purchasetax_account_id: 21 }, { label: 'Lizenz', amount_gross: 12.5, vat_percent: 20, purchasetax_account_id: 21 }]
+  const split = { ...read, review: { lines, split_from: 'a'.repeat(64) } }
+  assert.equal((await dry(split, printOf(await dry(split)))).status, 'dry_run')
 })
 
 test('a booking Bookamat has of the payment holds the line; a check that cannot run books nothing', async () => {

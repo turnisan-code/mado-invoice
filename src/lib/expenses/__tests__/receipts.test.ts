@@ -726,6 +726,20 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
     assert.deepEqual([(await readHand(s, r.deps)).hand.read?.amount, r.log.photos.length], [44, 2])
     await assert.rejects(readHandFile(JPEG_PHOTO, handReader({ photos: [null] }).deps), (e: unknown) => e instanceof ReceiptError && e.code === 'reader_missing' && e.status === 503)
   })
+  test('Job 2: a picture over 8000 px (a long screenshot) is too large, and not tried again; any other refusal is a failed read', async () => {
+    const refused = (status: number, message: string) => ({ ...handReader({ bytes: JPEG_PHOTO }).deps, readPhoto: async () => { throw Object.assign(new Error(message), { status }) } })
+    const long = '400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.0.content.0.image.source.base64.data: At least one of the image dimensions exceed max allowed size: 8000 pixels"}}'
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const too = await readHandFile(JPEG_PHOTO, refused(400, long))
+      assert.deepEqual([too.unread, too.photo, too.read], ['image_too_large', null, null])
+      assert.equal(handReadable({ line: { receipt_path: HAND, receipt_name: 'IMG_0001.jpg', receipt_gmail: null, receipt_search: { ...HAND_ONLY, hand: handOf({ ...too }) } }, accountGate: null, madoDocument: null }), false)
+      for (const deps of [refused(400, '400 Could not process image'), refused(529, long)]) assert.equal((await readHandFile(JPEG_PHOTO, deps)).unread, 'failed')
+    } finally {
+      console.error = quiet
+    }
+  })
   test('Job 2: a photo from before Mado read them is read once; a GIF from then is looked at once and stays unread', async () => {
     const old = (receipt_name: string) => setup({ line: handLine({ receipt_name, receipt_search: { ...HAND_ONLY, hand: handOf({ unread: 'not_pdf', read: null, text: null, pages: null }) } }) })
     const s = old('IMG_0001.jpg')

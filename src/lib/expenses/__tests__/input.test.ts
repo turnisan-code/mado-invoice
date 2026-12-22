@@ -45,6 +45,11 @@ test('a line\'s review: only the editor\'s fields, each in its form', () => {
   assert.deepEqual(parseReview({ lines: two, split_from: sha }), { lines: two, split_from: sha })
   assert.deepEqual(parseReview({ split_from: sha }), {})
   assert.deepEqual(parseReview({ lines: two, split_from: undefined }), { lines: two })
+  // … and whether the owner changed them since, only then
+  assert.deepEqual(parseReview({ lines: two, split_from: sha, split_edited: true }), { lines: two, split_from: sha, split_edited: true })
+  assert.deepEqual(parseReview({ lines: two, split_from: sha, split_edited: false }), { lines: two, split_from: sha })
+  assert.deepEqual([parseReview({ lines: two, split_edited: true }), parseReview({ split_from: sha, split_edited: true })], [{ lines: two }, {}])
+  assert.equal(parseReview({ lines: two, split_from: sha, split_edited: 'true' }), null)
   for (const split_from of ['a1', 'A1'.repeat(32), null, 7]) assert.equal(parseReview({ lines: two, split_from }), null)
   // One split line would book its own amount instead of the bank's
   assert.equal(parseReview({ lines: [two[0]] }), null)

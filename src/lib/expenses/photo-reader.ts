@@ -64,7 +64,7 @@ export function photoPrompt(ownVatin: string = OWN_VATIN): string {
   "invoice_number": the invoice or receipt number exactly and completely as printed, letters and signs included; "" if none is shown or part of it is not readable
   "amount": the total gross amount before any tip, as a number; if only one with the tip is printed, that one
   "tip": the tip as printed or written by hand on the receipt or its card slip (Trinkgeld, Tip, Gratuity) as a number; null if none is shown. Never compute it, and a suggested tip (e.g. a table "10 % = 2,37 · 15 % = 3,56") is not a tip
-  "paid_total": the amount actually charged as printed on a card slip or terminal receipt (Betrag, Summe, Total, Gesamt — after the tip when one is shown) or written by hand as paid, as a number; null if not shown. Never the cash handed over ("Gegeben", "Bar") and never the change ("Rückgeld", "Retour", "Zurück"); never compute it
+  "paid_total": the amount actually charged as printed on a card slip or terminal receipt (Betrag, Summe, Total, Gesamt — after the tip when one is shown) or written by hand as paid, or the bill's own printed total when it already includes the tip, as a number; null if not shown. Never the cash handed over ("Gegeben", "Bar") and never the change ("Rückgeld", "Retour", "Zurück"); never compute it
   "cash_given": the cash handed over as printed on a cash receipt (Gegeben, Bar, Erhalten) as a number; null if not shown
   "change": the change given back as printed (Rückgeld, Retour, Zurück) as a number; null if not shown
   "currency": the ISO 4217 code of that total, e.g. EUR, USD, GBP, CHF

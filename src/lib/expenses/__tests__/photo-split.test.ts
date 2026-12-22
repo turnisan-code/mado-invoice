@@ -12,12 +12,14 @@ import { lineOnPage } from '../line-state'
 import { vendorsOf } from '../rules'
 import { aiInputsHash, lineAiInputs, lineReceiptOf } from '../ai-answer'
 import { photoFields, photoText } from '../photo-reader'
-import { photoAsks, photoSplit, possibleTip, splitRates, type RateValues } from '../photo-split'
+import { lineAtRate, photoAsks, photoSplit, possibleTip, reviewWithField, reviewWithSplit, splitRates, type RateValues } from '../photo-split'
 import {
-  CARD_SLIP_NOTE, chargedAmount, handAmountNote, handReadNote, HAND_UNREAD_NOTE, noteOfSplit, PHOTO_UNREAD_NOTE, rateNote, SPLIT_OTHER_NOTE,
+  abroadNote, CARD_SLIP_NOTE, chargedAmount, handAmountNote, handNotInvoiceNote, handReadNote, HAND_CREDIT_NOTE, HAND_UNREAD_NOTE, noRateNote, noteOfSplit, PHOTO_UNREAD_NOTE,
+  rateNote, SPLIT_OTHER_NOTE,
 } from '../hand-receipt'
 import { currencyGate, needsOf, placeOf, say, type PlaceCtx } from '../line-place'
 import { blockingProblems } from '../booking-validation'
+import { parseReview } from '../review'
 import { makeT } from '@/lib/i18n'
 import type { LineView } from '../statement'
 import type { BookamatAccounts, MatchedTransaction } from '../types'
@@ -30,23 +32,26 @@ const PHOTO = `${LINE_ID}/hand-0000aaaa-IMG_0001.jpg`
 const LISTS: BookamatAccounts = {
   year: 2026,
   cost_accounts: [
-    { id: 11, name: 'Besprechungskosten', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }, { id: 23, name: 'Keine Vorsteuer' }] },
+    { id: 11, name: 'Besprechungskosten', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }, { id: 22, name: 'IG Erwerb von Leistungen' }, { id: 23, name: 'Keine Vorsteuer' }] },
     { id: 12, name: 'Privatentnahmen (allgemein)', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
     { id: 13, name: 'Versicherungen', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
   ],
   revenue_accounts: [],
   purchasetax_accounts: [
     { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00', '13.00'] },
+    { id: 22, name: 'IG Erwerb von Leistungen', group: '2', tax_values: ['20.00'] },
     { id: 23, name: 'Keine Vorsteuer', group: '2', tax_values: ['0.00'] },
   ],
   bank_accounts: [{ id: 41, name: 'Geschäftskonto', iban: OWN }],
 }
-const rule = (tax_percent: number): BookingRule => ({
+const rule = (tax_percent: number, o: Partial<BookingRule> = {}): BookingRule => ({
   id: 'r-wirt', name: 'Testwirt', active: true, category: '', match_strings: ['TESTWIRT AM ECK'], email_sender: '', email_body_keywords: [],
   cost_account: 'Besprechungskosten', tax_account: tax_percent ? 'Vorsteuer Inland' : 'Keine Vorsteuer', bank_account: '', tax_percent, ba_amount: 50, ba_tax: 100, country: '', vatin: '',
   title_template: 'Testwirt {month_short}', notes_template: '', amount_min: null, amount_max: null, invoice_address_match: '', skip_receipt: false,
-  created_at: NOW, updated_at: NOW,
+  created_at: NOW, updated_at: NOW, ...o,
 })
+// A supplier in Germany that charges no USt: 20 % on „IG Erwerb“
+const REVERSE = rule(20, { tax_account: 'IG Erwerb von Leistungen', country: 'DE', vatin: 'DE123456789' })
 const FOOD = { label: 'Speisen', vat_percent: 10, amount_gross: 27.5, amount_net: null, amount_vat: null }
 const DRINKS = { label: 'Getränke', vat_percent: 20, amount_gross: 12.5, amount_net: null, amount_vat: null }
 const only = (vat_percent: number, amount_gross = 40) => ({ label: 'Umsatz', vat_percent, amount_gross, amount_net: null, amount_vat: null })
@@ -56,6 +61,11 @@ const reading = (over: Record<string, unknown> = {}) => photoFields({
   currency: 'EUR', payment_words: 'Bankomat', vatin: 'ATU12345675', country: 'AT', is_restaurant: false, car_cost: 'none', card_slip_only: false,
   document_type: 'receipt', vat_lines: [only(20)], ...over,
 })
+// … and for a photo that shows nothing readable
+const PHOTO_NOTHING = {
+  merchant: '', date: '', invoice_number: '', amount: null, tip: null, paid_total: null, cash_given: null, change: null, currency: '', payment_words: '',
+  vatin: '', country: '', is_restaurant: false, car_cost: 'none', card_slip_only: false, document_type: 'other', vat_lines: [],
+}
 const lunch = (over: Record<string, unknown> = {}) => reading({ is_restaurant: true, vat_lines: [FOOD, DRINKS], ...over })
 const handOf = (r: ReturnType<typeof reading> | null, o: Partial<BankLineHandRead> = {}): BankLineHandRead => ({
   path: PHOTO, sha256: 'a'.repeat(64), at: NOW, via: 'upload', pages: null, text: r && photoText(r), read: r?.read ?? null, unread: null, photo: r?.photo ?? null, ...o,
@@ -70,9 +80,10 @@ const bankLine = (debit: number, hand: BankLineHandRead | null, o: Partial<BankL
     ...o,
   }
 }
-// The line as the page shows it, with a Buchungsregel at that rate (null: none)
-function onPage(line: BankLine, percent: number | null = 20) {
-  const r = lineRow(line, vendorsOf(percent == null ? [] : [rule(percent)], LISTS), LISTS, { hints: [] })
+// The line as the page shows it, with a Buchungsregel, or one at that rate (null: none)
+function onPage(line: BankLine, percent: number | BookingRule | null = 20) {
+  const rules = percent == null ? [] : [typeof percent === 'number' ? rule(percent) : percent]
+  const r = lineRow(line, vendorsOf(rules, LISTS), LISTS, { hints: [] })
   assert.equal((r.row as MatchedTransaction).vendor?.id, percent == null ? undefined : 'r-wirt')
   const v = {
     line, kind: r.kind, year: 2026, row: r.row, madoDocument: null, gate: null, accountGate: null, invoicePayment: false, receiptDropped: false,
@@ -80,11 +91,11 @@ function onPage(line: BankLine, percent: number | null = 20) {
   return lineOnPage(v, line.review ?? {}, () => LISTS, y => `Konten ${y} fehlen`)
 }
 // … ticked by itself or not, its status and its notes
-function page(line: BankLine, percent = 20) {
+function page(line: BankLine, percent: number | BookingRule = 20) {
   const p = onPage(line, percent)
   return { ticked: p.ticked, status: p.row.status, note: p.row.match_note ?? null }
 }
-const shown = (debit: number, r: ReturnType<typeof reading>, percent = 20) => page(bankLine(debit, handOf(r)), percent)
+const shown = (debit: number, r: ReturnType<typeof reading>, percent: number | BookingRule = 20) => page(bankLine(debit, handOf(r)), percent)
 
 describe('a Buchungsregel’s row with a photo (Job 2)', () => {
   test('the rule’s one rate and exactly the debit: „Bereit“, ticked', () => {
@@ -112,6 +123,58 @@ describe('a Buchungsregel’s row with a photo (Job 2)', () => {
     assert.deepEqual(shown(40, reading({ vat_lines: [only(20), { ...only(10, 0), amount_net: 0, amount_vat: 0 }] })), { ticked: true, status: 'ready', note: null })
     assert.equal(shown(40, reading({ is_restaurant: true, vat_lines: [] })).ticked, false)
     assert.equal(shown(40, reading({ is_restaurant: true, amount: null })).ticked, false)
+  })
+  test('the total not read: the rates must add up to the debit, and with none nothing says it is the debit', () => {
+    const noTotal = (over: Record<string, unknown> = {}) => reading({ amount: null, ...over })
+    assert.deepEqual(shown(40, noTotal()), { ticked: true, status: 'ready', note: null })
+    // a hairdresser's 40,00, and a slip of 44,00; a second rate left out
+    assert.equal(shown(44, noTotal({ paid_total: 44 })).ticked, false)
+    assert.deepEqual(shown(40, noTotal({ vat_lines: [only(20, 30)] })), { ticked: false, status: 'needs_review', note: null })
+    // nothing readable on it at all, whatever the rule's rate
+    const dark = photoFields({ ...PHOTO_NOTHING })
+    for (const percent of [20, 0]) assert.equal(shown(40, dark, percent).ticked, false, String(percent))
+  })
+  test('no USt on it (a Kleinunternehmer, its table not read): said where the rule reclaims Austrian VAT', () => {
+    const none = reading({ vat_lines: [] })
+    assert.deepEqual(shown(40, none), { ticked: false, status: 'needs_review', note: noRateNote(20) })
+    assert.equal(noRateNote(20), '⚠ Kein Steuersatz vom Beleg gelesen, die Regel bucht 20 %')
+    assert.deepEqual(shown(40, none, 0), { ticked: true, status: 'ready', note: null })
+    // a rate not readable is another thing
+    assert.equal(shown(40, reading({ vat_lines: [{ ...only(20), vat_percent: null }] })).note, null)
+  })
+  test('a reverse charge: a bill that rightly shows none, or 0 %, fits; one with the supplier’s own USt does not', () => {
+    for (const vat_lines of [[], [only(0)]]) {
+      const bill = reading({ country: 'DE', vatin: 'DE123456789', vat_lines })
+      assert.deepEqual(shown(40, bill, REVERSE), { ticked: true, status: 'ready', note: null })
+    }
+    const charged = shown(40, reading({ country: 'DE', vatin: 'DE123456789', vat_lines: [only(19)] }), REVERSE)
+    assert.deepEqual([charged.ticked, charged.note?.includes(rateNote(19, 20))], [false, true])
+  })
+  test('a bill from abroad at the rule’s own rate: said, also without a UID; an ATU number is Austrian', () => {
+    for (const [country, rate] of [['FR', 20], ['IT', 10], ['HR', 13]] as const) {
+      const bill = (vatin: string) => shown(40, reading({ country, vatin, vat_lines: [only(rate)] }), rate)
+      // „P.IVA 01234567890“, a UID without its „IT“, is none
+      for (const vatin of ['', '01234567890']) assert.deepEqual(bill(vatin), { ticked: false, status: 'needs_review', note: abroadNote(country) }, country)
+      // by its UID the rule's own check says it (rule-facts.ts), once
+      const known = bill(`${country}12345678901`)
+      assert.deepEqual([known.ticked, known.note?.split('Ausländischer Beleg').length], [false, 2], country)
+    }
+    assert.equal(abroadNote('FR'), '⚠ Ausländischer Beleg (FR) — keine Vorsteuer Inland')
+    // that check leaves out a car's costs
+    assert.equal(shown(40, reading({ country: 'FR', vatin: 'FR12345678901', car_cost: 'running' })).note, abroadNote('FR'))
+    assert.deepEqual(shown(40, reading({ country: 'LU', vatin: 'ATU87654321' })), { ticked: true, status: 'ready', note: null })
+    assert.equal(shown(40, reading({ country: 'FR', vatin: '' }), 0).ticked, true)
+  })
+  test('a bill in pounds the card’s stamp proves: none of a rule’s that reclaims Austrian VAT; a reverse charge’s fits', () => {
+    const pounds = (over: Record<string, unknown>) => {
+      const line = bankLine(40, handOf(reading({ amount: 34, currency: 'GBP', vatin: '', ...over })))
+      line.cells = line.cells.map((c, i) => (i === 1 ? 'Bezahlung Karte MC/900002046|POS          34,00 GBP K002 02.12. 10:51|TESTWIRT AM ECK\\\\LONDON' : c))
+      return line
+    }
+    assert.deepEqual(page(pounds({ country: 'GB', vat_lines: [only(20, 34)] })), { ticked: false, status: 'needs_review', note: abroadNote('GB') })
+    // where it is from not read
+    assert.equal(page(pounds({ country: '', vat_lines: [only(20, 34)] })).ticked, false)
+    assert.deepEqual(page(pounds({ country: 'DE', vatin: 'DE123456789', vat_lines: [] }), REVERSE), { ticked: true, status: 'ready', note: null })
   })
   test('a card slip that fits: „bitte die Rechnung fotografieren“; one of another amount: that', () => {
     const slip = { card_slip_only: true, vat_lines: [] }
@@ -303,6 +366,18 @@ describe('„So buchen“: nothing to split, or not offered', () => {
     assert.equal(offered(44, lunch(), { review: { override: { tax_percent: '10' } } }), null)
     assert.equal(offered(44, lunch(), { review: { override: { tax_percent: '', title: 'Muster' } } })?.length, 3)
   })
+  test('none once the owner chose another Vorsteuerkonto: „Vorsteuer Inland“ is what it books', () => {
+    const chosen = (purchasetax_account_id: string) => offered(44, lunch(), { review: { override: { purchasetax_account_id } } })
+    assert.deepEqual([chosen('23'), chosen('22')], [null, null])
+    assert.deepEqual([chosen('21')?.length, chosen('')?.length], [3, 3])
+  })
+  test('none of a credit note or of no invoice: the row asks whether it is the right Beleg; a kind not known is one', () => {
+    for (const [document_type, note] of [['credit_note', HAND_CREDIT_NOTE], ['reminder', handNotInvoiceNote('Mahnung')]] as const) {
+      const p = onPage(bankLine(44, handOf(lunch({ tip: 4, document_type }))))
+      assert.deepEqual([p.photoSplit, p.ticked, p.row.match_note], [null, false, note])
+    }
+    assert.equal(offered(44, lunch({ document_type: 'other' }))?.length, 3)
+  })
   test('each refusal, in its order', () => {
     const why = (r: ReturnType<typeof reading>, over: Partial<SplitInput> = {}, debit = 40) => offered(debit, r, over)?.[0]
     assert.equal(why(reading({ card_slip_only: true, vat_lines: [] })), 'card_slip')
@@ -372,6 +447,35 @@ describe('„So buchen“ on the line', () => {
     }
     assert.doesNotMatch(JSON.stringify(onPage(withReview(tapped())).payload), /split_from|aaaaaaaa/)
   })
+  test('the owner’s Vorsteuerkonto for the row after the tap is its lines’ too', () => {
+    const chosen = (id: string | null) => {
+      const p = onPage(withReview(parseReview(JSON.parse(JSON.stringify(reviewWithField(tapped(), 'purchasetax_account_id', id))))!))
+      return { accounts: p.payload.amounts.map(a => a.purchasetaxaccount), bookable: p.bookable, problems: blockingProblems(p.problems).map(x => x.message) }
+    }
+    // no Vorsteuer from this bill: the taxed lines are not booked before their rates say so
+    const none = chosen('23')
+    assert.deepEqual([none.accounts, none.bookable], [[23, 23, 23], false])
+    assert.match(none.problems.join('\n'), /Zeile 1: „Keine Vorsteuer“ wird mit 0 % gebucht/)
+    assert.deepEqual([chosen('22').accounts.slice(0, 2), chosen('22').bookable], [[22, 22], false])
+    assert.deepEqual(chosen('21'), { accounts: [21, 21, 23], bookable: true, problems: [] })
+    // any other field leaves them
+    const title = reviewWithField(tapped(), 'title', 'Muster')
+    assert.deepEqual([title.lines, title.override], [tapped().lines, { title: 'Muster' }])
+    assert.deepEqual(reviewWithField({ override: { title: 'Muster', vatin: '' } }, 'title', null), { override: { vatin: '' } })
+  })
+  test('a rate the owner corrects in it takes its Vorsteuerkonto along, also on a row on „Keine Vorsteuer“; a line of their own takes the row’s', () => {
+    for (const percent of [20, 0]) {
+      const corrected = (at: number, rate: number) => {
+        const review = tapped(percent)
+        const p = onPage(withReview(reviewWithSplit(review, review.lines!.map((l, i) => (i === at ? lineAtRate(l, rate, LISTS, 11) : l)))), percent)
+        return [p.payload.amounts[at].purchasetaxaccount, Number(p.payload.amounts[at].tax_percent), blockingProblems(p.problems).map(x => x.message)]
+      }
+      assert.deepEqual(corrected(2, 20), [21, 20, []], `the tip taxed, rule at ${percent} %`)
+      assert.deepEqual(corrected(0, 0), [23, 0, []], `the food at 0 %, rule at ${percent} %`)
+      assert.deepEqual(corrected(0, 13), [21, 13, []], `the food at 13 %, rule at ${percent} %`)
+    }
+    assert.deepEqual(lineAtRate({ label: 'a', amount_gross: 4, vat_percent: 0 }, 20, LISTS, 11), { label: 'a', amount_gross: 4, vat_percent: 20 })
+  })
   test('none on a line that is not open, has an attempt open, an edit that can’t be saved or a rule to choose', () => {
     const at = (o: Partial<BankLine>) => onPage(withReview({}, o)).photoSplit
     assert.equal(at({ status: 'skipped' }), null)
@@ -397,6 +501,19 @@ describe('„So buchen“ on the line', () => {
     assert.equal(page(bankLine(44, handOf(LUNCH, { sha256: 'b'.repeat(64) }), { review })).note, SPLIT_OTHER_NOTE)
     // the same one: as it was
     assert.equal(page(bankLine(44, handOf(LUNCH), { review })).note, null)
+  })
+  test('… also once the owner changed it: with the right Beleg, which fits the rule, its rates are still the other photo’s', () => {
+    const review = tapped()
+    const renamed = review.lines!.map((l, i) => (i ? l : { ...l, label: 'Mittagessen' }))
+    const edited = parseReview(reviewWithSplit(review, renamed))!
+    assert.deepEqual(edited, { lines: renamed, split_from: 'a'.repeat(64), split_edited: true })
+    const right = handOf(reading({ amount: 44, vat_lines: [only(20, 44)] }), { sha256: 'b'.repeat(64) })
+    assert.equal(page(bankLine(44, right)).ticked, true)
+    assert.deepEqual(page(bankLine(44, right, { review: edited })), { ticked: false, status: 'needs_review', note: SPLIT_OTHER_NOTE })
+    assert.equal(page(bankLine(44, handOf(LUNCH), { review: edited })).note, null)
+    // removed whole, then one of the owner's own: no photo's
+    const own = reviewWithSplit(reviewWithSplit(edited, []), renamed)
+    assert.deepEqual(parseReview(own), { lines: renamed })
   })
 
   const ctx: PlaceCtx = { switchFrom: '2026-11-10', claudeReady: true, lastResults: null, day: iso => iso, pageHints: null }

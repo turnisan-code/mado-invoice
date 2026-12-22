@@ -25,6 +25,9 @@ import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type D
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 
+// `n`: how many Belege were removed from their lines on this visit, `lineId`: the last one's
+export type InboxChanges = { n: number; lineId: string | null }
+
 interface Props {
   // Whether Claude can read PDFs and photos (ANTHROPIC_API_KEY): without it nothing is dropped — what
   // is in the inbox is still listed, to discard (D23 review)
@@ -38,8 +41,9 @@ interface Props {
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
-  // Counts up when a Beleg was removed from a line: the inbox is listed again
-  inboxChanges: number
+  // Counts up when a Beleg was removed from a line: the inbox is listed again, and no result here
+  // says any more that a file is attached to it
+  inboxChanges: InboxChanges
   // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
   // reader or the switch-over date stay as they are)
   compact?: boolean
@@ -134,7 +138,10 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   // always be discarded
   useEffect(() => {
     let live = true
-    void inboxPaths().then(paths => { if (live && paths) setInbox(paths) })
+    void inboxPaths().then(paths => {
+      setItems(list => list.filter(i => !(i.result?.status === 'attached' && i.result.line_id === inboxChanges.lineId)))
+      if (live && paths) setInbox(paths)
+    })
     return () => { live = false }
   }, [inboxChanges])
 

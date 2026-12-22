@@ -401,9 +401,10 @@ export interface BankLineReview {
   override?: Record<string, string>
   // Split lines; none = one line
   lines?: BankLineSplit[]
-  // Job 2: the photo `lines` were read from („So buchen“; its bytes' sha256). Only while they are as
-  // read: lines the owner changed since are theirs
+  // Job 2: the photo `lines` were read from („So buchen“; its bytes' sha256), and whether the owner
+  // changed them since: then they stay when that photo goes, but the row still says whose they are
   split_from?: string
+  split_edited?: boolean
   // Bookamat bookings the owner said are not this payment („trotzdem buchen“)
   ack_duplicate_ids?: number[]
   // PR 9c, decision D15: the owner's explicit „ohne Beleg“ for a line no Buchungsregel books on a

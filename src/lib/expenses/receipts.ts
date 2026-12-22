@@ -501,7 +501,12 @@ export function photoTypeOf(bytes: Uint8Array): PhotoMediaType | null {
   return type === 'jpg' ? 'image/jpeg' : type === 'png' ? 'image/png' : null
 }
 
-// A photo read: over PHOTO_MAX_BYTES not at all, a throw is 'failed'
+// Claude's refusal of a photo with an edge over 8000 px, as a long screenshot has under any size in
+// bytes: another try is refused the same
+const tooLong = (err: unknown): boolean =>
+  (err as { status?: unknown } | null)?.status === 400 && /image[\s\S]*dimension/i.test(err instanceof Error ? err.message : '')
+
+// A photo read: over PHOTO_MAX_BYTES or too long not at all, any other throw is 'failed'
 async function readHandPhoto(buf: Buffer, sha256: string, mediaType: PhotoMediaType, deps: Pick<HandReadDeps, 'readPhoto'>): Promise<HandPdf> {
   const nothing = { sha256, pages: null, text: null, read: null }
   if (buf.length > PHOTO_MAX_BYTES) return { ...nothing, unread: 'image_too_large', photo: null }
@@ -510,7 +515,7 @@ async function readHandPhoto(buf: Buffer, sha256: string, mediaType: PhotoMediaT
     data = await deps.readPhoto(buf.toString('base64'), mediaType)
   } catch (err) {
     console.error('[receipts] photo read failed:', err instanceof Error ? err.message : String(err))
-    return { ...nothing, unread: 'failed' }
+    return tooLong(err) ? { ...nothing, unread: 'image_too_large', photo: null } : { ...nothing, unread: 'failed' }
   }
   if (!data) throw new ReceiptError('reader_missing', READER_MISSING, 503)
   return { sha256, pages: null, text: cap(photoText(data), RECEIPT_TEXT_MAX), read: data.read, unread: null, photo: data.photo }

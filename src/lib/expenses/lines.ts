@@ -120,8 +120,8 @@ export function lineRow(
       },
     )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
-    // Job 2: „Beleg entfernen“ takes a photo's split with it (receipt-back.ts), but a tab open since
-    // before can save it again
+    // Job 2: „Beleg entfernen“ takes a photo's split with it (receipt-back.ts), but not one the owner
+    // changed, and a tab open since before can save it again
     if (review.split_from && review.split_from !== handRead?.sha256) row = rowWithOtherSplit(row)
     return {
       kind: 'expense',

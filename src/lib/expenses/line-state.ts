@@ -20,8 +20,7 @@ import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext }
 import { blockingProblems, validatePayload, type BookingProblem } from './booking-validation'
 import { resolveExpenseDefaults } from './row-defaults'
 import { aiAskable, aiSuggestionOf, receiptAttached, receiptNet } from './ai-page'
-import { photoSplit } from './photo-split'
-import { handReadOf } from './receipt-state'
+import { lineSplit } from './photo-split'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
 
@@ -104,10 +103,7 @@ export function lineOnPage<V extends PageLineInput>(
   else pill = 'unknown'
   const blocking = blockingProblems(problems).length > 0
   const split = v.kind === 'expense' && v.line.status === 'open' && !pendingLine && !invalid && !choice
-    ? photoSplit({
-      hand: handReadOf(v.line), tx, review, lists,
-      costAccountId: Number(payload.amounts[0]?.costaccount) || 0, country: payload.country ?? '', vatin: payload.vatin ?? '',
-    }) : null
+    ? lineSplit(v.line, tx, review, payload, lists) : null
   // A line with an open attempt can be booked again whatever it shows now: the server settles
   // the attempt before anything else
   const bookable = v.line.status === 'open'
