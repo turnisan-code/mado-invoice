@@ -222,7 +222,7 @@ export const businessMealNote = (account: string, privateAccount: string): strin
   `⚠ Restaurant — als Besprechung (Geschäftsessen) vorgeschlagen, nicht privat: „${account}“, BA Betrag 50 %, Beleg nötig. War es privat? Dann „${privateAccount}“ wählen.`
 // A receipt that shows the VAT of an Austrian restaurant without an ATU number (with one, the UID
 // verdict asks about it): the rates are the Beleg's, never guessed here (rule 7)
-export const BUSINESS_MEAL_VAT_NOTE = ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
+export const BUSINESS_MEAL_VAT_NOTE = ' Der Beleg zeigt USt: bei einem Foto „So buchen“, sonst die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
 // (b)'s note: what moved, never „Restaurant“ — Claude's meal may be catering or a supermarket's;
 // „vorgeschlagen“, as the line is not booked yet („gebucht“ is Bookamat's), and, as (a)'s, how
 // to undo it (D21 review)

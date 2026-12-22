@@ -484,7 +484,8 @@ describe('9d: the page and the batch read the same rules (lib/expenses/line-stat
         for (const typed of typedOf(v)) {
           const now = lineOnPage(v, typed, year => (accounts as Record<number, BookamatAccounts>)[year] ?? null,
             year => (accountsErrors as Record<number, string>)[year] ? t('expenses.accountsMissing', { year, error: (accountsErrors as Record<number, string>)[year] }) : t('expenses.yearLoading', { year }))
-          assert.deepEqual(now, pageBefore9d(v, typed, accounts, accountsErrors, t), `${v.line.id} ${JSON.stringify(typed)}`)
+          // `photoSplit` is new since (Job 2): none of these lines has a photo, so there is nothing to split
+          assert.deepEqual(now, { ...pageBefore9d(v, typed, accounts, accountsErrors, t), photoSplit: null }, `${v.line.id} ${JSON.stringify(typed)}`)
           compared++
         }
       }

@@ -1,9 +1,14 @@
 // What a photo of a Beleg asks before its debit is booked (Job 2): a bill with several VAT rates, a
-// tip or a rate Mado could not read is not booked as a whole at a Buchungsregel's one rate.
+// tip or a rate Mado could not read is not booked as a whole at a Buchungsregel's one rate. „So
+// buchen“ (photoSplit) offers it as one line per rate, the tip on its own — or says why it can't.
 //
-// Pure and client-safe: imports only ./money and types.
-import type { PhotoRead } from '@/types'
+// Pure and client-safe.
+import type { BankLineHandRead, BankLineReview, BankLineSplit, PhotoRead } from '@/types'
+import type { BookamatAccounts, EasybankTransaction } from './types'
+import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
+import { keineVorsteuerOf, purchasePool, vorsteuerInlandOf } from './tax-accounts'
+import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
 // Two amounts within 2 cents are the same, as everywhere in the expenses
 const same = (a: number, b: number) => Math.abs(cents(a) - cents(b)) <= 2
@@ -30,4 +35,137 @@ export function photoAsks(photo: PhotoRead, debit: number): boolean {
   if (new Set(photo.vat_lines.map(l => l.vat_percent)).size > 1) return true
   if (photo.is_restaurant && (photo.bill == null || !photo.vat_lines.length)) return true
   return photo.bill != null && !same(photo.bill, debit)
+}
+
+// ─── „So buchen“ ────────────────────────────────────────────────────────────────
+
+// Why no split is offered, in the order it is asked: the first one is said
+export type SplitRefusal =
+  | 'card_slip' | 'foreign' | 'car' | 'fee' | 'no_rates' | 'sum' | 'tip_high' | 'no_account' | 'private' | 'no_tax_account'
+// `tipFrom`: the tip as the photo says it, or only what the debit is above the bill. `receipt`: what
+// of the Beleg's figures speaks against the debit
+export type PhotoSplit =
+  | { kind: 'offer'; sha256: string; lines: BankLineSplit[]; tipFrom: 'receipt' | 'debit' | null }
+  | { kind: 'refused'; why: SplitRefusal; receipt: number | null; debit: number }
+
+export const TIP_LINE = 'Trinkgeld'
+// A split line's label (review.ts parseSplits)
+const LABEL_MAX = 100
+
+export type RateValues = { bill: number | null; tip: number | null; paid: number | null; restaurant: boolean; lines: PhotoRead['vat_lines'] }
+export type RateSplit =
+  | { kind: 'lines'; lines: Pick<BankLineSplit, 'label' | 'amount_gross' | 'vat_percent'>[]; tipFrom: 'receipt' | 'debit' | null }
+  | { kind: 'refused'; why: Extract<SplitRefusal, 'no_rates' | 'sum' | 'tip_high'>; receipt: number | null }
+
+/**
+ * A bill as the lines it is booked in, in whole cents: one per VAT rate, then the tip at 0 % — a tip
+ * is no part of the bill, and holds no USt. They make up the debit exactly (up to 2 cents of
+ * rounding go onto the largest taxed line), or it says why not: the rates' sum is the bill, and with
+ * the tip what was paid and what was debited. A tip nobody wrote down is what a restaurant's debit is
+ * above the bill, up to 25 % — never without the bill's own total to say that the rates are all of
+ * it. No accounts: photoSplit adds them.
+ */
+export function splitRates({ bill, tip, paid, restaurant, lines }: RateValues, debit: number): RateSplit {
+  const byRate = new Map<number, { labels: string[]; amount: number }>()
+  for (const l of lines) {
+    const rate = byRate.get(l.vat_percent) ?? { labels: [], amount: 0 }
+    const label = l.label.trim()
+    if (label && !rate.labels.includes(label)) rate.labels.push(label)
+    rate.amount += cents(l.amount_gross)
+    byRate.set(l.vat_percent, rate)
+  }
+  const rates = [...byRate].map(([vat_percent, r]) => ({ label: r.labels.join(', ').slice(0, LABEL_MAX), vat_percent, amount: r.amount }))
+  // A rate with nothing on it, or less, is none that can be booked
+  if (!rates.length || rates.some(r => r.amount <= 0)) return { kind: 'refused', why: 'no_rates', receipt: bill }
+
+  const near = (a: number, b: number) => Math.abs(a - b) <= 2
+  const charged = cents(debit)
+  const sum = rates.reduce((s, r) => s + r.amount, 0)
+  // The first of these figures that is not the debit: one that is would ask nothing
+  const refused = (...figures: (number | null)[]): RateSplit =>
+    ({ kind: 'refused', why: 'sum', receipt: (figures.find(f => f != null && !near(cents(f), charged)) ?? sum / 100) })
+
+  if (bill != null && !near(sum, cents(bill))) return refused(sum / 100, bill)
+  const withTip = tip == null ? null : (sum + cents(tip)) / 100
+  // What the bill says was paid is the debit, and so are its rates with the tip it names
+  if ((paid != null && !near(cents(paid), charged)) || (withTip != null && !near(cents(withTip), charged))) {
+    return bill == null ? refused(sum / 100, withTip, paid) : refused(paid, withTip, sum / 100)
+  }
+  let tipCents = tip == null ? 0 : cents(tip)
+  let tipFrom: 'receipt' | 'debit' | null = tipCents > 0 ? 'receipt' : null
+  const over = charged - sum - tipCents
+  if (over < -2 || over > 2) {
+    if (bill == null || !restaurant || over < 0) return refused(sum / 100)
+    if (over * 4 > sum) return paid == null ? { kind: 'refused', why: 'tip_high', receipt: bill } : refused(sum / 100)
+    tipCents = over
+    tipFrom = paid == null ? 'debit' : 'receipt'
+  }
+  const taxed = rates.filter(r => r.vat_percent > 0)
+  const largest = (taxed.length ? taxed : rates).reduce((a, b) => (b.amount > a.amount ? b : a))
+  largest.amount += charged - sum - tipCents
+  return {
+    kind: 'lines', tipFrom,
+    lines: [...rates, ...(tipCents > 0 ? [{ label: TIP_LINE, vat_percent: 0, amount: tipCents }] : [])]
+      .map(({ label, vat_percent, amount }) => ({ label, amount_gross: amount / 100, vat_percent })),
+  }
+}
+
+// Whether the photo leaves a split to decide: several rates, a tip (named, paid, or only in a
+// restaurant's debit; `goods`: without the bank's SPESEN), a rate not read, only a card slip. Not one
+// rate alone, nor a bill without USt: as one line it is booked right
+function splitDue(photo: PhotoRead, goods: number): boolean {
+  if (photo.card_slip_only || photo.vat_unread) return true
+  if (!photo.vat_lines.length) return photo.is_restaurant || photo.tip != null
+  const rates = new Set(photo.vat_lines.map(l => l.vat_percent))
+  if (![...rates].some(r => r > 0)) return false
+  const sum = photo.vat_lines.reduce((s, l) => s + cents(l.amount_gross), 0)
+  return rates.size > 1 || photo.tip != null
+    || (photo.paid_total != null && Math.abs(cents(photo.paid_total) - sum) > 2)
+    || (photo.is_restaurant && cents(goods) - sum > 2)
+}
+
+/**
+ * „So buchen“ for a debit whose Beleg is a photo Mado read: the lines to book it in, or why Mado
+ * offers none. null: nothing to split, or the owner decided it — a split, or a rate by hand.
+ *
+ * Only an Austrian bill in euros is split, at Austrian rates, on a business Steuerkonto: abroad there
+ * is no Vorsteuer Inland, a car's costs have accounts of their own (no Vorsteuer from most cars), and
+ * the bank's SPESEN are on no bill. The Steuerkonto is the row's (`costAccountId`; 0: none yet), whose
+ * 50 % / 100 % each line takes over (row-defaults.ts lineDefaults); `country` and `vatin` are the
+ * row's too, for a photo that shows none.
+ */
+export function photoSplit(a: {
+  hand: Pick<BankLineHandRead, 'sha256' | 'read' | 'photo'> | null
+  tx: Pick<EasybankTransaction, 'amount' | 'fee'>; review: BankLineReview
+  costAccountId: number; country: string; vatin: string; lists: BookamatAccounts | null
+}): PhotoSplit | null {
+  const { hand, tx, review, lists } = a
+  const photo = hand?.photo
+  const read = hand?.read
+  if (!hand || !photo || !read || review.lines?.length || review.override?.tax_percent) return null
+  if (!splitDue(photo, tx.amount - (tx.fee ?? 0))) return null
+  const refused = (why: SplitRefusal, receipt = photo.bill): PhotoSplit => ({ kind: 'refused', why, receipt, debit: tx.amount })
+
+  if (photo.card_slip_only) return refused('card_slip')
+  const abroad = vatOrigin(photo.country ?? a.country, read.vatin ?? a.vatin).origin === 'foreign'
+  if (abroad || isForeignCurrency(read.currency) || photo.vat_lines.some(l => l.vat_percent !== 0 && !AT_VAT_RATES.includes(l.vat_percent))) return refused('foreign')
+  if (photo.car_cost) return refused('car')
+  if (tx.fee) return refused('fee')
+  if (photo.vat_unread) return refused('no_rates')
+  const split = splitRates({ bill: photo.bill, tip: photo.tip, paid: photo.paid_total, restaurant: photo.is_restaurant, lines: photo.vat_lines }, tx.amount)
+  if (split.kind === 'refused') return refused(split.why, split.receipt)
+  // The 2 cents of rounding were all there was between them: one line, as the row books it
+  if (split.lines.length < 2) return null
+
+  if (!a.costAccountId) return refused('no_account')
+  // Without the year's lists nothing is booked at all, and the row says that
+  if (!lists) return null
+  const cost = lists.cost_accounts?.find(c => c.id === a.costAccountId)
+  if (isPrivateAccountName(cost?.name)) return refused('private')
+  // Each line names its Vorsteuerkonto: left out, it takes the row's (booking-payload.ts), and the
+  // food would be booked on the „Keine Vorsteuer“ of an answer given before the photo
+  const pool = purchasePool(lists.purchasetax_accounts, cost?.purchasetaxaccounts)
+  const lines = split.lines.map(l => ({ ...l, purchasetax_account_id: (l.vat_percent > 0 ? vorsteuerInlandOf(pool) : keineVorsteuerOf(pool))?.id }))
+  if (lines.some(l => !l.purchasetax_account_id)) return refused('no_tax_account')
+  return { kind: 'offer', sha256: hand.sha256, lines, tipFrom: split.tipFrom }
 }

@@ -14,6 +14,7 @@ import { blockingProblems } from './booking-validation'
 import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
+import type { PhotoSplit } from './photo-split'
 import { canonical, OUT_OF_TIME_CODES } from './statement-page'
 
 export type Key = DictKey
@@ -98,7 +99,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'ticked'>
+  'v' | 'typed' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -222,6 +223,10 @@ export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'lists' |
 
 const hasRuleFact = (note: string | null | undefined): boolean => noteParts(note).some(x => noteKind(x) === 'ruleFact')
 
+// Job 2: what the photo of the line's Beleg asks comes before what else its hint would say
+const photoHint = (p: Pick<PlaceLine, 'photoSplit'>): Key | null =>
+  !p.photoSplit ? null : p.photoSplit.kind === 'offer' ? 'expenses.hint.reviewPhoto' : 'expenses.hint.reviewPhotoOwn'
+
 // A line Mado books: open, no gate (switch-over, currency, account), not a Mado document's money —
 // only its problems are said (as the field rings and „Hinweise“ say them)
 export const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
@@ -301,8 +306,11 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
     const key: Key = amazon ? 'expenses.hint.amazon' : p.net.required ? 'expenses.hint.receiptNet' : p.bookable ? 'expenses.hint.receiptTick' : 'expenses.hint.receipt'
     return at('needs', 'receipt', pillChip, withProblem(p, [warn(key)], 'receipt'))
   }
+  const photo = photoHint(p)
   if (pill === 'unknown') {
-    const key: Key = p.bookable ? 'expenses.hint.unknownSet'
+    // „So buchen“ waits for its tap; without one, the accounts still missing come first
+    const key: Key = photo && (p.bookable || p.photoSplit?.kind === 'offer') ? photo
+      : p.bookable ? 'expenses.hint.unknownSet'
       : amazon ? 'expenses.hint.amazon'
       : !(p.askable && ctx.claudeReady) ? 'expenses.hint.unknownNoAi'
       : v.ai?.outdated ? 'expenses.ai.note.outdated'
@@ -312,8 +320,8 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   }
   // pill === 'review' (the pills before are all placed above)
   const parts = p.ai ? unsureParts(p) : []
-  const first: HintPart = p.ai
-    ? parts.length ? warn('expenses.hint.reviewAiUnsure', { parts: parts.map(x => ({ key: PART_KEY[x] })) }) : warn('expenses.hint.reviewAi')
+  const first: HintPart = photo ? warn(photo)
+    : p.ai ? parts.length ? warn('expenses.hint.reviewAiUnsure', { parts: parts.map(x => ({ key: PART_KEY[x] })) }) : warn('expenses.hint.reviewAi')
     : v.kind === 'expense' && receiptDoubt(row as MatchedTransaction) ? warn('expenses.hint.reviewReceipt')
     : hasRuleFact(row.match_note) ? warn('expenses.hint.reviewRule')
     : warn('expenses.hint.review')
@@ -563,6 +571,8 @@ export function okayOf(p: PlaceLine, pl: Pick<Place, 'group' | 'kind'>, ctx: Pic
 type ErrorOrDuplicate = Extract<LineResult, { status: 'error' | 'duplicate' }>
 export type TodoItem =
   | { kind: 'attachLater'; bookingId: string }
+  // Job 2: „So buchen: Speisen …“, or why the photo's rates are not offered
+  | { kind: 'photoSplit'; split: PhotoSplit }
   // the last booking's error (worded by ExpenseLines resultError)
   | { kind: 'notBooked'; result: Extract<LineResult, { status: 'error' }> }
   | { kind: 'pending' }
@@ -598,6 +608,7 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   const { v, row, pill } = p
   if (pl.kind === 'attachLater') return [{ kind: 'attachLater', bookingId: v.booking!.booking_id }]
   const out: TodoItem[] = []
+  if (p.photoSplit && booksHere(p)) out.push({ kind: 'photoSplit', split: p.photoSplit })
   const last: ErrorOrDuplicate | null = lastResultOf(p, ctx)
   if (last?.status === 'error') out.push({ kind: 'notBooked', result: last })
   if (p.pendingLine) out.push({ kind: 'pending' })

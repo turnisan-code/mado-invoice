@@ -52,6 +52,8 @@ import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '
 import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
+import { TIP_LINE } from '@/lib/expenses/photo-split'
+import { noteOfSplit } from '@/lib/expenses/hand-receipt'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
 import type { ClassifyLineResult } from '@/lib/expenses/classify'
@@ -425,6 +427,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const alive = useRef(new AbortController())
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
   const money = (amount: number) => formatMoney(amount, 'EUR', lang)
+  const plainNumber = (x: number, digits = 0) => new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'de-AT', { minimumFractionDigits: digits, maximumFractionDigits: 2 }).format(x)
   // The switch-over date: the page's, for both lists (a credit's list has no `gmail`)
   const switchDate = switchOver ?? gmail?.switchFrom ?? null
 
@@ -594,6 +597,17 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const review = reviewOf(v)
     setReview(lineId, { ...review, ack_duplicate_ids: [...new Set([...(review.ack_duplicate_ids ?? []), bookingId])] })
     tickLines(true, [v])
+  }
+
+  // „So buchen“ (Job 2): the photo's lines as the line's split, with the photo they are of
+  // (`split_from`), and the line ticked — never while Gmail, Claude or a read works on it
+  function bookAsRead(p: Prepared) {
+    const id = p.v.line.id
+    if (p.photoSplit?.kind !== 'offer' || lineBusy(id)) return
+    setReview(id, { ...p.typed, lines: p.photoSplit.lines, split_from: p.photoSplit.sha256 })
+    tickLines(true, [p.v])
+    // The button goes with the offer: the focus stays in the row
+    requestAnimationFrame(() => editorBox.current?.focus({ preventScroll: true }))
   }
 
   // D23: a name of its own (never over another copy), never in place of another Beleg (the server
@@ -1417,7 +1431,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     })()
 
     const splits = review.lines ?? []
-    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, { ...review, lines: next })
+    // Changed by hand, the split is the owner's: no photo's any more (`split_from`)
+    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, { ...review, lines: next, split_from: undefined })
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
@@ -1516,12 +1531,30 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const skipButton = (
       <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => void setStatus(p, 'skipped')}>{t('expenses.skip')}</Button>
     )
+    // „Speisen 10 % 27,50“; the tip without its 0 %
+    const splitLineText = (l: BankLineSplit) => [
+      l.label, l.label === TIP_LINE ? null : `${plainNumber(l.vat_percent)} %`, plainNumber(l.amount_gross, 2),
+    ].filter(Boolean).join(' ')
     // The UID's Vorsteuerkonto by name („„IG Erwerb …“ braucht sie“)
     const vatinAccount = lists?.purchasetax_accounts?.find(a => a.id === Number(payload.amounts[0]?.purchasetaxaccount))?.name ?? null
 
     // 2. „Zu tun“: each item and its fix
     const todoItem = (item: TodoItem): React.ReactNode => {
       switch (item.kind) {
+        case 'photoSplit': {
+          const split = item.split
+          return split.kind === 'offer' ? (
+            <>
+              {/* one line per rate may be long: it wraps, on a desktop too */}
+              <div>
+                <Button type="button" size="sm" disabled={locked} className="h-auto min-h-7 max-w-full py-1 text-left whitespace-normal" onClick={() => bookAsRead(p)}>
+                  {t('expenses.photo.book', { lines: split.lines.map(splitLineText).join(' · ') })}
+                </Button>
+              </div>
+              {split.tipFrom === 'debit' && <p className="text-neutral-600 dark:text-neutral-300">{t('expenses.photo.tipFromDebit')}</p>}
+            </>
+          ) : <p className="break-words">{t(`expenses.photo.refused.${split.why}`, { receipt: money(split.receipt ?? 0), debit: money(split.debit) })}</p>
+        }
         case 'attachLater': return (
           <>
             <p>{t('expenses.todo.attachLater', { id: item.bookingId })}</p>
@@ -2067,7 +2100,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   function notes(p: Prepared, { todo }: { todo: readonly TodoItem[] }) {
     const { v, row, dup, problems, refund } = p
     const has = (kind: TodoItem['kind']) => todo.some(x => x.kind === kind)
-    const said = new Set(todo.flatMap(x => (x.kind === 'reviewNote' ? [x.note] : x.kind === 'receipt' && x.gmail ? [x.gmail] : [])))
+    const said = new Set<string | null>(todo.flatMap(x =>
+      (x.kind === 'reviewNote' ? [x.note] : x.kind === 'receipt' && x.gmail ? [x.gmail] : x.kind === 'photoSplit' ? [noteOfSplit(x.split)] : [])))
     const inTodo = new Set(todo.flatMap(x => (x.kind === 'problem' ? [x.problem] : [])))
     const dupInTodo = todo.some(x => x.kind === 'dup' && x.dup.id === dup?.id)
     const out: { text: string; tone: 'warn' | 'error' | 'info' }[] = []

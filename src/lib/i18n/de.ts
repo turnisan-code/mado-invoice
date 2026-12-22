@@ -2175,6 +2175,8 @@ export const de = {
       aiFailed: 'KI-Vorschlag fehlgeschlagen — erneut fragen oder Konten wählen',
       reviewAi: 'Claudes Konten prüfen, dann ankreuzen',
       reviewAiUnsure: 'Claudes Konten prüfen — unsicher: {parts}',
+      reviewPhoto: 'Mehrere Steuersätze oder Trinkgeld — „So buchen“',
+      reviewPhotoOwn: 'Foto prüfen, dann ankreuzen',
       reviewReceipt: 'Beleg prüfen, dann ankreuzen',
       reviewRule: 'Hinweis der Regel prüfen, dann ankreuzen',
       review: 'Prüfen, dann ankreuzen',
@@ -2271,6 +2273,24 @@ export const de = {
       ownAccounts: 'oder Konten unten selbst wählen',
       dup: 'Bookamat hat „{title}“ am {date} (#{id})',
       attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
+    },
+    // Job 2: what a photo of a Beleg shows, as split lines, or why they are not offered
+    // (lib/expenses/photo-split.ts photoSplit)
+    photo: {
+      book: 'So buchen: {lines}',
+      tipFromDebit: 'Trinkgeld = Abbuchung minus Rechnung',
+      refused: {
+        card_slip: 'Nur Kartenbeleg — bitte die Rechnung fotografieren',
+        foreign: 'Ausländischer Beleg — Konten und Satz prüfen',
+        car: 'Auto-Beleg — Konten prüfen',
+        fee: 'Mit Bankspesen — selbst aufteilen',
+        no_rates: 'Steuersätze unvollständig gelesen — selbst aufteilen',
+        sum: 'Beleg {receipt}, abgebucht {debit} — richtiger Beleg?',
+        tip_high: 'Rechnung {receipt}, abgebucht {debit} — Trinkgeld über 25 %?',
+        no_account: 'Erst Steuerkonto wählen oder KI fragen',
+        private: 'Privates Steuerkonto — keine Aufteilung nötig',
+        no_tax_account: 'Vorsteuerkonto fehlt — selbst aufteilen',
+      },
     },
     // A field's note under it, when a problem names it
     field: {

@@ -14,7 +14,7 @@ import {
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './rule-match'
 import { withGmailCandidate } from './gmail-attach'
 import { handReadOf, photoLike } from './receipt-state'
-import { rowWithHandRead, rowWithUnreadPhoto } from './hand-receipt'
+import { rowWithHandRead, rowWithOtherSplit, rowWithUnreadPhoto } from './hand-receipt'
 import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -120,6 +120,9 @@ export function lineRow(
       },
     )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
+    // Job 2: „Beleg entfernen“ takes a photo's split with it (receipt-back.ts), but a tab open since
+    // before can save it again
+    if (review.split_from && review.split_from !== handRead?.sha256) row = rowWithOtherSplit(row)
     return {
       kind: 'expense',
       row: { ...row, override, ...(review.lines?.length ? { booking_lines: review.lines } : {}), ack_duplicate_ids: ack },

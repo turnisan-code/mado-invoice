@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import type { BankLineHandRead, BankLineReceiptSearch, PhotoRead } from '@/types'
+import type { BankLineHandRead, BankLineReceiptSearch, BankLineReview, PhotoRead } from '@/types'
 import { removeLineReceipt } from '../receipt-back'
 import { bucketInbox, dropReceipt, type DropDeps, type DropRequest } from '../receipt-drop'
 import { claimHandReceipt, ReceiptError, readHandReceipt, type AccountGate } from '../receipts'
@@ -67,7 +67,7 @@ const value = (op: Op, name: string, column: string) => op.filters.find(f => f[0
 // One bucket: the lines' copies and the inbox, by path
 function setup(lines: StoredLine[] = LINES()) {
   const world = { lines, files: new Map<string, Uint8Array>(), types: new Map<string, string>(), claims: [] as { key: string; bank_line_id: string; label: string }[] }
-  const fail: { save?: 'file' | 'json'; clear?: 'before' | 'after'; hold?: Promise<void>; dataLoad?: boolean } = {}
+  const fail: { save?: 'file' | 'json'; clear?: 'before' | 'after'; hold?: Promise<void>; dataLoad?: boolean; review?: boolean } = {}
   const log = { reads: 0, steps: [] as StepArgs[] }
   const db = fakeSupabase((op: Op) => {
     if (op.table === 'bank_lines' && op.action === 'select') {
@@ -75,6 +75,14 @@ function setup(lines: StoredLine[] = LINES()) {
       if (hasFilter(op, 'eq', 'id')) return { data: world.lines.find(l => l.id === value(op, 'eq', 'id')) ?? null }
       const from = value(op, 'gte', 'booked_on') as string | undefined
       return { data: world.lines.filter(l => (!hasFilter(op, 'lt', 'amount', 0) || l.amount < 0) && (!from || l.booked_on >= from)) }
+    }
+    if (op.table === 'bank_lines' && op.action === 'update') {
+      if (fail.review) return { error: { message: 'connection reset' } }
+      // as the database keeps it: a key without a value is none
+      const { review } = JSON.parse(JSON.stringify(op.values)) as Pick<StoredLine, 'review'>
+      world.lines = world.lines.map(l => (l.id === value(op, 'eq', 'id') && (!hasFilter(op, 'is', 'receipt_path', null) || l.receipt_path === null)
+        && (!hasFilter(op, 'eq', 'review->>split_from') || l.review.split_from === value(op, 'eq', 'review->>split_from')) ? { ...l, review } : l))
+      return { data: null }
     }
     if (op.table === 'receipt_claims') return { data: world.claims.filter(c => ((value(op, 'in', 'key') ?? []) as string[]).includes(c.key)) }
     if (op.table === 'documents') return { data: [] }
@@ -228,6 +236,72 @@ describe('removeLineReceipt — a Beleg by hand goes back into the inbox', () =>
     down.deps.load = async () => { throw new ReceiptError('receipt_load_failed', 'Speicher', 503) }
     await assert.rejects(down.back(AMZ_ID, kept), refusal('receipt_load_failed', 503))
     assert.deepEqual([down.lineOf(AMZ_ID).receipt_path, down.inbox()], [kept, []])
+  })
+})
+
+describe('the split „So buchen“ took from a photo goes with it', () => {
+  const lines = [{ label: 'Speisen', amount_gross: 40, vat_percent: 10, purchasetax_account_id: 21 }, { label: 'Trinkgeld', amount_gross: 4, vat_percent: 0, purchasetax_account_id: 23 }]
+  const RULE = 'aaaaaaaa-1111-4111-8111-111111111111'
+  // A photo on the line, its split saved
+  const split = async (review: Partial<BankLineReview> = {}) => {
+    const s = setup()
+    const path = await s.upload(AMZ_ID, JPEG, 'IMG_0001.jpg')
+    s.world.lines[0] = { ...s.lineOf(AMZ_ID), review: { rule_id: RULE, lines, split_from: shaOf(JPEG), ...review } }
+    return { s, path }
+  }
+  test('as it was read: gone, the rest of the review stays; changed by the owner, or of another photo: kept', async () => {
+    const { s, path } = await split()
+    await s.back(AMZ_ID, path)
+    assert.deepEqual([s.lineOf(AMZ_ID).receipt_path, s.lineOf(AMZ_ID).review], [null, { rule_id: RULE }])
+    for (const split_from of [undefined, shaOf(HEIC)]) {
+      const own = await split({ split_from })
+      await own.s.back(AMZ_ID, own.path)
+      assert.deepEqual([own.s.lineOf(AMZ_ID).receipt_path, own.s.lineOf(AMZ_ID).review], [null, { rule_id: RULE, lines, split_from }])
+      assert.equal(own.s.db.ops.some(o => o.action === 'update'), false)
+    }
+  })
+  test('its copy gone already: by what was read of it', async () => {
+    const { s, path } = await split()
+    const hand: BankLineHandRead = { path, sha256: shaOf(JPEG), at: '2026-07-20T00:00:00.000Z', via: 'upload', pages: null, text: null, read: null, unread: null }
+    s.world.lines[0] = { ...s.lineOf(AMZ_ID), receipt_search: { at: hand.at, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand', hand } }
+    s.world.files.clear()
+    await s.back(AMZ_ID, path)
+    assert.deepEqual(s.lineOf(AMZ_ID).review, { rule_id: RULE })
+  })
+  test('the line not cleared (a booking runs, or its answer lost): the split stays, or a second try books one rate', async () => {
+    const refused = await split()
+    refused.s.world.lines[0] = { ...refused.s.lineOf(AMZ_ID), status: 'booked' }
+    await assert.rejects(refused.s.back(AMZ_ID, refused.path), refusal('line_changed', 409))
+    assert.deepEqual(refused.s.lineOf(AMZ_ID).review.lines, lines)
+    const lost = await split()
+    lost.s.fail.clear = 'before'
+    await assert.rejects(lost.s.back(AMZ_ID, lost.path), /connection reset/)
+    assert.deepEqual(lost.s.lineOf(AMZ_ID).review.lines, lines)
+  })
+  test('what the owner saved since the line was loaded stays; another Beleg there by then keeps the split', async () => {
+    const saved = await split()
+    let go = () => {}
+    saved.s.fail.hold = new Promise(resolve => { go = resolve })
+    const removing = saved.s.back(AMZ_ID, saved.path)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    saved.s.world.lines[0] = { ...saved.s.lineOf(AMZ_ID), review: { ...saved.s.lineOf(AMZ_ID).review, override: { title: 'Muster' } } }
+    go()
+    await removing
+    assert.deepEqual(saved.s.lineOf(AMZ_ID).review, { rule_id: RULE, override: { title: 'Muster' } })
+    const op = saved.s.db.ops.find(o => o.table === 'bank_lines' && o.action === 'update')!
+    assert.deepEqual(op.filters, [['eq', 'id', AMZ_ID], ['is', 'receipt_path', null], ['eq', 'review->>split_from', shaOf(JPEG)]])
+  })
+  test('it can’t be taken off: the Beleg is removed all the same (the row says whose split it is, lines.ts)', async () => {
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const { s, path } = await split()
+      s.fail.review = true
+      const { back } = await s.back(AMZ_ID, path)
+      assert.deepEqual([s.inbox()[0], s.world.files.has(path), s.lineOf(AMZ_ID).review.split_from], [back, false, shaOf(JPEG)])
+    } finally {
+      console.error = quiet
+    }
   })
 })
 
@@ -392,6 +466,16 @@ describe('the page and the route', () => {
     assert.match(between(page, 'async function readReceipt(', '\n  async function removeReceipt('), /readThisVisit\.current\.add\(id\)\n\s+setSelection\(s => without\(s, \[id\]\)\)/)
     assert.match(between(page, 'async function removeReceipt(', '\n  async function book('), /setSelection\(s => without\(s, \[id\]\)\)/)
     assert.match(between(page, 'const dropDone = useCallback(', '}, [onChanged])'), /setSelection\(s => without\(s, attached\)\)/)
+  })
+  test('„So buchen“ saves the photo’s lines with whose they are and ticks the line, not while it is worked on; an edit of the split makes it the owner’s', () => {
+    const page = src('components', 'bank', 'ExpenseLines.tsx')
+    const tap = between(page, 'function bookAsRead(', '\n  async function uploadReceipt(')
+    assert.match(tap, /if \(p\.photoSplit\?\.kind !== 'offer' \|\| lineBusy\(id\)\) return\n/)
+    assert.match(tap, /setReview\(id, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, split_from: p\.photoSplit\.sha256 \}\)\n\s+tickLines\(true, \[p\.v\]\)/)
+    assert.match(page, /onClick=\{\(\) => bookAsRead\(p\)\}/)
+    // the one place the editor changes a split
+    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, \{ \.\.\.review, lines: next, split_from: undefined \}\)/)
+    assert.equal(page.match(/\blines: next\b/g)?.length, 1)
   })
   test('both „Verwerfen“ ask first', () => {
     const drop = src('components', 'bank', 'ReceiptDrop.tsx')

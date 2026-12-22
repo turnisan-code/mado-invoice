@@ -2175,6 +2175,8 @@ export const en = {
       aiFailed: 'AI suggestion failed — ask again or choose accounts',
       reviewAi: 'Check Claude’s accounts, then tick',
       reviewAiUnsure: 'Check Claude’s accounts — unsure: {parts}',
+      reviewPhoto: 'Several VAT rates or a tip — “Book like this”',
+      reviewPhotoOwn: 'Check the photo, then tick',
       reviewReceipt: 'Check the receipt, then tick',
       reviewRule: 'Check the rule’s note, then tick',
       review: 'Check, then tick',
@@ -2270,6 +2272,24 @@ export const en = {
       ownAccounts: 'or choose the accounts below yourself',
       dup: 'Bookamat has “{title}” on {date} (#{id})',
       attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
+    },
+    // Job 2: what a photo of a Beleg shows, as split lines, or why they are not offered
+    // (lib/expenses/photo-split.ts photoSplit)
+    photo: {
+      book: 'Book like this: {lines}',
+      tipFromDebit: 'Tip = debit minus bill',
+      refused: {
+        card_slip: 'Card slip only — please photograph the bill',
+        foreign: 'Foreign receipt — check accounts and rate',
+        car: 'Car receipt — check the accounts',
+        fee: 'Includes bank fees — split it yourself',
+        no_rates: 'VAT rates not fully read — split it yourself',
+        sum: 'Receipt {receipt}, debited {debit} — right receipt?',
+        tip_high: 'Bill {receipt}, debited {debit} — a tip over 25 %?',
+        no_account: 'Choose the account or ask the AI first',
+        private: 'Private account — no split needed',
+        no_tax_account: 'VAT account missing — split it yourself',
+      },
     },
     // A field's note under it, when a problem names it
     field: {

@@ -5,12 +5,12 @@
 // read, and one that asks something first (photo-split.ts photoAsks): the page ticks what is
 // „Bereit“, and the whole debit, tip included, would be booked at the rule's one rate.
 //
-// Pure and client-safe: imports only ./receipt-match, ./photo-split, ./money, ./vat-origin and types.
+// Pure and client-safe.
 import type { BankLineHandRead, PhotoRead } from '@/types'
 import type { EasybankTransaction, MatchedTransaction } from './types'
 import { amountEvidence, isNegative, NOT_INVOICE, NOT_INVOICE_KIND } from './receipt-match'
 import { eur } from './money'
-import { photoAsks, possibleTip } from './photo-split'
+import { photoAsks, possibleTip, type PhotoSplit } from './photo-split'
 import { isForeignCurrency } from './vat-origin'
 
 export const HAND_UNREAD_NOTE = '⚠ Hochgeladener Beleg nicht lesbar — „Beleg lesen“ versucht es nochmals'
@@ -21,6 +21,7 @@ export const handCurrencyNote = (currency: string): string => `⚠ Beleg in ${cu
 // Job 2: no Vorsteuer from a card terminal's slip (§ 11 UStG asks for a Rechnung)
 export const CARD_SLIP_NOTE = '⚠ Nur Kartenbeleg — bitte die Rechnung fotografieren'
 export const PHOTO_UNREAD_NOTE = '⚠ Foto nicht gelesen — Steuersätze und Trinkgeld selbst prüfen'
+export const SPLIT_OTHER_NOTE = '⚠ Aufteilung stammt von einem anderen Beleg — prüfen'
 const pct = (n: number) => String(n).replace('.', ',')
 export const rateNote = (shown: number, rule: number): string => `⚠ Beleg zeigt ${pct(shown)} %, die Regel bucht ${pct(rule)} %`
 
@@ -106,3 +107,16 @@ export function rowWithHandRead(row: MatchedTransaction, hand: BankLineHandRead)
 export const rowWithUnreadPhoto = (row: MatchedTransaction): MatchedTransaction => ({
   ...row, match_note: joined(row.match_note, PHOTO_UNREAD_NOTE), status: row.status === 'ready' ? 'needs_review' : row.status,
 })
+
+// A row whose split „So buchen“ took from another photo than the Beleg it has now (review.split_from):
+// never „Bereit“, or another Beleg's rates are booked
+export const rowWithOtherSplit = (row: MatchedTransaction): MatchedTransaction => ({
+  ...row, match_note: joined(row.match_note, SPLIT_OTHER_NOTE), status: row.status === 'ready' ? 'needs_review' : row.status,
+})
+
+// The row's note that says the same as „Zu tun“ why no split is offered: the page lists it once
+export function noteOfSplit(split: PhotoSplit): string | null {
+  if (split.kind === 'offer') return null
+  if (split.why === 'card_slip') return CARD_SLIP_NOTE
+  return (split.why === 'sum' || split.why === 'tip_high') && split.receipt != null ? handAmountNote(split.receipt, split.debit) : null
+}

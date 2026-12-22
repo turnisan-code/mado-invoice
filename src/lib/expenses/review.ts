@@ -65,7 +65,9 @@ function parseSplits(v: unknown): BankLineSplit[] | null {
 }
 
 // The review's keys. „no_receipt“ (PR 9c, D15): the owner's „ohne Beleg“, kept only when true.
-const REVIEW_KEYS = ['rule_id', 'override', 'lines', 'ack_duplicate_ids', 'no_receipt']
+// „split_from“ (Job 2): the sha256 of the photo the lines were read from, kept only with them.
+const REVIEW_KEYS = ['rule_id', 'override', 'lines', 'split_from', 'ack_duplicate_ids', 'no_receipt']
+const SHA256 = /^[0-9a-f]{64}$/
 
 export function parseReview(value: unknown): BankLineReview | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -73,6 +75,7 @@ export function parseReview(value: unknown): BankLineReview | null {
   if (Object.keys(o).some(k => !REVIEW_KEYS.includes(k))) return null
   if (o.rule_id !== undefined && o.rule_id !== null && !isUuid(o.rule_id)) return null
   if (o.no_receipt !== undefined && typeof o.no_receipt !== 'boolean') return null
+  if (o.split_from !== undefined && !(typeof o.split_from === 'string' && SHA256.test(o.split_from))) return null
   const override = parseOverride(o.override)
   const lines = parseSplits(o.lines)
   const ack = o.ack_duplicate_ids
@@ -82,6 +85,7 @@ export function parseReview(value: unknown): BankLineReview | null {
     ...(o.rule_id ? { rule_id: o.rule_id as string } : {}),
     ...(Object.keys(override).length ? { override } : {}),
     ...(lines.length ? { lines } : {}),
+    ...(lines.length && o.split_from ? { split_from: o.split_from as string } : {}),
     ...(Array.isArray(ack) && ack.length ? { ack_duplicate_ids: ack as number[] } : {}),
     ...(o.no_receipt === true ? { no_receipt: true } : {}),
   }

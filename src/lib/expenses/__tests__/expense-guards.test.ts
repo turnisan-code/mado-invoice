@@ -290,7 +290,7 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
   })
   test('(a) a read receipt with an Austrian restaurant’s VAT and no ATU number, the row on „Keine Vorsteuer“ 0 %: the note says to enter the Beleg’s rates; not with an ATU number (the UID verdict asks) nor abroad (REGEL 0c)', () => {
     assert.equal(businessMealVerdict(privateGuess(), lists, read({ vatShown: true, vatRates: [10, 20] }))?.note, NOTE + BUSINESS_MEAL_VAT_NOTE)
-    assert.equal(BUSINESS_MEAL_VAT_NOTE, ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
+    assert.equal(BUSINESS_MEAL_VAT_NOTE, ' Der Beleg zeigt USt: bei einem Foto „So buchen“, sonst die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
     assert.equal(businessMealVerdict(privateGuess(), lists, read({ vatShown: true, vatRates: [10], textAtu: 'ATU87654321' }))?.note, NOTE)
     assert.equal(businessMealVerdict(privateGuess({ country: 'DE', supplier_region: 'EU' }), lists, read({ vatShown: true, vatRates: [7, 19] }))?.note, NOTE)
   })

@@ -521,6 +521,16 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - A Buchungsregel's row with a photo is „Bereit“ only if the photo shows nothing but the rule's
       rate and its total is the debit. Several rates, a tip (also one only the debit shows, up to
       25 % above a restaurant's bill), a rate not read, only a card slip or a photo not read: „Prüfen“.
+    - **„So buchen: Speisen 10 % 27,50 · Getränke 20 % 12,50 · Trinkgeld 4,00“** books such a bill
+      as split lines: one per VAT rate on „Vorsteuer Inland“, the tip at 0 % on „Keine Vorsteuer“,
+      each with the Steuerkonto's 50 % / 100 %. The lines make up the debit exactly. Your tap ticks
+      the line; it is never ticked by itself, and while the button is there the line can't be booked
+      as one. Your own split, or a rate you set, does the same.
+    - A tip not on the bill is the debit minus the bill („Trinkgeld = Abbuchung minus Rechnung“),
+      only in a restaurant and up to 25 %.
+    - No button, but the reason: only a card slip, a foreign bill, a car cost, bank fees in the
+      debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
+      no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is.
   - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is
@@ -543,6 +553,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       the line; Gmail still has it.
     - A page opened before the line changed can't replace or remove its Beleg; it says to load the
       page again.
+    - A split „So buchen“ made goes with its photo, unless you changed it. If another Beleg is on
+      the line by then, the line is „Prüfen“ and says whose split it has.
     - A line's tick goes when its Beleg by hand comes, is read or is removed: it was given for what
       the line was before.
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
