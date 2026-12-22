@@ -50,6 +50,7 @@ import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
 import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
+import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
@@ -599,10 +600,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // refuses it, a tab from before that one came); a PDF or photo (JPEG, PNG) on an open debit Mado
   // books is read by itself — not one booked on a Privatentnahme only (its „Beleg lesen“ stays). A
   // tick given before the Beleg was there goes, here and wherever else one comes: it may change what
-  // is booked
-  async function uploadReceipt(p: Prepared, file: File) {
-    if (file.size > 15 * 1024 * 1024) { toast.error(t('expenses.receiptTooLarge')); return }
+  // is booked. Job 2: a photo too large for the reader is made smaller first
+  async function uploadReceipt(p: Prepared, picked: File) {
     setBusy(true)
+    const { file, failed } = await prepareReceiptFile(picked)
+    if (file.size > 15 * 1024 * 1024) { setBusy(false); toast.error(t('expenses.receiptTooLarge')); return }
     const id = p.v.line.id
     const path = `${id}/hand-${crypto.randomUUID().slice(0, 8)}-${safeName(file.name)}`
     const bucket = createClient().storage.from('receipts')
@@ -614,6 +616,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       const res = await patchRes(id, { receipt: { path, name: file.name } })
       attached = !!res?.ok
       if (attached) setSelection(s => without(s, [id]))
+      if (attached && failed) toast.warning(t('expenses.receiptShrinkFailed'))
       // D23 review: the copy goes only on a refusal; no answer or a 5xx may have set it on the
       // line — it stays, and the line read again shows which Beleg it has
       if (!attached && copyRefused(res)) await bucket.remove([path])

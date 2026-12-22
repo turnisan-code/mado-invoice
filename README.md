@@ -515,8 +515,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - If the total is not the debit, or the PDF is a credit note or no invoice, the line says so,
       and a Buchungsregel's „Bereit“ becomes „Prüfen“.
   - **A photo (JPEG, PNG) is read too:** also its VAT rates, the tip, what was charged, whether it
-    is a restaurant, a car cost or only a card slip. HEIC, WebP, GIF and a photo too large for the
-    reader are kept, not read.
+    is a restaurant, a car cost or only a card slip. HEIC, WebP and GIF are kept, not read. A photo
+    over 3.7 MB, too large for the reader, is made smaller in the browser before the upload; if that
+    fails, the original is kept, not read.
     - A Buchungsregel's row with a photo is „Bereit“ only if the photo shows nothing but the rule's
       rate and its total is the debit. Several rates, a tip (also one only the debit shows, up to
       25 % above a restaurant's bill), a rate not read, only a card slip or a photo not read: „Prüfen“.

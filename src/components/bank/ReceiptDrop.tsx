@@ -23,6 +23,7 @@ import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
+import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 
 interface Props {
   // Whether Claude can read PDFs and photos (ANTHROPIC_API_KEY): without it nothing is dropped — what
@@ -194,7 +195,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   }
 
   // Dropped or chosen: PDFs up to 10 MB and photos, at most 30; each uploaded under a name of its
-  // own, then sent
+  // own (a photo too large for the reader made smaller first), then sent
   async function take(files: File[]) {
     if (disabled || runningRef.current || !files.length) return
     const { take: taken, refused, tooMany } = dropFiles(files)
@@ -208,9 +209,10 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     ]
     setItems(list => [...fresh, ...list])
     const bucket = createClient().storage.from(BUCKET)
-    await inTurn(taken.map((file, k) => ({
+    await inTurn(taken.map((picked, k) => ({
       go: async () => {
         const key = fresh[k].key
+        const { file, failed } = await prepareReceiptFile(picked)
         const path = inboxPath(file.name, randomHex(8))
         const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || 'application/pdf' })
         if (error) {
@@ -218,6 +220,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
           return null
         }
         update(key, { path })
+        if (failed) toast.warning(t('expenses.receiptShrinkFailed'), { id: 'receipt-shrink' })
         return send(key, { path, name: file.name })
       },
     })))

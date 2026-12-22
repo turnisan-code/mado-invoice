@@ -1893,6 +1893,7 @@ export const en = {
     accountsMissing: 'Bookamat {year} accounts could not be loaded — nothing can be booked ({error})',
     saveFailed: 'Change not saved: {error}',
     receiptTooLarge: 'The receipt is larger than 15 MB.',
+    receiptShrinkFailed: 'Photo not made smaller — it is stored unread',
     receiptFailed: 'Receipt not uploaded: {error}',
     bookFailed: 'Not booked: {error}',
     choose: '— choose —',

@@ -1892,6 +1892,7 @@ export const de = {
     accountsMissing: 'Konten von Bookamat {year} nicht ladbar — nichts buchbar ({error})',
     saveFailed: 'Änderung nicht gespeichert: {error}',
     receiptTooLarge: 'Der Beleg ist größer als 15 MB.',
+    receiptShrinkFailed: 'Foto nicht verkleinert — es wird ungelesen gespeichert',
     receiptFailed: 'Beleg nicht hochgeladen: {error}',
     bookFailed: 'Nicht gebucht: {error}',
     choose: '— auswählen —',
