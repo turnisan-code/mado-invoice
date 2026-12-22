@@ -1,8 +1,9 @@
 // D23: PDFs dropped on „Kontoauszug“ („Belege ablegen“, lib/expenses/receipt-drop.ts): which debit
-// a dropped PDF belongs to. Attached by itself only when the PDF shows the debit's Amazon order
-// number or its bank text's invoice number AND its total is the debit's; the amount alone, or a
-// number another debit with that amount shares, is offered to the owner („Zu …“), never attached
-// (owner decision 2). Also the files the page takes, and the inbox's paths.
+// a dropped PDF belongs to; Job 2: a photo (JPEG, PNG) by the same rule. Attached by itself only
+// when it shows the debit's Amazon order number or its bank text's invoice number AND its total is
+// the debit's; the amount alone, or a number another debit with that amount shares, is offered to
+// the owner („Zu …“), never attached (owner decision 2). Also the files the page takes, and the
+// inbox's paths.
 //
 // Pure and client-safe: imports only ./amazon-ref, ./receipt-match, ./booking-dates, ./money,
 // ./limits and types.
@@ -28,7 +29,7 @@ export type DropDecision =
 // What the drop route answers for one PDF: attached, left in the inbox (why, the line that has it,
 // what was read, the lines it may belong to), or discarded
 export type DropReadSummary = Pick<ReceiptRead, 'date' | 'amount' | 'currency' | 'invoice_number'>
-export type DropOpenReason = DropReason | 'not_pdf' | 'too_large' | 'pages' | 'duplicate' | 'not_bookable' | 'booking' | 'changed'
+export type DropOpenReason = DropReason | 'not_pdf' | 'too_large' | 'image_too_large' | 'pages' | 'duplicate' | 'not_bookable' | 'booking' | 'changed'
 export type DropOpen = {
   status: 'open'; reason: DropOpenReason; taken?: DropTaken
   line?: string                       // 'duplicate', 'booking': the line's label
@@ -127,15 +128,18 @@ export function partsOf(results: readonly (DropResponse | null | undefined)[]): 
   return parts
 }
 
-// The files the page takes: PDFs (by type or name) up to 10 MB, at most DROP_MAX_FILES at once
-// (more: none taken, the owner chooses fewer)
+// The files the page takes: PDFs up to 10 MB and photos (JPEG, PNG), by type or name, at most
+// DROP_MAX_FILES at once (more: none taken, the owner chooses fewer). A photo too large for the
+// reader is taken too: the server says so, and it can still be assigned
 export type DropFile = { name: string; type: string; size: number }
+export const isPdfFile = (f: Pick<DropFile, 'name' | 'type'>): boolean => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+export const isPhotoFile = (f: Pick<DropFile, 'name' | 'type'>): boolean => /^image\/(?:jpeg|png)$/.test(f.type) || /\.(?:jpe?g|png)$/i.test(f.name)
 export function dropFiles<F extends DropFile>(files: readonly F[]): { take: F[]; refused: { name: string; reason: 'not_pdf' | 'too_large' }[]; tooMany: boolean } {
   const take: F[] = []
   const refused: { name: string; reason: 'not_pdf' | 'too_large' }[] = []
   for (const f of files) {
-    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) refused.push({ name: f.name, reason: 'not_pdf' })
-    else if (f.size > PDF_MAX_BYTES) refused.push({ name: f.name, reason: 'too_large' })
+    if (!isPdfFile(f) && !isPhotoFile(f)) refused.push({ name: f.name, reason: 'not_pdf' })
+    else if (isPdfFile(f) && f.size > PDF_MAX_BYTES) refused.push({ name: f.name, reason: 'too_large' })
     else take.push(f)
   }
   return take.length > DROP_MAX_FILES ? { take: [], refused, tooMany: true } : { take, refused, tooMany: false }

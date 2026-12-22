@@ -535,7 +535,7 @@ export interface BankLineHandRead {
   pages: number | null
   text: string | null            // text layer, capped (RECEIPT_TEXT_MAX); null: none
   read: ReceiptRead | null       // the reader's read; a photo's `amount` is what was charged, tip included
-  unread: 'not_pdf' | 'too_large' | 'pages' | 'failed' | null
+  unread: 'not_pdf' | 'too_large' | 'image_too_large' | 'pages' | 'failed' | null
   // A photo's own facts. Not there: a PDF, or a file from before Mado read photos; null: tried, no
   // photo Mado reads
   photo?: PhotoRead | null

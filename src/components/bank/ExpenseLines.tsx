@@ -49,7 +49,7 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
-import { inboxName } from '@/lib/expenses/drop-match'
+import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
@@ -132,11 +132,11 @@ const REREAD_ASKED = new Set<string>()
 const rereadKey = (v: LineView) => `${v.line.id}@${v.line.receipt_search?.at ?? ''}`
 // D23: why a Beleg by hand was not read, as the chip says it
 const NOT_READ_KEY: Record<NonNullable<BankLineHandRead['unread']>, DictKey> = {
-  not_pdf: 'expenses.receiptNotRead.notPdf', too_large: 'expenses.receiptNotRead.tooLarge', pages: 'expenses.receiptNotRead.pages', failed: 'expenses.receiptNotRead.failed',
+  not_pdf: 'expenses.receiptNotRead.notPdf', too_large: 'expenses.receiptNotRead.tooLarge', image_too_large: 'expenses.receiptNotRead.imageTooLarge',
+  pages: 'expenses.receiptNotRead.pages', failed: 'expenses.receiptNotRead.failed',
 }
 // The read route's refusals the page's own read after an upload leaves unsaid: the button stays
 const QUIET_READ_CODES = new Set(['not_readable', 'not_hand'])
-const isPdfFile = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
 // A refusal of the classify route that says the page's view of the line is old: read again
 const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'line_changed', 'rule_row', 'mado_document', 'invoice_payment'])
 // The classify route's refusals the page words itself: another ask holds the line (another tab;
@@ -596,9 +596,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }
 
   // D23: a name of its own (never over another copy), never in place of another Beleg (the server
-  // refuses it, a tab from before that one came); a PDF on an open debit Mado books is read by
-  // itself — not one booked on a Privatentnahme only (its „Beleg lesen“ stays). A tick given before
-  // the Beleg was there goes, here and wherever else one comes: it may change what is booked
+  // refuses it, a tab from before that one came); a PDF or photo (JPEG, PNG) on an open debit Mado
+  // books is read by itself — not one booked on a Privatentnahme only (its „Beleg lesen“ stays). A
+  // tick given before the Beleg was there goes, here and wherever else one comes: it may change what
+  // is booked
   async function uploadReceipt(p: Prepared, file: File) {
     if (file.size > 15 * 1024 * 1024) { toast.error(t('expenses.receiptTooLarge')); return }
     setBusy(true)
@@ -619,7 +620,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       else await onChanged()
     }
     setBusy(false)
-    if (attached && isPdfFile(file) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
+    if (attached && (isPdfFile(file) || isPhotoFile(file)) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
       && !bookedPrivately(p.row as MatchedTransaction, p.typed, p.lists)) void readReceipt(id, { auto: true })
   }
 
@@ -1417,12 +1418,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
-    // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF not
-    // read yet, or whose read failed; shown while it reads)
+    // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF or a
+    // photo not read yet, or whose read failed; shown while it reads). A photo from before Mado read
+    // them (Job 2) is one not read yet
     const hand = handReceipt(v.line)
     const handRead = hand ? handReadOf(v.line) : null
     const handTag = !hand ? null
-      : handRead ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
+      : handRead && !(handRead.unread === 'not_pdf' && handReadable(v)) ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
       : !handPdfLike(v.line) ? t('expenses.receiptPhoto') : null
     const canRead = handReadable(v) && !!gmail?.reader
       && v.line.status === 'open' && !p.pendingLine && (!!reading[v.line.id] || !locked)

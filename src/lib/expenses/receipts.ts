@@ -22,9 +22,10 @@
 // D23: a Beleg uploaded by hand is read as a Gmail receipt is (readHandReceipt): its text layer
 // and the PDF reader's read are kept on the line (receipt_search.hand, no migration), and its
 // bytes are claimed unless another line holds them. A PDF dropped on „Kontoauszug“ becomes a
-// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts). Job 2: the bytes are claimed
-// already when the Beleg is uploaded (claimHandReceipt), read or not; one removed goes back into
-// the inbox (lib/expenses/receipt-back.ts).
+// line's Beleg by hand the same way (lib/expenses/receipt-drop.ts). Job 2: a photo (JPEG, PNG) is
+// read by a reader of its own (lib/expenses/photo-reader.ts), its fields written as the text. The
+// bytes are claimed already when the Beleg is uploaded (claimHandReceipt), read or not; one removed
+// goes back into the inbox (lib/expenses/receipt-back.ts).
 //
 // Gmail is only read. Server only: the route passes the Gmail API and the reader (deps).
 import { createHash, randomUUID } from 'node:crypto'
@@ -44,10 +45,11 @@ import { gmailAttachable, noTextLayer, ownClaimKeys, rowLabel, shaKey, type Rece
 import { matchRules } from './rule-match'
 import { vendorsOf } from './rules'
 import { sniffAttachmentType } from './attachment'
-import { handReadOf, handReceipt, onlyFailed, receiptSearchForPage } from './receipt-state'
-import { PDF_MAX_BYTES } from './limits'
+import { handReadOf, handReceipt, onlyFailed, photoNotTried, receiptSearchForPage } from './receipt-state'
+import { PDF_MAX_BYTES, PHOTO_MAX_BYTES } from './limits'
 import { storedName } from './drop-match'
 import type { PdfInvoiceData } from './pdf-reader'
+import { photoText, type PhotoMediaType, type PhotoReading } from './photo-reader'
 import type { EasybankTransaction, GmailCandidate, Vendor } from './types'
 
 // The route's time (src/app/api/bank-lines/[id]/receipts/*)
@@ -455,11 +457,12 @@ export async function claimHolder(supabase: SupabaseClient, key: string): Promis
 }
 
 // What a hand read reads with (tests pass stand-ins): the copy from the bucket, the text layer,
-// the PDF reader (null: none set up)
+// the PDF reader and the photo reader (null: none set up)
 export type HandReadDeps = {
   load: (path: string) => Promise<Uint8Array | null>
   pdfText: GmailReceiptDeps['pdfText']
   readPdf: (base64: string) => Promise<PdfInvoiceData | null>
+  readPhoto: (base64: string, mediaType: PhotoMediaType) => Promise<PhotoReading | null>
 }
 export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read' | 'unread' | 'photo'>
 
@@ -492,15 +495,40 @@ export async function claimHandReceipt(
   if (result.status !== 'ok') throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
 }
 
+// What the photo reader takes a file as, by its bytes: no other image is read
+export function photoTypeOf(bytes: Uint8Array): PhotoMediaType | null {
+  const type = sniffAttachmentType(bytes)
+  return type === 'jpg' ? 'image/jpeg' : type === 'png' ? 'image/png' : null
+}
+
+// A photo read: over PHOTO_MAX_BYTES not at all, a throw is 'failed'
+async function readHandPhoto(buf: Buffer, sha256: string, mediaType: PhotoMediaType, deps: Pick<HandReadDeps, 'readPhoto'>): Promise<HandPdf> {
+  const nothing = { sha256, pages: null, text: null, read: null }
+  if (buf.length > PHOTO_MAX_BYTES) return { ...nothing, unread: 'image_too_large', photo: null }
+  let data: PhotoReading | null
+  try {
+    data = await deps.readPhoto(buf.toString('base64'), mediaType)
+  } catch (err) {
+    console.error('[receipts] photo read failed:', err instanceof Error ? err.message : String(err))
+    return { ...nothing, unread: 'failed' }
+  }
+  if (!data) throw new ReceiptError('reader_missing', READER_MISSING, 503)
+  return { sha256, pages: null, text: cap(photoText(data), RECEIPT_TEXT_MAX), read: data.read, unread: null, photo: data.photo }
+}
+
 /**
- * A PDF's bytes read as a Gmail receipt's are: no PDF or over 10 MB is not read at all; more than
+ * A file's bytes read. A PDF as a Gmail receipt's are: over 10 MB not at all; more than
  * MAX_PAGES_TO_READ pages keeps its text only; else the reader reads it (a throw: 'failed', the
- * text kept). No reader set up throws 503 'reader_missing'. The drop (receipt-drop.ts) reads the same.
+ * text kept). A photo (JPEG, PNG) by the photo reader. Anything else is not read ('not_pdf', the
+ * photo null: tried). No reader set up throws 503 'reader_missing'. The drop (receipt-drop.ts)
+ * reads the same.
  */
-export async function readHandPdf(bytes: Uint8Array, deps: Pick<HandReadDeps, 'pdfText' | 'readPdf'>): Promise<HandPdf> {
+export async function readHandFile(bytes: Uint8Array, deps: Omit<HandReadDeps, 'load'>): Promise<HandPdf> {
   const buf = Buffer.from(bytes)
   const sha256 = createHash('sha256').update(buf).digest('hex')
-  if (sniffAttachmentType(buf) !== 'pdf') return { sha256, pages: null, text: null, read: null, unread: 'not_pdf' }
+  const photo = photoTypeOf(buf)
+  if (photo) return readHandPhoto(buf, sha256, photo, deps)
+  if (sniffAttachmentType(buf) !== 'pdf') return { sha256, pages: null, text: null, read: null, unread: 'not_pdf', photo: null }
   if (buf.length > PDF_MAX_BYTES) return { sha256, pages: null, text: null, read: null, unread: 'too_large' }
   const base64 = buf.toString('base64')
   const parsed = await deps.pdfText(base64).catch(() => ({ text: '', pages: null }))
@@ -523,10 +551,10 @@ export type HandReadResult = { hand: BankLineHandRead; alsoOn: string | null }
 
 /**
  * „Beleg lesen“, and the page's read after an upload (D23): the line's Beleg by hand read once
- * (again only when its read failed) and kept on the line with its bytes claimed — unless another
- * line holds them (`alsoOn`: its label; the PDF stays, unclaimed). Never a Gmail receipt, nor a
- * line that is not open or names a Mado document. A read that lost a race to another (another
- * tab) gives that one.
+ * (again only when its read failed, or it is a photo from before Mado read them) and kept on the
+ * line with its bytes claimed — unless another line holds them (`alsoOn`: its label; the file stays,
+ * unclaimed). Never a Gmail receipt, nor a line that is not open or names a Mado document. A read
+ * that lost a race to another (another tab) gives that one.
  */
 export async function readHandReceipt(
   supabase: SupabaseClient, lineId: string, deps: HandReadDeps, opts: { accountGate?: AccountGate; now?: () => number } = {},
@@ -537,16 +565,16 @@ export async function readHandReceipt(
   if (refused) throw new ReceiptError('not_readable', refused, 409)
   if (!handReceipt(line)) throw new ReceiptError('not_hand', HAND_TEXT.notHand, 409)
   const done = handReadOf(line)
-  if (done && done.unread !== 'failed') return { hand: done, alsoOn: null }
+  if (done && done.unread !== 'failed' && !photoNotTried(done)) return { hand: done, alsoOn: null }
 
   const path = line.receipt_path!
   const bytes = await deps.load(path)
   if (!bytes) throw new ReceiptError('receipt_gone', HAND_TEXT.gone, 404)
-  const pdf = await readHandPdf(bytes, deps)
+  const file = await readHandFile(bytes, deps)
   const hand: BankLineHandRead = {
-    path, via: done?.via ?? 'upload', at: new Date((opts.now ?? Date.now)()).toISOString(), ...pdf, ...(done?.data ? { data: done.data } : {}),
+    path, via: done?.via ?? 'upload', at: new Date((opts.now ?? Date.now)()).toISOString(), ...file, ...(done?.data ? { data: done.data } : {}),
   }
-  const key = shaKey(pdf.sha256)
+  const key = shaKey(file.sha256)
   const holder = await claimHolder(supabase, key)
   let alsoOn = holder && holder.bank_line_id !== line.id ? holder.label || 'einer anderen Zeile' : null
   const step = (keys: string[] | null) => setLineReceipt(supabase, line, {

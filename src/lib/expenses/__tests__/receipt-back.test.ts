@@ -102,6 +102,7 @@ function setup(lines: StoredLine[] = LINES()) {
     load: async path => world.files.get(path) ?? null,
     pdfText: async base64 => ({ text: DOCS[labelOf(base64)]?.text ?? '', pages: 1 }),
     readPdf: async base64 => { log.reads++; return { ...NOTHING, document_type: 'invoice', ...DOCS[labelOf(base64)]?.read } },
+    readPhoto: async () => { throw new Error('no photo is read here') },
     inbox: {
       loadText: async (path, opts) => {
         if (fail.dataLoad && path.endsWith('.data.json')) {

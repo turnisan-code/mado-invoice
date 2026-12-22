@@ -172,7 +172,9 @@ describe('D23: an Amazon debit is asked about by itself only once its Beleg is t
     assert.match(drop, /className="hidden pointer-fine:block /)
     assert.match(drop, /className="pointer-fine:hidden /)
     assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
-    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: 'application\/pdf' \}\)/)
+    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: file\.type \|\| 'application\/pdf' \}\)/)
+    // Job 2: photos too, never another image
+    assert.match(drop, /accept="\.pdf,\.jpg,\.jpeg,\.png,application\/pdf,image\/jpeg,image\/png"/)
   })
   test('D23 review: the inbox is listed page by page, and also without the reader or the switch-over date, to discard', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
@@ -226,9 +228,13 @@ describe('D23: a line whose Beleg Mado read on this visit is asked again', () =>
     assert.match(page, /fetch\(`\/api\/bank-lines\/\$\{id\}\/receipt\/read`, \{ method: 'POST' \}\)/)
     // D23 review: the button and the chip ask receipt-state (a PDF named without „.pdf“, the account and Mado gates), not the name
     assert.match(page, /const canRead = handReadable\(v\) && !!gmail\?\.reader\n/)
+    // a photo from before Mado read them is one not read yet, not „weder PDF noch JPEG/PNG“
+    assert.match(page, /: handRead && !\(handRead\.unread === 'not_pdf' && handReadable\(v\)\) \? /)
     assert.match(page, /: !handPdfLike\(v\.line\) \? t\('expenses\.receiptPhoto'\) : null\n/)
     assert.doesNotMatch(page, /\\\.pdf\$\/i\.test\(v\.line\.receipt_name/)
     // the read after an upload: never a line booked on a Privatentnahme only
+    // a photo as a PDF (Job 2)
+    assert.match(page, /if \(attached && \(isPdfFile\(file\) \|\| isPhotoFile\(file\)\) && gmail\?\.reader/)
     assert.match(page, /&& !bookedPrivately\(p\.row as MatchedTransaction, p\.typed, p\.lists\)\) void readReceipt\(id, \{ auto: true \}\)/)
   })
 })

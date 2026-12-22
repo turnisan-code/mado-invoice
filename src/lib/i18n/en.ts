@@ -1866,8 +1866,8 @@ export const en = {
     how: {
       groups: '“Needs you”: something is missing — a receipt, a check or a choice. “Ready to book”: rule and receipt match, already ticked. “Done”: booked, already in Bookamat, skipped, before the switch-over (Bookmatic books it) or not booked here.',
       // The strip “Drop receipts” (with Claude's reader and a switch-over date): a mouse drags, a phone chooses
-      drop: '“Drop receipts” (at the top of “Needs you”): drag PDFs there or choose them — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
-      dropTouch: '“Drop receipts” (at the top of “Needs you”): choose PDFs — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
+      drop: '“Drop receipts” (at the top of “Needs you”): drag PDFs or photos (JPEG, PNG) there or choose them — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
+      dropTouch: '“Drop receipts” (at the top of “Needs you”): choose PDFs or photos (JPEG, PNG) — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
     },
     tabIncome: 'Income',
     tabExpenses: 'Expenses',
@@ -1938,27 +1938,28 @@ export const en = {
     gmailSearchFailed: 'Gmail search failed: {error}',
     gmailAttachFailed: 'Attach failed: {error}',
     receiptUpload: 'Upload receipt',
-    // D23: a PDF uploaded by hand is read
+    // D23: a PDF uploaded by hand is read, Job 2: a photo (JPEG, PNG) too
     receiptRead: 'Read receipt',
     receiptReadAgain: 'Read again',
     receiptReading: 'Reading receipt …',
     receiptReadTag: 'read',
-    receiptPhoto: 'photo — not read',
+    receiptPhoto: 'photo — not read yet',
     receiptNotRead: {
-      notPdf: 'not a PDF — not read',
+      notPdf: 'neither PDF nor JPEG/PNG — not read',
       tooLarge: 'over 10 MB — not read',
+      imageTooLarge: 'photo too large — not read',
       pages: 'over 10 pages — text only',
       failed: 'not readable',
     },
     receiptAlsoOn: 'This receipt is also attached to {line}',
     // Job 2: a Beleg removed from its line goes back into the inbox
     receiptBack: '“{file}” is back under “Drop receipts”.',
-    // D23: PDFs dropped on “Bank statement” (lib/expenses/receipt-drop.ts)
+    // D23: PDFs and photos dropped on “Bank statement” (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Drop receipts',
-      hint: 'Drag PDFs here or choose them — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
-      hintTouch: 'Choose PDFs — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
-      choose: 'Choose PDFs',
+      hint: 'Drag PDFs or photos (JPEG, PNG) here or choose them — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
+      hintTouch: 'Choose PDFs or photos (JPEG, PNG) — each is read (by Claude, Anthropic) and attached to the open debit whose Amazon order number or invoice number it shows and whose amount it matches.',
+      choose: 'Choose receipts',
       progress: '{done} of {total} read',
       attached: 'Attached to {line}',
       on: {
@@ -1976,8 +1977,9 @@ export const en = {
         creditNote: 'credit note — Amazon refunds are not booked here',
         notInvoice: 'not an invoice',
         unreadable: 'not readable',
-        notPdf: 'content is not a PDF',
+        notPdf: 'neither PDF nor JPEG/PNG',
         tooLarge: 'over 10 MB',
+        imageTooLarge: 'photo too large',
         pages: 'over 10 pages',
         duplicate: 'already attached to {line}',
         taken: {
@@ -1990,7 +1992,7 @@ export const en = {
         notBookable: 'Mado does not book this line: {reason}',
         removed: 'removed from this line — please assign',
       },
-      refusedNotPdf: 'not a PDF — upload photos on the line',
+      refusedNotPdf: 'neither PDF nor JPEG/PNG',
       failed: 'Not assigned: {error}',
       assign: 'To {line}',
       discard: 'Discard',
@@ -1998,12 +2000,12 @@ export const en = {
       discardText: '“{file}” and what Mado read of it will be deleted.',
       retryAll: 'Assign again',
       leftover: 'Not assigned yet ({count})',
-      tooMany: 'At most {max} PDFs at once.',
+      tooMany: 'At most {max} receipts at once.',
       noSwitch: 'Set the switch-over date under booking rules first:',
       amazonWaitsOne: '1 Amazon debit without a receipt: Mado asks Claude once its receipt is dropped here (or on “Ask AI”).',
       amazonWaits: '{count} Amazon debits without a receipt: Mado asks Claude once their receipt is dropped here (or on “Ask AI”).',
       // The strip at the top of “Needs you” (compact): one line; the long texts are its titles
-      stripPointer: '— drag PDFs here or',
+      stripPointer: '— drag PDFs or photos here or',
       waitingOne: '1 Amazon debit waits for its receipt',
       waitingOther: '{count} Amazon debits wait for their receipt',
     },
@@ -2400,7 +2402,7 @@ export const en = {
     button: 'Import payments',
     title: 'Import bank statement',
     intro: 'Upload a CAMT.053 XML or CSV export from your bank. Credits are matched to open invoices and recorded as payments once you confirm them.',
-    privacy: 'The file is read in your browser and not uploaded. Mado stores the lines of an easybank statement to book expenses and other credits in Bookamat; payments on invoices are recorded only once you confirm them. Mado searches your Gmail for the receipts of expenses; Claude (Anthropic) reads the PDFs it finds and the PDFs you upload on a line or drop under “Drop receipts” — dropped ones before Mado assigns them to a line. Unassigned ones stay in Mado’s private storage until you discard them. For a line no booking rule covers, Claude (Anthropic) receives, to suggest the accounts: the line’s booking date, amount, payee’s or payer’s name and bank text (without your own account’s IBAN), your name and your VAT ID, your Bookamat accounts and past Bookamat bookings as examples; for a debit only, also its receipt’s text, the IBANs of your other business accounts, up to 12 of your booking rules and your vendor hints. Where you allowed Claude the “Bank statement” permission (Account → Connected apps), your Claude chat (Anthropic) receives the open debits it asks for: each line’s date, payee, amount and bank text (IBANs cut short), its state, its accounts, its receipt’s name and Claude’s earlier suggestion, never a receipt’s text. A batch Claude prepares keeps its card (each line’s booking, accounts and receipt’s name) with the action, for up to 90 days.',
+    privacy: 'The file is read in your browser and not uploaded. Mado stores the lines of an easybank statement to book expenses and other credits in Bookamat; payments on invoices are recorded only once you confirm them. Mado searches your Gmail for the receipts of expenses; Claude (Anthropic) reads the PDFs it finds and the PDFs and photos you upload on a line or drop under “Drop receipts” — dropped ones before Mado assigns them to a line. Unassigned ones stay in Mado’s private storage until you discard them. For a line no booking rule covers, Claude (Anthropic) receives, to suggest the accounts: the line’s booking date, amount, payee’s or payer’s name and bank text (without your own account’s IBAN), your name and your VAT ID, your Bookamat accounts and past Bookamat bookings as examples; for a debit only, also its receipt’s text, the IBANs of your other business accounts, up to 12 of your booking rules and your vendor hints. Where you allowed Claude the “Bank statement” permission (Account → Connected apps), your Claude chat (Anthropic) receives the open debits it asks for: each line’s date, payee, amount and bank text (IBANs cut short), its state, its accounts, its receipt’s name and Claude’s earlier suggestion, never a receipt’s text. A batch Claude prepares keeps its card (each line’s booking, accounts and receipt’s name) with the action, for up to 90 days.',
     // The file card: one sentence before the upload, the full text behind “Privacy”
     privacyShort: 'The file is read in your browser, not uploaded. Claude (Anthropic) reads receipts and lines no booking rule covers.',
     privacyToggle: 'Privacy',

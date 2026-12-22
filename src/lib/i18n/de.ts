@@ -1865,8 +1865,8 @@ export const de = {
     how: {
       groups: '„Braucht dich“: hier fehlt etwas — ein Beleg, eine Prüfung oder eine Wahl. „Bereit zum Buchen“: Regel und Beleg passen, schon angekreuzt. „Erledigt“: gebucht, schon in Bookamat, übersprungen, vor der Umstellung (bucht Bookmatic) oder nicht hier zu buchen.',
       // The strip „Belege ablegen“ (with Claude's reader and a switch-over date): a mouse drags, a phone chooses
-      drop: '„Belege ablegen“ (oben in „Braucht dich“): PDFs dorthin ziehen oder auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
-      dropTouch: '„Belege ablegen“ (oben in „Braucht dich“): PDFs auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
+      drop: '„Belege ablegen“ (oben in „Braucht dich“): PDFs oder Fotos (JPEG, PNG) dorthin ziehen oder auswählen — jeder Beleg wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
+      dropTouch: '„Belege ablegen“ (oben in „Braucht dich“): PDFs oder Fotos (JPEG, PNG) auswählen — jeder Beleg wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
     },
     tabIncome: 'Einnahmen',
     tabExpenses: 'Ausgaben',
@@ -1937,27 +1937,28 @@ export const de = {
     gmailSearchFailed: 'Gmail-Suche fehlgeschlagen: {error}',
     gmailAttachFailed: 'Anhängen fehlgeschlagen: {error}',
     receiptUpload: 'Beleg hochladen',
-    // D23: a PDF uploaded by hand is read
+    // D23: a PDF uploaded by hand is read, Job 2: a photo (JPEG, PNG) too
     receiptRead: 'Beleg lesen',
     receiptReadAgain: 'Erneut lesen',
     receiptReading: 'Beleg wird gelesen …',
     receiptReadTag: 'gelesen',
-    receiptPhoto: 'Foto — nicht gelesen',
+    receiptPhoto: 'Foto — noch nicht gelesen',
     receiptNotRead: {
-      notPdf: 'kein PDF — nicht gelesen',
+      notPdf: 'weder PDF noch JPEG/PNG — nicht gelesen',
       tooLarge: 'über 10 MB — nicht gelesen',
+      imageTooLarge: 'Foto zu groß — nicht gelesen',
       pages: 'über 10 Seiten — nur der Text gelesen',
       failed: 'nicht lesbar',
     },
     receiptAlsoOn: 'Dieser Beleg hängt auch an {line}',
     // Job 2: a Beleg removed from its line goes back into the inbox
     receiptBack: '„{file}“ liegt wieder unter „Belege ablegen“.',
-    // D23: PDFs dropped on „Kontoauszug“ (lib/expenses/receipt-drop.ts)
+    // D23: PDFs and photos dropped on „Kontoauszug“ (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Belege ablegen',
-      hint: 'PDFs hierher ziehen oder auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
-      hintTouch: 'PDFs auswählen — jede wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
-      choose: 'PDFs auswählen',
+      hint: 'PDFs oder Fotos (JPEG, PNG) hierher ziehen oder auswählen — jeder Beleg wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
+      hintTouch: 'PDFs oder Fotos (JPEG, PNG) auswählen — jeder Beleg wird gelesen (von Claude, Anthropic) und der offenen Abbuchung angehängt, deren Amazon-Bestellnummer oder Rechnungsnummer darauf steht und deren Betrag stimmt.',
+      choose: 'Belege auswählen',
       progress: '{done} von {total} gelesen',
       attached: 'An {line} angehängt',
       on: {
@@ -1975,8 +1976,9 @@ export const de = {
         creditNote: 'Gutschrift — Amazon-Erstattungen werden nicht hier gebucht',
         notInvoice: 'keine Rechnung',
         unreadable: 'nicht lesbar',
-        notPdf: 'Inhalt ist kein PDF',
+        notPdf: 'weder PDF noch JPEG/PNG',
         tooLarge: 'über 10 MB',
+        imageTooLarge: 'Foto zu groß',
         pages: 'über 10 Seiten',
         duplicate: 'hängt schon an {line}',
         taken: {
@@ -1989,7 +1991,7 @@ export const de = {
         notBookable: 'Mado bucht diese Zeile nicht: {reason}',
         removed: 'von dieser Zeile entfernt — bitte zuordnen',
       },
-      refusedNotPdf: 'kein PDF — Fotos an der Zeile hochladen',
+      refusedNotPdf: 'weder PDF noch JPEG/PNG',
       failed: 'Nicht zugeordnet: {error}',
       assign: 'Zu {line}',
       discard: 'Verwerfen',
@@ -1997,12 +1999,12 @@ export const de = {
       discardText: '„{file}“ und was Mado davon gelesen hat, wird gelöscht.',
       retryAll: 'Erneut zuordnen',
       leftover: 'Noch nicht zugeordnet ({count})',
-      tooMany: 'Höchstens {max} PDFs auf einmal.',
+      tooMany: 'Höchstens {max} Belege auf einmal.',
       noSwitch: 'Erst das Umstellungsdatum unter Buchungsregeln setzen:',
       amazonWaitsOne: '1 Amazon-Abbuchung ohne Beleg: Mado fragt Claude erst, wenn ihr Beleg hier abgelegt ist (oder auf „KI fragen“).',
       amazonWaits: '{count} Amazon-Abbuchungen ohne Beleg: Mado fragt Claude erst, wenn ihr Beleg hier abgelegt ist (oder auf „KI fragen“).',
       // The strip at the top of „Braucht dich“ (compact): one line; the long texts are its titles
-      stripPointer: '— PDFs hierher ziehen oder',
+      stripPointer: '— PDFs oder Fotos hierher ziehen oder',
       waitingOne: '1 Amazon-Abbuchung wartet auf ihren Beleg',
       waitingOther: '{count} Amazon-Abbuchungen warten auf ihren Beleg',
     },
@@ -2402,7 +2404,7 @@ export const de = {
     button: 'Zahlungen importieren',
     title: 'Kontoauszug importieren',
     intro: 'CAMT.053-XML oder CSV-Export der Bank hochladen. Gutschriften werden offenen Rechnungen zugeordnet und nach Bestätigung als Zahlungen erfasst.',
-    privacy: 'Die Datei wird im Browser gelesen und nicht hochgeladen. Mado speichert die Zeilen eines easybank-Auszugs, um Ausgaben und andere Gutschriften in Bookamat zu buchen; Zahlungen auf Rechnungen werden erst nach Bestätigung erfasst. Belege zu Ausgaben sucht Mado in deinem Gmail; gefundene PDFs und PDFs, die du an einer Zeile hochlädst oder unter „Belege ablegen“ ablegst, liest Claude (Anthropic) — abgelegte schon, bevor Mado sie einer Zeile zuordnet. Nicht zugeordnete bleiben in Mados privatem Speicher, bis du sie verwirfst. Für eine Zeile, die keine Buchungsregel abdeckt, bekommt Claude (Anthropic), um die Konten vorzuschlagen: Buchungsdatum, Betrag, Name des Empfängers oder Auftraggebers und Buchungstext der Zeile (ohne die IBAN deines eigenen Kontos), deinen Namen und deine UID-Nummer, deine Bookamat-Konten sowie frühere Bookamat-Buchungen als Beispiele; nur bei einer Abbuchung außerdem den Text ihres Belegs, die IBANs deiner anderen Geschäftskonten, bis zu 12 deiner Buchungsregeln und deine Lieferanten-Hinweise. Hast du Claude die Berechtigung „Kontoauszug“ erteilt (Konto → Verbundene Apps), bekommt dein Claude-Chat (Anthropic) die offenen Abbuchungen, nach denen Claude fragt: Datum, Empfänger, Betrag und Buchungstext jeder Zeile (IBANs gekürzt), ihren Status, ihre Konten, den Namen ihres Belegs und Claudes früheren Vorschlag, nie den Text eines Belegs. Ein Stapel, den Claude vorbereitet, behält seine Karte (Buchung, Konten und Belegname jeder Zeile) bei der Aktion, bis zu 90 Tage lang.',
+    privacy: 'Die Datei wird im Browser gelesen und nicht hochgeladen. Mado speichert die Zeilen eines easybank-Auszugs, um Ausgaben und andere Gutschriften in Bookamat zu buchen; Zahlungen auf Rechnungen werden erst nach Bestätigung erfasst. Belege zu Ausgaben sucht Mado in deinem Gmail; gefundene PDFs sowie PDFs und Fotos, die du an einer Zeile hochlädst oder unter „Belege ablegen“ ablegst, liest Claude (Anthropic) — abgelegte schon, bevor Mado sie einer Zeile zuordnet. Nicht zugeordnete bleiben in Mados privatem Speicher, bis du sie verwirfst. Für eine Zeile, die keine Buchungsregel abdeckt, bekommt Claude (Anthropic), um die Konten vorzuschlagen: Buchungsdatum, Betrag, Name des Empfängers oder Auftraggebers und Buchungstext der Zeile (ohne die IBAN deines eigenen Kontos), deinen Namen und deine UID-Nummer, deine Bookamat-Konten sowie frühere Bookamat-Buchungen als Beispiele; nur bei einer Abbuchung außerdem den Text ihres Belegs, die IBANs deiner anderen Geschäftskonten, bis zu 12 deiner Buchungsregeln und deine Lieferanten-Hinweise. Hast du Claude die Berechtigung „Kontoauszug“ erteilt (Konto → Verbundene Apps), bekommt dein Claude-Chat (Anthropic) die offenen Abbuchungen, nach denen Claude fragt: Datum, Empfänger, Betrag und Buchungstext jeder Zeile (IBANs gekürzt), ihren Status, ihre Konten, den Namen ihres Belegs und Claudes früheren Vorschlag, nie den Text eines Belegs. Ein Stapel, den Claude vorbereitet, behält seine Karte (Buchung, Konten und Belegname jeder Zeile) bei der Aktion, bis zu 90 Tage lang.',
     // The file card: one sentence before the upload, the full text behind „Datenschutz“
     privacyShort: 'Die Datei wird im Browser gelesen, nicht hochgeladen. Belege und Zeilen ohne Buchungsregel liest Claude (Anthropic).',
     privacyToggle: 'Datenschutz',

@@ -147,9 +147,15 @@ describe('partsOf — several invoices for one debit (D23)', () => {
 
 describe('the files the page takes, and the inbox (D23)', () => {
   const f = (name: string, type: string, size = 1000) => ({ name, type, size })
-  test('PDFs by type or name up to 10 MB; a photo or a larger one refused; more than 30: none taken', () => {
-    const out = dropFiles([f('a.pdf', ''), f('b', 'application/pdf'), f('Foto.jpg', 'image/jpeg'), f('big.pdf', 'application/pdf', PDF_MAX_BYTES + 1), f('max.PDF', '', PDF_MAX_BYTES)])
-    assert.deepEqual([out.take.map(x => x.name), out.refused, out.tooMany], [['a.pdf', 'b', 'max.PDF'], [{ name: 'Foto.jpg', reason: 'not_pdf' }, { name: 'big.pdf', reason: 'too_large' }], false])
+  test('PDFs by type or name up to 10 MB, a larger one refused; photos (JPEG, PNG) of any size, no other image; more than 30: none taken', () => {
+    const out = dropFiles([
+      f('a.pdf', ''), f('b', 'application/pdf'), f('big.pdf', 'application/pdf', PDF_MAX_BYTES + 1), f('max.PDF', '', PDF_MAX_BYTES),
+      f('Foto', 'image/jpeg'), f('IMG_1.JPG', ''), f('c.jpeg', ''), f('d', 'image/png'), f('e.png', '', PDF_MAX_BYTES + 1), f('g.gif', 'image/gif'), f('h.heic', 'image/heic'), f('i.txt', 'text/plain'),
+    ])
+    assert.deepEqual([out.take.map(x => x.name), out.refused, out.tooMany], [
+      ['a.pdf', 'b', 'max.PDF', 'Foto', 'IMG_1.JPG', 'c.jpeg', 'd', 'e.png'],
+      [{ name: 'big.pdf', reason: 'too_large' }, ...['g.gif', 'h.heic', 'i.txt'].map(name => ({ name, reason: 'not_pdf' }))], false,
+    ])
     const many = Array.from({ length: DROP_MAX_FILES }, (_, i) => f(`${i}.pdf`, 'application/pdf'))
     assert.equal(dropFiles(many).take.length, DROP_MAX_FILES)
     assert.deepEqual(dropFiles([...many, f('one-more.pdf', 'application/pdf')]), { take: [], refused: [], tooMany: true })

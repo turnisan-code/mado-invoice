@@ -1,11 +1,12 @@
-// D23: PDFs dropped on „Kontoauszug“ („Belege ablegen“), one per request. The page uploads each
-// into the private bucket's inbox (`inbox/<16 hex>-<name>`, lib/expenses/drop-match.ts inboxPath),
-// then asks here: the PDF is read as a Beleg by hand is (lib/expenses/receipts.ts readHandPdf; the
-// read kept beside it as `<path>.read.json`, so „Zu …“ and a retry read nothing again) and matched
-// against every debit from the switch-over date on (lib/expenses/drop-match.ts matchDrop). One it
-// belongs to gets a copy as its Beleg by hand (`via: 'drop'`), claimed by its bytes in the one step
-// (set_line_receipt), and the inbox file goes; any other stays in the inbox, listed on the page
-// until the owner assigns („Zu …“) or discards it. One PDF never goes to two lines.
+// D23: PDFs dropped on „Kontoauszug“ („Belege ablegen“), one per request; Job 2: photos (JPEG, PNG)
+// too. The page uploads each into the private bucket's inbox (`inbox/<16 hex>-<name>`,
+// lib/expenses/drop-match.ts inboxPath), then asks here: the file is read as a Beleg by hand is
+// (lib/expenses/receipts.ts readHandFile; the read kept beside it as `<path>.read.json`, so „Zu …“
+// and a retry read nothing again) and matched against every debit from the switch-over date on
+// (lib/expenses/drop-match.ts matchDrop). One it belongs to gets a copy as its Beleg by hand
+// (`via: 'drop'`), claimed by its bytes in the one step (set_line_receipt), and the inbox file goes;
+// any other stays in the inbox, listed on the page until the owner assigns („Zu …“) or discards it.
+// One file never goes to two lines.
 //
 // Job 2: a Beleg removed from a line lies here again (lib/expenses/receipt-back.ts), with the lines
 // it was removed from beside it (`<path>.data.json`). It never goes back to one by itself, but each
@@ -24,9 +25,10 @@ import { cardSettlement } from './card-settlement'
 import { rowLabel, shaKey, type ReceiptRead } from './receipt-match'
 import { contentTypeOf, sniffAttachmentType } from './attachment'
 import { downloadReceipt } from './receipt-load'
-import { PDF_MAX_BYTES } from './limits'
+import { PDF_MAX_BYTES, PHOTO_MAX_BYTES } from './limits'
+import { photoNotTried } from './receipt-state'
 import {
-  bucketStorage, claimHolder, readHandPdf, receiptRefusal, searchWithHand, setLineReceipt, thrownStep, HAND_TEXT, ReceiptError, READ_TEXT,
+  bucketStorage, claimHolder, photoTypeOf, readHandFile, receiptRefusal, searchWithHand, setLineReceipt, thrownStep, HAND_TEXT, ReceiptError, READ_TEXT,
   type AccountGate, type HandPdf, type HandReadDeps, type ReceiptStorage, type SaveFile,
 } from './receipts'
 import {
@@ -83,8 +85,8 @@ function keptRead(json: string | null, sha256: string): { hand: HandPdf | null; 
   try { s = json ? JSON.parse(json) as Partial<Sidecar> : null } catch { s = null }
   if (!s || s.v !== 1 || s.sha256 !== sha256) return { hand: null, name: null }
   const name = typeof s.name === 'string' && s.name.trim() ? s.name.trim() : null
-  // Read again only when it failed (as „Beleg lesen“ does)
-  if (s.unread === 'failed' || (!s.read && !s.unread)) return { hand: null, name }
+  // Read again only when it failed or is a photo from before Mado read them (as „Beleg lesen“ does)
+  if (s.unread === 'failed' || (!s.read && !s.unread) || photoNotTried({ unread: s.unread ?? null, photo: s.photo })) return { hand: null, name }
   return {
     hand: {
       sha256, pages: s.pages ?? null, text: s.text ?? null, read: s.read ?? null, unread: s.unread ?? null,
@@ -115,11 +117,12 @@ const summary = (r: ReceiptRead | null): DropOpen['read'] =>
   r ? { date: r.date, amount: r.amount, currency: r.currency, invoice_number: r.invoice_number } : null
 
 /**
- * One dropped PDF: discarded, or read and attached to the debit it belongs to (the owner's
+ * One dropped PDF or photo: discarded, or read and attached to the debit it belongs to (the owner's
  * `lineId`: whatever was read), else left in the inbox with why and the debits it may belong to.
  * Without a switch-over date, nothing is matched (409 'no_switch'). A PDF another line holds is
- * never read; one that is no PDF or over 10 MB is not read either — on the owner's `lineId` it is
- * attached unread. A line it was removed from takes it back only on the owner's `lineId`.
+ * never read; one that is neither PDF nor JPEG/PNG, a PDF over 10 MB or a photo too large for the
+ * reader is not read either — on the owner's `lineId` it is attached unread. A line it was removed
+ * from takes it back only on the owner's `lineId`.
  */
 export async function dropReceipt(
   supabase: SupabaseClient, req: DropRequest, deps: DropDeps,
@@ -137,6 +140,7 @@ export async function dropReceipt(
   const buf = Buffer.from(bytes)
   const sha256 = createHash('sha256').update(buf).digest('hex')
   const isPdf = sniffAttachmentType(buf) === 'pdf'
+  const isPhoto = photoTypeOf(buf) != null
   const data = keptData(await deps.inbox.loadText(`${req.path}${DATA_SIDECAR}`, { strict: true }), sha256)
 
   // Every debit from the switch-over date on, booked ones too (one the PDF names that has its Beleg
@@ -190,8 +194,9 @@ export async function dropReceipt(
     return isPdf ? out : { ...out, suggestions: [] }
   }
   if (holder && !(before && isPdf)) return duplicate(holder.label)
-  if (!chosen && !isPdf) return open('not_pdf')
-  if (!chosen && buf.length > PDF_MAX_BYTES) return open('too_large')
+  if (!chosen && !isPdf && !isPhoto) return open('not_pdf')
+  if (!chosen && isPdf && buf.length > PDF_MAX_BYTES) return open('too_large')
+  if (!chosen && isPhoto && buf.length > PHOTO_MAX_BYTES) return open('image_too_large')
 
   // Read once: the read kept beside it, else the reader (a failed read is read again); its name as
   // the page dropped it (an inbox file sent again comes without)
@@ -199,7 +204,7 @@ export async function dropReceipt(
   const name = req.name?.trim() || kept.name || inboxName(req.path)
   let hand = kept.hand
   if (!hand) {
-    hand = await readHandPdf(buf, deps)
+    hand = await readHandFile(buf, deps)
     const json: Sidecar = { v: 1, ...hand, name, at: new Date(now()).toISOString() }
     await deps.inbox.saveJson(sidecar, json).catch((err: unknown) => console.error('[drop] read not kept:', err instanceof Error ? err.message : String(err)))
   }

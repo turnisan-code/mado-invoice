@@ -7,5 +7,8 @@ export const MAX_BOOK = 25
 // D23: a PDF Mado reads at most (a Gmail part, a Beleg uploaded by hand); client-safe, so the page
 // never imports gmail.ts
 export const PDF_MAX_BYTES = 10 * 1024 * 1024
-// D23: PDFs dropped on „Kontoauszug“ at once („Belege ablegen“)
+// Job 2: a photo (JPEG, PNG) Mado reads at most: the reader takes 5,000,000 characters of base64,
+// four for three bytes
+export const PHOTO_MAX_BYTES = 3_700_000
+// D23: PDFs and photos dropped on „Kontoauszug“ at once („Belege ablegen“)
 export const DROP_MAX_FILES = 30

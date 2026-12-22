@@ -413,13 +413,13 @@ describe('file card, strip and help (redesign 5/5)', () => {
   test('the strip keeps the tested markup and adds compact', () => {
     assert.match(drop, /compact\?: boolean/)
     assert.match(drop, /compact = false, level = 3 \}: Props\)/)
-    // one line: 📎, the title, „— PDFs hierher ziehen oder“ on a pointer device, „PDFs auswählen“
+    // one line: 📎, the title, „— PDFs oder Fotos hierher ziehen oder“ on a pointer device, „Belege auswählen“
     assert.match(drop, /<span className="hidden pointer-fine:inline /)
     assert.match(drop, /t\('expenses\.drop\.stripPointer'\)/)
     // the long hint as the line's tooltip — not over the PDFs' results under it
     assert.match(drop, /<div className="flex flex-wrap items-center gap-x-2 gap-y-1" title=\{t\('expenses\.drop\.hint'\)\}>/)
     assert.doesNotMatch(drop, /title=\{compact \? t\('expenses\.drop\.hint'\) : undefined\}/)
-    // its title an h4 under „Braucht dich“ (an h3); „PDFs auswählen“ ringed when the keyboard is on it
+    // its title an h4 under „Braucht dich“ (an h3); „Belege auswählen“ ringed when the keyboard is on it
     assert.match(drop, /const Title = level === 4 \? 'h4' : 'h3'/)
     assert.match(drop, /focus-within:ring-3 focus-within:ring-ring\/50 focus-within:border-ring/)
     assert.match(page, /compact level=\{lines\.length \? 4 : 3\} \/>/)

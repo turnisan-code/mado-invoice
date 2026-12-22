@@ -15,6 +15,8 @@ import { bucketFile, ReceiptError, type AccountGate } from '../receipts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredLine } from '../lines'
 import type { PdfInvoiceData } from '../pdf-reader'
+import { photoFields, photoText } from '../photo-reader'
+import { PHOTO_MAX_BYTES } from '../limits'
 import type { BankLineReceiptSearch } from '@/types'
 
 const IBAN = 'AT611904300234573201'
@@ -55,6 +57,14 @@ const DOCS: Record<string, { text: string; read: Partial<PdfInvoiceData> }> = {
   amount: { text: 'Muster Händler GmbH Rechnung Gesamt 23,45 €', read: { amount: 23.45, currency: 'EUR', date: '2026-07-15' } },
   old: { text: 'Muster Händler GmbH Rechnung Bestellnummer 303-5555555-6666666 Gesamt 12,34 €', read: { amount: 12.34, currency: 'EUR', date: '2026-05-01' } },
 }
+
+// A photo of the Amazon debit's bill, its order's number on it, and what the reader made of it
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+const GIF = new Uint8Array(Buffer.from('GIF89a'))
+const READING = photoFields({
+  merchant: 'Muster Händler GmbH', date: '2026-07-15', invoice_number: '303-1111111-2222222', amount: 95.4, currency: 'EUR', payment_words: '', country: 'AT',
+  is_restaurant: false, car_cost: 'none', card_slip_only: false, document_type: 'invoice', vat_lines: [{ label: 'Waren', vat_percent: 20, amount_gross: 95.4 }],
+})
 
 type World = {
   lines: StoredLine[]
@@ -101,7 +111,7 @@ function setup(w: Partial<World> = {}) {
     world.lines[i] = { ...l, receipt_path: args.p_path, receipt_name: args.p_name, receipt_search: args.p_search }
     return { data: { status: 'ok' }, error: null }
   }
-  const log = { loads: [] as string[], texts: 0, reads: 0, saved: [] as string[], inboxRemoves: [] as string[][], uploads: [] as string[], removes: [] as string[][] }
+  const log = { loads: [] as string[], texts: 0, reads: 0, photos: [] as string[], saved: [] as string[], inboxRemoves: [] as string[][], uploads: [] as string[], types: [] as string[], removes: [] as string[][] }
   const kept = new Map<string, string>()
   const inbox: InboxStorage = {
     loadText: async path => kept.get(path) ?? null,
@@ -113,8 +123,9 @@ function setup(w: Partial<World> = {}) {
     load: async path => { log.loads.push(path); return world.files[path] ?? null },
     pdfText: async base64 => { log.texts++; return { text: DOCS[labelOf(base64)]?.text ?? '', pages: 1 } },
     readPdf: async base64 => { log.reads++; return { ...NOTHING, document_type: 'invoice', ...DOCS[labelOf(base64)]?.read } },
+    readPhoto: async (_base64, mediaType) => { log.photos.push(mediaType); return READING },
     inbox,
-    storage: { upload: async path => { log.uploads.push(path) }, remove: async paths => { log.removes.push(paths) } },
+    storage: { upload: async (path, _bytes, contentType) => { log.uploads.push(path); log.types.push(contentType) }, remove: async paths => { log.removes.push(paths) } },
   }
   const drop = (req: Partial<DropRequest> = {}, opts: { expensesFrom?: string | null; accountGate?: AccountGate } = {}) =>
     dropReceipt(db.client, { path: PATH, name: 'Rechnung Amazon.pdf', ...req }, deps, { expensesFrom: FROM, now: () => NOW, ...opts })
@@ -216,11 +227,39 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     for (const id of [OWN_ID, CARD_ID]) await assert.rejects(s.drop({ lineId: id }), refusal('not_candidate', 409), id)
     assert.equal(s.steps.length, 0)
   })
-  test('no PDF: said, never read', async () => {
-    const s = setup({ files: { [PATH]: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) } })
+  test('neither PDF nor photo (a GIF): said, never read', async () => {
+    const s = setup({ files: { [PATH]: GIF } })
     const out = await s.drop()
     assert.deepEqual(out, { status: 'open', reason: 'not_pdf', read: null, suggestions: [] })
-    assert.deepEqual([s.log.texts, s.log.reads], [0, 0])
+    assert.deepEqual([s.log.texts, s.log.reads, s.log.photos], [0, 0, []])
+  })
+  test('Job 2: a photo with the order’s number and the debit’s amount: attached as a PDF is, stored as the JPEG it is, what it showed kept on the line', async () => {
+    const s = setup({ files: { [PATH]: JPEG } })
+    const out = await s.drop({ name: 'IMG_0001.jpg' })
+    assert.deepEqual([out.status === 'attached' && [out.line_id, out.on], s.log.photos, s.log.types, s.log.reads], [[AMZ_ID, 'order'], ['image/jpeg'], ['image/jpeg'], 0])
+    const hand = s.steps[0].p_search?.hand
+    assert.deepEqual([hand?.unread, hand?.text, hand?.read, hand?.photo], [null, photoText(READING), READING.read, READING.photo])
+    assert.deepEqual([s.steps[0].p_keys, s.log.inboxRemoves], [[`sha:${shaOf(JPEG)}`], [[PATH, SIDE, DATA]]])
+  })
+  test('Job 2: what a photo showed is kept beside it: „Zu …“ reads nothing again and takes it to the line', async () => {
+    const s = setup({ files: { [PATH]: JPEG }, lines: [stored(TEL_ID, TEL_TEXT, -23.45, '2026-07-16')] })
+    assert.deepEqual((await s.drop()).status, 'open')
+    assert.deepEqual((JSON.parse(s.kept.get(SIDE)!) as { photo: unknown }).photo, READING.photo)
+    await s.drop({ lineId: TEL_ID })
+    assert.deepEqual([s.log.photos.length, s.steps[0].p_search?.hand?.photo], [1, READING.photo])
+  })
+  test('Job 2: a photo removed from a line before Mado read them is read from the inbox, once; a photo too large for the reader is said, and „Zu …“ attaches it unread', async () => {
+    const s = setup({ files: { [PATH]: JPEG }, lines: [stored(TEL_ID, TEL_TEXT, -23.45, '2026-07-16')] })
+    s.kept.set(SIDE, JSON.stringify({ v: 1, sha256: shaOf(JPEG), name: 'IMG_0001.jpg', at: '2026-07-20T00:00:00Z', pages: null, text: null, read: null, unread: 'not_pdf' }))
+    await s.drop()
+    await s.drop()
+    assert.equal(s.log.photos.length, 1)
+    const large = new Uint8Array(PHOTO_MAX_BYTES + 1)
+    large.set(JPEG)
+    const big = setup({ files: { [PATH]: large } })
+    assert.deepEqual(await big.drop(), { status: 'open', reason: 'image_too_large', read: null, suggestions: [] })
+    assert.equal((await big.drop({ lineId: AMZ_ID })).status, 'attached')
+    assert.deepEqual([big.steps[0].p_search?.hand?.unread, big.log.photos], ['image_too_large', []])
   })
 })
 

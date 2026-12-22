@@ -191,10 +191,11 @@ function vendorName(facts: Pick<VorsteuerFacts, 'counterparty' | 'bankText'>): s
 // Steuerkonto, the reader's is_restaurant — but a „Repräsentation“ Steuerkonto alone is no meal
 // here (a gift to a client is booked there too). Never on a car cost (REGEL 0d decides those).
 // The tax is left to the checks after it (the UID, foreign VAT, restaurantVerdict: rule 7's).
-// Mado reads no restaurant from the bank text, and its receipt reader gives no is_restaurant
-// yet: Claude's plain „Privatentnahme“ (category, title and Steuerkonto) at a restaurant is no
-// meal here — the prompt's rule 7 carries that case (D21 review, 16 Dec 2026). A meal Claude
-// itself named is one (b) moves, its note saying only that: a Bewirtung, not a restaurant.
+// Mado reads no restaurant from the bank text, and only its photo reader gives is_restaurant (Job
+// 2), its PDF reader does not: without a photo, Claude's plain „Privatentnahme“ (category, title and
+// Steuerkonto) at a restaurant is no meal here — the prompt's rule 7 carries that case (D21 review,
+// 16 Dec 2026). A meal Claude itself named is one (b) moves, its note saying only that: a
+// Bewirtung, not a restaurant.
 
 // „Besprechungskosten“ itself, spaces and case aside
 const isBesprechungskosten = (a: { name: string }): boolean => squash(a.name) === 'besprechungskosten'
@@ -281,11 +282,11 @@ export function businessMealVerdict(s: AiSuggestion, lists: GuardLists, facts: V
 // No Rechnung, no Vorsteuer (§ 12 Abs 1 Z 1 UStG): 0 % on „Keine Vorsteuer“, Beleg
 // required, the rates come from the receipt once it is attached (the page splits it by
 // rate plus the tip). BA Betrag and BA USt are not touched (the Bewirtung check asks for
-// 50 %). Abroad, REGEL 0c's „Keine Vorsteuer“ at 0 % stays without a note. D23: Mado reads a
-// PDF uploaded by hand, never a photo — the notes say so.
+// 50 %). Abroad, REGEL 0c's „Keine Vorsteuer“ at 0 % stays without a note. Mado reads a PDF
+// uploaded by hand (D23) and a photo (Job 2: JPEG, PNG) — the notes say so.
 
-export const RESTAURANT_NO_RECEIPT_NOTE = '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen (ein Foto liest Mado nicht). Schon mit dem Handy gebucht? Dann hier nicht buchen.'
-export const RESTAURANT_UNREADABLE_NOTE = '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg als PDF hier hochladen (ein Foto liest Mado nicht; dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.'
+export const RESTAURANT_NO_RECEIPT_NOTE = '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als Foto (JPEG, PNG) oder PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen. Schon mit dem Handy gebucht? Dann hier nicht buchen.'
+export const RESTAURANT_UNREADABLE_NOTE = '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung neu fotografieren oder als PDF hochladen (dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.'
 export const RESTAURANT_NO_VAT_NOTE = '⚠ Restaurant, aber auf dem Beleg keine USt gefunden — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Richtiger Beleg? Dann die Steuersätze als Zeilen eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).'
 export const RESTAURANT_ABROAD_NOTE = '⚠ Restaurant im Ausland — ausländische USt ist hier nicht abziehbar, kein Reverse Charge: 0 %, „Keine Vorsteuer“.'
 

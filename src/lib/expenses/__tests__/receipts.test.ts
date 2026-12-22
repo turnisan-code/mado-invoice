@@ -15,11 +15,13 @@ import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { BookamatError } from '@/lib/bookamat'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  attachGmailCandidate, bucketFile, claimHandReceipt, claimHolder, copyPath, ownReceipt, readHandPdf, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, storedName, withoutChosen,
+  attachGmailCandidate, bucketFile, claimHandReceipt, claimHolder, copyPath, ownReceipt, readHandFile, readHandReceipt, ReceiptError, searchLineReceipt, searchPaths, searchWithHand, storedName, withoutChosen,
   HAND_TEXT, READ_TEXT, READER_MISSING, RECEIPT_TEXT, RECEIPT_TEXT_MAX, SEARCH_MAX_DURATION_S, type AttachDeps, type HandReadDeps,
 } from '../receipts'
 import { removeLineReceipt } from '../receipt-back'
-import { handPdfLike, handReadable, handReadOf, receiptSearchForPage } from '../receipt-state'
+import { handPdfLike, handReadable, handReadOf, photoLike, photoNotTried, receiptSearchForPage } from '../receipt-state'
+import { photoFields, photoText, type PhotoMediaType, type PhotoReading } from '../photo-reader'
+import { PHOTO_MAX_BYTES } from '../limits'
 import { lineRow, lineTransaction, receiptKept, storedFind } from '../lines'
 import { gmailAttachedNote, receiptDoubt, rowLabel } from '../receipt-match'
 import type { GmailReceiptDeps } from '../gmail-receipt'
@@ -463,7 +465,7 @@ describe('claimHandReceipt — a Beleg uploaded at a line (Job 2)', () => {
     await claim(pdf, PDF_BYTES)
     assert.deepEqual([pdf.world.line.receipt_path, pdf.steps.map(x => x.p_keys), pdf.world.claims], [NEW.path, [[keyOf(PDF_BYTES)], []], held(PDF_BYTES)])
     // and its read names the line that holds it
-    const read = await readHandReceipt(pdf.db.client, LINE_ID, { load: async () => PDF_BYTES, pdfText: async () => ({ text: 'Rechnung', pages: 1 }), readPdf: async () => HAND_DATA })
+    const read = await readHandReceipt(pdf.db.client, LINE_ID, { load: async () => PDF_BYTES, pdfText: async () => ({ text: 'Rechnung', pages: 1 }), readPdf: async () => HAND_DATA, readPhoto: async () => null })
     assert.equal(read.alsoOn, 'Muster Shop 12.07.2026')
   })
   test('a line that has a Beleg (a tab opened before): 409 „has_receipt“, nothing loaded or changed; the same path again is done already', async () => {
@@ -607,10 +609,10 @@ const HAND_SHA = createHash('sha256').update(HAND_BYTES).digest('hex')
 const HAND_TEXT_LAYER = 'Muster Telekom GmbH\nRechnung RE-2026-00123 vom 10.07.2026\nGesamt 23,45 EUR'
 const HAND_DATA: PdfInvoiceData = { ...NOTHING, document_type: 'invoice', amount: 23.45, currency: 'EUR', invoice_number: 'RE-2026-00123', date: '2026-07-10', vatin: 'ATU73569248' }
 const READ_AT = '2026-11-18T09:00:00.000Z'
-// The reader's answers in turn ('throw': it fails; null: no reader set up)
-type HandWorld = { bytes?: Uint8Array | null; text?: string; pages?: number | null; reads?: (PdfInvoiceData | null | 'throw')[] }
+// The readers' answers in turn ('throw': it fails; null: no reader set up)
+type HandWorld = { bytes?: Uint8Array | null; text?: string; pages?: number | null; reads?: (PdfInvoiceData | null | 'throw')[]; photos?: (PhotoReading | null | 'throw')[] }
 function handReader(w: HandWorld = {}) {
-  const log = { loads: [] as string[], texts: 0, reads: 0 }
+  const log = { loads: [] as string[], texts: 0, reads: 0, photos: [] as [PhotoMediaType, string][] }
   const deps: HandReadDeps = {
     load: async path => { log.loads.push(path); return w.bytes === undefined ? HAND_BYTES : w.bytes },
     pdfText: async () => { log.texts++; return { text: w.text ?? HAND_TEXT_LAYER, pages: w.pages === undefined ? 1 : w.pages } },
@@ -620,9 +622,23 @@ function handReader(w: HandWorld = {}) {
       if (r === 'throw') throw new Error('529 overloaded')
       return r ?? null
     },
+    readPhoto: async (base64, mediaType) => {
+      const r = w.photos ? w.photos[log.photos.length] : PHOTO_READING
+      log.photos.push([mediaType, base64])
+      if (r === 'throw') throw new Error('529 overloaded')
+      return r ?? null
+    },
   }
   return { deps, log }
 }
+// A photo's bytes and what the reader made of it: a made-up lunch with its tip
+const JPEG_PHOTO = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+const PNG_PHOTO = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])
+const GIF = new Uint8Array(Buffer.from('GIF89a'))
+const PHOTO_READING = photoFields({
+  merchant: 'Testwirt am Eck', date: '2026-07-15', invoice_number: 'A-0042/7', amount: 40, tip: 4, currency: 'EUR', payment_words: 'Bankomat', country: 'AT',
+  is_restaurant: true, car_cost: 'none', card_slip_only: false, document_type: 'receipt', vat_lines: [{ label: 'Speisen', vat_percent: 10, amount_gross: 40 }],
+})
 const readHand = (s: ReturnType<typeof setup>, deps: HandReadDeps, opts: Parameters<typeof readHandReceipt>[3] = {}) =>
   readHandReceipt(s.db.client, LINE_ID, deps, { now: () => Date.parse(READ_AT), ...opts })
 const handOf = (o: Partial<BankLineHandRead> = {}): BankLineHandRead => ({
@@ -665,11 +681,11 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
     await refusedWith(handLine({ status: 'booked' }), 'not_readable', READ_TEXT.notOpen)
     await refusedWith(bankLine({ receipt_path: HAND, receipt_name: 'Beleg.pdf' }, TEXT, 23.45), 'not_readable', READ_TEXT.notDebit)
   })
-  test('no PDF (a JPEG) or over 10 MB: kept as not read, the reader never called; over 10 pages: the text only', async () => {
-    const jpeg = setup({ line: handLine({ receipt_name: 'Beleg.pdf' }) })
-    const j = handReader({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]) })
-    const jr = await readHand(jpeg, j.deps)
-    assert.deepEqual([jr.hand.unread, jr.hand.read, jr.hand.text, j.log.texts, j.log.reads], ['not_pdf', null, null, 0, 0])
+  test('neither PDF nor photo (a GIF) or over 10 MB: kept as not read, no reader called; over 10 pages: the text only', async () => {
+    const gif = setup({ line: handLine({ receipt_name: 'Beleg.pdf' }) })
+    const g = handReader({ bytes: GIF })
+    const gr = await readHand(gif, g.deps)
+    assert.deepEqual([gr.hand.unread, gr.hand.read, gr.hand.text, gr.hand.photo, g.log.texts, g.log.reads, g.log.photos], ['not_pdf', null, null, null, 0, 0, []])
     const big = setup({ line: handLine() })
     const b = handReader({ bytes: new Uint8Array(Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(10 * 1024 * 1024)])) })
     const br = await readHand(big, b.deps)
@@ -679,6 +695,50 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
     const lr = await readHand(long, l.deps)
     assert.deepEqual([lr.hand.unread, lr.hand.read, lr.hand.text, lr.hand.pages, l.log.reads], ['pages', null, HAND_TEXT_LAYER, 11, 0])
     assert.equal(long.world.line.receipt_search?.hand?.unread, 'pages')
+  })
+  test('Job 2: a photo (JPEG, PNG) goes to the photo reader with its type by its bytes, whatever its name; its fields are the text too', async () => {
+    for (const [bytes, type] of [[JPEG_PHOTO, 'image/jpeg'], [PNG_PHOTO, 'image/png']] as const) {
+      const s = setup({ line: handLine({ receipt_name: 'Beleg.pdf' }) })
+      const r = handReader({ bytes })
+      const { hand } = await readHand(s, r.deps)
+      assert.deepEqual([r.log.photos, r.log.texts, r.log.reads], [[[type, Buffer.from(bytes).toString('base64')]], 0, 0])
+      assert.deepEqual(hand, {
+        path: HAND, via: 'upload', at: READ_AT, sha256: createHash('sha256').update(bytes).digest('hex'), pages: null, unread: null,
+        text: photoText(PHOTO_READING), read: PHOTO_READING.read, photo: PHOTO_READING.photo,
+      })
+      assert.deepEqual([handReadOf(s.world.line), hand.read?.amount], [hand, 44])
+    }
+  })
+  test('Job 2: a photo of 3,7 MB is read, one byte more is not (the reader would refuse it); a failed read is tried again, no reader set up is 503', async () => {
+    const sized = (n: number) => { const b = new Uint8Array(n); b.set(JPEG_PHOTO); return b }
+    const at = handReader()
+    assert.equal((await readHandFile(sized(PHOTO_MAX_BYTES), at.deps)).unread, null)
+    assert.ok(at.log.photos[0][1].length <= 5_000_000, String(at.log.photos[0][1].length))
+    const over = handReader()
+    const large = await readHandFile(sized(PHOTO_MAX_BYTES + 1), over.deps)
+    assert.deepEqual([large.unread, large.photo, large.read, over.log.photos], ['image_too_large', null, null, []])
+    const s = setup({ line: handLine() })
+    const r = handReader({ bytes: JPEG_PHOTO, photos: ['throw', PHOTO_READING] })
+    const quiet = console.error
+    console.error = () => {}
+    const first = await readHand(s, r.deps).finally(() => { console.error = quiet })
+    assert.deepEqual([first.hand.unread, first.hand.read], ['failed', null])
+    assert.deepEqual([(await readHand(s, r.deps)).hand.read?.amount, r.log.photos.length], [44, 2])
+    await assert.rejects(readHandFile(JPEG_PHOTO, handReader({ photos: [null] }).deps), (e: unknown) => e instanceof ReceiptError && e.code === 'reader_missing' && e.status === 503)
+  })
+  test('Job 2: a photo from before Mado read them is read once; a GIF from then is looked at once and stays unread', async () => {
+    const old = (receipt_name: string) => setup({ line: handLine({ receipt_name, receipt_search: { ...HAND_ONLY, hand: handOf({ unread: 'not_pdf', read: null, text: null, pages: null }) } }) })
+    const s = old('IMG_0001.jpg')
+    const r = handReader({ bytes: JPEG_PHOTO })
+    assert.deepEqual([(await readHand(s, r.deps)).hand.read?.amount, r.log.photos.length], [44, 1])
+    await readHand(s, r.deps)
+    assert.deepEqual([r.log.photos.length, r.log.loads.length], [1, 1])
+    const g = old('Beleg.gif')
+    const gif = handReader({ bytes: GIF })
+    assert.deepEqual([(await readHand(g, gif.deps)).hand.photo, gif.log.loads.length], [null, 1])
+    assert.equal((await readHand(g, gif.deps)).hand.unread, 'not_pdf')
+    assert.deepEqual([gif.log.loads.length, gif.log.photos], [1, []])
+    assert.deepEqual([photoNotTried({ unread: 'not_pdf' }), photoNotTried({ unread: 'not_pdf', photo: null }), photoNotTried({ unread: 'too_large' })], [true, false, false])
   })
   test('Job 2: what travels with the Beleg (the lines it was removed from) stays when it is read again', async () => {
     const data = { v: 1 as const, sha256: HAND_SHA, not_lines: [OTHER_ID], later: 'kept' }
@@ -757,7 +817,7 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
     const r = handReader({ text: '  \n ' })
     const out = await readHand(s, r.deps)
     assert.deepEqual([out.hand.text, out.hand.unread, out.hand.read?.amount, r.log.reads], [null, null, 23.45, 1])
-    const long = await readHandPdf(HAND_BYTES, { pdfText: async () => ({ text: 'x'.repeat(RECEIPT_TEXT_MAX + 10), pages: 1 }), readPdf: async () => HAND_DATA })
+    const long = await readHandFile(HAND_BYTES, handReader({ text: 'x'.repeat(RECEIPT_TEXT_MAX + 10) }).deps)
     assert.equal(long.text?.length, RECEIPT_TEXT_MAX)
   })
   test('the same PDF on another line: read, kept unclaimed, that line named — also when it is claimed just now', async () => {
@@ -840,19 +900,38 @@ describe('D23: receipt-state — a hand read is the line’s only while it is th
     assert.equal(handPdfLike(named('Rechnung_Muster', handOf({ unread: 'failed', read: null }))), true)
     assert.equal(handPdfLike(named('Beleg.pdf', handOf({ unread: 'not_pdf', read: null, text: null }))), false)
   })
-  test('D23 review: „Beleg lesen“ reads a PDF not read yet or whose read failed — never on an account Mado never books, nor a Mado document’s money', () => {
+  test('D23 review: „Beleg lesen“ reads a PDF or photo not read yet or whose read failed — never on an account Mado never books, nor a Mado document’s money', () => {
     const v = (line: object, o: { accountGate?: string | null; madoDocument?: string | null } = {}) => ({
       line: { receipt_path: HAND, receipt_name: 'Rechnung_Muster', receipt_search: null, ...line }, accountGate: o.accountGate ?? null, madoDocument: o.madoDocument ?? null,
     })
     assert.equal(handReadable(v({})), true)
     assert.equal(handReadable(v({ receipt_search: { ...HAND_ONLY, hand: handOf({ unread: 'failed', read: null }) } })), true)
     assert.equal(handReadable(v({ receipt_search: { ...HAND_ONLY, hand: handOf() } })), false)
-    assert.equal(handReadable(v({ receipt_name: 'IMG_0001.jpg' })), false)
+    // Job 2: a photo as Mado reads one, not another image; one tried and not read never again
+    const tried = (o: Partial<BankLineHandRead>) => ({ receipt_search: { ...HAND_ONLY, hand: handOf({ read: null, text: null, ...o }) } })
+    for (const [name, can] of [['IMG_0001.jpg', true], ['Scan.PNG', true], ['Foto.heic', false], ['Bild.gif', false]] as const) {
+      assert.equal(handReadable(v({ receipt_name: name })), can, name)
+      assert.equal(handReadable(v({ receipt_name: name, ...tried({ unread: 'not_pdf' }) })), can, `${name} from before`)
+      assert.equal(handReadable(v({ receipt_name: name, ...tried({ unread: 'not_pdf', photo: null }) })), false, `${name} tried`)
+    }
+    assert.equal(handReadable(v({ receipt_name: 'IMG_0001.jpg', ...tried({ unread: 'image_too_large', photo: null }) })), false)
     assert.equal(handReadable(v({}, { accountGate: 'kein Geschäftskonto' })), false)
     assert.equal(handReadable(v({}, { madoDocument: 'Rechnung RE-2026-001' })), false)
     assert.equal(handReadable(v({ receipt_path: null })), false)
   })
+  test('Job 2: photoLike — a photo Mado has not read: by its copy’s name before, by the try after; never a Gmail receipt', () => {
+    const at = (path: string | null, hand?: Partial<BankLineHandRead>) => ({ receipt_path: path, receipt_search: hand ? { ...HAND_ONLY, hand: handOf({ path: path!, ...hand }) } : null })
+    const jpg = `${LINE_ID}/hand-0000aaaa-IMG_0001.jpg`
+    assert.deepEqual([at(jpg), at(`${LINE_ID}/hand-0000aaaa-Foto.HEIC`), at(HAND), at(null)].map(photoLike), [true, true, false, false])
+    const read = (['not_pdf', 'image_too_large', 'too_large', 'pages', 'failed', null] as const).map(unread => photoLike(at(jpg, { unread })))
+    assert.deepEqual(read, [true, true, false, false, false, false])
+    const chosen = { message_id: 'msg-a1', part_id: '1', file_name: 'R.jpg', subject: 's', from: 'f', date: null, sha256: 'x', via: { kind: 'keyword' as const, name: 'x' } }
+    assert.equal(photoLike({ receipt_path: jpg, receipt_search: { ...HAND_ONLY, origin: undefined, chosen } }), false)
+  })
   test('receiptSearchForPage: the read’s text stays on the server, the rest goes to the page', () => {
+    // Job 2: how a photo says it was paid stays there too
+    const photo = receiptSearchForPage({ ...HAND_ONLY, hand: handOf({ photo: PHOTO_READING.photo }) })?.hand?.photo
+    assert.deepEqual([PHOTO_READING.photo.payment_words, photo], ['Bankomat', { ...PHOTO_READING.photo, payment_words: null }])
     const page = receiptSearchForPage({ ...HAND_ONLY, hand: handOf() })
     assert.deepEqual(page?.hand, { ...handOf(), text: null })
     assert.equal(page?.origin, 'hand')
@@ -878,6 +957,8 @@ describe('wiring: „Beleg lesen“ (D23)', () => {
     assert.match(deps, /export const ATTACH_DEADLINE_MS = 50_000\n/)
     assert.doesNotMatch(deps, /\.download\(/)
     assert.match(deps, /readPdf: base64 => \(pdfReaderConfigured\(\) \? readPdfInvoice\(base64, attachRead\(signal, until, settings\.uid_number \?\? ''\)\) : Promise\.resolve\(null\)\)/)
+    // Job 2: a photo with the same key and the same time
+    assert.match(deps, /readPhoto: \(base64, mediaType\) => \(pdfReaderConfigured\(\) \? readPhoto\(base64, mediaType, attachRead\(signal, until, settings\.uid_number \?\? ''\)\) : Promise\.resolve\(null\)\)/)
     // D25 review: a second try after a schema miss ends by the route's 50 s, counted from the deps' making
     assert.match(deps, /const attachRead = \(signal: AbortSignal, until: number, ownVatin: string\) =>\n\s+\(\{ \.\.\.ATTACH_READ, signal, withinMs: until - Date\.now\(\), ownVatin \}\)\n/)
     assert.equal(deps.match(/const until = Date\.now\(\) \+ ATTACH_DEADLINE_MS\n/g)?.length, 2)

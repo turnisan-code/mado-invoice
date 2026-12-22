@@ -11,6 +11,7 @@ import { expenseOwnerOf, setExpenseOwner } from './owner'
 import { gmailApiOf, gmailSearches } from './gmail'
 import { gmailReceiptDeps, pdfTextOf, type GmailReceiptDeps } from './gmail-receipt'
 import { pdfReaderConfigured, readPdfInvoice, ReceiptUnreadableError } from './pdf-reader'
+import { readPhoto } from './photo-reader'
 import { bucketFile, READER_MISSING, type AccountGate, type AttachDeps, type HandReadDeps } from './receipts'
 import { accountGate } from './statement'
 import { readBankAccounts } from './accounts'
@@ -81,6 +82,7 @@ export function handDeps(settings: Pick<ReceiptSettings, 'uid_number'>, supabase
     load: bucketFile(supabase, { deadline: Date.now() + HAND_LOAD_MS }),
     pdfText: pdfTextOf,
     readPdf: base64 => (pdfReaderConfigured() ? readPdfInvoice(base64, attachRead(signal, until, settings.uid_number ?? '')) : Promise.resolve(null)),
+    readPhoto: (base64, mediaType) => (pdfReaderConfigured() ? readPhoto(base64, mediaType, attachRead(signal, until, settings.uid_number ?? '')) : Promise.resolve(null)),
   }
 }
 
