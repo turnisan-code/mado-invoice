@@ -1,6 +1,8 @@
 // Job 2: a photo of a Beleg too large for the reader (limits.ts PHOTO_MAX_BYTES) made smaller in the
 // browser, before the upload: drawn onto a canvas and sent as a JPEG. A phone's photo often is too
 // large. Everything else goes as it is, byte for byte: a PDF, a photo the reader takes, another image.
+// A card receipt photographed under „Belege“ is always redrawn (uprightPhoto): upright, a JPEG, and
+// small enough for a phone's network.
 //
 // DOM only: the page imports it (EL uploadReceipt, ReceiptDrop take). The image, the canvases and the
 // object URLs come through ImageEnv, so the tests hand in stand-ins. Nothing runs on import.
@@ -12,6 +14,8 @@ import { PHOTO_MAX_BYTES } from './limits'
 export const MAX_CANVAS_AREA = 16_777_216
 export const MAX_LONG_EDGE = 8000
 export const MIN_SHORT_EDGE = 1000
+// The long edge of a receipt photographed on the phone: its small print stays legible, at about 1 MB
+export const PHOTO_EDGE = 2600
 
 export type ScaleStep = { width: number; height: number; quality: number }
 const STEP_FACTORS = [1, 0.8, 0.64, 0.5, 0.4]
@@ -32,6 +36,16 @@ export function scaleSteps(w: number, h: number): ScaleStep[] {
     steps.push({ width, height, quality: i < 2 ? 0.85 : 0.8 })
   }
   return steps
+}
+
+// The same for a receipt from the phone: from `maxEdge` down, but the short edge keeps 1000 px (a long
+// bill) as far as the canvas and the photo itself have them
+export function photoSteps(w: number, h: number, maxEdge: number): ScaleStep[] {
+  const [first] = scaleSteps(w, h)
+  if (!first) return []
+  const { width, height } = first
+  const s = Math.min(1, Math.max(maxEdge / Math.max(width, height), MIN_SHORT_EDGE / Math.min(width, height)))
+  return scaleSteps(width * s, height * s).map(step => ({ ...step, quality: 0.8 }))
 }
 
 // A drawn canvas read back (RGBA): every pixel the same means the draw failed onto the white ground
@@ -83,7 +97,7 @@ async function drawStep(img: HTMLImageElement, canvas: HTMLCanvasElement, probe:
 
 // The first size whose JPEG the reader takes; null when the browser cannot read the image or none is
 // small enough. One canvas per file, released before the next: iOS caps the memory of all together.
-async function shrink(file: File, env: ImageEnv): Promise<Blob | null> {
+async function shrink(file: File, env: ImageEnv, steps: (w: number, h: number) => ScaleStep[]): Promise<Blob | null> {
   const img = env.image()
   const canvas = env.canvas()
   const probe = env.canvas()
@@ -91,7 +105,7 @@ async function shrink(file: File, env: ImageEnv): Promise<Blob | null> {
   try {
     img.src = url
     await img.decode()
-    for (const step of scaleSteps(img.naturalWidth, img.naturalHeight)) {
+    for (const step of steps(img.naturalWidth, img.naturalHeight)) {
       const blob = await drawStep(img, canvas, probe, step)
       if (blob && blob.size <= PHOTO_MAX_BYTES) return blob
     }
@@ -117,9 +131,21 @@ export async function prepareReceiptFile(file: File, env: ImageEnv = browserEnv(
   try {
     const type = sniffAttachmentType(new Uint8Array(await file.slice(0, 1024).arrayBuffer()))
     if (type !== 'jpg' && type !== 'png') return { file, failed: false }
-    const blob = await shrink(file, env)
+    const blob = await shrink(file, env, scaleSteps)
     return blob ? { file: new File([blob], `${baseName(file.name)}.jpg`, { type: 'image/jpeg' }), failed: false } : { file, failed: true }
   } catch {
     return { file, failed: true }
+  }
+}
+
+/**
+ * A receipt photographed on the phone (any image the browser can show, however small) as an upright
+ * JPEG with a long edge of `maxEdge` at most. null: it could not be drawn. Never throws.
+ */
+export async function uprightPhoto(file: File, env: ImageEnv = browserEnv(), maxEdge = PHOTO_EDGE): Promise<Blob | null> {
+  try {
+    return await shrink(file, env, (w, h) => photoSteps(w, h, maxEdge))
+  } catch {
+    return null
   }
 }
