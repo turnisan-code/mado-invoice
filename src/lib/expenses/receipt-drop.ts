@@ -113,7 +113,8 @@ export async function dropReceipt(
 ): Promise<DropResponse> {
   const sidecar = `${req.path}${SIDECAR}`
   if (req.discard) {
-    await deps.inbox.remove(withSidecars(req.path))
+    // The owner is told that it is gone, and their phone forgets it for good
+    await deps.inbox.remove(withSidecars(req.path), { strict: true })
     return { status: 'discarded' }
   }
   if (!opts.expensesFrom) throw new ReceiptError('no_switch', DROP_TEXT.noSwitch, 409)

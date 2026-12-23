@@ -43,6 +43,8 @@ export class World {
   disk = new Map<string, Stored>()
   jots = new Map<string, Jot>()
   noDisk = false; full = false
+  // Its pages have the server's list before they know whose photos the phone has, and read them
+  slow = false
   // The server: the inbox by path, its entries, the statement lines by the photo's hash
   files = new Map<string, string>()
   entries = new Map<string, ReceiptEntry>()
@@ -53,7 +55,8 @@ export class World {
   // The owner: the photos taken (`n`: which picture), what they entered, discarded, or added twice
   photos = new Map<string, { secured: boolean; n: number }>()
   words: Word[] = []
-  discardedAt = new Map<string, 'asked' | 'sure'>()
+  // sure: the phone remembers it; told: only the page that said so does yet
+  discardedAt = new Map<string, 'asked' | 'told' | 'sure'>()
   alias = new Map<string, string>()
   // Not every check holds with two tabs, a store that failed or another device's entry
   multi = false; faulty = false; others = false
@@ -178,7 +181,7 @@ export class World {
     tab.saves = createSaves({
       prepare: file => {
         const n = (file as unknown as FakeFile).data[0]
-        if (!this.noDisk && !this.faulty && !this.multi && ![...this.disk.values()].some(s => s.bytes && new Uint8Array(s.bytes)[0] === n && s.record.tries > 0)) this.bad.push(`photo ${n} is made upright before the phone has it, or uncounted`)
+        if (!this.noDisk && !this.faulty && !this.multi && !this.slow && ![...this.disk.values()].some(s => s.bytes && new Uint8Array(s.bytes)[0] === n && s.record.tries > 0)) this.bad.push(`photo ${n} is made upright before the phone has it, or uncounted`)
         return this.work(id, 'made upright', () => new FakeBlob([new Uint8Array([(file as unknown as FakeFile).data[0], 2]).buffer], { type: 'image/jpeg' }) as unknown as Blob)
       },
       hash: async b => SHA(new Uint8Array(b)),
@@ -200,7 +203,10 @@ export class World {
     this.tabs.push(tab)
     if (this.tabs.filter(t => t.alive).length > 1) this.multi = true
     this.say(`tab ${id} opened`)
-    if (first) void tab.saves.start(USER)
+    if (this.slow) {
+      this.steps.push({ tab: id, label: 'the session is known', kind: 'work', variants: ['ok'], run: () => { void tab.saves.start(USER) } })
+      await this.list(tab)
+    } else if (first) void tab.saves.start(USER)
     await settle()
     return tab
   }
@@ -212,7 +218,8 @@ export class World {
       const photo = this.photos.get(l.path)
       if (photo && l.upload === 'ok' && !l.gone && !this.uploads.has(l.path) && this.disk.get(l.path)?.record.photo !== 'lost') this.bad.push(`„Gespeichert ✓“ for ${l.path}, which the server never had`)
       if (l.upload === 'ok' && photo && this.uploads.has(l.path)) photo.secured = true
-      if (!this.others && !this.multi && !this.faulty && typeof l.failed === 'object' && l.failed && 'current' in l.failed && this.words.some(x => x.secured && sameEntry(x.entry, (l.failed as { current: EntryBody }).current))) this.bad.push(`${l.sending?.entry.with} is said to be changed on another device, by none`)
+      // One that ended before it knew the phone's store left nothing there of what it sent
+      if (!this.others && !this.multi && !this.faulty && !this.slow && typeof l.failed === 'object' && l.failed && 'current' in l.failed && this.words.some(x => x.secured && sameEntry(x.entry, (l.failed as { current: EntryBody }).current))) this.bad.push(`${l.sending?.entry.with} is said to be changed on another device, by none`)
       if (!l.safe) continue
       if (photo && !l.gone) photo.secured = true
       for (const w of this.words) if (w.path === l.path && [l.unsent, l.sending].some(d => d && sameEntry(d.entry, w.entry))) w.secured = true
@@ -291,10 +298,11 @@ export class World {
   async discard(tab: Tab, path: string) {
     this.say(`owner: discards ${path}`)
     this.discardedAt.set(path, 'asked')
-    void tab.saves.drop(path).then(out => { const r = this.disk.get(path)?.record; if (out !== 'ok') this.discardedAt.delete(path); else if (!r || r.discarded) this.discardedAt.set(path, 'sure') })
+    void tab.saves.drop(path).then(out => { if (out !== 'ok') this.discardedAt.delete(path); else this.discardedAt.set(path, this.remembered(path) ? 'sure' : 'told') })
     tab.form = null
     await settle()
   }
+  remembered(path: string) { const r = this.disk.get(path)?.record; return !r || r.discarded }
   async wake(tab: Tab) { this.say(`tab ${tab.id} wakes`); tab.saves.wake(); await settle() }
   async list(tab: Tab) {
     const asked = tab.saves.expected()
@@ -327,6 +335,7 @@ export class World {
       else if (s.kind === 'net' && happens(s.label)) { s.effect!(); this.say(`  … ${s.label} still happened`) }
     }
     this.steps = this.steps.filter(s => s.tab !== tab.id)
+    for (const [path, how] of this.discardedAt) if (how === 'told') this.discardedAt.set(path, this.remembered(path) ? 'sure' : 'asked')
   }
   async drain(max = 400) {
     for (let i = 0; this.steps.length; i++) {
@@ -351,7 +360,7 @@ export class World {
       const gone = this.discardedAt.get(path)
       const sha = `sha-${photo.n}-made`, raw = `sha-${photo.n}-raw`
       const there = this.files.has(path) || this.lines.has(sha) || this.lines.has(raw) || [...this.files.values()].some(s => s === sha || s === raw)
-      if (gone === 'sure') {
+      if (gone === 'sure' || (gone === 'told' && !this.multi)) {
         if (this.files.has(path)) this.bad.push(`${path} was discarded, and is still there`)
         if (find(path).length) this.bad.push(`${path} was discarded, and is still shown`)
         continue
@@ -369,6 +378,10 @@ export class World {
       if (last && !words.some(w => w.n >= last.n && (seen(w) || has(w, false) || open(w)))) this.bad.push(`ENTRY LOST: ${last.entry.with} for ${path}`)
       const yes = words.findLast(w => w.secured && w.kind === 'passt')
       if (yes && !words.some(w => w.kind === 'passt' && w.n >= yes.n && (seen(w) || has(w, live.length === 1)))) this.bad.push(`„PASST“ LOST: ${yes.entry.with} for ${path}`)
+      // What will be booked is the last one that got there
+      const newest = words.findLast(w => w.kind === 'passt' && seen(w))
+      const counts = [this.entries.get(path), this.lines.get(sha)?.entry, this.lines.get(raw)?.entry].flatMap(e => (e ? [e.with] : []))
+      if (newest && counts.length && !this.multi && !this.others && same.length === 1 && !counts.includes(newest.entry.with) && !has(newest, true)) this.bad.push(`the server has ${counts} for ${path}, though ${newest.entry.with} came later`)
     }
   }
 }

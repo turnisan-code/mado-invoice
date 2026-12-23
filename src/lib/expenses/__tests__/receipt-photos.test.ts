@@ -3,7 +3,8 @@
 // Made-up receipts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createSaves, type SavesDeps } from '@/components/receipts/saves'
+import { createSaves, isLost, type Saved, type SaveRequest, type SavesDeps } from '@/components/receipts/saves'
+import type { ReceiptEntry } from '@/types'
 import type { EntryBody } from '../receipt-form'
 import type { Change, Jot, Note, PhotoRecord, PhotoStore, Stored } from '../photo-record'
 
@@ -66,7 +67,7 @@ function phone(disk: Disk = new Map(), o: Phone = {}) {
     discard: async p => { log.push(`discard ${p}`); return 'ok' },
     uploaded: () => {}, changed: () => {}, open: async () => store, now: () => Date.parse(T(5)), ...o,
   })
-  return { saves, log, disk, jots }
+  return { saves, log, disk, jots, store }
 }
 
 describe('a photo on the phone', () => {
@@ -217,6 +218,29 @@ describe('a photo on the phone', () => {
     for (const p of ['P', 'Q']) { d.saves.add(p, new File([], 'IMG.jpg', { type: 'image/jpeg' }), T(1)); await some() }
     assert.deepEqual([d.log, d.saves.view().map(l => [l.path, l.upload, l.safe])], [[], [['P', { error: 'lost' }, false], ['Q', { error: 'lost' }, false]]])
   })
+  test('one that can’t be read is as good as empty: no browser’s words for it', async () => {
+    const d = phone()
+    await d.saves.start('a')
+    d.saves.add('P', Object.assign(file(1), { arrayBuffer: async () => { throw new DOMException('could not be read', 'NotReadableError') } }), T(1)); await some()
+    assert.deepEqual([d.log, isLost(d.saves.find('P'))], [[], true])
+  })
+  test('two at once: one is drawn after the other, as a phone has room for one', async () => {
+    const ends: (() => void)[] = []
+    const d = phone(new Map(), { prepare: f => new Promise(done => ends.push(() => done(f))) })
+    await d.saves.start('a')
+    for (const n of [1, 2]) d.saves.add(`P${n}`, file(n), T(n))
+    await some()
+    assert.equal(ends.length, 1)
+    ends[0](); await some()
+    assert.equal(ends.length, 2)
+  })
+  test('one the server lists is not gone; one missing is, until it is listed again', async () => {
+    const d = phone()
+    await d.saves.start('a')
+    d.saves.add('P', file(1), T(1)); await some()
+    const gone = (paths: string[]) => { d.saves.listed(d.saves.expected(), paths); return d.saves.find('P')!.gone }
+    assert.deepEqual([gone(['P']), gone([]), gone(['P'])], [false, true, false])
+  })
   test('storage that gives no answer: asked once, not at each step; again when Mado wakes', async () => {
     let asked = 0
     const never = async () => { asked++; throw new Error('timeout') }
@@ -250,7 +274,149 @@ describe('a photo on the phone', () => {
   })
 })
 
+describe('„Verwerfen“', () => {
+  test('refused by the server: said, the photo is back, and what was typed is put away as it would have been', async () => {
+    const d = phone(new Map(), { discard: async () => ({ error: 'x' }) })
+    await d.saves.start('a')
+    d.saves.add('P', file(1), T(1)); await some()
+    d.saves.jot('P', { send: NOTE('', 'Anna', false).entry }, null); await some()
+    assert.deepEqual(await d.saves.drop('P'), { error: 'x' }); await some()
+    assert.deepEqual([!!d.saves.find('P'), d.disk.get('P')?.record.discarded], [true, false])
+    assert.deepEqual([d.log.at(-1), d.jots.size], ['send Anna', 0])
+  })
+  test('the store gave no answer to its mark: the photo does not come back, neither closed at once nor after a return', async () => {
+    for (const silent of [1, 2]) {
+      const disk: Disk = new Map()
+      let left = 0
+      const d = phone(disk, { upload: async () => 'offline', failWrite: () => { if (left-- > 0) throw new Error('timeout'); return false } })
+      await d.saves.start('a')
+      d.saves.add('P', file(1), T(1))
+      void d.saves.save('P', NOTE('', 'Anna Muster', true).entry, { base: null }); await some()
+      // For 2 nor to what is written once the server has deleted it
+      left = silent
+      assert.equal(await d.saves.drop('P'), 'ok'); await some()
+      if (silent === 2) { d.saves.wake(); await some() }
+      const next = phone(disk)
+      await next.saves.start('a'); await some()
+      assert.deepEqual([next.log, next.saves.view(), disk.get('P')?.bytes ?? null], [[], [], null], `${silent}`)
+    }
+  })
+})
+
 describe('an entry on the phone', () => {
+  // A server that has one entry, and takes another only over that one
+  const server = () => {
+    const s = {
+      there: null as ReceiptEntry | null, net: true, log: [] as string[],
+      async send(r: SaveRequest): Promise<Saved> {
+        if (!s.net) return 'offline'
+        s.log.push(r.entry.with)
+        if ((s.there?.at ?? null) !== r.base_at) return { current: s.there }
+        s.there = { ...r.entry, at: T(s.log.length) }
+        return { at: s.there.at }
+      },
+    }
+    return s
+  }
+  test('a „Passt“ of the last visit, found only after a newer one was saved here: it goes over nothing, and is shown as a change', async () => {
+    for (const late of ['the store', 'the session']) {
+      const s = server(), disk: Disk = new Map()
+      let now = Date.parse(T(1))
+      const o = { send: s.send, now: () => (now += 1000) }
+      const one = phone(disk, o)
+      await one.saves.start('a')
+      one.saves.add('P', file(1), T(1)); await some()
+      await one.saves.save('P', NOTE('', 'Anna', true).entry, { base: null })
+      s.net = false
+      await one.saves.save('P', NOTE('', 'Berta', true).entry, { base: s.there!.at }); await some()
+      s.net = true
+      let opens = 0
+      const real = phone(disk).store
+      const two = phone(disk, { ...o, open: async () => (late === 'the store' && !opens++ ? null : real) })
+      if (late === 'the store') await two.saves.start('a')
+      await two.saves.save('P', NOTE('', 'Clara', true).entry, { base: s.there!.at })
+      if (late === 'the store') two.saves.wake(); else await two.saves.start('a')
+      await some(); two.saves.wake(); await some()
+      assert.deepEqual([s.there?.with, two.saves.find('P')?.sending, two.saves.find('P')?.unsent?.entry.with], ['Clara', null, 'Berta'], late)
+    }
+  })
+  test('… nor do words an open form of the last visit left: they are a change too', async () => {
+    const s = server()
+    const d = phone(new Map(), { send: s.send, jots: new Map([['P old', JOT('n1', 'Ann', 'send')]]) })
+    await d.saves.save('P', NOTE('', 'Clara', false).entry, { base: null })
+    await d.saves.start('a'); await some()
+    assert.deepEqual([s.log, d.saves.find('P')?.sending, d.saves.find('P')?.unsent?.entry.with], [['Clara'], null, 'Ann'])
+  })
+  test('three in a row on a slow network, and Mado ended when the second had just arrived: no conflict with oneself', async () => {
+    // Also where the first was sent twice: the answer to one before it was lost
+    for (const lost of [false, true]) {
+      const s = server(), disk: Disk = new Map()
+      let first = () => {}, waited = 0, ended = false
+      const never = new Promise<never>(() => {})
+      const d = phone(disk, {
+        failWrite: () => ended,
+        send: async r => {
+          if (r.entry.with === 'A' && !waited++) await new Promise<void>(done => { first = done })
+          if (ended) return never
+          const out = await s.send(r)
+          if (r.entry.with === 'AB') { ended = true; return never }
+          return r.entry.with === '' ? 'offline' : out
+        },
+      })
+      await d.saves.start('a')
+      for (const [guest, confirmed] of [...(lost ? [['', false]] as const : []), ['A', false], ['AB', false], ['ABC', true]] as const) { void d.saves.save('P', NOTE('', guest, confirmed).entry, { base: null }); await some() }
+      first(); await some()
+      assert.equal(s.there?.with, 'AB')
+      const next = phone(disk, { send: s.send })
+      await next.saves.start('a'); await some()
+      assert.deepEqual([s.there?.with, next.saves.find('P')?.failed], ['ABC', null], `${lost}`)
+    }
+  })
+  test('one whose answer was lost is forgotten once a later one is saved: the same from another device is that one’s', async () => {
+    const s = server()
+    let lost = true
+    const d = phone(new Map(), { send: async r => { const out = await s.send(r); return lost ? 'offline' : out } })
+    await d.saves.start('a')
+    await d.saves.save('P', NOTE('', 'Anna', true).entry, { base: null })
+    lost = false
+    const out = await d.saves.save('P', NOTE('', 'Berta', true).entry, { base: null })
+    const theirs = s.there = { ...NOTE('', 'Anna', true).entry, at: T(9) }
+    assert.deepEqual(await d.saves.save('P', NOTE('', 'Clara', true).entry, { base: (out as { at: string }).at }), { current: theirs })
+  })
+  test('one answered, and one refused, are not taken for this phone’s when another device writes the same', async () => {
+    const s = server()
+    let first = () => {}
+    const d = phone(new Map(), { send: async r => { if (r.entry.with === 'Anna') await new Promise<void>(done => { first = done }); return s.send(r) } })
+    await d.saves.start('a')
+    const put = (guest: string, n: number) => (s.there = { ...NOTE('', guest, true).entry, at: T(n) })
+    const save = (guest: string, base: string | null) => d.saves.save('P', NOTE('', guest, true).entry, { base })
+    void save('Anna', null); await some()
+    const second = save('Berta', null)
+    const send = s.send
+    // Over „Anna“ another device writes, before „Berta“ gets there
+    s.send = async r => { const out = await send(r); if (r.entry.with === 'Anna') put('Dora', 20); return out }
+    first()
+    assert.deepEqual(await second, { current: s.there })
+    for (const [guest, n] of [['Anna', 21], ['Berta', 22]] as const) {
+      const base = s.there!.at
+      const theirs = put(guest, n)
+      assert.deepEqual(await save('Clara', base), { current: theirs }, guest)
+    }
+  })
+  test('one that waits, and „Verwerfen“, without network: tried again by themselves, as a photo is', async () => {
+    for (const what of ['entry', 'discard']) {
+      const go: (() => void)[] = []
+      let net = false, asked = 0
+      const answer = <A>(ok: A) => async () => { asked++; return net ? ok : 'offline' as const }
+      const d = phone(new Map(), { wait: () => new Promise(r => { go.push(r) }), send: answer({ at: T(5) }), discard: answer('ok' as const) })
+      await d.saves.start('a')
+      d.saves.add('P', file(1), T(1)); await some()
+      void (what === 'entry' ? d.saves.save('P', NOTE('', 'Anna Muster', true).entry, { base: null }) : d.saves.drop('P')); await some()
+      assert.deepEqual([asked, go.length], [1, 1], what)
+      net = true; go[0](); await some()
+      assert.deepEqual([asked, d.disk.get('P')?.record.done != null], [2, true], what)
+    }
+  })
   test('after a restart „Verwerfen“ goes on: one request, nothing uploaded, nothing shown', async () => {
     const d = phone(new Map([['P', { record: rec({ discarded: true, send: NOTE('n', 'x', true) }), bytes: bytes(1) }]]))
     await d.saves.start('a'); await tick(); await tick()

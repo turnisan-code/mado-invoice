@@ -115,6 +115,7 @@ interface Photo {
   jot: Note | null                // what stands in its open form
   typed: EntryBody[]              // … and stood there before: another tab may have taken one for a closed page's, and sent it
   jotted: string[]                // the ids of all that stood there: the store may still have an earlier one
+  last: Note | null               // the newest saved from this tab, sent or not
   running: number                 // saves waiting or on their way
   turn: Promise<unknown>          // the last of them
   next: Map<string | null, string> // an entry of this device's by the `at` it was based on
@@ -133,8 +134,12 @@ interface Photo {
 export const isFailed = (s: unknown): s is Failed => s === 'auth' || s === 'offline' || (typeof s === 'object' && !!s && 'error' in s)
 const comesBack = (s: LocalPhoto['upload'] | NotSaved | null) => s === 'auth' || s === 'offline'
 const said = (e: unknown): Failed => ({ error: e instanceof Error ? e.message : String(e) })
-/** An upload with nothing to send: the camera's file was empty, or this device no longer has the bytes. */
+/**
+ * An upload with nothing to send: the camera's file was empty or can't be read, or this device no longer
+ * has the bytes. „Erneut versuchen“ can't help.
+ */
 export const LOST = { error: 'lost' }
+export const isLost = (l: LocalPhoto | null): boolean => typeof l?.upload === 'object' && l.upload.error === LOST.error
 /** … or can't read them just now: tried again on waking. */
 export const UNREAD = { error: 'unread' }
 // Making a photo upright was begun so often and never ended, as when it is too large for the page: it
@@ -176,7 +181,7 @@ export function createSaves(d: SavesDeps): Saves {
     if (!p) {
       p = {
         key: path, path, takenAt: null, file: null, blob: null, made: false, bytes: null, sha256: null, tries: 0, upload: 'ok', uploading: Promise.resolve(),
-        saved: null, failed: null, gone: false, send: null, kept: null, asked: [], jot: null, typed: [], jotted: [], running: 0, turn: Promise.resolve(), next: new Map(),
+        saved: null, failed: null, gone: false, send: null, kept: null, asked: [], jot: null, typed: [], jotted: [], last: null, running: 0, turn: Promise.resolve(), next: new Map(),
         dropped: false, dropping: false, finished: false, disk: 'none', known: new Set(), marked: false, now: 0, written: 0, writing: Promise.resolve(),
       }
       photos.set(path, p)
@@ -198,6 +203,10 @@ export function createSaves(d: SavesDeps): Saves {
     return now
   }
 
+  // Left in the store by an earlier visit or another tab, and older than what was saved here before the
+  // store was read: the server may have that one by now. It does not go over it by itself, only as a change
+  const behind = (p: Photo, n: Note) => !!p.last && n.at < p.last.at && (p.last.entry.confirmed || !n.entry.confirmed)
+
   // The record as this tab has the photo by now, on top of what is there: another tab's notes stay
   const over = (p: Photo, who: string, withBytes: boolean, wrote: (form: Photo['disk']) => void): Change => r => {
     const based = (n: Note | null) => n && { ...n, base: latest(p, n.base) }
@@ -206,7 +215,12 @@ export function createSaves(d: SavesDeps): Saves {
     const gone = [...new Set([...r?.past ?? [], ...[...p.known].filter(id => id !== p.send?.id && id !== p.kept?.id)])].slice(-PAST)
     const own = (n: Note | null) => (n && r?.past.includes(n.id) ? null : based(n))
     const mine = { send: own(p.send), kept: own(p.kept) }
-    const notes = p.finished ? { send: null, kept: null } : joined(mine, { send: foreign(r?.send), kept: foreign(r?.kept) })
+    const theirs = { send: foreign(r?.send), kept: foreign(r?.kept) }
+    if (theirs.send && behind(p, theirs.send)) {
+      theirs.kept ??= theirs.send
+      theirs.send = null
+    }
+    const notes = p.finished ? { send: null, kept: null } : joined(mine, theirs)
     let photo: PhotoRecord['photo'], bytes: ArrayBuffer | null | undefined, type = r?.type ?? ''
     if ((p.upload === 'ok' && !(p.gone && p.disk === 'lost')) || p.finished) [photo, bytes] = ['sent', null]
     // Another tab uploaded it
@@ -354,9 +368,10 @@ export function createSaves(d: SavesDeps): Saves {
   let line: Promise<unknown> = Promise.resolve()
   async function ready(p: Photo) {
     if (p.file && p.disk === 'none' && !p.bytes) {
-      const data = await p.file.arrayBuffer()
-      // Empty (iOS 26.5 can do that): uploaded it would count as saved, and the next empty one as the same photo
-      if (!data.byteLength) throw new Error(LOST.error)
+      const data = await p.file.arrayBuffer().catch(() => null)
+      // Not to be read, or empty (iOS 26.5 can do that): uploaded it would count as saved, and the next
+      // empty one as the same photo
+      if (!data?.byteLength) throw new Error(LOST.error)
       p.bytes = { data, type: p.file.type, form: 'raw' }
       // Stored at once, as the camera gave it: the next steps wait for the photos before it
       await put(p)
@@ -481,20 +496,22 @@ export function createSaves(d: SavesDeps): Saves {
     for (let n = 0; ; n++) {
       p.asked.push(entry)
       const out = await d.send({ path: p.path, sha256: p.sha256, base_at: from, entry }, keepalive).catch(said)
-      if (!isFailed(out)) p.asked = p.asked.filter(e => e !== entry)
       if (isDone(out)) {
-        p.asked = []
+        // What was queued behind it meanwhile stays: its answer can be lost too
+        p.asked = p.asked.slice(p.asked.indexOf(entry) + 1).filter(e => e !== entry)
         p.typed = []
         for (const b of new Set([base, from])) if (b !== out.at) p.next.set(b, out.at)
         return out
       }
-      if (n >= 2 || !isConflict(out) || p.dropped) return out
-      const { current } = out
-      // The entry it was based on is no more: nothing to overwrite. Or it is one of this device's own
-      // whose answer was lost: but no draft goes over a „Passt“, not even this device's
-      if (!current && from !== null) from = null
-      else if (current && !(current.confirmed && !entry.confirmed) && isOurs(p, current)) from = current.at
-      else return out
+      if (n < 2 && isConflict(out) && !p.dropped) {
+        const { current } = out
+        // The entry it was based on is no more: nothing to overwrite. Or it is one of this device's own
+        // whose answer was lost: but no draft goes over a „Passt“, not even this device's
+        if (!current && from !== null) { from = null; continue }
+        if (current && !(current.confirmed && !entry.confirmed) && isOurs(p, current)) { from = current.at; continue }
+      }
+      if (!isFailed(out)) p.asked = p.asked.filter(e => e !== entry)
+      return out
     }
   }
 
@@ -548,6 +565,8 @@ export function createSaves(d: SavesDeps): Saves {
     if (out === 'ok') {
       p.finished = true
       p.blob = p.file = p.bytes = p.send = p.kept = null
+      // The store had given no answer: asked once more, or the record there would bring the photo back
+      if (none) { none = false; opened = null }
       settled(p, put(p))
       return out
     }
@@ -556,6 +575,8 @@ export function createSaves(d: SavesDeps): Saves {
     if (p.marked && (comesBack(out) || !asked)) return 'ok'
     p.dropped = false
     void put(p)
+    // Typed and not put away: its form was closed, so as if it had been
+    if (p.jot) void saves.save(p.path, p.jot.entry, { base: p.jot.base })
     emit()
     return out
   }
@@ -598,7 +619,7 @@ export function createSaves(d: SavesDeps): Saves {
     if (!had && r) { p.asked = [...r.asked]; p.saved = r.saved }
     // Over a „Passt“ from here it is a change, as when a form is put away
     const over = p.send?.entry.confirmed || p.saved?.confirmed
-    if (j.way === 'send' && !p.kept && !over) {
+    if (j.way === 'send' && !p.kept && !over && !behind(p, note)) {
       if (p.send) p.asked.push(p.send.entry)
       p.send = note
       p.failed = null
@@ -626,8 +647,8 @@ export function createSaves(d: SavesDeps): Saves {
       }
     }
     for (const p of all()) {
-      if (p.finished) continue
       if (s && (p.now !== p.written || p.bytes)) void put(p)
+      if (p.finished) continue
       if (p.dropped) { if (!p.dropping && p.marked) void discard(p, false) }
       else if (comesBack(p.upload) || (typeof p.upload === 'object' && p.upload.error === UNREAD.error)) up(p)
     }
@@ -691,7 +712,7 @@ export function createSaves(d: SavesDeps): Saves {
         return p.running ? await p.turn as Saved : p.failed ?? 'offline'
       }
       if (p.send && p.running) p.asked.push(p.send.entry)
-      const n = p.send = note(p, entry, base)
+      const n = p.send = p.last = note(p, entry, base)
       p.kept = null
       if (keepalive) void write(p, { note: p.jot = n, way: 'send' })
       settled(p, put(p))

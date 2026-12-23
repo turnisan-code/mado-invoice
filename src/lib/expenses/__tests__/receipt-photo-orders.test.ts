@@ -6,16 +6,18 @@ import assert from 'node:assert/strict'
 import { World } from './photo-world'
 
 // `acts`: what the owner does, in this order. `extra`: what else happens once, at any point
-interface Story { name: string; acts: string[]; faults: number; kills: number; extra: string[]; full?: boolean; noDisk?: boolean; tabs?: number }
+interface Story { name: string; acts: string[]; faults: number; kills: number; extra: string[]; full?: boolean; noDisk?: boolean; slow?: boolean; tabs?: number }
 type Pick = (n: number, what: () => string[]) => number
 
 async function run(story: Story, pick: Pick, fresh: boolean): Promise<World> {
   const w = new World()
   w.noDisk = !!story.noDisk
   w.full = w.faulty = !!story.full
+  w.slow = !!story.slow
   await w.open(true)
   let act = 0, { faults, kills } = story, tabs = story.tabs ?? 1
   const extra = [...story.extra]
+  const knows = (t: World['tabs'][number], path: string) => !!t.saves.find(path) || (w.slow && !w.discardedAt.has(path) && !!t.list?.has(path))
   const once = (what: string) => { extra.splice(extra.indexOf(what), 1) }
   for (let i = 0; i < 120 && !w.bad.length; i++) {
     const live = w.tabs.filter(t => t.alive)
@@ -27,11 +29,11 @@ async function run(story: Story, pick: Pick, fresh: boolean): Promise<World> {
     for (const t of live) {
       const next = story.acts[act]
       if (next && t === live[live.length - 1 - (act % live.length)]) {
-        const path = t.form?.path ?? [...w.photos.keys()].filter(p => t.saves.find(p)).at(-1)
+        const path = t.form?.path ?? [...w.photos.keys()].filter(p => knows(t, p)).at(-1)
         go.push([next, async () => {
           act++
           if (next.startsWith('photo')) return w.add(t, Number(next.slice(5)) || w.photos.size + 1)
-          if (!path || !t.saves.find(path)) return
+          if (!path || !knows(t, path)) return
           if (next === 'open') return w.openForm(t, path)
           if (next === 'discard') return w.discard(t, path)
           if (!t.form) w.openForm(t, path)
@@ -113,6 +115,11 @@ const LONG: Story[] = [
   { name: 'two tabs, discarded', acts: ['photo', 'later', 'discard'], faults: 1, kills: 1, extra: ['wake', 'wake'], tabs: 2 },
   { name: 'the phone is full', acts: ['photo', 'passt', 'later'], faults: 1, kills: 1, extra: ['list', 'roomy', 'wake'], full: true },
 ]
+const SLOW: Story[] = [
+  { name: '„Passt“ again and again', acts: ['photo', 'passt', 'passt', 'passt'], faults: 2, kills: 2, extra: ['list', 'wake'], slow: true },
+  { name: 'typed, put away, „Passt“', acts: ['photo', 'types', 'later', 'types', 'passt', 'later'], faults: 1, kills: 2, extra: ['list', 'wake'], slow: true },
+  { name: 'discarded', acts: ['photo', 'passt', 'discard'], faults: 2, kills: 1, extra: ['list', 'wake'], slow: true },
+]
 const NO_STORE: Story[] = [{ name: 'no store', acts: ['photo', 'later', 'passt', 'later'], faults: 2, kills: 0, extra: ['list', 'wake', 'wake'], noDisk: true }]
 
 describe('nothing said to be safe is lost', () => {
@@ -120,5 +127,6 @@ describe('nothing said to be safe is lost', () => {
   // Which guard of saves.ts these runs need is chance: whoever changes one takes each out again and sees
   // a test fail
   test('random orders of longer stories', () => some(LONG, 6000, 2))
+  test('random orders, the page used before the phone’s store was read', () => some(SLOW, 2000, 1))
   test('random orders without a store', () => some(NO_STORE, 500, 1))
 })
