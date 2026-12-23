@@ -415,6 +415,8 @@ describe('cardDay and cardAbroad — a card receipt\'s debit', () => {
     assert.equal(cardDay(cardRow('POS          2900  D002 19.11. 14:09', '2026-11-23')), '2026-11-19')
     assert.equal(cardDay(cardRow('POS          2900  D002 30.12. 20:15', '2027-01-04')), '2026-12-30')
     assert.equal(cardDay(cardRow('POS          2900  D002 23.11. 08:10', '2026-11-23')), '2026-11-23')
+    // Paid online: the amount before the country's code is no day
+    assert.equal(cardDay(cardRow('E-COMM         9,57 372 D002 01.10. 20:59', '2026-10-05', undefined, 'MUSTER SOFTWARE\\\\DUBLIN')), '2026-10-01')
   })
   test('no card, no stamp, or none that can be read: null', () => {
     assert.equal(cardDay(row(transferText, '2026-11-23')), null)

@@ -735,7 +735,8 @@ is blocked before it is sent.
   word for word as before. What the parser could not read is one amber line („Hinweise beim Lesen
   der Datei (n)“) that opens to the list. „Belege ablegen“ is a one-line strip at the top of
   „Braucht dich“ — „Belege auswählen“ on the right, the long hint as its tooltip and „n
-  Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
+  Amazon-Abbuchungen warten auf ihren Beleg“ under it, and „Fotos warten: n · Belege“ while photos
+  from the phone wait there, a link to that page; the PDFs' results, the leftovers and the
   versions without the reader or the switch-over date are as before. The page's explanations —
   what it does, from when Mado books (or, with Gmail connected, that Gmail is searched by itself
   only from the switch-over date), the three groups, the re-check before booking and how „Belege

@@ -58,6 +58,11 @@ describe('a card receipt and its debit', () => {
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { posted: '23.11.2026' })]), ['a→l1 card'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { stamp: '21.11. 14:09' })]), ['a none: '])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { stamp: '18.11. 14:09' })]), ['a none: '])
+    // Paid online: the stamp names amount and country too, and the bank's fees follow the merchant
+    const online = (amount: number, stamp: string) => debit('l1', amount, { at: 'E-COMM 44,00 372 D002', stamp, payee: 'MUSTER SOFTWARE\\\\DUBLIN|SPESEN: 0,00', posted: '23.11.2026' })
+    assert.deepEqual(said([photo('a')], [online(44, '19.11. 20:59')]), ['a→l1 card'])
+    assert.deepEqual(said([photo('a')], [online(44, '21.11. 20:59')]), ['a none: '])
+    assert.deepEqual(said([photo('a')], [online(45, '19.11. 20:59')]), ['a none: '])
     // Across the year
     assert.deepEqual(said([photo('a', { read: { date: '2026-12-30' } })], [debit('l1', 44, { stamp: '30.12. 20:15', posted: '04.01.2027' })]), ['a→l1 card'])
   })

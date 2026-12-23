@@ -394,7 +394,7 @@ describe('the routes', () => {
     const urls: string[] = []
     globalThis.fetch = (async (u: string | URL | Request) => {
       urls.push(String(u instanceof Request ? u.url : u))
-      return new Response(JSON.stringify({ count: 1, next: null, previous: null, results: [{ id: 28212, name: 'Porto', group: '2', section: 'Aufwand' }] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      return new Response(JSON.stringify({ count: 1, next: null, previous: null, results: [{ id: 14, name: 'Porto', group: '2', section: 'Aufwand' }] }), { status: 200, headers: { 'content-type': 'application/json' } })
     }) as typeof fetch
     try {
       const lists = await readCostAccounts({ username: 'muster', apiKey: 'x', country: 'at', year: 2026 } as unknown as Parameters<typeof readCostAccounts>[0], 2026)
