@@ -131,6 +131,8 @@ function setup(lines: StoredLine[] = LINES()) {
         await save(path, bytes, contentType)
       },
       remove,
+      stat: async path => (world.files.has(path) ? { added: null } : null),
+      list: async () => [...world.files.keys()].filter(dropPathOk).map(path => ({ path, added: null })),
     },
     storage: { upload: save, remove },
   }
@@ -450,6 +452,28 @@ describe('what travels with a Beleg (`<path>.data.json`)', () => {
     } finally {
       console.error = quiet
     }
+  })
+  test('what is written again is never taken from a cache; whether a photo is there: a failure is no „gone“', async () => {
+    const calls: unknown[][] = []
+    const call = (name: string, r: unknown) => async (...args: unknown[]) => { calls.push([name, ...args]); return r }
+    const bucket = (o: Record<string, unknown>) => bucketInbox({ storage: { from: () => o } } as unknown as SupabaseClient)
+    const kept = bucket({ download: call('download', { data: new Blob(['{}']), error: null }), upload: call('upload', { error: null }) })
+    await kept.loadText('inbox/x.data.json')
+    await kept.loadText('inbox/x.data.json')
+    await kept.saveJson('inbox/x.data.json', {})
+    const [one, two] = calls.map(c => (c[2] as { cacheNonce?: string }).cacheNonce)
+    assert.ok(one && two && one !== two)
+    assert.equal((calls[2][3] as { cacheControl: string }).cacheControl, '0')
+
+    const info = (r: unknown) => bucket({ info: async () => r }).stat('inbox/x')
+    assert.deepEqual(await info({ data: { createdAt: '2026-11-19T13:30:00Z' }, error: null }), { added: '2026-11-19T13:30:00Z' })
+    assert.equal(await info({ data: null, error: Object.assign(new Error('Object not found'), { status: 400, statusCode: '404' }) }), null)
+    await assert.rejects(info({ data: null, error: Object.assign(new Error('x'), { status: 503, statusCode: '503' }) }), refusal('receipt_load_failed', 503))
+
+    const list = (r: unknown) => bucket({ list: async () => r }).list()
+    assert.deepEqual(await list({ data: [{ name: '0123456789abcdef-foto-karte.jpg', created_at: 'a' }, { name: '0123456789abcdef-foto-karte.jpg.data.json', created_at: 'b' }], error: null }),
+      [{ path: 'inbox/0123456789abcdef-foto-karte.jpg', added: 'a' }])
+    await assert.rejects(list({ data: null, error: { message: 'down' } }), refusal('receipt_load_failed', 503))
   })
 })
 

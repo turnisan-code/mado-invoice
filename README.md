@@ -550,6 +550,12 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - What you set at the line wins over the phone, and you tick that line yourself. The phone's
       values are read from the photo each time, so they go with it on „Beleg entfernen“.
     - Without a Buchungsregel, it is booked together with its photo or not at all.
+    - It is attached by itself only while nothing else can be meant: the card was used on the
+      receipt's day or the next, the amount is what you confirmed (in a restaurant a tip up to 25 %
+      more, at the same merchant), and there is no second such debit or photo. Else it is offered.
+    - What you enter goes with the photo wherever it is: also while it is being attached or removed.
+      An entry changed on another device in the meantime is shown, never overwritten. A line that is
+      booked or being booked doesn't change any more.
     - Claude may batch such a line once it is „Bereit“: the card in Mado then says „Am Handy
       vorbereitet“. One that is held is refused with its reason. The chat gets neither the title nor
       the guest of an open line.
@@ -591,8 +597,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
   - **No migration:** a read is kept in `bank_lines.receipt_search.hand`, and a dropped PDF's read in
-    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from in a `.data.json`
-    file there, and in `receipt_search.hand.data` once it is on a line again.
+    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from and what
+    you entered on the phone in a `.data.json` file there, and in `receipt_search.hand.data` once it is
+    on a line.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7

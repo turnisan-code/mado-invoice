@@ -118,6 +118,8 @@ function setup(w: Partial<World> = {}) {
     saveJson: async (path, v) => { log.saved.push(path); kept.set(path, JSON.stringify(v)) },
     saveFile: async (path, bytes) => { world.files[path] = new Uint8Array(bytes) },
     remove: async paths => { log.inboxRemoves.push(paths); for (const p of paths) { kept.delete(p); delete world.files[p] } },
+    stat: async path => (world.files[path] ? { added: null } : null),
+    list: async () => Object.keys(world.files).map(path => ({ path, added: null })),
   }
   const deps: DropDeps = {
     load: async path => { log.loads.push(path); return world.files[path] ?? null },
