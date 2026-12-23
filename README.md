@@ -542,10 +542,14 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
   - **„Belege“ (`/receipts`) takes a card receipt as you pay.**
-    - „Foto hinzufügen“ uploads a photo, taken now or before, and Claude reads it. Until it is up,
-      the phone keeps it and says so („Am Handy gesichert — wartet auf Netz“). If an upload is
+    - On a phone „Beleg fotografieren“ opens the camera and „Aus Fotos“ takes up to 30 photos taken
+      before; on a wide screen there is one button, „Foto hinzufügen“. Claude reads each. Until a photo
+      is up, the phone keeps it and says so („Am Handy gesichert — wartet auf Netz“). If an upload is
       refused, the page says why and „Erneut versuchen“ sends the same photo again, never a second
       one. A photo that is there already is not added twice.
+    - A photo taken with „Beleg fotografieren“ is in Mado only, not in the phone's Photos. If the phone
+      ends Mado while the camera is open, the photo is lost, and Mado says so for a week: „Letztes Foto
+      fehlt — bitte nochmals aufnehmen“ with the time, until ✕ or the next photo.
     - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
       then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
       what you typed as a draft. While a value is missing or can't be, „Passt“ is grey and it says
@@ -562,7 +566,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone
       until the server has them, also when Mado is closed. They go up by themselves once Mado is open
-      on any page, online and signed in to the same account. Opening Mado itself needs network.
+      on any page, online and signed in to the same account. Opening Mado itself needs network:
+      without, take the photo with the phone's own camera and add it later with „Aus Fotos“.
     - Where the phone can't store them, it says „Beleg behalten, bis „Gespeichert ✓“ steht“ and the
       browser asks before closing a tab that still has something to send. A private window forgets
       them when it is closed, and Mado can't tell that it is one. In a tab, Safari may delete them

@@ -12,6 +12,7 @@ import { reasonText } from '@/components/bank/drop-text'
 import { buttonVariants } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/client'
 import { CARD_PHOTO_NAME, inboxPath, randomHex, type DropResponse } from '@/lib/expenses/drop-match'
+import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import type { MatchAnswer } from '@/lib/expenses/photo-match'
 import { entryOf, type InboxPhoto } from '@/lib/expenses/receipt-data'
@@ -19,6 +20,7 @@ import { putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, ty
 import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
+import type { TakenFrom } from './camera-mark'
 import { onReturn } from './on-return'
 import { isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
@@ -38,6 +40,18 @@ type Sheet = {
 const clock = () => Date.now()
 // Typed, and stored a moment after. „Passt“ waits so long for the server before the phone's word is enough
 const TYPED_MS = 500, PATIENCE_MS = 4_000
+
+// Resolves once the photo can't be lost with this page: stored on this device, on the server, or discarded
+const held = (path: string) => new Promise<void>(done => {
+  const look = () => {
+    const l = photos.find(path)
+    if (l && !l.safe) return
+    off()
+    done()
+  }
+  const off = device.subscribe(look)
+  look()
+})
 
 export interface ReceiptsOptions {
   owner: ExpenseOwner
@@ -113,8 +127,8 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     return () => { alive.current = false; stop() }
   }, [load])
 
-  // A reading that found the session over, as any other request
-  const expired = rows.some(r => reads.state(r.path) === 'auth')
+  // A reading or an upload that found the session over, as any other request
+  const expired = local.some(l => l.upload === 'auth') || rows.some(r => reads.state(r.path) === 'auth')
   const [wasExpired, setWasExpired] = useState(false)
   if (expired !== wasExpired) {
     setWasExpired(expired)
@@ -298,12 +312,18 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     void load()
   }
 
-  function take(files: FileList | null) {
-    const file = files?.[0]
-    if (!file) return
-    const path = inboxPath(CARD_PHOTO_NAME, randomHex(8))
-    photos.add(path, file, new Date().toISOString())
-    open(path, null)
+  // Each photo is a receipt of its own; the form opens for a single one. Resolves once none can be lost
+  async function take(files: readonly File[], from: TakenFrom): Promise<void> {
+    if (files.length > DROP_MAX_FILES) return void toast.error(t('expenses.drop.tooMany', { max: DROP_MAX_FILES }), { id: 'receipts' })
+    // Not waited for, whatever the answer: where granted, the browser won't clear what waits here to make room
+    if (from === 'camera') void navigator.storage?.persist?.().catch(() => {})
+    const paths = files.map(file => {
+      const path = inboxPath(CARD_PHOTO_NAME, randomHex(8))
+      photos.add(path, file, new Date().toISOString())
+      return path
+    })
+    if (paths.length === 1) open(paths[0], null)
+    await Promise.all(paths.map(held))
   }
 
   // The photo just added is there already: its form gives way to the other's, unless something is typed

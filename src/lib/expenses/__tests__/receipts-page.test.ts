@@ -123,15 +123,10 @@ describe('ReceiptsPage', () => {
     assert.match(hook, /notRead: notRead\(now\)/)
     assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
     assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
-    assert.match(hook, /const expired = rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
+    assert.match(hook, /const expired = local\.some\(l => l\.upload === 'auth'\) \|\| rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\n[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
   })
   test('„Nochmals lesen“ of a photo listed as not readable is seen in its form', () => {
     assert.match(hook, /reading: !!openRow && \(!openRow\.item \|\| openRow\.local === 'reading' \|\| /)
-  })
-  test('one input, for photos only, and no camera forced: a photo taken before can be chosen', () => {
-    assert.equal(count(page, 'type="file"'), 1)
-    assert.match(page, /accept="image\/jpeg,image\/png"/)
-    assert.doesNotMatch(page, /capture/)
   })
   test('only the page itself matches and attaches; its list and form (useReceipts.tsx) can’t', () => {
     assert.doesNotMatch(hook, /\bmatchReceipts\b|import \{[^}]*\battach\b/)

@@ -3801,11 +3801,14 @@ export const en = {
   // „Belege“: card receipts photographed on the phone (components/receipts)
   receipts: {
     add: 'Add photo',
+    camera: 'Photograph receipt',
+    library: 'From Photos',
     stored: 'Saved on this phone — waiting for network',
     storedUp: 'Saved on this phone — uploading',
     storedAuth: 'Saved on this phone — waiting for sign-in',
     twice: 'This photo is already here',
     lost: 'Last photo is missing — please take it again',
+    lostChoice: 'Last photo is missing — please choose it again',
     keep: 'Keep the receipt until it says “Saved ✓”',
     signIn: 'Sign in again',
     empty: 'No photos. Booked only with the bank statement.',

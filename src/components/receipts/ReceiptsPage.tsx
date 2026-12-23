@@ -8,12 +8,13 @@
 // Nothing is matched or attached while a form is open, and nothing is booked here.
 import { useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { Camera, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
+import { ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
 import type { ListRow } from '@/lib/expenses/receipt-list'
 import { isKept, stored } from './page-items'
+import ReceiptCamera from './ReceiptCamera'
 import ReceiptSheet from './ReceiptSheet'
 import { attach, matchReceipts, photos } from './requests'
 import { isFailed, type LocalPhoto } from './saves'
@@ -118,12 +119,8 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     <div className="mx-auto max-w-2xl space-y-6 p-4 sm:p-8">
       <h1 className="text-xl font-semibold sm:text-2xl">{t('nav.receipts')}</h1>
       <div className="space-y-2">
-        {signIn ?? (
-          <label className={buttonVariants({ className: 'h-12 w-full cursor-pointer gap-2 px-5 text-base focus-within:ring-3 focus-within:ring-ring/50 sm:w-auto' })}>
-            <Camera aria-hidden /> {t('receipts.add')}
-            <input type="file" accept="image/jpeg,image/png" className="sr-only" onChange={e => { take(e.target.files); e.target.value = '' }} />
-          </label>
-        )}
+        {signIn}
+        <ReceiptCamera onTake={take} hidden={signedOut} />
         {photos.storage() === 'none' && <p className={QUIET}>{t('receipts.keep')}</p>}
       </div>
 
