@@ -110,6 +110,17 @@ describe('matchDrop — the debit a dropped PDF belongs to (D23)', () => {
     const unread = matchDrop(doc(text, null), [a])
     assert.deepEqual(unread.kind === 'open' && [unread.reason, unread.suggestions.map(s => s.lineId)], ['unreadable', [a.id]])
   })
+  test('Job 2: number and amount of a debit it was removed from: „removed“, offered, not attached; any other debit as before', () => {
+    const a = line(amazon(ORDER_A, 95.4))
+    const b = line(amazon(ORDER_B, 30))
+    const removed = (text: string, amount: number, notLines: string[]) => matchDrop({ ...doc(text, read({ amount })), notLines }, [a, b])
+    assert.deepEqual(removed(`Bestellnummer ${ORDER_A}`, 95.4, [b.id, a.id]), { kind: 'open', reason: 'removed', suggestions: [{ lineId: a.id, label: a.label, why: 'order', amount: 95.4 }] })
+    assert.deepEqual(removed(`Bestellnummer ${ORDER_A}`, 95.4, [b.id]), { kind: 'attach', lineId: a.id, on: 'order' })
+    // it has another Beleg by now: said as for any PDF
+    const has = line(amazon(ORDER_A, 95.4), 'has_receipt')
+    const out = matchDrop({ ...doc(`Bestellnummer ${ORDER_A}`, read({ amount: 95.4 })), notLines: [has.id] }, [has])
+    assert.equal(out.kind === 'open' && out.reason, 'taken')
+  })
   test('suggestions: nearest the date read first, at most 5', () => {
     const days = ['01', '05', '10', '15', '20', '25', '28'].map(d => line(tx(`Abbuchung SEPA-Lastschrift OG/9000020${d}|BKAUATWWXXX AT0000000000000000${d} Muster Shop ${d} GmbH|Kauf`, 10, `${d}.07.2026`)))
     const out = matchDrop(doc(null, read({ amount: 10, date: '2026-07-14' })), days)
@@ -136,9 +147,15 @@ describe('partsOf — several invoices for one debit (D23)', () => {
 
 describe('the files the page takes, and the inbox (D23)', () => {
   const f = (name: string, type: string, size = 1000) => ({ name, type, size })
-  test('PDFs by type or name up to 10 MB; a photo or a larger one refused; more than 30: none taken', () => {
-    const out = dropFiles([f('a.pdf', ''), f('b', 'application/pdf'), f('Foto.jpg', 'image/jpeg'), f('big.pdf', 'application/pdf', PDF_MAX_BYTES + 1), f('max.PDF', '', PDF_MAX_BYTES)])
-    assert.deepEqual([out.take.map(x => x.name), out.refused, out.tooMany], [['a.pdf', 'b', 'max.PDF'], [{ name: 'Foto.jpg', reason: 'not_pdf' }, { name: 'big.pdf', reason: 'too_large' }], false])
+  test('PDFs by type or name up to 10 MB, a larger one refused; photos (JPEG, PNG) of any size, no other image; more than 30: none taken', () => {
+    const out = dropFiles([
+      f('a.pdf', ''), f('b', 'application/pdf'), f('big.pdf', 'application/pdf', PDF_MAX_BYTES + 1), f('max.PDF', '', PDF_MAX_BYTES),
+      f('Foto', 'image/jpeg'), f('IMG_1.JPG', ''), f('c.jpeg', ''), f('d', 'image/png'), f('e.png', '', PDF_MAX_BYTES + 1), f('g.gif', 'image/gif'), f('h.heic', 'image/heic'), f('i.txt', 'text/plain'),
+    ])
+    assert.deepEqual([out.take.map(x => x.name), out.refused, out.tooMany], [
+      ['a.pdf', 'b', 'max.PDF', 'Foto', 'IMG_1.JPG', 'c.jpeg', 'd', 'e.png'],
+      [{ name: 'big.pdf', reason: 'too_large' }, ...['g.gif', 'h.heic', 'i.txt'].map(name => ({ name, reason: 'not_pdf' }))], false,
+    ])
     const many = Array.from({ length: DROP_MAX_FILES }, (_, i) => f(`${i}.pdf`, 'application/pdf'))
     assert.equal(dropFiles(many).take.length, DROP_MAX_FILES)
     assert.deepEqual(dropFiles([...many, f('one-more.pdf', 'application/pdf')]), { take: [], refused: [], tooMany: true })
@@ -148,14 +165,15 @@ describe('the files the page takes, and the inbox (D23)', () => {
     assert.equal(inboxName('inbox/0123456789abcdef-Rechnung_05_2026.pdf'), 'Rechnung_05_2026.pdf')
     assert.equal(inboxPath('..', '0123456789abcdef'), 'inbox/0123456789abcdef-beleg.pdf')
     assert.equal(inboxPath('x.read.json', '0123456789abcdef'), 'inbox/0123456789abcdef-beleg.pdf')
+    assert.equal(inboxPath('x.DATA.json', '0123456789abcdef'), 'inbox/0123456789abcdef-beleg.pdf')
     assert.equal(storedName('Rechnung 05/2026 (Kopie).pdf'), 'Rechnung_05_2026_Kopie_.pdf')
   })
 })
 
 describe('D23 review: the inbox listed page by page — its reads take a place each', () => {
   const pdf = (k: number) => `${k.toString(16).padStart(16, '0')}-Rechnung-${k}.pdf`
-  test('60 PDFs left with their 60 reads: two pages, all 60 listed, no read', async () => {
-    const objects = Array.from({ length: 60 }, (_, k) => [{ name: pdf(k) }, { name: `${pdf(k)}.read.json` }]).flat()
+  test('60 PDFs left with their 60 reads, and what travels with some: two pages, all 60 listed, no sidecar', async () => {
+    const objects = Array.from({ length: 60 }, (_, k) => [{ name: pdf(k) }, ...(k < 9 ? [{ name: `${pdf(k)}.data.json` }] : []), { name: `${pdf(k)}.read.json` }]).flat()
     const offsets: number[] = []
     const paths = await inboxPdfs(async offset => { offsets.push(offset); return objects.slice(offset, offset + INBOX_PAGE) })
     assert.deepEqual(offsets, [0, INBOX_PAGE])

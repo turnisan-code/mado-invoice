@@ -127,9 +127,8 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
       kind: 'restaurant', wrong: true, note: RESTAURANT_NO_RECEIPT_NOTE,
       patch: { purchasetax_account_id: KEINE_VST.id, tax_percent: 0, requires_invoice: true },
     })
-    // D23: Mado reads a PDF uploaded by hand, never a photo
-    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen (ein Foto liest Mado nicht). Schon mit dem Handy gebucht? Dann hier nicht buchen.')
-    assert.doesNotMatch(RESTAURANT_NO_RECEIPT_NOTE, /Foto oder PDF/)
+    // Mado reads a PDF uploaded by hand (D23) and a photo (Job 2)
+    assert.equal(RESTAURANT_NO_RECEIPT_NOTE, '⚠ Restaurant ohne Beleg — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung als Foto (JPEG, PNG) oder PDF anhängen, dann werden Steuersätze und Trinkgeld gelesen. Schon mit dem Handy gebucht? Dann hier nicht buchen.')
     const r = applyVerdict(meal(), v)
     assert.equal(r.certainty, 'niedrig')
     assert.ok(r.reasoning.startsWith(RESTAURANT_NO_RECEIPT_NOTE))
@@ -149,8 +148,7 @@ describe('restaurantVerdict — P0-5 a: a restaurant without a receipt that show
   })
   test('an unreadable receipt: R2; a read receipt without any VAT line: R3', () => {
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'unread' }))?.note, RESTAURANT_UNREADABLE_NOTE)
-    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Beleg als PDF hier hochladen (ein Foto liest Mado nicht; dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
-    assert.doesNotMatch(RESTAURANT_UNREADABLE_NOTE, /Foto oder PDF|Beleg hier hochladen/)
+    assert.equal(RESTAURANT_UNREADABLE_NOTE, '⚠ Restaurant, Beleg nicht lesbar — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Rechnung neu fotografieren oder als PDF hochladen (dann werden Steuersätze und Trinkgeld gelesen) oder die Sätze selbst als Zeilen eintragen.')
     assert.equal(restaurantVerdict(meal(), lists, facts({ receipt: 'read', vatShown: false }))?.note, RESTAURANT_NO_VAT_NOTE)
     assert.equal(RESTAURANT_NO_VAT_NOTE, '⚠ Restaurant, aber auf dem Beleg keine USt gefunden — keine USt geschätzt: vorerst 0 %, „Keine Vorsteuer“. Richtiger Beleg? Dann die Steuersätze als Zeilen eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
   })
@@ -292,7 +290,7 @@ describe('businessMealVerdict — D21: a restaurant paid from the business accou
   })
   test('(a) a read receipt with an Austrian restaurant’s VAT and no ATU number, the row on „Keine Vorsteuer“ 0 %: the note says to enter the Beleg’s rates; not with an ATU number (the UID verdict asks) nor abroad (REGEL 0c)', () => {
     assert.equal(businessMealVerdict(privateGuess(), lists, read({ vatShown: true, vatRates: [10, 20] }))?.note, NOTE + BUSINESS_MEAL_VAT_NOTE)
-    assert.equal(BUSINESS_MEAL_VAT_NOTE, ' Der Beleg zeigt USt: die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
+    assert.equal(BUSINESS_MEAL_VAT_NOTE, ' Der Beleg zeigt USt: bei einem Foto „So buchen“, sonst die Sätze vom Beleg mit „Vorsteuer Inland“ eintragen (Speisen meist 10 %, Getränke 20 %, Trinkgeld 0 %).')
     assert.equal(businessMealVerdict(privateGuess(), lists, read({ vatShown: true, vatRates: [10], textAtu: 'ATU87654321' }))?.note, NOTE)
     assert.equal(businessMealVerdict(privateGuess({ country: 'DE', supplier_region: 'EU' }), lists, read({ vatShown: true, vatRates: [7, 19] }))?.note, NOTE)
   })

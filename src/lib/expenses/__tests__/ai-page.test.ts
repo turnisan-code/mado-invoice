@@ -172,7 +172,9 @@ describe('D23: an Amazon debit is asked about by itself only once its Beleg is t
     assert.match(drop, /className="hidden pointer-fine:block /)
     assert.match(drop, /className="pointer-fine:hidden /)
     assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
-    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: 'application\/pdf' \}\)/)
+    assert.match(drop, /upload\(path, file, \{ upsert: false, contentType: file\.type \|\| 'application\/pdf' \}\)/)
+    // Job 2: photos too, never another image
+    assert.match(drop, /accept="\.pdf,\.jpg,\.jpeg,\.png,application\/pdf,image\/jpeg,image\/png"/)
   })
   test('D23 review: the inbox is listed page by page, and also without the reader or the switch-over date, to discard', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
@@ -180,7 +182,7 @@ describe('D23: an Amazon debit is asked about by itself only once its Beleg is t
     assert.match(page, /const drop = kind === 'expense' && \(\n\s+<div className="px-4 sm:px-6 empty:hidden">\n\s+<ReceiptDrop reader=\{!!gmail\?\.reader\} switchFrom=\{switchFrom\}/)
     const drop = readFileSync(join(dir, 'ReceiptDrop.tsx'), 'utf8')
     assert.match(drop, /list\('inbox', \{ limit: INBOX_PAGE, offset, sortBy: \{ column: 'created_at', order: 'asc' \} \}\)/)
-    assert.match(drop, /useEffect\(\(\) => \{\n\s+let live = true\n\s+void inboxPaths\(\)\.then\(paths => \{ if \(live && paths\) setInbox\(paths\) \}\)\n\s+return \(\) => \{ live = false \}\n\s+\}, \[\]\)/)
+    assert.match(drop, /useEffect\(\(\) => \{\n\s+let live = true\n\s+void inboxPaths\(\)\.then\(paths => \{\n[^\n]+\n\s+if \(live && paths\) setInbox\(paths\)\n\s+\}\)\n\s+return \(\) => \{ live = false \}\n\s+\}, \[inboxChanges\]\)/)
     assert.match(drop, /if \(!reader\) \{\n\s+return leftoverList \? \(/)
     assert.match(drop, /\{t\('statement\.rulesLink'\)\}<\/Link>\n\s+<\/p>\n\s+\{leftoverList\}/)
     // „Erneut zuordnen“ only where it can assign
@@ -225,10 +227,16 @@ describe('D23: a line whose Beleg Mado read on this visit is asked again', () =>
     assert.match(page, /const res = await askLine\(id, !again\)/)
     assert.match(page, /fetch\(`\/api\/bank-lines\/\$\{id\}\/receipt\/read`, \{ method: 'POST' \}\)/)
     // D23 review: the button and the chip ask receipt-state (a PDF named without „.pdf“, the account and Mado gates), not the name
-    assert.match(page, /const canRead = handReadable\(v\) && !!gmail\?\.reader\n/)
-    assert.match(page, /: !handPdfLike\(v\.line\) \? t\('expenses\.receiptPhoto'\) : null\n/)
+    assert.match(page, /const readDue = handReadable\(v\) && !!gmail\?\.reader && v\.line\.status === 'open' && !p\.pendingLine\n/)
+    assert.match(page, /const canRead = readDue && \(!!reading\[v\.line\.id\] \|\| !locked\)\n/)
+    // a photo from before Mado read them is one not read yet, not „weder PDF noch JPEG/PNG“
+    assert.match(page, /: handRead && !\(handRead\.unread === 'not_pdf' && handReadable\(v\)\) \? /)
+    // „noch nicht gelesen“ only where Mado reads it: not on a credit, a HEIC, a booked line
+    assert.match(page, /: !handPdfLike\(v\.line\) \? t\(readDue \? 'expenses\.receiptPhoto' : 'expenses\.receiptPhotoUnread'\) : null\n/)
     assert.doesNotMatch(page, /\\\.pdf\$\/i\.test\(v\.line\.receipt_name/)
     // the read after an upload: never a line booked on a Privatentnahme only
+    // a photo as a PDF (Job 2)
+    assert.match(page, /if \(attached && \(isPdfFile\(file\) \|\| isPhotoFile\(file\)\) && gmail\?\.reader/)
     assert.match(page, /&& !bookedPrivately\(p\.row as MatchedTransaction, p\.typed, p\.lists\)\) void readReceipt\(id, \{ auto: true \}\)/)
   })
 })

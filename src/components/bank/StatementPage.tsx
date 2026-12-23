@@ -14,6 +14,7 @@ import { AlertTriangle, Bookmark, Loader2 } from 'lucide-react'
 import BankImport, { type LoadedStatement } from './BankImport'
 import StatementFile from './StatementFile'
 import ExpenseLines from './ExpenseLines'
+import type { InboxChanges } from './ReceiptDrop'
 import type { LineCounts } from '@/lib/expenses/line-place'
 import { matchTransactions, preTicked, type OpenInvoice } from '@/lib/bank/match'
 import { useT } from '@/lib/i18n/client'
@@ -66,6 +67,9 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     waiters.current.push(resolve)
     setReloads(r => r + 1)
   }), [])
+  // Belege removed from a line, of either list: „Belege ablegen“ lists its inbox again
+  const [inboxChanges, setInboxChanges] = useState<InboxChanges>({ n: 0, lineId: null })
+  const receiptBack = useCallback((lineId: string) => setInboxChanges(c => ({ n: c.n + 1, lineId })), [])
 
   useEffect(() => {
     if (!bookamatConfigured) return
@@ -198,7 +202,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
             {state() ?? (view && (
               <>
                 {banner}
-                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} claude={claude}
+                <ExpenseLines kind="bank_income" lines={otherCredits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} hints={credits?.hints} onChanged={reload} onReceiptBack={receiptBack} inboxChanges={inboxChanges} claude={claude}
                   switchOver={view.switchFrom} />
               </>
             ))}
@@ -219,7 +223,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
           </div>
           {/* Gmail searched and Claude asked by themselves only after a statement was uploaded on this visit (D11, D14) */}
           {state() ?? (view && (
-            <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} gmail={gmail} claude={claude} auto={!!statement}
+            <ExpenseLines kind="expense" lines={debits} accounts={view.accounts} accountsErrors={view.accountsErrors} owner={owner} onChanged={reload} onReceiptBack={receiptBack} inboxChanges={inboxChanges} gmail={gmail} claude={claude} auto={!!statement}
               switchOver={view.switchFrom} onCounts={setCounts} notices={<>{reloadFailed}{switchMissing}{unreadable}</>} />
           ))}
         </section>

@@ -15,6 +15,8 @@ import { bucketFile, ReceiptError, type AccountGate } from '../receipts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredLine } from '../lines'
 import type { PdfInvoiceData } from '../pdf-reader'
+import { photoFields, photoText } from '../photo-reader'
+import { PHOTO_MAX_BYTES } from '../limits'
 import type { BankLineReceiptSearch } from '@/types'
 
 const IBAN = 'AT611904300234573201'
@@ -45,6 +47,7 @@ const LINES = () => [
 // A dropped PDF: its bytes name it, so the reader's stand-ins know which it is
 const PATH = 'inbox/0123456789abcdef-Rechnung_Amazon.pdf'
 const SIDE = `${PATH}.read.json`
+const DATA = `${PATH}.data.json`
 const bytesOf = (label: string) => new Uint8Array(Buffer.from(`%PDF-1.4 ${label}`))
 const shaOf = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const labelOf = (base64: string) => Buffer.from(base64, 'base64').toString().replace('%PDF-1.4 ', '')
@@ -54,6 +57,14 @@ const DOCS: Record<string, { text: string; read: Partial<PdfInvoiceData> }> = {
   amount: { text: 'Muster Händler GmbH Rechnung Gesamt 23,45 €', read: { amount: 23.45, currency: 'EUR', date: '2026-07-15' } },
   old: { text: 'Muster Händler GmbH Rechnung Bestellnummer 303-5555555-6666666 Gesamt 12,34 €', read: { amount: 12.34, currency: 'EUR', date: '2026-05-01' } },
 }
+
+// A photo of the Amazon debit's bill, its order's number on it, and what the reader made of it
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+const GIF = new Uint8Array(Buffer.from('GIF89a'))
+const READING = photoFields({
+  merchant: 'Muster Händler GmbH', date: '2026-07-15', invoice_number: '303-1111111-2222222', amount: 95.4, currency: 'EUR', payment_words: '', country: 'AT',
+  is_restaurant: false, car_cost: 'none', card_slip_only: false, document_type: 'invoice', vat_lines: [{ label: 'Waren', vat_percent: 20, amount_gross: 95.4 }],
+})
 
 type World = {
   lines: StoredLine[]
@@ -72,6 +83,7 @@ function setup(w: Partial<World> = {}) {
   const steps: StepArgs[] = []
   const db = fakeSupabase((op: Op) => {
     if (op.table === 'bank_lines' && op.action === 'select') {
+      if (hasFilter(op, 'in', 'id')) return { data: world.lines.filter(l => (value(op, 'in', 'id') as string[]).includes(l.id)) }
       if (hasFilter(op, 'eq', 'id')) return { data: world.lines.find(l => l.id === value(op, 'eq', 'id')) ?? null }
       const from = value(op, 'gte', 'booked_on') as string | undefined
       return { data: world.lines.filter(l => (!hasFilter(op, 'lt', 'amount', 0) || l.amount < 0) && (!from || l.booked_on >= from)) }
@@ -99,19 +111,21 @@ function setup(w: Partial<World> = {}) {
     world.lines[i] = { ...l, receipt_path: args.p_path, receipt_name: args.p_name, receipt_search: args.p_search }
     return { data: { status: 'ok' }, error: null }
   }
-  const log = { loads: [] as string[], texts: 0, reads: 0, saved: [] as string[], inboxRemoves: [] as string[][], uploads: [] as string[], removes: [] as string[][] }
+  const log = { loads: [] as string[], texts: 0, reads: 0, photos: [] as string[], saved: [] as string[], inboxRemoves: [] as string[][], uploads: [] as string[], types: [] as string[], removes: [] as string[][] }
   const kept = new Map<string, string>()
   const inbox: InboxStorage = {
     loadText: async path => kept.get(path) ?? null,
     saveJson: async (path, v) => { log.saved.push(path); kept.set(path, JSON.stringify(v)) },
+    saveFile: async (path, bytes) => { world.files[path] = new Uint8Array(bytes) },
     remove: async paths => { log.inboxRemoves.push(paths); for (const p of paths) { kept.delete(p); delete world.files[p] } },
   }
   const deps: DropDeps = {
     load: async path => { log.loads.push(path); return world.files[path] ?? null },
     pdfText: async base64 => { log.texts++; return { text: DOCS[labelOf(base64)]?.text ?? '', pages: 1 } },
     readPdf: async base64 => { log.reads++; return { ...NOTHING, document_type: 'invoice', ...DOCS[labelOf(base64)]?.read } },
+    readPhoto: async (_base64, mediaType) => { log.photos.push(mediaType); return READING },
     inbox,
-    storage: { upload: async path => { log.uploads.push(path) }, remove: async paths => { log.removes.push(paths) } },
+    storage: { upload: async (path, _bytes, contentType) => { log.uploads.push(path); log.types.push(contentType) }, remove: async paths => { log.removes.push(paths) } },
   }
   const drop = (req: Partial<DropRequest> = {}, opts: { expensesFrom?: string | null; accountGate?: AccountGate } = {}) =>
     dropReceipt(db.client, { path: PATH, name: 'Rechnung Amazon.pdf', ...req }, deps, { expensesFrom: FROM, now: () => NOW, ...opts })
@@ -133,7 +147,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const step = s.steps[0]
     assert.deepEqual([step.p_line, step.p_keys, step.p_path, step.p_name, step.p_gmail], [AMZ_ID, [`sha:${sha}`], copy, 'Rechnung Amazon.pdf', null])
     assert.deepEqual([step.p_search?.hand?.via, step.p_search?.hand?.path, step.p_search?.hand?.sha256, step.p_search?.hand?.read?.amount], ['drop', copy, sha, 95.4])
-    assert.deepEqual([s.log.inboxRemoves, s.log.removes, s.log.reads], [[[PATH, SIDE]], [], 1])
+    assert.deepEqual([s.log.inboxRemoves, s.log.removes, s.log.reads], [[[PATH, SIDE, DATA]], [], 1])
     assert.deepEqual(s.world.claims?.map(c => [c.key, c.bank_line_id]), [[`sha:${sha}`, AMZ_ID]])
   })
   test('a PDF another line holds: „duplicate“, never read, nothing kept', async () => {
@@ -162,7 +176,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const owner = await s.drop({ name: undefined, lineId: TEL_ID })
     assert.deepEqual(owner.status === 'attached' && [owner.line_id, owner.on], [TEL_ID, 'owner'])
     assert.deepEqual([s.log.reads, s.log.texts, s.steps[0].p_name], [1, 1, 'Rechnung Amazon.pdf'])
-    assert.deepEqual(s.log.inboxRemoves, [[PATH, SIDE]])
+    assert.deepEqual(s.log.inboxRemoves, [[PATH, SIDE, DATA]])
   })
   test('the owner’s „Zu …“ on the amount alone: attached; on a line with a Beleg: 409 „has_receipt“; a booked one: 409 „not_candidate“', async () => {
     const s = setup({ files: { [PATH]: bytesOf('amount') } })
@@ -187,7 +201,7 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
   test('„Verwerfen“: the PDF and its read go, nothing read', async () => {
     const s = setup()
     assert.deepEqual(await s.drop({ discard: true }, { expensesFrom: null }), { status: 'discarded' })
-    assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE]], [], 0, 0])
+    assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE, DATA]], [], 0, 0])
   })
   test('D23 review: a debit Mado never books (no business account): „not_bookable“, nothing attached; the owner’s „Zu …“ on it: 409 „not_attachable“', async () => {
     const gate: AccountGate = async () => 'Kein Geschäftskonto'
@@ -213,11 +227,39 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     for (const id of [OWN_ID, CARD_ID]) await assert.rejects(s.drop({ lineId: id }), refusal('not_candidate', 409), id)
     assert.equal(s.steps.length, 0)
   })
-  test('no PDF: said, never read', async () => {
-    const s = setup({ files: { [PATH]: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) } })
+  test('neither PDF nor photo (a GIF): said, never read', async () => {
+    const s = setup({ files: { [PATH]: GIF } })
     const out = await s.drop()
     assert.deepEqual(out, { status: 'open', reason: 'not_pdf', read: null, suggestions: [] })
-    assert.deepEqual([s.log.texts, s.log.reads], [0, 0])
+    assert.deepEqual([s.log.texts, s.log.reads, s.log.photos], [0, 0, []])
+  })
+  test('Job 2: a photo with the order’s number and the debit’s amount: attached as a PDF is, stored as the JPEG it is, what it showed kept on the line', async () => {
+    const s = setup({ files: { [PATH]: JPEG } })
+    const out = await s.drop({ name: 'IMG_0001.jpg' })
+    assert.deepEqual([out.status === 'attached' && [out.line_id, out.on], s.log.photos, s.log.types, s.log.reads], [[AMZ_ID, 'order'], ['image/jpeg'], ['image/jpeg'], 0])
+    const hand = s.steps[0].p_search?.hand
+    assert.deepEqual([hand?.unread, hand?.text, hand?.read, hand?.photo], [null, photoText(READING), READING.read, READING.photo])
+    assert.deepEqual([s.steps[0].p_keys, s.log.inboxRemoves], [[`sha:${shaOf(JPEG)}`], [[PATH, SIDE, DATA]]])
+  })
+  test('Job 2: what a photo showed is kept beside it: „Zu …“ reads nothing again and takes it to the line', async () => {
+    const s = setup({ files: { [PATH]: JPEG }, lines: [stored(TEL_ID, TEL_TEXT, -23.45, '2026-07-16')] })
+    assert.deepEqual((await s.drop()).status, 'open')
+    assert.deepEqual((JSON.parse(s.kept.get(SIDE)!) as { photo: unknown }).photo, READING.photo)
+    await s.drop({ lineId: TEL_ID })
+    assert.deepEqual([s.log.photos.length, s.steps[0].p_search?.hand?.photo], [1, READING.photo])
+  })
+  test('Job 2: a photo removed from a line before Mado read them is read from the inbox, once; a photo too large for the reader is said, and „Zu …“ attaches it unread', async () => {
+    const s = setup({ files: { [PATH]: JPEG }, lines: [stored(TEL_ID, TEL_TEXT, -23.45, '2026-07-16')] })
+    s.kept.set(SIDE, JSON.stringify({ v: 1, sha256: shaOf(JPEG), name: 'IMG_0001.jpg', at: '2026-07-20T00:00:00Z', pages: null, text: null, read: null, unread: 'not_pdf' }))
+    await s.drop()
+    await s.drop()
+    assert.equal(s.log.photos.length, 1)
+    const large = new Uint8Array(PHOTO_MAX_BYTES + 1)
+    large.set(JPEG)
+    const big = setup({ files: { [PATH]: large } })
+    assert.deepEqual(await big.drop(), { status: 'open', reason: 'image_too_large', read: null, suggestions: [] })
+    assert.equal((await big.drop({ lineId: AMZ_ID })).status, 'attached')
+    assert.deepEqual([big.steps[0].p_search?.hand?.unread, big.log.photos], ['image_too_large', []])
   })
 })
 

@@ -59,8 +59,8 @@ export const AI_UNREADABLE_NOTE = 'KI-Vorschlag nicht lesbar — erneut fragen'
 export const AI_SKIPPED_NOTE = 'KI: kein passendes Konto gefunden — Konten selbst wählen'
 // An answer the year's lists could not check: never shown unchecked
 export const AI_LISTS_MISSING_NOTE = 'Konten von bookamat nicht ladbar — KI-Vorschlag nicht geprüft: Seite neu laden'
-// A Beleg the owner uploaded by hand that Mado did not read (D23: not yet, no PDF, over 10 MB, its
-// read failed), so Claude did not see it
+// A Beleg the owner uploaded by hand that Mado did not read (D23: not yet, neither PDF nor JPEG/PNG,
+// too large, its read failed), so Claude did not see it
 export const HAND_RECEIPT_AI_NOTE = '⚠ Beleg von Hand angehängt — von der KI nicht gelesen: Konten und USt mit dem Beleg prüfen'
 // D15 (1) on the row: every field to check is named (Bookmatic's audit, a private guess on a
 // payment whose purpose Claude could not read: the notes said only „Titel ändern“, never the
@@ -78,7 +78,8 @@ export const BELEG_REQUIRED_TEXT = 'Betriebsausgabe ohne Buchungsregel und ohne 
 // - text: the PDF's text layer as the line keeps it (none for a scan or a hand upload Mado did
 //   not read);
 // - facts: 'read' with a text, 'unread' for a receipt without one, 'none' without a receipt; the
-//   seller's UID as the PDF reader read it (the search's receipt, D23: a hand read's);
+//   seller's UID as the PDF reader read it (the search's receipt, D23: a hand read's); Job 2: a
+//   photo's own — its VAT lines, the seller's country, whether it is a restaurant, a car cost;
 // - the search's note and its plain form (said plainly on a row that needs no Beleg);
 // - D23, a hand upload Mado read: why it was not read (unread), or that it was read and has no
 //   text layer (scan).
@@ -112,8 +113,10 @@ export function lineReceiptOf(line: ReceiptLine): LineReceipt {
     const h = handReadOf(line)
     if (!h) return { kind: 'hand', attached, text: null, facts: { state: 'unread' }, ...notes }
     const text = withText(h.text)
+    // A PDF was not asked for these: undefined, never „none“ (receipt-facts.ts ReceiptFacts)
+    const shown = h.photo ? { vatLines: h.photo.vat_lines, country: h.photo.country, isRestaurant: h.photo.is_restaurant, carCost: h.photo.car_cost } : {}
     return {
-      kind: 'hand', attached, text, facts: { state: text ? 'read' : 'unread', vatin: h.read?.vatin ?? null }, ...notes,
+      kind: 'hand', attached, text, facts: { state: text ? 'read' : 'unread', vatin: h.read?.vatin ?? null, ...shown }, ...notes,
       hand: { unread: h.unread, scan: !text && !h.unread },
     }
   }

@@ -401,6 +401,10 @@ export interface BankLineReview {
   override?: Record<string, string>
   // Split lines; none = one line
   lines?: BankLineSplit[]
+  // Job 2: the photo `lines` were read from („So buchen“; its bytes' sha256), and whether the owner
+  // changed them since: then they stay when that photo goes, but the row still says whose they are
+  split_from?: string
+  split_edited?: boolean
   // Bookamat bookings the owner said are not this payment („trotzdem buchen“)
   ack_duplicate_ids?: number[]
   // PR 9c, decision D15: the owner's explicit „ohne Beleg“ for a line no Buchungsregel books on a
@@ -508,14 +512,38 @@ export interface BankLineReceiptSearch {
   // D23: what Mado read of the line's Beleg by hand (lib/expenses/receipt-state.ts handReadOf)
   hand?: BankLineHandRead | null
 }
+// What a photo of a Beleg shows besides what a PDF read holds (lib/expenses/photo-reader.ts, Job 2).
+// Amounts in euros: a receipt in another currency has none here, only its rates (`amount_gross` 0).
+export interface PhotoRead {
+  merchant: string | null
+  country: string | null         // the seller's, ISO
+  is_restaurant: boolean
+  car_cost: 'running' | 'rental' | null
+  bill: number | null            // the total without the tip
+  tip: number | null             // printed or written by hand, never worked out
+  paid_total: number | null      // what was charged, as printed
+  cash_given: number | null; change: number | null
+  payment_words: string | null
+  card_slip_only: boolean        // a card terminal's slip, no bill: no Vorsteuer from it
+  vat_lines: { label: string; vat_percent: number; amount_gross: number }[]
+  vat_unread: boolean            // a line's rate or amount was not readable: `vat_lines` lacks it
+}
+// What travels with a Beleg besides its read (Job 2): the lines it was removed from, which it never
+// goes back to by itself. Beside its file in the inbox (`<path>.data.json`), on the line in
+// receipt_search.hand; `sha256`: the file it belongs to. A field not known here is kept as it is.
+export interface ReceiptData { v: 1; sha256: string; not_lines: string[] }
 // A Beleg uploaded by hand or dropped on „Kontoauszug“ (D23), as Mado read it: valid only while `path` is the
 // line's receipt_path and the line has no Gmail receipt
 export interface BankLineHandRead {
   path: string; sha256: string; at: string; via: 'upload' | 'drop'
   pages: number | null
   text: string | null            // text layer, capped (RECEIPT_TEXT_MAX); null: none
-  read: ReceiptRead | null       // the PDF reader's read
-  unread: 'not_pdf' | 'too_large' | 'pages' | 'failed' | null
+  read: ReceiptRead | null       // the reader's read; a photo's `amount` is what was charged, tip included
+  unread: 'not_pdf' | 'too_large' | 'image_too_large' | 'pages' | 'failed' | null
+  // A photo's own facts. Not there: a PDF, or a file from before Mado read photos; null: tried, no
+  // photo Mado reads
+  photo?: PhotoRead | null
+  data?: ReceiptData | null
 }
 // A PDF of that list the owner attached („Anhängen“), with what was read of it
 // (lib/expenses/gmail-attach.ts withGmailCandidate)

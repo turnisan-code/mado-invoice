@@ -9,7 +9,7 @@ import { ATTACH_DEADLINE_MS, handDeps, READER_MISSING, receiptAccountGate, RECEI
 
 export const maxDuration = 60
 
-// „Belege ablegen“ (D23): one PDF the page put into the inbox ({ path, name? }), read and attached
+// „Belege ablegen“ (D23): one PDF or photo the page put into the inbox ({ path, name? }), read and attached
 // to the debit it belongs to, else left there with the debits it may belong to; { line_id } the
 // owner's „Zu …“, { discard: true } „Verwerfen“ (lib/expenses/receipt-drop.ts). Gmail is not needed.
 export async function POST(req: NextRequest) {

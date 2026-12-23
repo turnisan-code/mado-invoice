@@ -1,8 +1,9 @@
 // D23: PDFs dropped on „Kontoauszug“ („Belege ablegen“, lib/expenses/receipt-drop.ts): which debit
-// a dropped PDF belongs to. Attached by itself only when the PDF shows the debit's Amazon order
-// number or its bank text's invoice number AND its total is the debit's; the amount alone, or a
-// number another debit with that amount shares, is offered to the owner („Zu …“), never attached
-// (owner decision 2). Also the files the page takes, and the inbox's paths.
+// a dropped PDF belongs to; Job 2: a photo (JPEG, PNG) by the same rule. Attached by itself only
+// when it shows the debit's Amazon order number or its bank text's invoice number AND its total is
+// the debit's; the amount alone, or a number another debit with that amount shares, is offered to
+// the owner („Zu …“), never attached (owner decision 2). Also the files the page takes, and the
+// inbox's paths.
 //
 // Pure and client-safe: imports only ./amazon-ref, ./receipt-match, ./booking-dates, ./money,
 // ./limits and types.
@@ -16,11 +17,11 @@ import { DROP_MAX_FILES, PDF_MAX_BYTES } from './limits'
 // A debit the drop matches (every one from the switch-over date on, booked ones too): what it has
 export type DropLineState = 'free' | 'has_receipt' | 'booked' | 'skipped' | 'pending'
 export type DropCandidate = { id: string; tx: EasybankTransaction; label: string; state: DropLineState }
-// What was read of a dropped PDF
-export type DropDoc = { fileName: string; text: string | null; read: ReceiptRead | null }
-export type DropSuggestion = { lineId: string; label: string; why: 'order' | 'invoice' | 'amount'; amount: number }
+// What was read of a dropped PDF; `notLines`: the lines it was removed from
+export type DropDoc = { fileName: string; text: string | null; read: ReceiptRead | null; notLines?: readonly string[] }
+export type DropSuggestion = { lineId: string; label: string; why: 'order' | 'invoice' | 'amount' | 'removed'; amount: number }
 export type DropTaken = { label: string; state: Exclude<DropLineState, 'free'> }
-export type DropReason = 'unreadable' | 'credit_note' | 'not_invoice' | 'taken' | 'ambiguous' | 'amount' | 'only_amount' | 'no_match'
+export type DropReason = 'unreadable' | 'credit_note' | 'not_invoice' | 'taken' | 'ambiguous' | 'amount' | 'only_amount' | 'no_match' | 'removed'
 export type DropDecision =
   | { kind: 'attach'; lineId: string; on: 'order' | 'invoice' }
   | { kind: 'open'; reason: DropReason; taken?: DropTaken; suggestions: DropSuggestion[] }
@@ -28,7 +29,7 @@ export type DropDecision =
 // What the drop route answers for one PDF: attached, left in the inbox (why, the line that has it,
 // what was read, the lines it may belong to), or discarded
 export type DropReadSummary = Pick<ReceiptRead, 'date' | 'amount' | 'currency' | 'invoice_number'>
-export type DropOpenReason = DropReason | 'not_pdf' | 'too_large' | 'pages' | 'duplicate' | 'not_bookable' | 'booking' | 'changed'
+export type DropOpenReason = DropReason | 'not_pdf' | 'too_large' | 'image_too_large' | 'pages' | 'duplicate' | 'not_bookable' | 'booking' | 'changed'
 export type DropOpen = {
   status: 'open'; reason: DropOpenReason; taken?: DropTaken
   line?: string                       // 'duplicate', 'booking': the line's label
@@ -54,7 +55,8 @@ const daysApart = (a: string | null | undefined, b: string): number =>
  * has no Beleg yet gets it; one that has (a Beleg, a booking, a skip, a booking running) is said
  * ('taken'), and another that names it with that amount and has a Beleg already blocks it
  * ('ambiguous'). A PDF that names no debit is only offered: by its amount ('only_amount',
- * 'ambiguous'), else 'no_match'. Unread, a credit note, no invoice: never attached.
+ * 'ambiguous'), else 'no_match'. Unread, a credit note, no invoice: never attached. Nor to a debit
+ * the owner removed it from ('removed'): only they put it back.
  */
 export function matchDrop(doc: DropDoc, lines: readonly DropCandidate[]): DropDecision {
   const read = doc.read
@@ -86,6 +88,7 @@ export function matchDrop(doc: DropDoc, lines: readonly DropCandidate[]): DropDe
     const hits = ided.filter(f => f.amount)
     // Its one debit: attached when it has nothing yet; any other with its number and amount that has
     // a Beleg already makes it 'ambiguous' (a split shipment's sibling may be the one it belongs to)
+    if (hits.length === 1 && free(hits[0]) && doc.notLines?.includes(hits[0].l.id)) return open('removed', suggest(freeIded))
     if (hits.length === 1) return free(hits[0]) ? { kind: 'attach', lineId: hits[0].l.id, on: hits[0].onOrder ? 'order' : 'invoice' } : open('taken', suggest(freeIded), hits[0])
     if (hits.length > 1) return open('ambiguous', suggest(hits.filter(free)))
     return freeIded.length ? open('amount', suggest(freeIded)) : open('taken', [], ided[0])
@@ -125,15 +128,18 @@ export function partsOf(results: readonly (DropResponse | null | undefined)[]): 
   return parts
 }
 
-// The files the page takes: PDFs (by type or name) up to 10 MB, at most DROP_MAX_FILES at once
-// (more: none taken, the owner chooses fewer)
+// The files the page takes: PDFs up to 10 MB and photos (JPEG, PNG), by type or name, at most
+// DROP_MAX_FILES at once (more: none taken, the owner chooses fewer). A photo too large for the
+// reader is taken too: the server says so, and it can still be assigned
 export type DropFile = { name: string; type: string; size: number }
+export const isPdfFile = (f: Pick<DropFile, 'name' | 'type'>): boolean => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+export const isPhotoFile = (f: Pick<DropFile, 'name' | 'type'>): boolean => /^image\/(?:jpeg|png)$/.test(f.type) || /\.(?:jpe?g|png)$/i.test(f.name)
 export function dropFiles<F extends DropFile>(files: readonly F[]): { take: F[]; refused: { name: string; reason: 'not_pdf' | 'too_large' }[]; tooMany: boolean } {
   const take: F[] = []
   const refused: { name: string; reason: 'not_pdf' | 'too_large' }[] = []
   for (const f of files) {
-    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) refused.push({ name: f.name, reason: 'not_pdf' })
-    else if (f.size > PDF_MAX_BYTES) refused.push({ name: f.name, reason: 'too_large' })
+    if (!isPdfFile(f) && !isPhotoFile(f)) refused.push({ name: f.name, reason: 'not_pdf' })
+    else if (isPdfFile(f) && f.size > PDF_MAX_BYTES) refused.push({ name: f.name, reason: 'too_large' })
     else take.push(f)
   }
   return take.length > DROP_MAX_FILES ? { take: [], refused, tooMany: true } : { take, refused, tooMany: false }
@@ -142,23 +148,28 @@ export function dropFiles<F extends DropFile>(files: readonly F[]): { take: F[];
 // The name a receipt is stored under: its file name, safe for a storage path, as the page names an
 // upload (lib/expenses/input.ts receiptPathOk)
 export const storedName = (name: string) => name.replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'beleg.pdf'
-// What was read of a dropped PDF, kept beside it in the inbox (lib/expenses/receipt-drop.ts)
+// What was read of a dropped PDF, kept beside it in the inbox (lib/expenses/receipt-drop.ts); what
+// travels with it besides (Job 2, ReceiptData), in a file of its own, so no read ever overwrites it
 export const SIDECAR = '.read.json'
+export const DATA_SIDECAR = '.data.json'
+const isSidecar = (name: string) => [SIDECAR, DATA_SIDECAR].some(end => name.toLowerCase().endsWith(end))
+// A file of the inbox with both: it never stays or goes without them
+export const withSidecars = (path: string): string[] => [path, `${path}${SIDECAR}`, `${path}${DATA_SIDECAR}`]
 // A dropped PDF's place in the inbox (dropPathOk, below): a random name of its own,
 // then its name — never one of dots only, nor a sidecar's
 export function inboxPath(name: string, hex16: string): string {
   const stored = storedName(name)
-  return `inbox/${hex16}-${/^\.+$/.test(stored) || stored.toLowerCase().endsWith(SIDECAR) ? 'beleg.pdf' : stored}`
+  return `inbox/${hex16}-${/^\.+$/.test(stored) || isSidecar(stored) ? 'beleg.pdf' : stored}`
 }
 // A dropped PDF's path as the drop route takes it: the inbox, one file under a random name of its
-// own — no name of dots only, never a read's sidecar, never a line's folder
+// own — no name of dots only, never a sidecar, never a line's folder
 export const dropPathOk = (p: unknown): p is string =>
-  typeof p === 'string' && /^inbox\/[0-9a-f]{16}-(?!\.+$)(?!.*\.read\.json$)[^/\\]{1,140}$/i.test(p)
+  typeof p === 'string' && /^inbox\/[0-9a-f]{16}-(?!\.+$)(?!.*\.(?:read|data)\.json$)[^/\\]{1,140}$/i.test(p)
 // Its name as the page shows it
 export const inboxName = (path: string): string => path.replace(/^inbox\/[0-9a-f]{16}-/i, '')
 
-// D23 review: the inbox's PDFs, oldest first, read page by page — its reads (the sidecars) take a
-// place each, so one page of 100 shows only about 50 PDFs; at most `pages` pages. null: a page
+// D23 review: the inbox's PDFs, oldest first, read page by page — the sidecars take a place each,
+// so one page of 100 shows only about 50 PDFs, or fewer; at most `pages` pages. null: a page
 // could not be read
 export const INBOX_PAGE = 100
 export async function inboxPdfs(page: (offset: number) => Promise<readonly { name: string }[] | null>, pages = 20): Promise<string[] | null> {

@@ -40,6 +40,17 @@ test('a line\'s review: only the editor\'s fields, each in its form', () => {
   assert.deepEqual(parseReview({ rule_id: LINE_ID, ack_duplicate_ids: [7001] }), { rule_id: LINE_ID, ack_duplicate_ids: [7001] })
   const two = [{ label: 'Speisen', amount_gross: 33, vat_percent: 10, deductibility_amount_percent: 50 }, { label: 'Getränke', amount_gross: 12, vat_percent: 20 }]
   assert.deepEqual(parseReview({ lines: two }), { lines: two })
+  // Job 2: the photo they were read from, only with them, and only a sha256
+  const sha = 'a1'.repeat(32)
+  assert.deepEqual(parseReview({ lines: two, split_from: sha }), { lines: two, split_from: sha })
+  assert.deepEqual(parseReview({ split_from: sha }), {})
+  assert.deepEqual(parseReview({ lines: two, split_from: undefined }), { lines: two })
+  // … and whether the owner changed them since, only then
+  assert.deepEqual(parseReview({ lines: two, split_from: sha, split_edited: true }), { lines: two, split_from: sha, split_edited: true })
+  assert.deepEqual(parseReview({ lines: two, split_from: sha, split_edited: false }), { lines: two, split_from: sha })
+  assert.deepEqual([parseReview({ lines: two, split_edited: true }), parseReview({ split_from: sha, split_edited: true })], [{ lines: two }, {}])
+  assert.equal(parseReview({ lines: two, split_from: sha, split_edited: 'true' }), null)
+  for (const split_from of ['a1', 'A1'.repeat(32), null, 7]) assert.equal(parseReview({ lines: two, split_from }), null)
   // One split line would book its own amount instead of the bank's
   assert.equal(parseReview({ lines: [two[0]] }), null)
   assert.equal(parseReview({ lines: [two[0], { label: 'x', amount_gross: 1, vat_percent: 10, cost_account_id: -1 }] }), null)
@@ -55,11 +66,12 @@ test('a Beleg\'s path is in the line\'s own folder', () => {
 })
 
 // D23: a PDF dropped on „Kontoauszug“ („Belege ablegen“): one file in the inbox
-test('a dropped PDF\'s path is one file in the inbox: never a name of dots, a read\'s sidecar or a line\'s folder', () => {
+test('a dropped PDF\'s path is one file in the inbox: never a name of dots, a sidecar or a line\'s folder', () => {
   assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf'), true)
   assert.equal(dropPathOk('inbox/0123456789abcdef-Rechnung_05_2026.pdf'), true)
   assert.equal(dropPathOk('inbox/0123456789abcdef-..'), false)
   assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf.read.json'), false)
+  assert.equal(dropPathOk('inbox/0123456789abcdef-x.pdf.data.json'), false)
   assert.equal(dropPathOk('inbox/../x.pdf'), false)
   assert.equal(dropPathOk('inbox/0123456789abcdef-../x.pdf'), false)
   assert.equal(dropPathOk(`${LINE_ID}/x.pdf`), false)

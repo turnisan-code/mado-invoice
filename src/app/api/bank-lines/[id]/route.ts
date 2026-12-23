@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { apiError, databaseError, invalidJson, isUuid, readJsonObject, requireUser } from '@/lib/auth'
+import { expenseError } from '@/lib/expenses/api'
 import { parseReview, receiptPathOk } from '@/lib/expenses/input'
-import { setHandReceipt } from '@/lib/expenses/receipts'
-import type { BankLine, BankLineStatus } from '@/types'
+import { bucketInbox } from '@/lib/expenses/receipt-drop'
+import { removeLineReceipt } from '@/lib/expenses/receipt-back'
+import { bucketFile, bucketStorage, claimHandReceipt, ReceiptError, RECEIPT_TEXT } from '@/lib/expenses/receipts'
+import type { BankLineStatus } from '@/types'
+
+// A Beleg is loaded from the bucket on its way (its claim, its way back into the inbox)
+export const maxDuration = 60
 
 // What the owner sets on a line, saved as it changes: its review (the rule picked, the fields,
 // the split lines, the bookings said not to be it), „Überspringen“ (skipped) and back (open), its
-// Beleg (uploaded to the 'receipts' bucket by the page, here only its path and name; one in its
-// place, or none, releases a receipt from Gmail, lib/expenses/receipts.ts setHandReceipt). A
-// booked line stays as it was booked (bank_lines_booking_guard; „Buchung vergessen“ first).
+// Beleg (uploaded to the 'receipts' bucket by the page, here only its path and name;
+// lib/expenses/receipts.ts claimHandReceipt), or none: `receipt: null` with `receipt_seen`, the path
+// the page showed — the Beleg goes back into the inbox (lib/expenses/receipt-back.ts), `back` in the
+// answer. A booked line stays as it was booked (bank_lines_booking_guard; „Buchung vergessen“ first).
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireUser()
   if (!auth.ok) return auth.response
@@ -17,7 +24,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!isUuid(id)) return apiError(404, 'not_found', 'Statement line not found')
   const body = await readJsonObject(req)
   if (!body) return invalidJson()
-  if (Object.keys(body).some(k => !['review', 'status', 'receipt'].includes(k))) return apiError(400, 'invalid_request', 'Only review, status and receipt can be set')
+  if (Object.keys(body).some(k => !['review', 'status', 'receipt', 'receipt_seen'].includes(k))) return apiError(400, 'invalid_request', 'Only review, status and receipt can be set')
 
   const update: Record<string, unknown> = {}
   if (body.review !== undefined) {
@@ -41,20 +48,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   if (!Object.keys(update).length && receipt === undefined) return apiError(400, 'invalid_request', 'Nothing to save')
 
-  // A Beleg by hand, or none (PR 9b): in one step with the line's claims, against the line as it
-  // is now — a receipt from Gmail is forgotten and its claims go, the list of what Gmail found
-  // stays; refused while the line is booked or a booking attempt is open or running
-  if (receipt !== undefined) {
-    const { data: current, error: readErr } = await supabase.from('bank_lines').select('id, status, receipt_path, receipt_search, receipt_gmail').eq('id', id).maybeSingle()
-    if (readErr) return databaseError(readErr)
-    if (!current) return apiError(404, 'not_found', 'Statement line not found')
-    try {
-      const step = await setHandReceipt(supabase, current as Pick<BankLine, 'id' | 'receipt_path' | 'receipt_search' | 'receipt_gmail'>, receipt)
-      if (step.status === 'not_found') return apiError(404, 'not_found', 'Statement line not found')
-      if (step.status !== 'ok') return apiError(409, 'invalid_status', 'This line is booked, a booking attempt is open, or its receipt changed meanwhile: reload')
-    } catch (err) {
-      return databaseError({ message: err instanceof Error ? err.message : String(err) })
+  // In one step with the line's claims, against the line as it is now; refused while the line is
+  // booked or a booking attempt is open or running
+  let back: string | null | undefined
+  try {
+    if (receipt) await claimHandReceipt(supabase, id, receipt, { load: bucketFile(supabase) })
+    else if (receipt === null) {
+      // Without the path seen: a tab from before removals went through here. It deletes the copy
+      // itself once this answers ok, so it is told to load the page again
+      if (typeof body.receipt_seen !== 'string') throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
+      back = (await removeLineReceipt(supabase, id, body.receipt_seen, { load: bucketFile(supabase), inbox: bucketInbox(supabase), storage: bucketStorage(supabase) })).back
     }
+  } catch (err) {
+    return expenseError(err)
   }
 
   const query = Object.keys(update).length
@@ -67,5 +73,5 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { data: line } = await supabase.from('bank_lines').select('status').eq('id', id).maybeSingle()
     return line ? apiError(409, 'invalid_status', 'This line is booked: forget its booking first') : apiError(404, 'not_found', 'Statement line not found')
   }
-  return NextResponse.json(data[0])
+  return NextResponse.json({ ...data[0], ...(back !== undefined ? { back } : {}) })
 }

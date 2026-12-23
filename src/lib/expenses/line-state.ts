@@ -20,6 +20,7 @@ import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext }
 import { blockingProblems, validatePayload, type BookingProblem } from './booking-validation'
 import { resolveExpenseDefaults } from './row-defaults'
 import { aiAskable, aiSuggestionOf, receiptAttached, receiptNet } from './ai-page'
+import { lineSplit } from './photo-split'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
 
@@ -29,7 +30,7 @@ export type LinePill = 'ready' | 'receipt' | 'choice' | 'review' | 'unknown' | '
 // What the page reads of a line (lib/expenses/statement.ts LineView); a batch builds the same from
 // what its booking loaded (lib/expenses/batch.ts)
 export type PageLineInput = Pick<LineView, 'kind' | 'year' | 'row' | 'madoDocument' | 'gate' | 'accountGate' | 'invoicePayment' | 'receiptDropped'> & {
-  line: Pick<LineView['line'], 'status' | 'bookamat_pending' | 'receipt_path'>
+  line: Pick<LineView['line'], 'status' | 'bookamat_pending' | 'receipt_path'> & Partial<Pick<LineView['line'], 'receipt_search' | 'receipt_gmail'>>
 }
 
 // The line as the owner set it: the rule picked, the fields, the split lines
@@ -49,9 +50,11 @@ export function rowWithReview(v: Pick<PageLineInput, 'kind' | 'row'>, review: Ba
  * year's lists (`listsOf`; none: `listsMissing` says why, and nothing is booked), the payload and
  * its problems, a booking Bookamat has of it that the owner did not set aside, a refund, an open
  * rule choice, Claude's suggestion and its „Unsicher“ parts, whether Claude can be asked, and D15
- * (1) as the owner set the line now. Its state (`pill`); whether it can be booked (`bookable`: a
- * line with an open attempt always, as the server settles the attempt first); whether the page
- * ticks it by itself (`ticked`: „Bereit“ and bookable). `v` comes back as it was given.
+ * (1) as the owner set the line now; what a photo of its Beleg asks (`photoSplit`, Job 2: „So
+ * buchen“, or why not). Its state (`pill`); whether it can be booked (`bookable`: a line with an open
+ * attempt always, as the server settles the attempt first; never as one line while „So buchen“ is
+ * offered); whether the page ticks it by itself (`ticked`: „Bereit“ and bookable). `v` comes back as
+ * it was given.
  */
 export function lineOnPage<V extends PageLineInput>(
   v: V, typed: BankLineReview, listsOf: (year: number) => BookamatAccounts | null, listsMissing: (year: number) => string,
@@ -99,12 +102,15 @@ export function lineOnPage<V extends PageLineInput>(
   else if (status === 'needs_review') pill = 'review'
   else pill = 'unknown'
   const blocking = blockingProblems(problems).length > 0
+  const split = v.kind === 'expense' && v.line.status === 'open' && !pendingLine && !invalid && !choice
+    ? lineSplit(v.line, tx, review, payload, lists) : null
   // A line with an open attempt can be booked again whatever it shows now: the server settles
   // the attempt before anything else
   const bookable = v.line.status === 'open'
-    && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required))
+    && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required
+      && split?.kind !== 'offer'))
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
-  return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, ticked: pill === 'ready' && bookable }
+  return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, ticked: pill === 'ready' && bookable }
 }
 
 // ─── „Unsicher“ (PR 9c) ──────────────────────────────────────────────────────────

@@ -36,7 +36,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
-import ReceiptDrop from './ReceiptDrop'
+import ReceiptDrop, { type InboxChanges } from './ReceiptDrop'
 import ExpenseRow from './ExpenseRow'
 import LinesSummary from './LinesSummary'
 import BookResult from './BookResult'
@@ -49,7 +49,11 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
+import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
+import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
+import { lineAtRate, reviewWithField, reviewWithSplit, TIP_LINE } from '@/lib/expenses/photo-split'
+import { noteOfSplit } from '@/lib/expenses/hand-receipt'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
 import type { ClassifyLineResult } from '@/lib/expenses/classify'
@@ -82,6 +86,10 @@ interface Props {
   hints?: Record<string, string>
   // Reads the lines again; resolves once they are there
   onChanged: () => Promise<void>
+  // A Beleg removed from a line lies in the inbox of „Belege ablegen“ again: the page counts it
+  // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it
+  onReceiptBack: (lineId: string) => void
+  inboxChanges: InboxChanges
   // Debits only (PR 9b): whether Mado may read Gmail (gmail.readonly granted), whether Claude can
   // read what it finds (ANTHROPIC_API_KEY), and the switch-over date from which it searches by itself
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
@@ -127,11 +135,11 @@ const REREAD_ASKED = new Set<string>()
 const rereadKey = (v: LineView) => `${v.line.id}@${v.line.receipt_search?.at ?? ''}`
 // D23: why a Beleg by hand was not read, as the chip says it
 const NOT_READ_KEY: Record<NonNullable<BankLineHandRead['unread']>, DictKey> = {
-  not_pdf: 'expenses.receiptNotRead.notPdf', too_large: 'expenses.receiptNotRead.tooLarge', pages: 'expenses.receiptNotRead.pages', failed: 'expenses.receiptNotRead.failed',
+  not_pdf: 'expenses.receiptNotRead.notPdf', too_large: 'expenses.receiptNotRead.tooLarge', image_too_large: 'expenses.receiptNotRead.imageTooLarge',
+  pages: 'expenses.receiptNotRead.pages', failed: 'expenses.receiptNotRead.failed',
 }
 // The read route's refusals the page's own read after an upload leaves unsaid: the button stays
 const QUIET_READ_CODES = new Set(['not_readable', 'not_hand'])
-const isPdfFile = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
 // A refusal of the classify route that says the page's view of the line is old: read again
 const STALE_CODES = new Set(['line_booked', 'line_skipped', 'line_pending', 'line_changed', 'rule_row', 'mado_document', 'invoice_payment'])
 // The classify route's refusals the page words itself: another ask holds the line (another tab;
@@ -347,7 +355,7 @@ function useAutosave(save: (id: string, review: BankLineReview) => Promise<strin
   return { queue, hold, flush, isUnsaved, unsaved, savedAt }
 }
 
-export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = NO_HINTS, onChanged, gmail, claude, auto = false, switchOver, notices, onCounts }: Props) {
+export default function ExpenseLines({ kind, lines, accounts, accountsErrors, owner, hints = NO_HINTS, onChanged, onReceiptBack, inboxChanges, gmail, claude, auto = false, switchOver, notices, onCounts }: Props) {
   const { t, lang } = useT()
   // The owner's own copy of each line's review they changed here (shown while it is newer than the
   // lines as read: localReviewShown), and their ticks, each with the Claude answer it was given under
@@ -419,6 +427,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const alive = useRef(new AbortController())
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
   const money = (amount: number) => formatMoney(amount, 'EUR', lang)
+  const plainNumber = (x: number, digits = 0) => new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'de-AT', { minimumFractionDigits: digits, maximumFractionDigits: 2 }).format(x)
   // The switch-over date: the page's, for both lists (a credit's list has no `gmail`)
   const switchDate = switchOver ?? gmail?.switchFrom ?? null
 
@@ -498,10 +507,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }
 
   const setOverride = (p: Prepared, key: string, value: string | null) => {
-    const override = { ...(p.typed.override ?? {}) }
-    if (value === null) delete override[key]
-    else override[key] = value
-    setReview(p.v.line.id, { ...p.typed, override })
+    setReview(p.v.line.id, reviewWithField(p.typed, key, value))
     // A Buchungsdatum in another year: the line is analysed again with that year's rules and
     // accounts
     if (key === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number(value!.slice(0, 4)) !== p.year) {
@@ -590,14 +596,27 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     tickLines(true, [v])
   }
 
-  // D23: a name of its own (never over another copy), the copy it replaces removed; a PDF on an
-  // open debit Mado books is read by itself — not one booked on a Privatentnahme only (its
-  // „Beleg lesen“ stays)
-  async function uploadReceipt(p: Prepared, file: File) {
-    if (file.size > 15 * 1024 * 1024) { toast.error(t('expenses.receiptTooLarge')); return }
-    setBusy(true)
+  // „So buchen“ (Job 2): the photo's lines as the line's split, with the photo they are of
+  // (`split_from`), and the line ticked — never while Gmail, Claude or a read works on it
+  function bookAsRead(p: Prepared) {
     const id = p.v.line.id
-    const old = p.v.line.receipt_path
+    if (p.photoSplit?.kind !== 'offer' || lineBusy(id)) return
+    setReview(id, { ...p.typed, lines: p.photoSplit.lines, split_from: p.photoSplit.sha256, split_edited: undefined })
+    tickLines(true, [p.v])
+    // The button goes with the offer: the focus stays in the row
+    requestAnimationFrame(() => editorBox.current?.focus({ preventScroll: true }))
+  }
+
+  // D23: a name of its own (never over another copy), never in place of another Beleg (the server
+  // refuses it, a tab from before that one came); a PDF or photo (JPEG, PNG) on an open debit Mado
+  // books is read by itself — not one booked on a Privatentnahme only (its „Beleg lesen“ stays). A
+  // tick given before the Beleg was there goes, here and wherever else one comes: it may change what
+  // is booked. Job 2: a photo too large for the reader is made smaller first
+  async function uploadReceipt(p: Prepared, picked: File) {
+    setBusy(true)
+    const { file, failed } = await prepareReceiptFile(picked)
+    if (file.size > 15 * 1024 * 1024) { setBusy(false); toast.error(t('expenses.receiptTooLarge')); return }
+    const id = p.v.line.id
     const path = `${id}/hand-${crypto.randomUUID().slice(0, 8)}-${safeName(file.name)}`
     const bucket = createClient().storage.from('receipts')
     const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
@@ -607,14 +626,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     else {
       const res = await patchRes(id, { receipt: { path, name: file.name } })
       attached = !!res?.ok
-      if (attached && old && old !== path) await bucket.remove([old])
+      if (attached) setSelection(s => without(s, [id]))
+      if (attached && failed) toast.warning(t('expenses.receiptShrinkFailed'))
       // D23 review: the copy goes only on a refusal; no answer or a 5xx may have set it on the
       // line — it stays, and the line read again shows which Beleg it has
       if (!attached && copyRefused(res)) await bucket.remove([path])
       else await onChanged()
     }
     setBusy(false)
-    if (attached && isPdfFile(file) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
+    if (attached && (isPdfFile(file) || isPhotoFile(file)) && gmail?.reader && p.v.line.status === 'open' && !p.pendingLine && !p.v.gate && !p.v.madoDocument
       && !bookedPrivately(p.row as MatchedTransaction, p.typed, p.lists)) void readReceipt(id, { auto: true })
   }
 
@@ -631,17 +651,26 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     } else {
       if (typeof body.also_on === 'string' && body.also_on) toast.info(t('expenses.receiptAlsoOn', { line: body.also_on }))
       readThisVisit.current.add(id)
+      setSelection(s => without(s, [id]))
     }
     if (!alive.current.signal.aborted) await onChanged()
     readingRef.current.delete(id)
     setReading(s => without(s, [id]))
   }
 
+  // „Beleg entfernen“: one by hand goes back into the inbox, where only „Verwerfen“ deletes it (the
+  // server's step, lib/expenses/receipt-back.ts); the path this page shows says which Beleg is meant
   async function removeReceipt(p: Prepared) {
-    if (!p.v.line.receipt_path) return
+    const id = p.v.line.id
+    const seen = p.v.line.receipt_path
+    if (!seen) return
     setBusy(true)
-    if (await saved([p.v.line.id]) && await patch(p.v.line.id, { receipt: null })) {
-      await createClient().storage.from('receipts').remove([p.v.line.receipt_path])
+    const res = await saved([id]) ? await patchRes(id, { receipt: null, receipt_seen: seen }) : null
+    if (res?.ok) {
+      const { back } = await res.json().catch(() => ({})) as { back?: unknown }
+      setSelection(s => without(s, [id]))
+      if (typeof back === 'string') toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
+      onReceiptBack(id)
       await onChanged()
     }
     setBusy(false)
@@ -1107,6 +1136,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23: a drop's run is over — the lines its PDFs were attached to count as read on this visit (asked
   // about again by the effect above, once their answer is outdated), then the lines are read again
   const dropDone = useCallback(async (attached: string[]) => {
+    setSelection(s => without(s, attached))
     for (const id of attached) readThisVisit.current.add(id)
     if (!alive.current.signal.aborted) await onChanged()
   }, [onChanged])
@@ -1396,19 +1426,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     })()
 
     const splits = review.lines ?? []
-    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, { ...review, lines: next })
+    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, reviewWithSplit(review, next))
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
-    // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF not
-    // read yet, or whose read failed; shown while it reads)
+    // D23: a Beleg by hand, what Mado read of it, and whether „Beleg lesen“ can read it (a PDF or a
+    // photo not read yet, or whose read failed; shown while it reads). A photo from before Mado read
+    // them (Job 2) is one not read yet; on a credit, or of another kind (HEIC), Mado never reads it
+    const readDue = handReadable(v) && !!gmail?.reader && v.line.status === 'open' && !p.pendingLine
     const hand = handReceipt(v.line)
     const handRead = hand ? handReadOf(v.line) : null
     const handTag = !hand ? null
-      : handRead ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
-      : !handPdfLike(v.line) ? t('expenses.receiptPhoto') : null
-    const canRead = handReadable(v) && !!gmail?.reader
-      && v.line.status === 'open' && !p.pendingLine && (!!reading[v.line.id] || !locked)
+      : handRead && !(handRead.unread === 'not_pdf' && handReadable(v)) ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
+      : !handPdfLike(v.line) ? t(readDue ? 'expenses.receiptPhoto' : 'expenses.receiptPhotoUnread') : null
+    const canRead = readDue && (!!reading[v.line.id] || !locked)
 
     // 0. The bank's line, and whether the owner's edits are saved
     const meta = (
@@ -1494,12 +1525,30 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const skipButton = (
       <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => void setStatus(p, 'skipped')}>{t('expenses.skip')}</Button>
     )
+    // „Speisen 10 % 27,50“; the tip without its 0 %
+    const splitLineText = (l: BankLineSplit) => [
+      l.label, l.label === TIP_LINE ? null : `${plainNumber(l.vat_percent)} %`, plainNumber(l.amount_gross, 2),
+    ].filter(Boolean).join(' ')
     // The UID's Vorsteuerkonto by name („„IG Erwerb …“ braucht sie“)
     const vatinAccount = lists?.purchasetax_accounts?.find(a => a.id === Number(payload.amounts[0]?.purchasetaxaccount))?.name ?? null
 
     // 2. „Zu tun“: each item and its fix
     const todoItem = (item: TodoItem): React.ReactNode => {
       switch (item.kind) {
+        case 'photoSplit': {
+          const split = item.split
+          return split.kind === 'offer' ? (
+            <>
+              {/* one line per rate may be long: it wraps, on a desktop too */}
+              <div>
+                <Button type="button" size="sm" disabled={locked} className="h-auto min-h-7 max-w-full py-1 text-left whitespace-normal" onClick={() => bookAsRead(p)}>
+                  {t('expenses.photo.book', { lines: split.lines.map(splitLineText).join(' · ') })}
+                </Button>
+              </div>
+              {split.tipFrom === 'debit' && <p className="text-neutral-600 dark:text-neutral-300">{t('expenses.photo.tipFromDebit')}</p>}
+            </>
+          ) : <p className="break-words">{t(`expenses.photo.refused.${split.why}`, { receipt: money(split.receipt ?? 0), debit: money(split.debit) })}</p>
+        }
         case 'attachLater': return (
           <>
             <p>{t('expenses.todo.attachLater', { id: item.bookingId })}</p>
@@ -1732,7 +1781,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                         <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
                         <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
                       </label>
-                      {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? { ...x, vat_percent: Number(value) } : x))), t('expenses.rate'), locked)}
+                      {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? lineAtRate(x, Number(value), lists, Number(payload.amounts[0]?.costaccount) || 0) : x))), t('expenses.rate'), locked)}
                       <button type="button" aria-label={t('common.remove')} disabled={locked} onClick={() => setSplits(splits.length > 2 ? splits.filter((_, k) => k !== i) : [])} className="h-9 w-9 flex items-center justify-center rounded-md text-neutral-500 hover:text-red-600 disabled:opacity-40">
                         <Trash2 size={14} />
                       </button>
@@ -2045,7 +2094,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   function notes(p: Prepared, { todo }: { todo: readonly TodoItem[] }) {
     const { v, row, dup, problems, refund } = p
     const has = (kind: TodoItem['kind']) => todo.some(x => x.kind === kind)
-    const said = new Set(todo.flatMap(x => (x.kind === 'reviewNote' ? [x.note] : x.kind === 'receipt' && x.gmail ? [x.gmail] : [])))
+    const said = new Set<string | null>(todo.flatMap(x =>
+      (x.kind === 'reviewNote' ? [x.note] : x.kind === 'receipt' && x.gmail ? [x.gmail] : x.kind === 'photoSplit' ? [noteOfSplit(x.split)] : [])))
     const inTodo = new Set(todo.flatMap(x => (x.kind === 'problem' ? [x.problem] : [])))
     const dupInTodo = todo.some(x => x.kind === 'dup' && x.dup.id === dup?.id)
     const out: { text: string; tone: 'warn' | 'error' | 'info' }[] = []
@@ -2164,7 +2214,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23 review: also without the reader — the inbox's PDFs are listed to discard (none: nothing shown)
   const drop = kind === 'expense' && (
     <div className="px-4 sm:px-6 empty:hidden">
-      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone}
+      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone} inboxChanges={inboxChanges}
         amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact level={lines.length ? 4 : 3} />
     </div>
   )

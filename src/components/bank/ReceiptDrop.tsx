@@ -1,29 +1,36 @@
 'use client'
 
-// D23: „Belege ablegen“ on „Kontoauszug“ → Ausgaben: several PDFs at once, dragged here or chosen.
-// Each goes into the private bucket's inbox, then the drop route reads it and attaches it to the
-// debit it belongs to (lib/expenses/receipt-drop.ts), two at a time; a PDF whose line changed
-// meanwhile is sent once more. What is not attached is listed with why and the debits it may
-// belong to („Zu …“, „Verwerfen“); several invoices of one debit are said as its parts. PDFs an
-// earlier visit left in the inbox are listed again („Erneut zuordnen“) — and, without the reader
-// or the switch-over date, still listed to discard. While PDFs are being assigned, „N buchen“
-// waits (onRunning); the lines are read again after each run (onDone). `compact`: the strip at the
-// top of „Braucht dich“ — one line, the long hint and the Amazon text as its titles.
+// D23: „Belege ablegen“ on „Kontoauszug“ → Ausgaben: several PDFs or photos (JPEG, PNG; Job 2) at
+// once, dragged here or chosen. Each goes into the private bucket's inbox, then the drop route reads
+// it and attaches it to the debit it belongs to (lib/expenses/receipt-drop.ts), two at a time; one
+// whose line changed meanwhile is sent once more. What is not attached is listed with why and the
+// debits it may belong to („Zu …“, „Verwerfen“); several invoices of one debit are said as its
+// parts. Files an earlier visit left in the inbox are listed again („Erneut zuordnen“) — and,
+// without the reader or the switch-over date, still listed to discard; so is a Beleg removed from
+// its line. „Verwerfen“ asks first: what lies here may be the only copy. While they are being
+// assigned, „N buchen“ waits (onRunning); the lines are read again after each run (onDone).
+// `compact`: the strip at the top of „Braucht dich“ — one line, the long hint and the Amazon text as
+// its titles.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { FileUp, Loader2, Paperclip, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
+import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
+
+// `n`: how many Belege were removed from their lines on this visit, `lineId`: the last one's
+export type InboxChanges = { n: number; lineId: string | null }
 
 interface Props {
-  // Whether Claude can read PDFs (ANTHROPIC_API_KEY): without it nothing is dropped — the inbox's
-  // PDFs are still listed, to discard (D23 review)
+  // Whether Claude can read PDFs and photos (ANTHROPIC_API_KEY): without it nothing is dropped — what
+  // is in the inbox is still listed, to discard (D23 review)
   reader: boolean
   // The switch-over date: without it nothing is matched (the drop route's 409)
   switchFrom: string | null
@@ -34,6 +41,9 @@ interface Props {
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
+  // Counts up when a Beleg was removed from a line: the inbox is listed again, and no result here
+  // says any more that a file is attached to it
+  inboxChanges: InboxChanges
   // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
   // reader or the switch-over date stay as they are)
   compact?: boolean
@@ -77,8 +87,10 @@ const REASON_KEY: Partial<Record<DropOpen['reason'], DictKey>> = {
   unreadable: 'expenses.drop.reason.unreadable',
   not_pdf: 'expenses.drop.reason.notPdf',
   too_large: 'expenses.drop.reason.tooLarge',
+  image_too_large: 'expenses.drop.reason.imageTooLarge',
   pages: 'expenses.drop.reason.pages',
   changed: 'expenses.drop.reason.changed',
+  removed: 'expenses.drop.reason.removed',
 }
 // The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice);
 // D23 review: 'taken' too — once the line's Beleg is removed, its booking failed or it is open again
@@ -103,7 +115,7 @@ async function failText(t: TFn, res: Response | null): Promise<string> {
   return apiErrorMessage(t, body)
 }
 
-export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, compact = false, level = 3 }: Props) {
+export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, inboxChanges, compact = false, level = 3 }: Props) {
   const { t } = useT()
   const [items, setItems] = useState<Item[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -111,11 +123,13 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   const [over, setOver] = useState(false)
   // The inbox's PDFs (paths), as last listed
   const [inbox, setInbox] = useState<string[]>([])
+  // The file „Verwerfen“ asks about
+  const [discarding, setDiscarding] = useState<{ path: string; name: string; key?: string } | null>(null)
   const runningRef = useRef(false)
 
   const update = (key: string, patch: Partial<Item>) => setItems(list => list.map(i => (i.key === key ? { ...i, ...patch } : i)))
 
-  // The inbox, its reads (sidecars) left out: on mount and after each run
+  // The inbox, its reads (sidecars) left out: on mount, after each run and once a Beleg came back
   const listInbox = useCallback(async () => {
     const paths = await inboxPaths()
     if (paths) setInbox(paths)
@@ -124,9 +138,12 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   // always be discarded
   useEffect(() => {
     let live = true
-    void inboxPaths().then(paths => { if (live && paths) setInbox(paths) })
+    void inboxPaths().then(paths => {
+      setItems(list => list.filter(i => !(i.result?.status === 'attached' && i.result.line_id === inboxChanges.lineId)))
+      if (live && paths) setInbox(paths)
+    })
     return () => { live = false }
-  }, [])
+  }, [inboxChanges])
 
   // One PDF to the drop route; an answer of a line changed meanwhile is asked once more
   type Posted = { result: DropResponse } | { error: string }
@@ -184,30 +201,33 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     }
   }
 
-  // Dropped or chosen: PDFs up to 10 MB, at most 30; each uploaded under a name of its own, then sent
+  // Dropped or chosen: PDFs up to 10 MB and photos, at most 30; each uploaded under a name of its
+  // own (a photo too large for the reader made smaller first), then sent
   async function take(files: File[]) {
     if (disabled || runningRef.current || !files.length) return
-    const { take: pdfs, refused, tooMany } = dropFiles(files)
+    const { take: taken, refused, tooMany } = dropFiles(files)
     if (tooMany) {
       toast.error(t('expenses.drop.tooMany', { max: DROP_MAX_FILES }))
       return
     }
     const fresh: Item[] = [
-      ...pdfs.map(f => ({ key: randomHex(8), name: f.name, path: null, busy: true, result: null, error: null })),
+      ...taken.map(f => ({ key: randomHex(8), name: f.name, path: null, busy: true, result: null, error: null })),
       ...refused.map(r => ({ key: randomHex(8), name: r.name, path: null, busy: false, result: null, error: null, refused: r.reason })),
     ]
     setItems(list => [...fresh, ...list])
     const bucket = createClient().storage.from(BUCKET)
-    await inTurn(pdfs.map((file, k) => ({
+    await inTurn(taken.map((picked, k) => ({
       go: async () => {
         const key = fresh[k].key
+        const { file, failed } = await prepareReceiptFile(picked)
         const path = inboxPath(file.name, randomHex(8))
-        const { error } = await bucket.upload(path, file, { upsert: false, contentType: 'application/pdf' })
+        const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || 'application/pdf' })
         if (error) {
           update(key, { busy: false, error: t('expenses.receiptFailed', { error: error.message }) })
           return null
         }
         update(key, { path })
+        if (failed) toast.warning(t('expenses.receiptShrinkFailed'), { id: 'receipt-shrink' })
         return send(key, { path, name: file.name })
       },
     })))
@@ -225,7 +245,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
     setItems(list => [...fresh, ...list])
     void inTurn(fresh.map(item => ({ go: () => send(item.key, { path: item.path }) })))
   }
-  // „Verwerfen“: the PDF and its read leave the inbox
+  // „Verwerfen“, confirmed: the PDF and its read leave the inbox
   async function discard(path: string, key?: string) {
     if (key) update(key, { busy: true })
     const out = await post({ path, discard: true })
@@ -260,13 +280,28 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
         {leftovers.map(path => (
           <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
             <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => void discard(path)}>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
               <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
             </Button>
           </li>
         ))}
       </ul>
     </div>
+  )
+
+  const discardDialog = (
+    <ConfirmDialog
+      open={!!discarding}
+      title={t('expenses.drop.discardTitle')}
+      description={discarding ? t('expenses.drop.discardText', { file: discarding.name }) : ''}
+      confirmLabel={t('expenses.drop.discard')}
+      destructive
+      onConfirm={() => {
+        if (discarding) void discard(discarding.path, discarding.key)
+        setDiscarding(null)
+      }}
+      onCancel={() => setDiscarding(null)}
+    />
   )
 
   const Title = level === 4 ? 'h4' : 'h3'
@@ -276,6 +311,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
       <div className="rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-600 p-4 space-y-1">
         {title}
         {leftoverList}
+        {discardDialog}
       </div>
     ) : null
   }
@@ -287,15 +323,16 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
           {t('expenses.drop.noSwitch')} <Link href="/settings/rules" className="underline underline-offset-2">{t('statement.rulesLink')}</Link>
         </p>
         {leftoverList}
+        {discardDialog}
       </div>
     )
   }
 
-  // „PDFs auswählen“ and the progress: in the box, or at the end of the strip's line (compact)
+  // „Belege auswählen“ and the progress: in the box, or at the end of the strip's line (compact)
   const choose = (
     <label className={`inline-flex ${compact ? 'min-h-11 sm:min-h-9 ml-auto' : 'min-h-11'} items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 text-sm font-medium focus-within:ring-3 focus-within:ring-ring/50 focus-within:border-ring ${busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}>
       <FileUp size={16} aria-hidden /> {t('expenses.drop.choose')}
-      <input type="file" multiple accept=".pdf,application/pdf" className="sr-only" disabled={busy}
+      <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only" disabled={busy}
         onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void take(files) }} />
     </label>
   )
@@ -325,8 +362,9 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
       }}
     >
       {compact ? (
-        // One line: 📎 „Belege ablegen“ — on a pointer device „PDFs hierher ziehen oder“ — the
-        // progress and „PDFs auswählen“ on the right; the hint as its tooltip (not the results' under it)
+        // One line: 📎 „Belege ablegen“ — on a pointer device „PDFs oder Fotos hierher ziehen oder“ —
+        // the progress and „Belege auswählen“ on the right; the hint as its tooltip (not the results'
+        // under it)
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={t('expenses.drop.hint')}>
           <Paperclip size={14} aria-hidden className="shrink-0 text-neutral-500 dark:text-neutral-400" />
           {title}
@@ -397,7 +435,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
                         <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
                       </Button>
                     )}
-                    <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9" onClick={() => void discard(item.path!, item.key)}>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9" onClick={() => setDiscarding({ path: item.path!, name: item.name, key: item.key })}>
                       <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
                     </Button>
                   </span>
@@ -409,6 +447,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
       )}
 
       {leftoverList}
+      {discardDialog}
     </div>
   )
 }

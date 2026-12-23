@@ -350,7 +350,8 @@ directly):
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
   UID, country, split lines — each booked at the row's BA Betrag and BA USt, a restaurant's at
   50 / 100). A Beleg can be uploaded per line (private `receipts` bucket) and is attached to the
-  booking. „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
+  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“.
+  „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
 
@@ -386,7 +387,7 @@ Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`)
   again).
 - **Read:** Claude Opus 5.6 reads at most four of the PDFs found (total, amount due, invoice number
   and date, the seller's UID, what the document is). The PDFs go to Anthropic's API, as do PDFs
-  uploaded on a line or dropped (D23, below).
+  and photos uploaded on a line or dropped (D23, below).
 - **Attached only when proven:** its total is the debit (gross, net of SPESEN, the amount due, or
   the foreign total on the card stamp), it carries no other line's invoice number, and it is no
   credit note, order confirmation or reminder. One attached without that proof shows „Beleg
@@ -509,21 +510,63 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - Claude's suggestion then reads its text. A suggestion given before goes „veraltet“, and the
       page asks again (from the switch-over date on) unless you decided the line yourself.
     - An invoice number is kept only if the PDF prints it whole.
-    - A photo is kept but not read. „Beleg lesen“ reads a PDF uploaded earlier. A line booked on a
-      Privatentnahme is not read by itself.
+    - „Beleg lesen“ reads a PDF or photo uploaded earlier. A line booked on a Privatentnahme is not
+      read by itself.
     - If the total is not the debit, or the PDF is a credit note or no invoice, the line says so,
       and a Buchungsregel's „Bereit“ becomes „Prüfen“.
-  - **„Belege ablegen“ takes up to 30 PDFs at once.**
+  - **A photo (JPEG, PNG) is read too:** also its VAT rates, the tip, what was charged, whether it
+    is a restaurant, a car cost or only a card slip. HEIC, WebP and GIF are kept, not read. A photo
+    over 3.7 MB, too large for the reader, is made smaller in the browser before the upload; if that
+    fails, the original is kept, not read. So is a picture over 8000 px long or wide.
+    - A Buchungsregel's row with a photo is „Bereit“ only if the photo shows nothing but the rule's
+      rate and its total is the debit. Several rates, a tip (also one only the debit shows, up to
+      25 % above a restaurant's bill), a rate not read (or rates that don't add up to the bill),
+      only a card slip or a photo not read: „Prüfen“. A rate printed with 0,00 is none. If the
+      total can't be read, the rates must add up to the debit.
+    - If the rule reclaims Austrian VAT, a bill that shows no VAT rate or comes from abroad is
+      „Prüfen“ too, and the line says so. A reverse-charge rule fits a bill with no VAT or 0 %.
+      A line that waits only because no total could be read says that.
+    - **„So buchen: Speisen 10 % 27,50 · Getränke 20 % 12,50 · Trinkgeld 4,00“** books such a bill
+      as split lines: one per VAT rate on „Vorsteuer Inland“, the tip at 0 % on „Keine Vorsteuer“,
+      each with the Steuerkonto's 50 % / 100 %. The lines make up the debit exactly. Your tap ticks
+      the line; it is never ticked by itself, and while the button is there the line can't be booked
+      as one. Your own split, or a rate you set, does the same. A page opened before the photo was
+      read can't book it as one either.
+    - Correct a rate in the split, and its Vorsteuerkonto follows. Set the line's own Vorsteuerkonto,
+      and it counts for the split too; with one other than „Vorsteuer Inland“ there is no button.
+    - A tip not on the bill is the debit minus the bill („Trinkgeld = Abbuchung minus Rechnung“),
+      only in a restaurant and up to 25 %.
+    - No button, but the reason: only a card slip, a foreign bill, a car cost, bank fees in the
+      debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
+      no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
+      a paper that is no invoice gets no button: the line asks if it is the right Beleg.
+  - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is
       on it and whose amount is its total.
-    - Any other PDF is listed with the lines it may belong to, to assign („Zu …“) or discard.
-      Unassigned PDFs stay in Mado's private storage and are listed again on the page until
-      discarded, also without the PDF reader or the switch-over date.
-    - One PDF goes to one line only.
+    - Anything else is listed with the lines it may belong to, to assign („Zu …“) or discard.
+      What is unassigned stays in Mado's private storage and is listed again on the page until
+      discarded, also without the PDF reader or the switch-over date. „Verwerfen“ asks first, since
+      it deletes the file.
+    - Each goes to one line only.
     - Several invoices for one debit are said; merge them into one PDF first.
-    - While PDFs are being assigned, „N buchen“ waits.
+    - While they are being assigned, „N buchen“ waits.
     - Amazon debits without a Beleg are asked of Claude only once their Beleg is there.
+  - **A Beleg is never lost, nor on two lines by mistake:**
+    - An uploaded Beleg is claimed at once, read or not: the same photo on a second line is refused,
+      with the line that has it. Only a PDF may go to a second line (one invoice paid in two
+      debits); Mado says so when it reads it.
+    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, with what was
+      read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
+      also a credit or a debit before the switch-over date. A receipt from Gmail is only taken off
+      the line; Gmail still has it. If the storage doesn't give Mado the file, it stays in the
+      storage and only the line is freed; the server log names the line.
+    - A page opened before the line changed can't replace or remove its Beleg; it says to load the
+      page again.
+    - A split „So buchen“ made goes with its photo, unless you changed it. If the line then has
+      another Beleg, or none, and still that split, it is „Prüfen“ and says whose split it has.
+    - A line's tick goes when its Beleg by hand comes, is read or is removed: it was given for what
+      the line was before.
   - **A credit Amazon pays that names an Amazon order is a refund:** „Nicht hier buchen“, never
     „Einnahmen“, with a note to book it in Bookamat as a reduction of the expense. A credit that
     names an order but is paid by someone else is not.
@@ -535,7 +578,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
   - **No migration:** a read is kept in `bank_lines.receipt_search.hand`, and a dropped PDF's read in
-    a `.read.json` file beside it in the inbox.
+    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from in a `.data.json`
+    file there, and in `receipt_search.hand.data` once it is on a line again.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7
@@ -645,7 +689,7 @@ is blocked before it is sent.
   sentence under the drop zone says what is read where; „Datenschutz“ opens the full privacy text,
   word for word as before. What the parser could not read is one amber line („Hinweise beim Lesen
   der Datei (n)“) that opens to the list. „Belege ablegen“ is a one-line strip at the top of
-  „Braucht dich“ — „PDFs auswählen“ on the right, the long hint as its tooltip and „n
+  „Braucht dich“ — „Belege auswählen“ on the right, the long hint as its tooltip and „n
   Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
   versions without the reader or the switch-over date are as before. The page's explanations —
   what it does, from when Mado books (or, with Gmail connected, that Gmail is searched by itself

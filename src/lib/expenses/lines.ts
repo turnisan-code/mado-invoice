@@ -13,8 +13,8 @@ import {
 } from './analyse'
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './rule-match'
 import { withGmailCandidate } from './gmail-attach'
-import { handReadOf } from './receipt-state'
-import { rowWithHandRead } from './hand-receipt'
+import { handReadOf, photoLike } from './receipt-state'
+import { rowWithHandRead, rowWithOtherSplit, rowWithUnreadPhoto } from './hand-receipt'
 import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -101,6 +101,8 @@ export function lineRow(
     // D23: what Mado read of a Beleg by hand — its fields, and a note when it speaks against it
     const handRead = hand ? handReadOf(line) : null
     if (handRead) row = rowWithHandRead(row, handRead)
+    // Job 2: with a rule only — Claude's answer is „Prüfen“ by itself
+    if (row.vendor && photoLike(line)) row = rowWithUnreadPhoto(row)
     // Claude's answer once the receipt is settled (a row no rule takes), then D20's notes on a
     // Buchungsregel's row with the receipt it keeps (lib/expenses/analyse.ts) — last, so no later
     // step makes such a row „Bereit“ again
@@ -118,6 +120,9 @@ export function lineRow(
       },
     )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
+    // Job 2: „Beleg entfernen“ takes a photo's split with it (receipt-back.ts), but not one the owner
+    // changed, and a tab open since before can save it again
+    if (review.split_from && review.split_from !== handRead?.sha256) row = rowWithOtherSplit(row)
     return {
       kind: 'expense',
       row: { ...row, override, ...(review.lines?.length ? { booking_lines: review.lines } : {}), ack_duplicate_ids: ack },
