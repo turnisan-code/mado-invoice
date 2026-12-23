@@ -113,6 +113,7 @@ interface Photo {
   send: Note | null; kept: Note | null
   asked: EntryBody[]              // sent without an answer: they may be saved
   jot: Note | null                // what stands in its open form
+  way: Jot['way']                 // … and what it is once put away
   typed: EntryBody[]              // … and stood there before: another tab may have taken one for a closed page's, and sent it
   jotted: string[]                // the ids of all that stood there: the store may still have an earlier one
   last: Note | null               // the newest saved from this tab, sent or not
@@ -181,7 +182,7 @@ export function createSaves(d: SavesDeps): Saves {
     if (!p) {
       p = {
         key: path, path, takenAt: null, file: null, blob: null, made: false, bytes: null, sha256: null, tries: 0, upload: 'ok', uploading: Promise.resolve(),
-        saved: null, failed: null, gone: false, send: null, kept: null, asked: [], jot: null, typed: [], jotted: [], last: null, running: 0, turn: Promise.resolve(), next: new Map(),
+        saved: null, failed: null, gone: false, send: null, kept: null, asked: [], jot: null, way: 'send', typed: [], jotted: [], last: null, running: 0, turn: Promise.resolve(), next: new Map(),
         dropped: false, dropping: false, finished: false, disk: 'none', known: new Set(), marked: false, now: 0, written: 0, writing: Promise.resolve(),
       }
       photos.set(path, p)
@@ -575,8 +576,9 @@ export function createSaves(d: SavesDeps): Saves {
     if (p.marked && (comesBack(out) || !asked)) return 'ok'
     p.dropped = false
     void put(p)
-    // Typed and not put away: its form was closed, so as if it had been
-    if (p.jot) void saves.save(p.path, p.jot.entry, { base: p.jot.base })
+    // Typed and not put away: its form was closed, so as if it had been. Over a „Passt“ it stays a change
+    if (p.jot && p.way === 'send') void saves.save(p.path, p.jot.entry, { base: p.jot.base })
+    else if (p.jot) saves.keep(p.path, p.jot.entry, p.jot.base)
     emit()
     return out
   }
@@ -748,7 +750,8 @@ export function createSaves(d: SavesDeps): Saves {
       const entry = send ?? keep
       if (entry) {
         p.jot = note(p, entry, base, true)
-        void write(p, { note: p.jot, way: send && !p.send?.entry.confirmed && !p.saved?.confirmed ? 'send' : 'kept' })
+        p.way = send && !p.send?.entry.confirmed && !p.saved?.confirmed ? 'send' : 'kept'
+        void write(p, { note: p.jot, way: p.way })
       } else if (p.jot) {
         p.jot = null
         void write(p, null)

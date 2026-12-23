@@ -284,6 +284,14 @@ describe('„Verwerfen“', () => {
     assert.deepEqual([!!d.saves.find('P'), d.disk.get('P')?.record.discarded], [true, false])
     assert.deepEqual([d.log.at(-1), d.jots.size], ['send Anna', 0])
   })
+  test('… and a change typed over a „Passt“ this visit did not save stays one: never sent as a draft over it', async () => {
+    const d = phone(new Map(), { discard: async () => ({ error: 'x' }) })
+    await d.saves.start('a')
+    d.saves.jot('P', { keep: NOTE('', 'Berta', false).entry }, T(2)); await some()
+    assert.deepEqual(await d.saves.drop('P'), { error: 'x' }); await some()
+    assert.deepEqual([d.log, d.saves.find('P')?.sending, d.saves.find('P')?.unsent], [[], null, { entry: NOTE('', 'Berta', false).entry, base: T(2) }])
+    assert.deepEqual([d.disk.get('P')?.record.kept?.entry.with, d.jots.size], ['Berta', 0])
+  })
   test('the store gave no answer to its mark: the photo does not come back, neither closed at once nor after a return', async () => {
     for (const silent of [1, 2]) {
       const disk: Disk = new Map()
