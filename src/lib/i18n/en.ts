@@ -3801,6 +3801,7 @@ export const en = {
   // „Belege“: card receipts photographed on the phone (components/receipts)
   receipts: {
     add: 'Add photo',
+    lost: 'Last photo is missing — please take it again',
     keep: 'Keep the receipt until it says “Saved ✓”',
     signIn: 'Sign in again',
     empty: 'No photos. Booked only with the bank statement.',

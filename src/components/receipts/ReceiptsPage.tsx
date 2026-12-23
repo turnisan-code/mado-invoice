@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
 import type { ListRow } from '@/lib/expenses/receipt-list'
+import { isKept } from './page-items'
 import ReceiptSheet from './ReceiptSheet'
 import { attach, matchReceipts, photos } from './requests'
 import { isFailed, type LocalPhoto } from './saves'
@@ -87,18 +88,19 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     return (
       <li key={r.path} className="sm:flex sm:items-center">
         <button type="button" className={`${ROW} min-w-0 sm:flex-1 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none`} onClick={() => open(r.path, r.item)}>{text}{!error && more}</button>
-        {error && !signedOut && <Button type="button" variant="outline" className="mb-3 ml-4 h-11 sm:mr-3 sm:mb-0 sm:ml-0" onClick={() => photos.retry(r.path)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
+        {error && !signedOut && <Button type="button" variant="outline" className="mb-3 ml-4 h-11 sm:mr-3 sm:mb-0 sm:ml-0" onClick={() => void photos.retry(r.path)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
       </li>
     )
   }
 
-  // No longer in the inbox, with an entry only this device has: sent again it finds the photo's line
+  // No longer in the inbox, with an entry only this device has: sent again it finds the photo's line. Booked
+  // by now, it can only be let go
   const goneRow = (l: LocalPhoto) => (
     <li key={l.path} className="space-y-2 px-4 py-3">
       <p className="break-words font-medium">{receiptLine(null, l.unsent!.entry, lang) || l.unsent!.entry.with || taken(l.takenAt)}</p>
-      <p className={WARN}>{l.failed === 'busy' || l.failed === 'skipped' ? t(`receipts.notSaved.${l.failed}`) : `${t('receipts.gone')} · ${t('receipts.hint.changed')}`}</p>
+      <p className={WARN}>{l.failed === 'busy' || l.failed === 'skipped' || l.failed === 'booked' ? t(`receipts.notSaved.${l.failed}`) : `${t('receipts.gone')} · ${t('receipts.hint.changed')}`}</p>
       <div className="flex flex-wrap gap-2">
-        {l.failed && <Button type="button" variant="outline" className="h-11" disabled={l.saving} onClick={() => void photos.save(l.path, l.unsent!.entry, { base: l.unsent!.base }).then(heard)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
+        {l.failed && l.failed !== 'booked' && !isKept(l) && <Button type="button" variant="outline" className="h-11" disabled={l.saving} onClick={() => void photos.retry(l.path).then(out => out && heard(out))}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
         <Button type="button" variant="ghost" className="h-11" disabled={l.saving} onClick={() => photos.keep(l.path, null)}>{t('expenses.drop.discard')}</Button>
       </div>
     </li>

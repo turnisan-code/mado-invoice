@@ -22,6 +22,11 @@ export type Inbox = { items: InboxPhoto[]; newest_booked_on: string | null; swit
 const REQUEST_MS = 70_000
 // A reading whose answer never came may still be running that long, and each costs money
 const READ_MS = 60_000
+// Neither ends by itself when iOS put the page to sleep in between, and the next photo waits for it
+const DRAW_MS = 30_000, UPLOAD_MS = 180_000
+
+const pause = (ms: number) => new Promise<void>(done => { setTimeout(done, ms) })
+const within = <T, L>(work: Promise<T>, ms: number, late: L): Promise<T | L> => Promise.race([work, pause(ms).then(() => late)])
 
 let t: TFn
 /** The language failures are said in. */
@@ -81,14 +86,17 @@ export const device = {
 
 export const photos = createSaves({
   // One the browser can't show goes up as it is: it is entered by hand then
-  prepare: async file => await uprightPhoto(file) ?? (await prepareReceiptFile(file)).file,
+  prepare: file => within(uprightPhoto(file).then(async blob => blob ?? (await prepareReceiptFile(file)).file), DRAW_MS, file),
   hash: sha256Hex,
-  upload: (path, blob) => uploadPhoto(createClient(), path, blob),
+  upload: (path, blob) => within(uploadPhoto(createClient(), path, blob), UPLOAD_MS, 'offline' as const),
   send,
   discard: async (path): Promise<Sent> => {
     const out = await call('/api/bank-lines/drop', { path, discard: true })
     return out.ok ? 'ok' : out.failed
   },
+  // The same photo again stays a second receipt: its form is open, and knows nothing of the first one's entry
+  twin: () => false,
+  wait: pause,
   uploaded: path => { if (hasReader) queue.ask(path) },
   changed,
 })

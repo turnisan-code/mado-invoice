@@ -137,6 +137,30 @@ describe('ReceiptsPage', () => {
     assert.doesNotMatch(hook, /\bmatchReceipts\b|import \{[^}]*\battach\b/)
     assert.match(page, /useReceipts\(\{ owner, attach: choose \}\)/)
   })
+  test('an entry on its way, or not sent yet, counts as saved: put away over a „Passt“ that waits, a change is only kept', () => {
+    assert.match(hook, /const onWay = openLocal\?\.sending\?\.entry \?\? null\s+const left = sheet \? putAway\(sheet\.form, onWay \?\? saved\)/)
+  })
+  test('„Zurücksetzen“ and a change typed back leave what goes by itself alone', () => {
+    assert.match(hook, /onUndo: left\.keep \|\| \(openLocal && isKept\(openLocal\)\) \? \(\) => \{ photos\.undo\(now\); /)
+    assert.match(hook, /else if \(form\.dirty\) photos\.undo\(now\)/)
+  })
+  test('the browser asks before a tab is closed that has what is safe nowhere else', () => {
+    assert.match(hook, /const holds = local\.some\(l => !l\.safe\)/)
+  })
+  test('„Erneut versuchen“ of a photo no longer there sends the entry that waits, never a change; not once it is booked', () => {
+    assert.match(page, /\{l\.failed && l\.failed !== 'booked' && !isKept\(l\) && <Button/)
+    const row = page.slice(page.indexOf('const goneRow'))
+    assert.match(row, /photos\.retry\(l\.path\)/)
+    assert.doesNotMatch(row, /photos\.save\(/)
+  })
+  test('an upload or a photo being drawn that never ends does not hold up the next one', () => {
+    const requests = read('requests.ts')
+    assert.match(requests, /prepare: file => within\([\s\S]*?, DRAW_MS, file\)/)
+    assert.match(requests, /upload: \(path, blob\) => within\([\s\S]*?, UPLOAD_MS, 'offline' as const\)/)
+  })
+  test('the photo missing on the phone is said in words, never as a code', () => {
+    assert.match(hook, /error === LOST\.error \? t\('receipts\.lost'\)/)
+  })
   test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {
     const at = page.indexOf('if (r.item?.load_failed) return')
     assert.ok(at > 0 && at < page.indexOf('onClick={() => open(r.path, r.item)}'))

@@ -3800,6 +3800,7 @@ export const de = {
   // „Belege“: card receipts photographed on the phone (components/receipts)
   receipts: {
     add: 'Foto hinzufügen',
+    lost: 'Letztes Foto fehlt — bitte nochmals aufnehmen',
     keep: 'Beleg behalten, bis „Gespeichert ✓“ steht',
     signIn: 'Neu anmelden',
     empty: 'Keine Fotos. Gebucht wird erst mit dem Kontoauszug.',

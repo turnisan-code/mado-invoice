@@ -19,10 +19,10 @@ import { putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, ty
 import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
-import { neverRead, pageItems } from './page-items'
+import { isChanged, isKept, neverRead, pageItems } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
 import { device, listInbox, photos, reads, session, speak, type Inbox } from './requests'
-import { isDone, isFailed, type LocalPhoto, type Saved } from './saves'
+import { isDone, isFailed, LOST, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
 type Sheet = {
@@ -125,7 +125,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   }
 
   // Closing the tab now would lose a photo or an entry: the browser asks
-  const holds = local.some(l => l.upload !== 'ok' || l.unsent)
+  const holds = local.some(l => !l.safe)
   useEffect(() => {
     if (!holds) return
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
@@ -168,7 +168,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   }
 
   // An entry still on its way, or sent in vain, counts as saved: a draft never goes after a „Passt“
-  const onWay = openLocal?.unsent && (openLocal.saving || openLocal.failed) ? openLocal.unsent.entry : null
+  const onWay = openLocal?.sending?.entry ?? null
   const left = sheet ? putAway(sheet.form, onWay ?? saved) : {}
 
   // Put away without „Passt“: a draft; a change to a confirmed entry only stays on this device
@@ -178,7 +178,8 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     const { send, keep } = left
     if (send) void photos.save(now, send, { base: form.baseAt, sha256: item?.sha256, keepalive }).then(heard)
     else if (keep) photos.keep(now, keep, form.baseAt)
-    else if (!onWay) photos.keep(now, null)
+    // Typed back: what goes by itself stays. Nothing typed at all: a change may have come from another tab
+    else if (form.dirty) photos.undo(now)
   }
   const leave = useRef(away)
   const shown = useRef(sheet)
@@ -252,7 +253,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     const { form, path } = sheet
     works(path, true)
     const send = left.send ?? onWay
-    const saved: Saved | null = send ? await photos.save(now, send, { base: left.send ? form.baseAt : openLocal!.unsent!.base, sha256: item?.sha256 }) : null
+    const saved: Saved | null = send ? await photos.save(now, send, { base: left.send ? form.baseAt : openLocal!.sending!.base, sha256: item?.sha256 }) : null
     if (saved && !isDone(saved)) {
       if (!alive.current) return
       works(path, false)
@@ -289,22 +290,29 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     <a href="/login?next=/receipts" target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
   ) : null
 
-  const uploadError = (l: LocalPhoto | null) => (l && isFailed(l.upload) ? (typeof l.upload === 'object' ? t('expenses.receiptFailed', { error: l.upload.error }) : words(l.upload)) : null)
+  const uploadError = (l: LocalPhoto | null) => {
+    if (!l || !isFailed(l.upload)) return null
+    if (typeof l.upload !== 'object') return words(l.upload)
+    const { error } = l.upload
+    return error === LOST.error ? t('receipts.lost') : error === UNREAD.error ? t('receipts.loadFailed') : t('expenses.receiptFailed', { error })
+  }
 
-  const onDevice = !!openLocal?.unsent && !openLocal.saving
+  const changed = !!openLocal && isChanged(openLocal)
   const shows: (ReceiptSheetProps & { key: string }) | null = sheet && now ? {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
     reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true))),
-    hint: openRow?.hint ?? (onDevice ? 'changed' : null), changed: !!left.keep,
+    hint: openRow?.hint ?? (changed ? 'changed' : null), changed: !!left.keep,
     failed: uploadError(openLocal), notRead: notRead(now), signIn,
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
     onSubmit: () => void save(toEntry(sheet.form, true), sheet.form.baseAt),
     onClose: () => { away(); close() },
     onDiscard: () => void discard(now),
-    onUndo: left.keep || (onDevice && saved?.confirmed) ? () => { photos.keep(now, null); setSheet({ ...sheet, form: startForm(item, clock()) }) } : undefined,
+    // Back to what is confirmed: a change goes first; without one, an entry not saved gives way to the server's
+    onUndo: left.keep || (openLocal && isKept(openLocal)) ? () => { photos.undo(now); open(sheet.path, item) }
+      : changed && saved?.confirmed ? () => { photos.keep(now, null); open(sheet.path, item) } : undefined,
     onReadAgain: item && !item.line && (data?.reader ?? true) ? () => reads.ask(now, true) : undefined,
-    onRetry: () => photos.retry(now),
+    onRetry: () => void photos.retry(now),
     lineIds: openRow?.lineIds ?? [], near: openRow?.near ?? [], lines: match?.lines ?? {}, onPick: id => void pick(id),
   } : null
 
