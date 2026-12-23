@@ -67,9 +67,10 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     waiters.current.push(resolve)
     setReloads(r => r + 1)
   }), [])
-  // Belege removed from a line, of either list: „Belege ablegen“ lists its inbox again
+  // Belege removed from a line, of either list, or (null) gone from the inbox to their lines by
+  // themselves: „Belege ablegen“ lists its inbox again
   const [inboxChanges, setInboxChanges] = useState<InboxChanges>({ n: 0, lineId: null })
-  const receiptBack = useCallback((lineId: string) => setInboxChanges(c => ({ n: c.n + 1, lineId })), [])
+  const receiptBack = useCallback((lineId: string | null) => setInboxChanges(c => ({ n: c.n + 1, lineId })), [])
 
   useEffect(() => {
     if (!bookamatConfigured) return

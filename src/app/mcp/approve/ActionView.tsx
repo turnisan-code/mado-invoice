@@ -151,6 +151,8 @@ function sourceText(source: Obj, t: TFn, lang: UiLang): string {
       const about = [text(source.model), source.at ? formatDate(text(source.at).slice(0, 10), lang) : ''].filter(Boolean).join(', ')
       return `${t('mcp.approve.expenses.sourceAi')}${about ? ` (${about})` : ''}${source.reasoning ? `: ${text(source.reasoning)}` : ''}`
     }
+    case 'phone':
+      return t('mcp.approve.expenses.sourcePhone')
     default:
       return t('mcp.approve.expenses.sourceOwner')
   }

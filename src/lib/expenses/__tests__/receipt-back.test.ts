@@ -131,6 +131,8 @@ function setup(lines: StoredLine[] = LINES()) {
         await save(path, bytes, contentType)
       },
       remove,
+      stat: async path => (world.files.has(path) ? { added: null } : null),
+      list: async () => [...world.files.keys()].filter(dropPathOk).map(path => ({ path, added: null })),
     },
     storage: { upload: save, remove },
   }
@@ -451,6 +453,28 @@ describe('what travels with a Beleg (`<path>.data.json`)', () => {
       console.error = quiet
     }
   })
+  test('what is written again is never taken from a cache; whether a photo is there: a failure is no „gone“', async () => {
+    const calls: unknown[][] = []
+    const call = (name: string, r: unknown) => async (...args: unknown[]) => { calls.push([name, ...args]); return r }
+    const bucket = (o: Record<string, unknown>) => bucketInbox({ storage: { from: () => o } } as unknown as SupabaseClient)
+    const kept = bucket({ download: call('download', { data: new Blob(['{}']), error: null }), upload: call('upload', { error: null }) })
+    await kept.loadText('inbox/x.data.json')
+    await kept.loadText('inbox/x.data.json')
+    await kept.saveJson('inbox/x.data.json', {})
+    const [one, two] = calls.map(c => (c[2] as { cacheNonce?: string }).cacheNonce)
+    assert.ok(one && two && one !== two)
+    assert.equal((calls[2][3] as { cacheControl: string }).cacheControl, '0')
+
+    const info = (r: unknown) => bucket({ info: async () => r }).stat('inbox/x')
+    assert.deepEqual(await info({ data: { createdAt: '2026-11-19T13:30:00Z' }, error: null }), { added: '2026-11-19T13:30:00Z' })
+    assert.equal(await info({ data: null, error: Object.assign(new Error('Object not found'), { status: 400, statusCode: '404' }) }), null)
+    await assert.rejects(info({ data: null, error: Object.assign(new Error('x'), { status: 503, statusCode: '503' }) }), refusal('receipt_load_failed', 503))
+
+    const list = (r: unknown) => bucket({ list: async () => r }).list()
+    assert.deepEqual(await list({ data: [{ name: '0123456789abcdef-foto-karte.jpg', created_at: 'a' }, { name: '0123456789abcdef-foto-karte.jpg.data.json', created_at: 'b' }], error: null }),
+      [{ path: 'inbox/0123456789abcdef-foto-karte.jpg', added: 'a' }])
+    await assert.rejects(list({ data: null, error: { message: 'down' } }), refusal('receipt_load_failed', 503))
+  })
 })
 
 describe('the page and the route', () => {
@@ -472,7 +496,7 @@ describe('the page and the route', () => {
     const statement = src('components', 'bank', 'StatementPage.tsx')
     // both lists: a credit's Beleg goes back into the inbox the debits' list shows
     assert.equal(statement.split('onReceiptBack={receiptBack} inboxChanges={inboxChanges}').length - 1, 2)
-    assert.match(statement, /const receiptBack = useCallback\(\(lineId: string\) => setInboxChanges\(c => \(\{ n: c\.n \+ 1, lineId \}\)\), \[\]\)/)
+    assert.match(statement, /const receiptBack = useCallback\(\(lineId: string \| null\) => setInboxChanges\(c => \(\{ n: c\.n \+ 1, lineId \}\)\), \[\]\)/)
     // … and no result there says any more that a file is attached to that line
     assert.match(src('components', 'bank', 'ReceiptDrop.tsx'),
       /void inboxPaths\(\)\.then\(paths => \{\n\s+setItems\(list => list\.filter\(i => !\(i\.result\?\.status === 'attached' && i\.result\.line_id === inboxChanges\.lineId\)\)\)\n[^}]+\}\)\n[^\n]+\n\s+\}, \[inboxChanges\]\)\n/)
@@ -491,7 +515,7 @@ describe('the page and the route', () => {
     assert.match(tap, /setReview\(id, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, split_from: p\.photoSplit\.sha256, split_edited: undefined \}\)\n\s+tickLines\(true, \[p\.v\]\)/)
     assert.match(page, /onClick=\{\(\) => bookAsRead\(p\)\}/)
     // the one place the editor changes a split
-    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, reviewWithSplit\(review, next\)\)/)
+    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, splitOnLine\(p\.typed, p\.prepared, ov\.tax_percent, next\)\)/)
     assert.equal(page.match(/setReview\([^\n]*\blines\b/g)?.length, 1)
     assert.match(page, /rateSelect\(s\.vat_percent, [^\n]+ \? lineAtRate\(x, Number\(value\), lists, Number\(payload\.amounts\[0\]\?\.costaccount\) \|\| 0\) : x\)/)
     assert.match(page, /const setOverride = \([^\n]+\n\s+setReview\(p\.v\.line\.id, reviewWithField\(p\.typed, key, value\)\)/)

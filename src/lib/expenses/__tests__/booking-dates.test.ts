@@ -1,7 +1,7 @@
 import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingDateOf, cardForeignAmount, deDate, defaultBookingDate, fifteenDayHint, fifteenDayLoose, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
+import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, cardMoment, cardTime, deDate, defaultBookingDate, fifteenDayHint, fifteenDayLoose, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
 import { parseEasybankCsv } from '../csv-parser'
 import type { BookamatAccount } from '@/lib/expenses/types'
 
@@ -407,5 +407,34 @@ describe('viennaDate — the calendar day in Vienna (moved here from receipt-yea
   })
   test('an invalid date throws', () => {
     assert.throws(() => viennaDate(new Date('kein Datum')))
+  })
+})
+
+describe('cardDay and cardAbroad — a card receipt\'s debit', () => {
+  test('the stamp\'s day, not the bank\'s, also across the year', () => {
+    assert.equal(cardDay(cardRow('POS          2900  D002 19.11. 14:09', '2026-11-23')), '2026-11-19')
+    assert.equal(cardDay(cardRow('POS          2900  D002 30.12. 20:15', '2027-01-04')), '2026-12-30')
+    assert.equal(cardDay(cardRow('POS          2900  D002 23.11. 08:10', '2026-11-23')), '2026-11-23')
+    // Paid online: the amount before the country's code is no day
+    assert.equal(cardDay(cardRow('E-COMM         9,57 372 D002 01.10. 20:59', '2026-10-05', undefined, 'MUSTER SOFTWARE\\\\DUBLIN')), '2026-10-01')
+  })
+  test('no card, no stamp, or none that can be read: null', () => {
+    assert.equal(cardDay(row(transferText, '2026-11-23')), null)
+    assert.equal(cardDay(row('Bezahlung Karte                              MC/900002086|SHOP EXAMPLE WIEN', '2026-11-23')), null)
+    assert.equal(cardDay(cardRow('POS          2900  D002 31.02. 14:09', '2026-11-23')), null)
+  })
+  test('the time on it, also where the bank breaks the line in it; before six it is the night', () => {
+    const at = (stamp: string) => cardRow(`POS          2900  D002 ${stamp}`, '2026-11-23')
+    assert.deepEqual([cardTime(at('19.11. 14:09')), cardMoment(at('19.11. 14:09')), cardMoment(at('19.11. 14|:09'))], ['14:09', '19.11. 14:09', '19.11. 14:09'])
+    assert.deepEqual(['00:00', '05:59', '06:00', '23:59'].map(t => cardAtNight(at(`20.11. ${t}`))), [true, true, false, false])
+    // Read from the row, not from another time in its text
+    const plain = row('Bezahlung Karte                              MC/900002086|SHOP EXAMPLE 00:10', '2026-11-23')
+    assert.deepEqual([cardTime(plain), cardMoment(plain), cardAtNight(plain)], [null, null, false])
+  })
+  test('a merchant abroad by the stamp\'s country; Austria\'s, a terminal number or a currency is none', () => {
+    assert.equal(cardAbroad(cardRow('E-COMM         9,57 372 D002 01.10. 20:59', '2026-10-02')), true)
+    assert.equal(cardAbroad(cardRow('POS        12,34 040 K002 14.03. 16:20', '2026-03-17')), false)
+    for (const stamp of ['POS          2900  D002 19.11. 14:09', 'POS 40,01 GBP K002 19.11. 14:09', 'E-COMM X7Y2Z9 K002 22.11. 10:30']) assert.equal(cardAbroad(cardRow(stamp, '2026-11-24')), false, stamp)
+    assert.equal(cardAbroad(row(transferText, '2026-11-23')), false)
   })
 })

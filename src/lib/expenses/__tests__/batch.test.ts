@@ -484,8 +484,9 @@ describe('9d: the page and the batch read the same rules (lib/expenses/line-stat
         for (const typed of typedOf(v)) {
           const now = lineOnPage(v, typed, year => (accounts as Record<number, BookamatAccounts>)[year] ?? null,
             year => (accountsErrors as Record<number, string>)[year] ? t('expenses.accountsMissing', { year, error: (accountsErrors as Record<number, string>)[year] }) : t('expenses.yearLoading', { year }))
-          // `photoSplit` is new since (Job 2): none of these lines has a photo, so there is nothing to split
-          assert.deepEqual(now, { ...pageBefore9d(v, typed, accounts, accountsErrors, t), photoSplit: null }, `${v.line.id} ${JSON.stringify(typed)}`)
+          // New since (Job 2): none of these lines has a photo, so there is nothing to split and
+          // nothing prepared on the phone — the review is the one stored; what waits for one is the page's
+          assert.deepEqual(now, { ...pageBefore9d(v, typed, accounts, accountsErrors, t), photoSplit: null, photoWaits: false, stored: now.review, prepared: null }, `${v.line.id} ${JSON.stringify(typed)}`)
           compared++
         }
       }
@@ -537,7 +538,7 @@ describe('9d: the page and the batch read the same rules (lib/expenses/line-stat
     const { byId } = await pageOf(lines)
     const open = (id: string, typed?: BankLineReview) => {
       const p = byId.get(id)!
-      return openUnsure(typed ? { ...p, typed } : p)
+      return openUnsure(typed ? { ...p, typed, review: typed } : p)
     }
     // The answer's doubts on the row
     assert.deepEqual([...(byId.get('l-doubt')!.ai?.uncertain ?? [])].sort(), ['accounts', 'ba', 'receipt_needed', 'vat_rate'])

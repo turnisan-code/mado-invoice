@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { looksBlank, prepareReceiptFile, scaleSteps, MAX_CANVAS_AREA, MAX_LONG_EDGE, MIN_SHORT_EDGE, type ImageEnv } from '../receipt-image'
+import { looksBlank, photoSteps, prepareReceiptFile, scaleSteps, uprightPhoto, MAX_CANVAS_AREA, MAX_LONG_EDGE, MIN_SHORT_EDGE, type ImageEnv } from '../receipt-image'
 import { PHOTO_MAX_BYTES } from '../limits'
 
 // prepareReceiptFile with stand-ins for the browser (an <img>, canvases, object URLs): no DOM, no
@@ -133,6 +133,33 @@ describe('prepareReceiptFile — a photo made smaller for the reader (Job 2)', (
     const gone = { name: 'd.jpg', type: 'image/jpeg', size: BIG, slice: () => ({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) }) } as unknown as File
     const out = await prepareReceiptFile(gone, fakeEnv().env)
     assert.deepEqual([out.file === gone, out.failed], [true, true])
+  })
+})
+
+describe('uprightPhoto — a receipt photographed on the phone', () => {
+  const small = fileOf(JPEG, 1_000_000, 'image.jpg', 'image/jpeg')
+  test('always redrawn, a small JPEG too: 2600 px at most, as a JPEG; all released', async () => {
+    const fake = fakeEnv({ size: [3024, 4032], blobs: [900_000] })
+    const blob = await uprightPhoto(small, fake.env)
+    assert.deepEqual([blob?.size, blob?.type, fake.blobsAsked()], [900_000, 'image/jpeg', ['toBlob image/jpeg 0.8 1950x2600']])
+    fake.released()
+  })
+  test('a long bill keeps 1000 px across, a photo smaller than that its own size; the canvas and the reader’s limits hold', () => {
+    const first = (w: number, h: number, edge = 2600) => { const s = photoSteps(w, h, edge)[0]; return `${s.width}x${s.height}` }
+    assert.deepEqual([first(1170, 5000), first(800, 3000), first(640, 480), first(3024, 4032, 2000)], ['1000x4273', '800x3000', '640x480', '1500x2000'])
+    assert.equal(first(1290, 12000), '860x8000')
+    for (const [w, h] of [[3024, 4032], [8064, 6048], [16000, 16000], [1170, 5000]]) {
+      for (const s of photoSteps(w, h, 2600)) assert.ok(s.width * s.height <= MAX_CANVAS_AREA && s.width <= w && s.height <= h, `${w}x${h}`)
+    }
+    assert.deepEqual(photoSteps(0, 100, 2600), [])
+  })
+  test('still too large for the reader: the next size', async () => {
+    const fake = fakeEnv({ size: [3024, 4032], blobs: [PHOTO_MAX_BYTES + 1, 2_000_000] })
+    assert.equal((await uprightPhoto(small, fake.env))?.size, 2_000_000)
+  })
+  test('what the browser can’t show or draw is null, never an error', async () => {
+    for (const f of [{ decode: false }, { blank: Array(5).fill(true) }, { context: false }]) assert.equal(await uprightPhoto(small, fakeEnv(f).env), null)
+    assert.equal(await uprightPhoto(small, { ...fakeEnv().env, canvas: () => { throw new Error('no canvas') } }), null)
   })
 })
 

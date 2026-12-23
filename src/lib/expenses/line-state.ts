@@ -21,6 +21,8 @@ import { blockingProblems, validatePayload, type BookingProblem } from './bookin
 import { resolveExpenseDefaults } from './row-defaults'
 import { aiAskable, aiSuggestionOf, receiptAttached, receiptNet } from './ai-page'
 import { lineSplit } from './photo-split'
+import { withReceiptData } from './receipt-data'
+import { handReadOf } from './receipt-state'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
 
@@ -45,12 +47,13 @@ export function rowWithReview(v: Pick<PageLineInput, 'kind' | 'row'>, review: Ba
 
 /**
  * The line's booking as it would be posted, and what stops it, from the review the owner set
- * (`typed`: what they typed, saved or not): what the server will store of it (an edit it would
- * refuse is `invalid` and keeps the line from being booked), the year of its Buchungsdatum and that
- * year's lists (`listsOf`; none: `listsMissing` says why, and nothing is booked), the payload and
- * its problems, a booking Bookamat has of it that the owner did not set aside, a refund, an open
- * rule choice, Claude's suggestion and its „Unsicher“ parts, whether Claude can be asked, and D15
- * (1) as the owner set the line now; what a photo of its Beleg asks (`photoSplit`, Job 2: „So
+ * (`typed`: what they typed, saved or not): what the server will store of it (`stored`; an edit it
+ * would refuse is `invalid` and keeps the line from being booked), what they prepared on the phone
+ * for its photo laid under it (`review`, never saved; `prepared`: receipt-data.ts), the year of its
+ * Buchungsdatum and that year's lists (`listsOf`; none: `listsMissing` says why, and nothing is
+ * booked), the payload and its problems, a booking Bookamat has of it that the owner did not set
+ * aside, a refund, an open rule choice, Claude's suggestion and its „Unsicher“ parts, whether Claude
+ * can be asked, and D15 (1) as the owner set the line now; what a photo of its Beleg asks (`photoSplit`, Job 2: „So
  * buchen“, or why not). Its state (`pill`); whether it can be booked (`bookable`: a line with an open
  * attempt always, as the server settles the attempt first; never as one line while „So buchen“ is
  * offered); whether the page ticks it by itself (`ticked`: „Bereit“ and bookable). `v` comes back as
@@ -61,16 +64,21 @@ export function lineOnPage<V extends PageLineInput>(
 ) {
   // What the server will store of it: the preview (and its fingerprint) is built from that; an
   // edit it would refuse is said on the line and keeps the line from being booked
-  const stored = parseReview(typed)
-  const invalid = !stored
-  const review = stored ?? typed
-  const row = rowWithReview(v, review)
-  const tx = row.transaction
+  const parsed = parseReview(typed)
+  const invalid = !parsed
+  const stored = parsed ?? typed
+  const own = rowWithReview(v, stored)
+  const tx = own.transaction
   const engineKind = v.kind === 'expense' ? 'expense' : 'income'
-  const ov = (review.override ?? {}) as Record<string, string>
   // The year of the Buchungsdatum as the owner set it: its own accounts
-  const year = Number(bookingDateOf(tx, ov, engineKind).slice(0, 4)) || v.year
+  const year = Number(bookingDateOf(tx, stored.override, engineKind).slice(0, 4)) || v.year
   const lists = listsOf(year)
+  // What the phone fills in, as the server laid it over the row (lines.ts lineRow): all below is of
+  // that review, so the page, the batch and the booking build one payload
+  const { review, prepared } = v.kind === 'expense'
+    ? withReceiptData(stored, handReadOf(v.line), own as MatchedTransaction, lists) : { review: stored, prepared: null }
+  const ov = (review.override ?? {}) as Record<string, string>
+  const row: Row = v.kind === 'expense' ? { ...own as MatchedTransaction, override: ov, booking_lines: review.lines?.length ? review.lines : undefined } : own
   const ctx = { ...payloadContext(lists), csvBankId: statementBankAccountId(lists?.bank_accounts, tx.raw?.col0) }
   const payload = v.kind === 'expense'
     ? buildExpenseBookingPayload(row as MatchedTransaction, ov, ctx)
@@ -78,14 +86,15 @@ export function lineOnPage<V extends PageLineInput>(
   const problems: BookingProblem[] = lists
     ? validatePayload(payload, engineKind, lists, { ...(v.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, engineKind) })
     : [{ message: listsMissing(year), blocking: true }]
-  const acked = new Set(review.ack_duplicate_ids ?? [])
+  const acked = new Set(stored.ack_duplicate_ids ?? [])
   const dup = row.duplicate_of && !acked.has(row.duplicate_of.id) ? row.duplicate_of : null
   const refund = v.kind === 'bank_income' ? (row as MatchedIncomeTransaction).refund ?? null : null
   const choice = v.kind === 'expense' && isOpenRuleChoice(row as MatchedTransaction) && !ownerSetRuleFields(ov)
   // PR 9c: Claude's suggestion on the row; whether Claude can be asked about the line; D15 (1) as
   // the owner set the line now — the „ohne Beleg“ box shown, the line held without a Beleg
   const ai = aiSuggestionOf(row)
-  const askable = aiAskable(v, row)
+  // Not where the phone names the Steuerkonto: its answer would not be used
+  const askable = aiAskable(v, row) && !prepared?.accountFound
   const net = v.kind === 'expense' ? receiptNet(row as MatchedTransaction, review, lists, receiptAttached(v)) : { applies: false, required: false }
   const status = (row.duplicate_of ? (row as { own_status?: string }).own_status : row.status) ?? row.status
   const pendingLine = !!v.line.bookamat_pending
@@ -97,20 +106,30 @@ export function lineOnPage<V extends PageLineInput>(
   else if (row.duplicate_check_failed) pill = 'failed'
   else if (dup) pill = dup.certain ? 'duplicate' : 'possible'
   else if (choice) pill = 'choice'
+  else if (prepared) pill = prepared.ready ? 'ready' : 'review'
   else if (status === 'ready') pill = 'ready'
   else if (status === 'no_invoice' || status === 'missing_invoice' || net.required) pill = 'receipt'
   else if (status === 'needs_review') pill = 'review'
   else pill = 'unknown'
   const blocking = blockingProblems(problems).length > 0
   const split = v.kind === 'expense' && v.line.status === 'open' && !pendingLine && !invalid && !choice
-    ? lineSplit(v.line, tx, review, payload, lists) : null
+    ? lineSplit(v.line, tx, stored, payload, lists, prepared) : null
   // A line with an open attempt can be booked again whatever it shows now: the server settles
   // the attempt before anything else
   const bookable = v.line.status === 'open'
     && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required
       && split?.kind !== 'offer'))
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
-  return { v, typed, review, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, ticked: pill === 'ready' && bookable }
+  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, photoWaits: false, ticked: pill === 'ready' && bookable }
+}
+
+/**
+ * A „Bereit“ line without a Beleg that a photo under „Belege“ may belong to (`waits`: phone-run.ts):
+ * booked now, it would go without the photo and what the owner entered for it, and a booked debit
+ * takes none. So the page doesn't tick it by itself; the owner's own tick counts.
+ */
+export function heldForPhoto<P extends { v: { line: { id: string; receipt_path: string | null } }; pill: LinePill; photoWaits: boolean; ticked: boolean }>(p: P, waits: ReadonlySet<string>): P {
+  return p.pill === 'ready' && !p.v.line.receipt_path && waits.has(p.v.line.id) ? { ...p, pill: 'review', photoWaits: true, ticked: false } : p
 }
 
 // ─── „Unsicher“ (PR 9c) ──────────────────────────────────────────────────────────
@@ -168,11 +187,11 @@ export const wholeUnsure = (ai: Suggestion | null | undefined): boolean => ai?.c
  * suggestion (a Buchungsregel's, a fixed rule's, the owner's own).
  */
 export function openUnsure(
-  p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'typed' | 'lists' | 'net' | 'ai' | 'pendingLine'>,
+  p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'typed' | 'review' | 'lists' | 'net' | 'ai' | 'pendingLine'>,
 ): { fields: string[]; receipt: boolean; whole: boolean; any: boolean } {
   const { v, row, ai } = p
   if (!ai) return { fields: [], receipt: false, whole: false, any: false }
-  const ov = (p.typed.override ?? {}) as Record<string, string>
+  const ov = (p.review.override ?? {}) as Record<string, string>
   let fields: string[]
   if (v.kind === 'expense') {
     // As the editor resolves the fields (its BA Betrag locked or not)

@@ -873,7 +873,7 @@ describe('D23: readHandReceipt — a Beleg uploaded by hand, read', () => {
   // „Beleg entfernen“ (lib/expenses/receipt-back.ts; its own test: receipt-back.test.ts)
   const remove = (s: ReturnType<typeof setup>) => removeLineReceipt(s.db.client, LINE_ID, HAND, {
     load: async () => HAND_BYTES, storage: s.storage,
-    inbox: { loadText: async () => null, saveJson: async () => {}, saveFile: async () => {}, remove: async () => {} },
+    inbox: { loadText: async () => null, saveJson: async () => {}, saveFile: async () => {}, remove: async () => {}, stat: async () => null, list: async () => [] },
   })
   test('removed or replaced: a search kept only for the read goes whole, so the line is searched by itself again; a Gmail search keeps its list, not the read', async () => {
     const s = setup({ line: handLine({ receipt_search: { ...HAND_ONLY, hand: handOf() } }), claims: [{ key: `sha:${HAND_SHA}`, bank_line_id: LINE_ID, label: '' }] })

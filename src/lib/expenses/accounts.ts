@@ -80,6 +80,16 @@ export async function readExpenseAccounts(creds: BookamatCredentials, year: numb
   }
 }
 
+// The year's Steuerkonten alone, in the same form (a receipt prepared on the phone picks one, Job 2):
+// one request instead of four
+export async function readCostAccounts(creds: BookamatCredentials, year: number, deadline?: number): Promise<BookamatAccounts> {
+  const cost = await listAll(creds, year, 'preferences/costaccounts/?group=2', deadline)
+  return {
+    year, cost_accounts: cost.map(costAccountOf).filter((x): x is BookamatAccount => !!x),
+    revenue_accounts: [], purchasetax_accounts: [], bank_accounts: [],
+  }
+}
+
 // The year's Zahlungsmittelkonten alone, with their IBAN (a receipt search's account check, PR 9b)
 export async function readBankAccounts(creds: BookamatCredentials, year: number, deadline?: number): Promise<BookamatAccount[]> {
   return (await listAll(creds, year, 'preferences/bankaccounts/', deadline)).map(bankAccountOf).filter((x): x is BookamatAccount => !!x)

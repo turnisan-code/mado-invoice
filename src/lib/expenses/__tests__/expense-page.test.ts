@@ -431,7 +431,7 @@ describe('file card, strip and help (redesign 5/5)', () => {
     assert.match(drop, /className="pointer-fine:hidden /)
     assert.match(drop, /className="whitespace-normal h-auto min-h-9 text-left"/)
     assert.match(drop, /const DROPS_AT_ONCE = 2\n/)
-    assert.match(drop, /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
+    assert.match(read('drop-text.ts'), /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
     assert.match(drop, /import \{ FileUp, Loader2, Paperclip, RotateCcw, Trash2 \} from 'lucide-react'/)
     // ExpenseLines asks for the strip, after the pinned props
     assert.match(page, /amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length : 0\} compact level=/)

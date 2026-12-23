@@ -3,11 +3,14 @@ import { NextResponse } from 'next/server'
 import { BookamatError } from '@/lib/bookamat'
 import { ReceiptError } from './receipts'
 import { ClassifyError } from './classify'
+import { EntryChanged } from './receipt-entry'
 
 // A BookamatError (or any error) as the routes answer it: what the owner can fix is a 400,
 // a booking whose fate is open a 409, Bookamat failing a 502, the database a 500. A receipt's
 // or a classification's refusal with its own code and status (the page shows its words).
 export function expenseError(err: unknown): NextResponse {
+  // Job 2: with the entry another device saved, to choose from
+  if (err instanceof EntryChanged) return NextResponse.json({ error: err.message, code: err.code, current: err.current }, { status: err.status })
   if (err instanceof ReceiptError) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
   if (err instanceof ClassifyError) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
   if (err instanceof BookamatError) {

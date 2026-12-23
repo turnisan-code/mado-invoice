@@ -18,7 +18,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/
 const CARD_REF = /\bMC\/\d{6,}/
 // The card stamp after it: „dd.mm.“ and „hh:mm“ („POS 4711 D002 28.05. 09:15“). No check
 // after the time: a merchant can start with a digit („…18:05|1A SHOP“).
-const CARD_STAMP = /(?<![\d.])(\d{2})\.(\d{2})\.\s+\d{2}:\d{2}/
+const CARD_STAMP = /(?<![\d.])(\d{2})\.(\d{2})\.\s+(\d{2}:\d{2})/
 // A stamp further back than this is not the row's own: unreadable
 const MAX_CARD_LAG_DAYS = 31
 // A Valutadatum this many days before the posting date at most is the day of payment
@@ -33,7 +33,7 @@ const isoOf = (y: number, m: number, d: number): string | null => {
     ? t.toISOString().slice(0, 10) : null
 }
 // A real date in ISO form („2026-02-30“ is not)
-const realIso = (s: string | null | undefined): s is string =>
+export const realIso = (s: string | null | undefined): s is string =>
   !!s && ISO.test(s) && isoOf(Number(s.slice(0, 4)), Number(s.slice(5, 7)), Number(s.slice(8, 10))) === s
 const days = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
@@ -104,6 +104,26 @@ export function payDay(tx: TxLike, kind: 'expense' | 'income' = 'expense'): PayD
   return { bankDate, payDate, source, card, stampUnreadable: card && !stamp }
 }
 
+// The day a card payment was made (Job 2: the day on its receipt), from its card stamp; null for a
+// row that is no card payment, or whose stamp can't be read
+export function cardDay(tx: TxLike): string | null {
+  const p = payDay(tx)
+  return p.card && !p.stampUnreadable ? p.payDate ?? p.bankDate : null
+}
+
+// The time on that stamp, „20:15“; null where cardDay is
+export function cardTime(tx: TxLike): string | null {
+  const text = tx.raw?.col1 ?? tx.reference ?? ''
+  return cardDay(tx) ? text.slice(text.search(CARD_REF)).replace(/\|/g, '').match(CARD_STAMP)?.[3] ?? null : null
+}
+// Whether the card was used before six in the morning: only then can the receipt be of the day before
+export const cardAtNight = (tx: TxLike): boolean => (cardTime(tx) ?? '24:00') < '06:00'
+// „20.11. 13:05“, to tell two debits of one payee and amount apart
+export function cardMoment(tx: TxLike): string | null {
+  const [day, time] = [cardDay(tx), cardTime(tx)]
+  return day && time ? `${deDate(day).slice(0, 6)} ${time}` : null
+}
+
 // The Buchungsdatum a row books unless the owner sets one: the day of payment when it
 // lies in an earlier month than the posting date — so always across the year boundary —
 // else the posting date. Within a month the year and the UVA month are the same.
@@ -130,18 +150,29 @@ export const payDayLabel = (p: PayDay | null | undefined): string | null =>
 // the merchant's country („E-COMM        13,37 276 D002 …“, Germany): the amount is in
 // euros.
 const STAMP_AMOUNT = /^\s*(?:POS|E-COMM)\s+((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s+([A-Z]{3})(?![A-Za-z\d])/
+const STAMP_COUNTRY = /^\s*(?:POS|E-COMM)\s+(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}\s+(\d{3})(?!\d)/
+const AUSTRIA = '040'
+// What follows the card reference, „|“ removed (easybank's line break, which can fall inside the stamp)
+function stampText(tx: Pick<TxLike, 'reference' | 'raw'>): string | null {
+  const text = (tx.raw?.col1 ?? tx.reference ?? '').replace(/\|/g, '')
+  const ref = CARD_REF.exec(text)
+  return ref ? text.slice(ref.index + ref[0].length) : null
+}
 
 // The amount and currency of a card payment made in another currency than euros (GBP, USD,
 // CHF …), as its card stamp says; null for a euro row, a stamp without an amount, or a row
-// that is no card payment. From col1, else the reference, with „|“ removed (easybank's line
-// break, which can fall inside the stamp).
+// that is no card payment. From col1, else the reference (stampText).
 export function cardForeignAmount(tx: Pick<TxLike, 'reference' | 'raw'>): { amount: number; currency: string } | null {
-  const text = (tx.raw?.col1 ?? tx.reference ?? '').replace(/\|/g, '')
-  const ref = CARD_REF.exec(text)
-  const m = ref ? STAMP_AMOUNT.exec(text.slice(ref.index + ref[0].length)) : null
+  const m = STAMP_AMOUNT.exec(stampText(tx) ?? '')
   if (!m || m[2] === 'EUR') return null
   const amount = Number(m[1].replace(/\./g, '').replace(',', '.'))
   return amount > 0 ? { amount, currency: m[2] } : null
+}
+
+// Whether the card stamp names a merchant outside Austria. false also when it names no country
+export function cardAbroad(tx: Pick<TxLike, 'reference' | 'raw'>): boolean {
+  const m = STAMP_COUNTRY.exec(stampText(tx) ?? '')
+  return !!m && m[1] !== AUSTRIA
 }
 
 // ─── 15-Tage-Regel (§ 19 Abs 2 EStG) ──────────────────────────────────────────

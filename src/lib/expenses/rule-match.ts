@@ -139,7 +139,7 @@ export function suggestReceiptRules(
 // ─── A rule's title ─────────────────────────────────────────────────────────────────
 
 // The months as date-fns' German locale writes them („MMMM“): this module takes no package
-const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember']
+export const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember']
 
 // The booking title of a rule's row: its template with {vendor}, {month} („Juli 2026“) and
 // {month_short} („07/2026“) of the payment's date (YYYY-MM-DD). A date that is none throws,
@@ -209,6 +209,10 @@ const isRuleNote = (part: string) => RULE_NOTE_STARTS.some(s => part.startsWith(
 // how it was proven, why it is doubtful — lib/receipt-match.ts), which go with it
 const isReceiptNote = isGmailReceiptNote
 const noteParts = (note: string | null | undefined) => (note || '').split(' · ').filter(Boolean)
+
+// The note without asking for a rule: the owner's own answer leaves nothing to choose
+export const withoutChoiceNote = (note: string): string =>
+  noteParts(note).filter(p => !CHOICE_NOTE_STARTS.some(s => p.startsWith(s))).join(' · ')
 
 // ─── A row's state ──────────────────────────────────────────────────────────────────
 

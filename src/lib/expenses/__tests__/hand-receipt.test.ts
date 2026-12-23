@@ -6,7 +6,7 @@ import './owner'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  handAmountNote, handCurrencyNote, handNotInvoiceNote, handReadNote, printedInvoiceNumber, rowWithHandRead, HAND_CREDIT_NOTE, HAND_UNREAD_NOTE,
+  handAmountNote, handCurrencyNote, handNotInvoiceNote, handPhotoNote, handReadNote, printedInvoiceNumber, rowWithHandRead, CARD_SLIP_NOTE, HAND_CREDIT_NOTE, HAND_UNREAD_NOTE,
 } from '../hand-receipt'
 import { lineRow } from '../lines'
 import { vendorsOf } from '../rules'
@@ -109,4 +109,19 @@ describe('rowWithHandRead — the row with what was read (lineRow)', () => {
     const r = rowWithHandRead(base, hand({ read: read({ amount: 30, invoice_number: null }) }))
     assert.deepEqual([r.match_note, r.status, r.extracted_invoice_number], [`Regel: Telefon Büro · ${handAmountNote(30, 23.45)}`, 'needs_review', '910000000123'])
   })
+})
+
+test('handPhotoNote: what the Beleg itself says, whatever was debited', () => {
+  const photo = { merchant: null, country: null, is_restaurant: false, car_cost: null, bill: null, tip: null, paid_total: null, cash_given: null, change: null, payment_words: null, vat_lines: [], vat_unread: false }
+  const says = (o: Partial<BankLineHandRead>) => handPhotoNote(hand(o))
+  assert.equal(says({ read: null, unread: 'failed' }), HAND_UNREAD_NOTE)
+  assert.equal(says({ read: null, unread: null }), null)
+  assert.equal(says({ read: read({ amount: 999, currency: 'USD' }) }), null)
+  assert.equal(says({ read: read({ document_type: 'credit_note' }) }), HAND_CREDIT_NOTE)
+  assert.equal(says({ read: read({ amount: -5 }) }), HAND_CREDIT_NOTE)
+  assert.equal(says({ read: read({ document_type: 'reminder' }) }), handNotInvoiceNote('Mahnung'))
+  assert.equal(says({ photo: { ...photo, card_slip_only: true } }), CARD_SLIP_NOTE)
+  // Beside the debit, a slip whose amount is another says the amount first
+  assert.equal(handReadNote(hand({ photo: { ...photo, card_slip_only: true } }), tx(-30)), handAmountNote(23.45, 30))
+  assert.equal(handReadNote(hand({ photo: { ...photo, card_slip_only: true } }), tx()), CARD_SLIP_NOTE)
 })

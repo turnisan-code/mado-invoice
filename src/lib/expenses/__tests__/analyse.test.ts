@@ -115,6 +115,23 @@ test('a booking Bookamat has of the payment: certain on its day with the rule\'s
   assert.equal(failed.duplicate_check_failed, 'Bookamat antwortet nicht')
 })
 
+test('two equal debits, one booking: said not to be the first\'s, it is asked of the second; said not to be either\'s, both are free', () => {
+  const rent = analyseExpense(rentDebit, RULES, LISTS)
+  const booked = (id: number): BookingLite => ({ id, title: rent.title, date: '2026-06-15', total: 700, income: false, zeroTax: 0 })
+  const twins = (a?: number[], b?: number[]) => [{ kind: 'expense' as const, row: rent, ack: a }, { kind: 'expense' as const, row: rent, ack: b }]
+  const said = (lines: ReturnType<typeof twins>, bookings: BookingLite[]) => annotateDuplicates(lines, bookings).map(r => [r.status, r.duplicate_of?.id ?? null])
+  assert.deepEqual(said(twins(), [booked(7001)]), [['duplicate', 7001], ['ready', null]])
+  assert.deepEqual(said(twins([7001]), [booked(7001)]), [['ready', null], ['duplicate', 7001]])
+  assert.deepEqual(said(twins(undefined, [7001]), [booked(7001)]), [['duplicate', 7001], ['ready', null]])
+  assert.deepEqual(said(twins([7001], [7001]), [booked(7001)]), [['ready', null], ['ready', null]])
+  // Each keeps one of two bookings; the one said not to be the first's goes to no line that has its own
+  assert.deepEqual(said(twins([7001]), [booked(7001), booked(7002)]), [['ready', null], ['duplicate', 7002]])
+  // Three debits, two bookings: the freed one is the third's
+  assert.deepEqual(said([...twins([7001]), ...twins().slice(1)], [booked(7001), booked(7002)]), [['ready', null], ['duplicate', 7002], ['duplicate', 7001]])
+  // Each given the one it is not: they change places
+  assert.deepEqual(said(twins([7001], [7002]), [booked(7001), booked(7002)]), [['duplicate', 7002], ['duplicate', 7001]])
+})
+
 test('a Buchungsdatum the owner moved near the bank date is checked there too; rules that tie are checked by their titles', () => {
   const rent = analyseExpense(rentDebit, RULES, LISTS)
   const moved: BookingLite = { id: 7101, title: rent.title, date: '2026-06-12', total: 700, income: false, zeroTax: 0 }

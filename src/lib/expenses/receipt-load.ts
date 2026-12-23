@@ -12,6 +12,7 @@
 // own words, 'no_time' when the caller's deadline left no time to try (again). D24 review: a try
 // the storage leaves unanswered for TRY_MS is its failure (tried again, said); an empty body on
 // both tries is the copy as stored (0 bytes), for the caller to say.
+import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { LoadReceipt, ReceiptLoadFailure } from './book'
 
@@ -34,7 +35,7 @@ type Try = { ok: true; bytes: Uint8Array } | { ok: false; missing: boolean; empt
 
 // An object not there: the storage answers 400 with statusCode '404' („Object not found“), newer
 // versions 404 (as lib/expenses/receipt-view.ts reads it)
-const notFound = (error: { status?: unknown; statusCode?: unknown }) =>
+export const notFound = (error: { status?: unknown; statusCode?: unknown }) =>
   error.status === 404 || String(error.statusCode) === '404' || String(error.statusCode) === 'NoSuchKey'
 
 // The words of a failure: a StorageApiError's status and message; else (StorageUnknownError: no
@@ -55,7 +56,7 @@ const cut = (text: string, path: string) => {
 
 // One GET, cut off at the caller's deadline ('aborted': no time) or after tryMs (the storage's
 // failure: no answer in time)
-async function once(supabase: SupabaseClient, path: string, deadline: number | undefined, tryMs: number): Promise<Try> {
+async function once(supabase: SupabaseClient, path: string, deadline: number | undefined, tryMs: number, fresh: boolean): Promise<Try> {
   const left = deadline === undefined ? Infinity : deadline - Date.now()
   const signal = AbortSignal.timeout(Math.max(1, Math.min(tryMs, left)))
   const failed = (err: unknown, missing = false): Try => {
@@ -63,7 +64,7 @@ async function once(supabase: SupabaseClient, path: string, deadline: number | u
     return { ok: false, missing, aborted, detail: signal.aborted && !aborted ? `keine Antwort in ${tryMs / 1000} s` : wordsOf(err) }
   }
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).download(path, undefined, { signal })
+    const { data, error } = await supabase.storage.from(BUCKET).download(path, fresh ? { cacheNonce: randomUUID() } : undefined, { signal })
     if (error) return failed(error, notFound(error as { status?: unknown; statusCode?: unknown }))
     const bytes = data ? new Uint8Array(await data.arrayBuffer()) : new Uint8Array()
     if (!bytes.length) return { ok: false, missing: false, empty: true, aborted: false, detail: 'leere Antwort' }
@@ -78,10 +79,11 @@ async function once(supabase: SupabaseClient, path: string, deadline: number | u
  * tried once more after RETRY_PAUSE_MS. `deadline`: the load is done by then — each try cut off
  * there, and no retry with less than RETRY_NEEDS_MS left ('no_time'); each try cut off after
  * `tryMs` (TRY_MS; tests shorten it) too, a failure. `missingOk`: an object not there is an
- * answer (a read not kept yet), neither tried again nor logged. Never throws.
+ * answer (a read not kept yet), neither tried again nor logged. `fresh`: a file written again and
+ * again is read past the storage's CDN, which may still have the version before. Never throws.
  */
 export async function downloadReceipt(
-  supabase: SupabaseClient, path: string, opts: { deadline?: number; missingOk?: boolean; tryMs?: number } = {},
+  supabase: SupabaseClient, path: string, opts: { deadline?: number; missingOk?: boolean; tryMs?: number; fresh?: boolean } = {},
 ): Promise<StoredFile> {
   const where = path.includes('/') ? `${path.slice(0, path.indexOf('/'))}/…` : '…'
   let first: Extract<Try, { ok: false }> | null = null
@@ -89,7 +91,7 @@ export async function downloadReceipt(
     if (opts.deadline !== undefined && opts.deadline <= Date.now()) {
       return { ok: false, reason: 'no_time', detail: first ? cut(first.detail, path) : 'keine Zeit' }
     }
-    const got = await once(supabase, path, opts.deadline, opts.tryMs ?? TRY_MS)
+    const got = await once(supabase, path, opts.deadline, opts.tryMs ?? TRY_MS, !!opts.fresh)
     if (got.ok) return got
     if (got.missing && opts.missingOk) return { ok: false, reason: 'missing', detail: cut(got.detail, path) }
     const detail = cut(first && first.detail !== got.detail ? `${first.detail}; ${got.detail}` : got.detail, path)

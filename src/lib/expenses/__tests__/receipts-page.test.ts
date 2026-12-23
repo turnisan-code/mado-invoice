@@ -1,0 +1,158 @@
+// Job 2: what the page „Belege“ is made of, as its source says it (the browser's part has no tests of
+// its own; what the form fills in and allows is receipt-form.test.ts).
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { MOBILE_MORE, MOBILE_TABS, NAV_ITEMS } from '@/components/layout/nav'
+import { isCardPhoto } from '../drop-match'
+import { CANT_TAKE } from '../photo-match'
+import { de } from '../../i18n/de'
+import { en } from '../../i18n/en'
+
+const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'receipts', file), 'utf8')
+const count = (text: string, part: string) => text.split(part).length - 1
+
+describe('ReceiptForm', () => {
+  const form = read('ReceiptForm.tsx')
+  const code = form.replace(/^\s*\/\/.*$/gm, '')
+  test('it knows no route and no storage: a cash receipt can have the same form', () => {
+    assert.doesNotMatch(code, /fetch\(|createClient|\/api\/|localStorage|indexedDB|supabase/i)
+    assert.match(code, /kind: 'card' \| 'cash'/)
+  })
+  test('every field 44 px high, „Passt“ 48 px and as wide as the form, „Fertig“ under „Mit wem?“', () => {
+    assert.match(code, /const FIELD = 'h-11'/)
+    const inputs = [...code.matchAll(/<(?:Input|MoneyInput)\b[\s\S]*?\/>/g)].map(m => m[0])
+    assert.equal(inputs.length, 7)
+    for (const input of inputs) assert.match(input, /className=\{(?:FIELD|`\$\{FIELD\} )/, input)
+    assert.match(code, /className="h-12 w-full text-base" disabled=\{busy \|\| !view\.canConfirm\}/)
+    assert.match(inputs.find(i => i.includes('values.with'))!, /enterKeyHint="done"/)
+  })
+  test('chips, rates and the tip offered wait the same second as „Passt“', () => {
+    assert.match(code, /const locked = busy \|\| !view\.settled/)
+    for (const act of ["set('tip', state.tipOffer)", 'onChange(pickRate(state, r))', 'choose(chip)', "set('rental', !values.rental)"]) {
+      const at = code.indexOf(`onClick={() => ${act}}`)
+      assert.match(code.slice(code.lastIndexOf('<Button', at), at), /disabled=\{locked\}/, act)
+    }
+  })
+  test('„Welcher Satz?“ is there while it is due, once it was answered, and under „Ändern“ for one rate — not over rates that fit', () => {
+    assert.match(code, /\{view\.rate && \(view\.rate === 'ask' \|\| state\.pick != null \|\| \(fields && rates\.length <= 1\)\) && \(/)
+    assert.doesNotMatch(code, /setAsked/)
+  })
+  test('a day to come opens the date', () => {
+    assert.match(code, /problems\.includes\('date'\) \|\| problems\.includes\('future'\) \|\|[^\n]+ setEditing\(true\)/)
+  })
+  test('what changes is said to a screen reader in one place, and that place is always there', () => {
+    assert.equal(count(code, 'aria-live="polite"'), 1)
+    assert.match(code, /<div className=\{status \? '[^']+' : 'sr-only'\}>\s*<p aria-live="polite"/)
+  })
+  test('amber and grey text has its dark colour', () => {
+    for (const cls of code.match(/'[^']*text-(?:neutral|amber)-\d00[^']*'/g) ?? []) assert.match(cls, /dark:text-/, cls)
+  })
+})
+
+describe('„Belege ablegen“ and a card receipt', () => {
+  const bank = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', file), 'utf8')
+  const drop = bank('ReceiptDrop.tsx')
+  test('it is no leftover to assign there: one link leads to „Belege“; any other photo stays one', () => {
+    assert.deepEqual(['inbox/0123456789abcdef-IMG_1.jpg', 'inbox/0123456789abcdef-foto-karte.jpg'].map(isCardPhoto), [false, true])
+    assert.match(drop, /const leftovers = inbox\.filter\(p => !shown\.has\(p\) && !isCardPhoto\(p\)\)/)
+    assert.match(drop, /const photos = inbox\.filter\(isCardPhoto\)\.length/)
+  })
+  test('the link is there without leftovers, without a reader and without a switch-over date', () => {
+    const list = drop.slice(drop.indexOf('const leftoverList = '), drop.indexOf('const discardDialog = '))
+    assert.match(list, /^const leftoverList = \(leftovers\.length > 0 \|\| photos > 0\) && \(/)
+    assert.match(list, /\{photos > 0 && <Link href="\/receipts" [^>]*>\{t\('expenses\.drop\.photos', \{ count: photos \}\)\}<\/Link>\}/)
+    assert.equal(count(drop, '{leftoverList}'), 3)
+  })
+  test('„Beleg entfernen“ says where such a photo is', () => {
+    assert.match(bank('ExpenseLines.tsx'), /isCardPhoto\(back\) \? t\('expenses\.receiptBackPhoto'\) : t\('expenses\.receiptBack', \{ file: inboxName\(back\) \}\)/)
+  })
+})
+
+test('the same texts in both languages, each with its placeholders', () => {
+  const leaves = (o: object, at = ''): string[] => Object.entries(o).flatMap(([k, v]) => (typeof v === 'string' ? [`${at}${k} ${v.match(/\{\w+\}/g) ?? ''}`] : leaves(v, `${at}${k}.`)))
+  assert.deepEqual(leaves(de.receipts), leaves(en.receipts))
+})
+
+test('the statement page says that Claude reads the photos under „Belege“ too, and names the form’s own field', () => {
+  assert.match(de.bankImport.privacy, new RegExp(`oder unter „${de.nav.receipts}“ fotografierst, liest Claude`))
+  assert.match(en.bankImport.privacy, new RegExp(`or photograph under “${en.nav.receipts}”`))
+  assert.ok(de.bankImport.privacy.includes(`„${de.receipts.form.with}“`))
+  assert.ok(en.bankImport.privacy.includes(`“${en.receipts.form.with}”`))
+})
+
+test('„Belege“ is in the menu, not one of the phone’s tabs', () => {
+  assert.equal(NAV_ITEMS.filter(i => i.href === '/receipts').length, 1)
+  assert.ok(MOBILE_MORE.some(i => i.href === '/receipts'))
+  assert.ok(!MOBILE_TABS.some(i => i.href === '/receipts'))
+})
+
+describe('ReceiptsPage', () => {
+  const page = read('ReceiptsPage.tsx').replace(/^\s*\/\/.*$/gm, '')
+  test('nothing is matched or attached while a form is open, nor while a photo or an entry is under way', () => {
+    assert.match(page, /const matching = !!data\?\.switch_from && !sheet && !still && /)
+    assert.match(page, /if \(!matching \|\| !data\) return/)
+    const loop = page.slice(page.indexOf('of answer.pairs'), page.indexOf('attach(path, lineId, true)'))
+    assert.match(loop, /if \(!live \|\| openPath\.current \|\| !data\.reader\) break/)
+    assert.match(loop, /photos\.dropped\(path\) \|\| photos\.find\(path\)\?\.unsent\) continue/)
+  })
+  test('leaving by any way saves what was entered: closed, put away, the page left', () => {
+    assert.match(page, /onClose=\{\(\) => \{ away\(\); close\(\) \}\}/)
+    assert.match(page, /const onHide = \(\) => leave\.current\(true\)/)
+    assert.match(page, /window\.addEventListener\('pagehide', onHide\)/)
+    assert.match(page, /if \(document\.visibilityState === 'hidden'\) onHide\(\)/)
+    assert.match(page, /window\.removeEventListener\('pagehide', onHide\)\s*onHide\(\)/)
+  })
+  test('one photo being saved or attached holds its own form only, and closes no other’s', () => {
+    assert.match(page, /const \[busy, setBusy\] = useState<ReadonlySet<string>>\(new Set\(\)\)/)
+    assert.match(page, /busy=\{busy\.has\(sheet\.path\)\}/)
+    assert.equal(count(page, 'works(path, true)'), 2)
+    assert.equal(count(page, 'works(path, false)'), 3)
+    assert.match(page, /if \(openPath\.current !== path\) return heard\(out\)/)
+    const pick = page.slice(page.indexOf('async function pick('), page.indexOf('function take('))
+    assert.equal(count(pick, 'close()'), 1)
+    assert.match(pick, /if \(openPath\.current === path\) close\(\)/)
+    // A change typed back leaves nothing behind that reads as lost
+    assert.match(pick, /if \(!send\) photos\.keep\(now, null\)\s+const out = await attach\(/)
+  })
+  test('no network, signed out or the server failing is no „Nicht lesbar“, and a session that is over offers to sign in', () => {
+    assert.match(page, /const notRead = \(path: string\) => \{ const r = reads\.state\(path\); return isFailed\(r\) \? words\(r\) : null \}/)
+    assert.match(page, /\(r\.state === 'unread' \? notRead\(r\.path\) : null\) \?\? t\(`receipts\.state\.\$\{r\.state\}`/)
+    assert.match(page, /notRead=\{notRead\(now\)\}/)
+    assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
+    assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
+    assert.match(page, /const expired = rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\s+useEffect\(\(\) => \{ if \(expired\) setSignedOut\(true\) \}, \[expired\]\)/)
+  })
+  test('„Nochmals lesen“ of a photo listed as not readable is seen in its form', () => {
+    assert.match(page, /reading=\{!!openRow && \(!openRow\.item \|\| openRow\.local === 'reading' \|\| /)
+  })
+  test('one input, for photos only, and no camera forced: a photo taken before can be chosen', () => {
+    assert.equal(count(page, 'type="file"'), 1)
+    assert.match(page, /accept="image\/jpeg,image\/png"/)
+    assert.doesNotMatch(page, /capture/)
+  })
+  test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {
+    const at = page.indexOf('if (r.item?.load_failed) return')
+    assert.ok(at > 0 && at < page.indexOf('onClick={() => open(r.path, r.item)}'))
+  })
+})
+
+describe('ReceiptSheet', () => {
+  const sheet = read('ReceiptSheet.tsx').replace(/^\s*\/\/.*$/gm, '')
+  test('„Verwerfen“ is asked in the form itself: no second dialog over the first, and Escape closes the question first', () => {
+    assert.doesNotMatch(sheet, /<ConfirmDialog|useConfirm/)
+    assert.equal(count(sheet, '<Dialog'), 1)
+    assert.match(sheet, /const back = \(\) => \(asking \? setAsking\(false\) : onClose\(\)\)/)
+    assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
+  })
+  test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and to choose is only what may be meant instead', () => {
+    assert.match(sheet, /const FULL: readonly RowHint\[\] = CANT_TAKE/)
+    assert.deepEqual(CANT_TAKE, ['booked', 'has_beleg', 'skipped'])
+    assert.match(sheet, /const full = FULL\.includes\(hint\) \? known\(lineIds\) : null\n\s+const choices = known\(full \? near : lineIds\)/)
+    assert.match(sheet, /\{full\?\.map\(id => <p [^>]*>\{lines\[id\]\.label\}<\/p>\)\}\s+\{full && <Link href="\/bank"/)
+  })
+  test('no line is chosen while a change is only on this device', () => {
+    assert.equal(count(sheet, 'disabled={busy || changed}'), 2)
+  })
+})

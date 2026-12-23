@@ -1,28 +1,41 @@
 // What the „Kontoauszug“ page keeps of its own while the owner and its automatic runs work on the
-// lines (src/components/bank/ExpenseLines.tsx): a tick that holds only for the Claude answer it was
-// given under, the owner's own copy of a line's review until the lines are read again after it was
-// saved, an automatic Gmail search an earlier drawing of the list sent and never saw end, the
-// asks to Claude a list did not live to see end, and „N buchen“ going on by itself with the lines a
-// request had no time for (D24). The server decides again on every request: this only keeps the
-// page from showing, ticking or asking with what is out of date.
+// lines (src/components/bank/ExpenseLines.tsx): a tick that holds only for the Claude answer and the
+// photo it was given under, the owner's own copy of a line's review until the lines are read again
+// after it was saved, an automatic Gmail search an earlier drawing of the list sent and never saw
+// end, the asks to Claude a list did not live to see end, and „N buchen“ going on by itself with the
+// lines a request had no time for (D24). The server decides again on every request: this only keeps
+// the page from showing, ticking or asking with what is out of date.
 //
 // Pure and client-safe.
 import type { BankLineReview } from '@/types'
+import { handReadOf } from './receipt-state'
 import { parseReview } from './review'
 
 /**
- * A tick the owner gave a line, or took from it, with the Claude answer it was given under
- * (LineView.ai.at; null: none).
+ * A tick the owner gave a line, or took from it, with the Claude answer (LineView.ai.at; null: none)
+ * and the Beleg by hand (photoKey) it was given under.
  */
-export type Tick = { on: boolean; ai: string | null }
+export type Tick = { on: boolean; ai: string | null; photo: string | null }
+
+/**
+ * Which Beleg by hand the line has, and what the owner entered for it on the phone and when (Job 2):
+ * another photo or another entry books something else. null: none read.
+ */
+export const photoKey = (line: Parameters<typeof handReadOf>[0]): string | null => {
+  const hand = handReadOf(line)
+  return hand ? `${hand.sha256}:${hand.data?.entry?.at ?? ''}` : null
+}
 
 /**
  * The owner's tick on a line as it counts now: only under the Claude answer it was given under —
  * an answer that came since (or one that went) makes it none, and the line is ticked as the page
- * ticks a line by itself. undefined: no tick of the owner's counts.
+ * ticks a line by itself. Another Beleg (`photo`) ends a tick too, but not an untick: a line the
+ * owner took out is not ticked again by a photo from the phone. undefined: no tick of the owner's
+ * counts.
  */
-export function tickOf(tick: Tick | undefined, aiAt: string | null | undefined): boolean | undefined {
-  return tick && tick.ai === (aiAt ?? null) ? tick.on : undefined
+export function tickOf(tick: Tick | undefined, aiAt: string | null | undefined, photo: string | null): boolean | undefined {
+  if (!tick || tick.ai !== (aiAt ?? null) || (tick.on && tick.photo !== photo)) return undefined
+  return tick.on
 }
 
 // A value with its objects' keys in one order (the database keeps its own): reviews compared as data

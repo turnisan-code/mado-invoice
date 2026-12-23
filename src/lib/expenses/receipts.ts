@@ -122,7 +122,9 @@ export class ReceiptError extends Error {
       // D23: a Beleg by hand not read, a reader not set up, a copy gone; the drop's (receipt-drop.ts)
       | 'not_readable' | 'not_hand' | 'reader_missing' | 'receipt_gone' | 'no_switch' | 'not_candidate' | 'has_receipt'
       // D24: the storage failed to give a copy, both tries (lib/expenses/receipt-load.ts bucketFile)
-      | 'receipt_load_failed',
+      | 'receipt_load_failed'
+      // Job 2: what the owner entered for a photo not saved (lib/expenses/receipt-entry.ts)
+      | 'entry_changed' | 'line_booked' | 'line_busy' | 'line_skipped',
     message: string, readonly status: number,
   ) {
     super(message)

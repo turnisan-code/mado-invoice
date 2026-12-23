@@ -159,7 +159,7 @@ describe('D23: an Amazon debit is asked about by itself only once its Beleg is t
   test('the page: „Belege ablegen“ holds „N buchen“ while PDFs are assigned; the lines a drop attached to count as read on this visit', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'components', 'bank')
     const page = readFileSync(join(dir, 'ExpenseLines.tsx'), 'utf8')
-    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping\}/)
+    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping \|\| phoneRun !== 'done'\}/)
     assert.match(page, /onRunning=\{setDropping\} onDone=\{dropDone\}/)
     assert.match(page, /for \(const id of attached\) readThisVisit\.current\.add\(id\)\n\s+if \(!alive\.current\.signal\.aborted\) await onChanged\(\)/)
     assert.match(page, /prepared\.filter\(p => amazonWaiting\(p\.v, p\.row, switchFrom\)\)\.length/)

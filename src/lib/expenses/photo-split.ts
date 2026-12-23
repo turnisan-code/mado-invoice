@@ -5,10 +5,12 @@
 // Pure and client-safe.
 import type { BankLineHandRead, BankLineReview, BankLineSplit, PhotoRead } from '@/types'
 import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
+import type { Prepared } from './receipt-data'
 import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
 import { NOT_INVOICE } from './receipt-match'
 import { handReadOf } from './receipt-state'
+import { accountByTitle, taxTitleAt } from './rules'
 import { keineVorsteuerOf, purchasePool, vorsteuerInlandOf } from './tax-accounts'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
@@ -193,17 +195,38 @@ export function photoSplit(a: {
   return { kind: 'offer', sha256: hand.sha256, lines, tipFrom: split.tipFrom }
 }
 
+// „So buchen“ for a line prepared on the phone whose debit holds another tip than confirmed there
+// (`offer`): the bill's rates as confirmed, the tip as debited. The other prepared lines are booked as
+// confirmed, or their holds say why not (receipt-data.ts withReceiptData): nothing is offered. Its
+// Vorsteuerkonten are found by their exact titles, as the phone's lines' are
+function preparedSplit(prepared: Prepared, tx: Pick<EasybankTransaction, 'amount'>, review: BankLineReview, costAccountId: number, lists: BookamatAccounts | null): PhotoSplit | null {
+  const { offer, sha256 } = prepared
+  if (!offer || !lists || review.lines?.length || review.override?.tax_percent) return null
+  const refused = (why: SplitRefusal, receipt = offer.bill): PhotoSplit => ({ kind: 'refused', why, receipt, debit: tx.amount })
+  if (!costAccountId) return refused('no_account')
+  const pool = purchasePool(lists.purchasetax_accounts, lists.cost_accounts?.find(c => Number(c.id) === costAccountId)?.purchasetaxaccounts)
+  const taxAt = (rate: number) => accountByTitle(pool, taxTitleAt(rate)).id
+  const own = Number(review.override?.purchasetax_account_id) || 0
+  if (own && own !== taxAt(20)) return null
+  const split = splitRates(offer, tx.amount)
+  if (split.kind === 'refused') return refused(split.why, split.receipt)
+  const lines = split.lines.map(l => ({ ...l, purchasetax_account_id: taxAt(l.vat_percent) }))
+  return lines.some(l => !l.purchasetax_account_id) ? refused('no_tax_account') : { kind: 'offer', sha256, lines, tipFrom: split.tipFrom }
+}
+
 /**
  * photoSplit of a line as it would be booked (`payload`): what the page offers (line-state.ts), and
- * what the booking checks again (book.ts), so both ask the same.
+ * what the booking checks again (book.ts), so both ask the same. `review`: what the owner set at the
+ * line, never with the phone's values in it; `prepared`: what they prepared there.
  */
-export const lineSplit = (
+export function lineSplit(
   line: Parameters<typeof handReadOf>[0], tx: Pick<EasybankTransaction, 'amount' | 'fee'>, review: BankLineReview,
-  payload: Pick<BookingPayload, 'amounts' | 'country' | 'vatin'>, lists: BookamatAccounts | null,
-): PhotoSplit | null => photoSplit({
-  hand: handReadOf(line), tx, review, lists,
-  costAccountId: Number(payload.amounts[0]?.costaccount) || 0, country: payload.country ?? '', vatin: payload.vatin ?? '',
-})
+  payload: Pick<BookingPayload, 'amounts' | 'country' | 'vatin'>, lists: BookamatAccounts | null, prepared: Prepared | null = null,
+): PhotoSplit | null {
+  const costAccountId = Number(payload.amounts[0]?.costaccount) || 0
+  if (prepared) return preparedSplit(prepared, tx, review, costAccountId, lists)
+  return photoSplit({ hand: handReadOf(line), tx, review, lists, costAccountId, country: payload.country ?? '', vatin: payload.vatin ?? '' })
+}
 
 /**
  * A split line at the rate the owner gives it. One that names its Vorsteuerkonto („So buchen“) names
@@ -220,6 +243,18 @@ export const lineAtRate = (l: BankLineSplit, rate: number, lists: BookamatAccoun
  */
 export const reviewWithSplit = (review: BankLineReview, lines: BankLineSplit[]): BankLineReview =>
   ({ ...review, lines, ...(lines.length && review.split_from ? { split_edited: true } : { split_from: undefined, split_edited: undefined }) })
+
+/**
+ * reviewWithSplit as the line's editor saves it (`typed`: the owner's own review). The lines it shows
+ * may be those prepared on the phone, in no review: changed, they are the owner's, of that photo's
+ * rates; emptied, the rate the row shows is kept with that (`rate`) — with none of their own set, the
+ * phone's lines would be back.
+ */
+export function splitOnLine(typed: BankLineReview, prepared: Pick<Prepared, 'sha256'> | null, rate: string | undefined, lines: BankLineSplit[]): BankLineReview {
+  if (!prepared) return reviewWithSplit(typed, lines)
+  const next = reviewWithSplit(typed.lines?.length ? typed : { ...typed, split_from: prepared.sha256 }, lines)
+  return lines.length || next.override?.tax_percent ? next : { ...next, override: { ...next.override, tax_percent: rate || '0' } }
+}
 
 /**
  * The review with a field the owner set (`null`: taken back). Their Vorsteuerkonto for the row is

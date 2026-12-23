@@ -280,6 +280,13 @@ test('the page\'s check and the booking\'s agree: each booking to one line; a bo
   assert.equal((await book(db, ['l-b']))[0].status, 'booked')
 })
 
+test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is booked, the other held as its duplicate', async () => {
+  const twin = (id: string, ack?: number[]) => bankLine(id, RENT_TEXT, -700, ack ? { review: { ack_duplicate_ids: ack } } : {})
+  const db = setup({ lines: [twin('l-a', [7001]), twin('l-b')], window: [booking(7001, 'Studio Miete 06/2026', '700.00')] })
+  assert.deepEqual((await book(db, ['l-a', 'l-b'])).map(r => r.status), ['booked', 'duplicate'])
+  assert.equal(posted.length, 1)
+})
+
 test('money Mado booked for a document is that document\'s, whatever the owner said', async () => {
   const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar', 840,
     { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ack_duplicate_ids: [8001] } })

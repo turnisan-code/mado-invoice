@@ -20,6 +20,9 @@
 // D23: a PDF uploaded on a debit is read (Claude reads it, „Beleg lesen“ again), and a line read on
 // this visit is asked about again once Claude's answer is outdated by it; several PDFs dropped at
 // once („Belege ablegen“, ReceiptDrop) go to the debits they belong to, „N buchen“ waiting meanwhile.
+// Job 2: the card receipts prepared on the phone are read, matched and attached once the lines are here,
+// before Gmail is searched and Claude asked (lib/expenses/phone-run.ts); what the owner entered there
+// shows in the line's fields (`review`), and is never saved as an edit of the line (`typed`).
 // D24: „N buchen“ sends the lines a request had no time for again by itself (bookInTurns).
 // Redesign (2/5): the lines stand in „Braucht dich“, „Bereit zum Buchen“ and „Erledigt“ as
 // lib/expenses/line-place.ts places them, under a summary; a row Gmail, Claude or a Beleg read works
@@ -49,13 +52,17 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
-import { inboxName, isPdfFile, isPhotoFile } from '@/lib/expenses/drop-match'
+import { inboxName, isCardPhoto, isPdfFile, isPhotoFile, type DropResponse } from '@/lib/expenses/drop-match'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
-import { lineAtRate, reviewWithField, reviewWithSplit, TIP_LINE } from '@/lib/expenses/photo-split'
+import { lineAtRate, reviewWithField, splitOnLine, TIP_LINE } from '@/lib/expenses/photo-split'
+import { phoneRuns, PhoneRequestError, type PhoneRunStep } from '@/lib/expenses/phone-run'
+import { entryOf } from '@/lib/expenses/receipt-data'
 import { noteOfSplit } from '@/lib/expenses/hand-receipt'
 import type { LineView } from '@/lib/expenses/statement'
 import type { LineResult } from '@/lib/expenses/book'
+import type { InboxPhoto } from '@/lib/expenses/receipt-data'
+import type { MatchAnswer } from '@/lib/expenses/photo-match'
 import type { ClassifyLineResult } from '@/lib/expenses/classify'
 import type { AiIncomeRowSuggestion, AiSuggestion, BookamatAccount, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from '@/lib/expenses/types'
 import { resolveExpenseDefaults, resolveIncomeDefaults, type AccountLookup } from '@/lib/expenses/row-defaults'
@@ -65,10 +72,10 @@ import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
 import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
-import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
-import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
+import { fieldUnsure, heldForPhoto, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
+import { rateStillOpen, ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
-  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
+  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
   beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
@@ -87,8 +94,9 @@ interface Props {
   // Reads the lines again; resolves once they are there
   onChanged: () => Promise<void>
   // A Beleg removed from a line lies in the inbox of „Belege ablegen“ again: the page counts it
-  // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it
-  onReceiptBack: (lineId: string) => void
+  // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it. null:
+  // the phone's photos went from there to their lines
+  onReceiptBack: (lineId: string | null) => void
   inboxChanges: InboxChanges
   // Debits only (PR 9b): whether Mado may read Gmail (gmail.readonly granted), whether Claude can
   // read what it finds (ANTHROPIC_API_KEY), and the switch-over date from which it searches by itself
@@ -125,6 +133,10 @@ const ORPHAN_ASKS = orphanAsks({
   set: (run, ms) => setTimeout(run, ms),
   clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 })
+// The runs over the phone's card receipts, one at a time whatever remounts the list, and how long the
+// page waits for one of their requests: the routes' maxDuration (60 s) and a margin
+const PHONE_RUNS = phoneRuns()
+const PHONE_REQUEST_MS = 70_000
 // Claude asked by itself (PR 9c, decision D14): one line at a time (each one request, up to 60 s;
 // the owner's „go easy“ under Bookamat's limit of one request at a time), and the lines asked about
 // while the page is open — never twice, whatever re-renders or remounts the list
@@ -417,6 +429,17 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   const readThisVisit = useRef(new Set<string>())
   // D23: PDFs dropped („Belege ablegen“) being assigned: „N buchen“ waits (critic 9)
   const [dropping, setDropping] = useState(false)
+  // Job 2: how far the run over the phone's card receipts is (none for the credits, nor without
+  // Claude's reader or the switch-over date): Gmail, Claude and „N buchen“ wait for 'done' (a line
+  // booked before takes no photo any more), „Belege ablegen“ only while it attaches; what it did, to
+  // say, and the lines a photo still waits for. `runWaits`: what waits for a booking or a drop to end;
+  // `phoneRan`: the list's life it ran in
+  const [phoneRun, setPhoneRun] = useState<PhoneRunStep>(kind === 'expense' && gmail?.reader && gmail.switchFrom ? 'waiting' : 'done')
+  const [phoneSaid, setPhoneSaid] = useState<{ count: number; error: string | null } | null>(null)
+  const [photoWaits, setPhotoWaits] = useState<ReadonlySet<string>>(new Set())
+  const runHeld = useRef(false)
+  const runWaits = useRef<(() => void)[]>([])
+  const phoneRan = useRef<AbortSignal | null>(null)
   // „Alle {count} überspringen…“: the lines its dialog asks about; the „Erledigt“ sub-groups shown whole
   const [skipAllIds, setSkipAllIds] = useState<string[] | null>(null)
   const [doneMore, setDoneMore] = useState<Partial<Record<DoneKind, boolean>>>({})
@@ -471,21 +494,21 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   // Each line's booking as it would be posted, and what stops it (lib/expenses/line-state.ts: the
   // rules Claude's batches keep to as well)
-  const prepared = useMemo(() => lines.map(v => lineOnPage(v, reviewOf(v), year => accounts[year] ?? null, year =>
-    accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year }))),
-  [lines, reviewOf, accounts, accountsErrors, t])
+  const prepared = useMemo(() => lines.map(v => heldForPhoto(lineOnPage(v, reviewOf(v), year => accounts[year] ?? null, year =>
+    accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year })), photoWaits)),
+  [lines, reviewOf, accounts, accountsErrors, photoWaits, t])
 
   type Prepared = (typeof prepared)[number]
   // A line Gmail is searched for, Claude is asked about (until the lines are read again with
   // the answer) or whose Beleg is being read (D23): no tick, no „Trotzdem buchen“, no booking
   const lineBusy = (id: string) => !!searching[id] || !!asking[id] || !!reading[id]
-  // The owner's tick counts only under the Claude answer it was given under (an answer that came
-  // since drops it), else the line is ticked as the page ticks it: „Bereit“ and bookable
-  const isChecked = (p: Prepared) => p.bookable && !lineBusy(p.v.line.id) && (tickOf(selection[p.v.line.id], p.v.ai?.at) ?? p.ticked)
+  // The owner's tick counts only under the Claude answer and the photo it was given under (one that
+  // came since drops it), else the line is ticked as the page ticks it: „Bereit“ and bookable
+  const isChecked = (p: Prepared) => p.bookable && !lineBusy(p.v.line.id) && (tickOf(selection[p.v.line.id], p.v.ai?.at, photoKey(p.v.line)) ?? p.ticked)
   const chosen = prepared.filter(isChecked)
-  // Every tick and untick the owner gives, with the answer the line shows now
+  // Every tick and untick the owner gives, with the answer and the photo the line shows now
   const tickLines = (on: boolean, lineViews: readonly LineView[]) => setSelection(s => ({
-    ...s, ...Object.fromEntries(lineViews.map(v => [v.line.id, { on, ai: v.ai?.at ?? null }])),
+    ...s, ...Object.fromEntries(lineViews.map(v => [v.line.id, { on, ai: v.ai?.at ?? null, photo: photoKey(v.line) }])),
   }))
   // The line open in the editor, also for a request about to be sent
   const toggleOpen = (id: string) => {
@@ -548,7 +571,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // saved), then the lines read again: the row is built with it
   async function pickRuleFor(p: Prepared, ruleId: string) {
     setBusy(true)
-    setReview(p.v.line.id, { ...p.review, rule_id: ruleId })
+    setReview(p.v.line.id, { ...p.typed, rule_id: ruleId })
     if (await saved([p.v.line.id])) await onChanged()
     setBusy(false)
   }
@@ -669,7 +692,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     if (res?.ok) {
       const { back } = await res.json().catch(() => ({})) as { back?: unknown }
       setSelection(s => without(s, [id]))
-      if (typeof back === 'string') toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
+      if (typeof back === 'string') toast.success(isCardPhoto(back) ? t('expenses.receiptBackPhoto') : t('expenses.receiptBack', { file: inboxName(back) }))
       onReceiptBack(id)
       await onChanged()
     }
@@ -818,9 +841,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // By itself, once per line and visit of the page, after a statement was uploaded on this visit
   // (D11: never on a plain visit): the open debits Mado will book — from the switch-over date on,
   // on a business account, in euro — that have no receipt and were never searched, or whose last
-  // search only failed
+  // search only failed; once the phone's receipts are attached
   useEffect(() => {
-    if (kind !== 'expense' || !auto || !gmail?.read || !gmail.switchFrom || gmailBlocked) return
+    if (phoneRun !== 'done' || kind !== 'expense' || !auto || !gmail?.read || !gmail.switchFrom || gmailBlocked) return
     const due = lines.filter(v => v.kind === 'expense' && v.line.status === 'open' && !v.line.bookamat_pending && !v.line.receipt_path
       && !v.gate && !v.madoDocument && String(v.line.booked_on) >= gmail.switchFrom!
       && (!v.line.receipt_search || onlyFailed(v.line.receipt_search)) && !AUTO_TRIED.has(v.line.id))
@@ -834,7 +857,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const from = Object.fromEntries(due.map(v => [v.line.id, v.line.receipt_search?.at ?? null]))
     // Started once this render is done: the batch marks its lines as it begins
     queueMicrotask(() => void searchGmail(ids, true, from))
-  }, [kind, auto, lines, gmail, gmailBlocked, searchGmail])
+  }, [phoneRun, kind, auto, lines, gmail, gmailBlocked, searchGmail])
 
   // ─── Claude's suggestions (PR 9c) ──────────────────────────────────────────
 
@@ -937,9 +960,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   }, [t])
 
   // The lines the owner has decided themselves (lib/expenses/ai-page.ts ownerDecided): ticked, a
-  // field set by hand, split, „ohne Beleg“ — the same for a request about to be sent
+  // field set by hand, split, „ohne Beleg“, its Steuerkonto chosen on the phone — the same for a
+  // request about to be sent
   const decided = useMemo(() => new Set(prepared
-    .filter(p => ownerDecided(p.typed, tickOf(selection[p.v.line.id], p.v.ai?.at) === true))
+    .filter(p => ownerDecided(p.typed, tickOf(selection[p.v.line.id], p.v.ai?.at, photoKey(p.v.line)) === true) || p.prepared?.accountFound)
     .map(p => p.v.line.id)), [prepared, selection])
   const decidedRef = useRef(decided)
   useEffect(() => { decidedRef.current = decided }, [decided])
@@ -1103,7 +1127,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // (Gmail not connected, or searched on an earlier visit) at once. Not the line the owner works
   // on: once it is closed and saved. The route decides again. Credits only on „KI fragen“.
   useEffect(() => {
-    if (kind !== 'expense' || !auto || !claudeReady || uidMissing) return
+    if (phoneRun !== 'done' || kind !== 'expense' || !auto || !claudeReady || uidMissing) return
     const switchFrom = gmail?.switchFrom ?? null
     const now = Date.now()
     const due = prepared.filter(p => autoAskDue(p.v, p.row, switchFrom) && !AUTO_ASKED.has(p.v.line.id)
@@ -1115,7 +1139,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     queueMicrotask(() => askAuto(ids))
     // `open`, `unsaved`, `decided`: the owner's line, read by ownersLine, is asked once it is closed
     // and saved, if still undecided
-  }, [kind, auto, claudeReady, uidMissing, gmail, prepared, searching, asking, reading, open, unsaved, decided, gmailPending, ownersLine, askAuto])
+  }, [phoneRun, kind, auto, claudeReady, uidMissing, gmail, prepared, searching, asking, reading, open, unsaved, decided, gmailPending, ownersLine, askAuto])
 
   // D23 (owner decision 1): a line whose Beleg Mado read on this visit is asked about again by
   // itself, once per read, when its answer is outdated by it (or it has none, or its ask failed) —
@@ -1123,7 +1147,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // a time, after a plain visit too. Never a line the owner decided (never unticked): „Erneut
   // fragen“; the line open or not saved: once it is closed and saved.
   useEffect(() => {
-    if (kind !== 'expense' || !claudeReady || uidMissing) return
+    if (phoneRun !== 'done' || kind !== 'expense' || !claudeReady || uidMissing) return
     const switchFrom = gmail?.switchFrom ?? null
     const due = prepared.filter(p => readThisVisit.current.has(p.v.line.id) && rereadDue(p.v, p.row, switchFrom) && !REREAD_ASKED.has(rereadKey(p.v))
       && !searching[p.v.line.id] && !asking[p.v.line.id] && !reading[p.v.line.id] && !ownersLine(p.v.line.id))
@@ -1131,15 +1155,73 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const keys = new Map(due.map(p => [p.v.line.id, rereadKey(p.v)]))
     for (const key of keys.values()) REREAD_ASKED.add(key)
     queueMicrotask(() => askAuto([...keys.keys()], { reread: keys }))
-  }, [kind, claudeReady, uidMissing, gmail?.switchFrom, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
+  }, [phoneRun, kind, claudeReady, uidMissing, gmail?.switchFrom, prepared, searching, asking, reading, open, unsaved, decided, ownersLine, askAuto])
 
   // D23: a drop's run is over — the lines its PDFs were attached to count as read on this visit (asked
-  // about again by the effect above, once their answer is outdated), then the lines are read again
-  const dropDone = useCallback(async (attached: string[]) => {
-    setSelection(s => without(s, attached))
+  // about again by the effect above, once their answer is outdated), then the lines are read again.
+  // `byPhone`: a photo from the phone, attached by itself — a line the owner took out stays out (a
+  // tick goes with the photo that came: tickOf)
+  const dropDone = useCallback(async (attached: string[], byPhone = false) => {
+    if (!byPhone) setSelection(s => without(s, attached))
     for (const id of attached) readThisVisit.current.add(id)
     if (!alive.current.signal.aborted) await onChanged()
   }, [onChanged])
+
+  // ─── The card receipts from the phone (Job 2, lib/expenses/phone-run.ts) ───
+
+  // A booking or a drop under way: nothing is attached until it is over
+  useEffect(() => {
+    runHeld.current = busy || dropping
+    if (!runHeld.current) for (const go of runWaits.current.splice(0)) go()
+  }, [busy, dropping])
+
+  // Once per list, on a plain visit too: photos nobody read are read, then those that belong to one
+  // debit are attached to it and the lines read again once. A line the owner has open or not saved is
+  // left for the next visit; one they set a field of is not (their edits win, and the photo would wait
+  // for good). However it ends, Gmail and Claude go on
+  useEffect(() => {
+    const { signal } = alive.current
+    if (kind !== 'expense' || !gmail?.reader || !gmail.switchFrom || phoneRan.current === signal) return
+    phoneRan.current = signal
+    const request = async (path: string, body?: unknown): Promise<Response> => {
+      const res = await fetch(path, {
+        ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(PHONE_REQUEST_MS),
+      }).catch(() => null)
+      if (!res?.ok) throw new PhoneRequestError(await failText(t, res), res?.status ?? null)
+      return res
+    }
+    const go = async () => {
+      if (signal.aborted) return
+      try {
+        const { attached, count, waiting, changed, error } = await PHONE_RUNS.run({
+          list: async () => (await (await request('/api/receipts')).json() as { items: InboxPhoto[] }).items,
+          read: async path => (await (await request('/api/receipts/read', { path })).json() as { item: InboxPhoto }).item,
+          match: async () => await (await request('/api/receipts/match', {})).json() as MatchAnswer,
+          attach: async (path, line_id) => (await (await request('/api/bank-lines/drop', { path, line_id, card: true })).json() as DropResponse).status === 'attached',
+          idle: () => new Promise<void>(resolve => {
+            if (!runHeld.current || signal.aborted) return resolve()
+            runWaits.current.push(resolve)
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          }),
+          skip: id => openRef.current === id || isUnsaved(id),
+          step: step => { if (!signal.aborted) setPhoneRun(step) },
+          stopped: () => signal.aborted,
+          now: () => Date.now(),
+        })
+        if (signal.aborted) return
+        setPhoneSaid({ count, error })
+        setPhotoWaits(new Set(waiting))
+        if (count || error) setAnnouncement([count ? t('expenses.phone.attached', { count }) : '', error ? t('expenses.phone.failed', { error }) : ''].filter(Boolean).join(' '))
+        if (!changed) return
+        onReceiptBack(null)
+        await dropDone(attached, true)
+      } finally {
+        if (!signal.aborted) setPhoneRun('done')
+      }
+    }
+    queueMicrotask(() => void go())
+  }, [kind, gmail, t, isUnsaved, onReceiptBack, dropDone])
 
   // A search an earlier list sent ends on the server: the lines are read again once its time is
   // over, so the line is asked even when nothing else reads them again
@@ -1215,9 +1297,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // „Als Buchungsregel speichern“: the rule the row would make, for the owner to check; once saved,
   // the lines are read again and the row is booked by it.
 
-  // Whether the row can still take a rule: a debit no rule books, open, no booking attempt, not split
+  // Whether the row can still take a rule: a debit no rule books, open, no booking attempt, not split,
+  // its rate settled
   const canRuleOf = (p: Prepared): boolean =>
-    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.typed)
+    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.review) && !rateStillOpen(p.prepared, p.typed)
 
   // The rule the row would make as it is now: its fields, its split, Claude's answer, its receipt's sender
   const draftOf = (p: Prepared): RuleDraft => {
@@ -1353,8 +1436,14 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // holding the Beleg, „Buchung“ and the folds.
   function editor(p: Prepared, pl: Place) {
     const { v, row, lists, payload } = p
-    const review = p.typed
-    const ov = (review.override ?? {}) as Record<string, string>
+    // What the fields show: the owner's edits, else what they prepared on the phone (Job 2); saved are
+    // only the edits (`typed`). A text field shows an edit as it is typed, one emptied stays empty
+    const ov = (p.review.override ?? {}) as Record<string, string>
+    const own = (p.typed.override ?? {}) as Record<string, string>
+    const shownText = (key: string, value: string) => own[key] ?? ov[key] ?? value
+    // The phone's lines, none of the owner's own: a rate for the whole row would book all of it at that
+    // one, the tip too
+    const phoneLines = !!p.prepared && !p.typed.lines?.length && !!p.review.lines?.length
     const set = (key: string) => (value: string) => setOverride(p, key, value)
     // Nothing on the line can be changed: not open, an attempt open, the list busy, Gmail searched
     // for it or Claude asked about it (until the lines are read again with the answer)
@@ -1401,11 +1490,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {field('cost_account_id', accountSelect(d.costAccountId, lists?.cost_accounts ?? [], set('cost_account_id'), t('expenses.costAccount'), locked, unsureCost('cost_account_id')), { ai: claudes('cost_account_id'), cls: ACCOUNT_CELL })}
           {field('purchasetax_account_id', accountSelect(d.purchasetaxAccountId, pool, set('purchasetax_account_id'), t('expenses.taxAccount'), locked, unsureCost('purchasetax_account_id')), { ai: claudes('purchasetax_account_id'), cls: ACCOUNT_CELL })}
-          {field('tax_percent', rateSelect(d.taxPercent, rates(d.purchasetaxAccountId), set('tax_percent'), t('expenses.rate'), locked, unsureCost('tax_percent')), { ai: claudes('tax_percent') })}
+          {field('tax_percent', rateSelect(d.taxPercent, rates(d.purchasetaxAccountId), set('tax_percent'), t('expenses.rate'), locked || phoneLines, unsureCost('tax_percent')), { ai: claudes('tax_percent') })}
           {field('deductibility_amount_percent', percentField(t('expenses.baAmount'), d.deductAmountPercent, d.locks.amount, set('deductibility_amount_percent'), locked, unsureCost('deductibility_amount_percent')), { ai: claudes('deductibility_amount_percent') && d.locks.amount === null })}
           {field('deductibility_tax_percent', percentField(t('expenses.baTax'), d.deductTaxPercent, d.locks.tax, set('deductibility_tax_percent'), locked))}
-          {field('vatin', textField(t('expenses.vatin'), ov.vatin ?? d.vatin, set('vatin'), locked), { ai: !!s?.vatin && claudes('vatin') })}
-          {field('country', textField(t('expenses.country'), ov.country ?? d.country, set('country'), locked, 'text', 'AT'), { ai: !!s?.country && claudes('country') })}
+          {field('vatin', textField(t('expenses.vatin'), shownText('vatin', d.vatin), set('vatin'), locked), { ai: !!s?.vatin && claudes('vatin') })}
+          {field('country', textField(t('expenses.country'), shownText('country', d.country), set('country'), locked, 'text', 'AT'), { ai: !!s?.country && claudes('country') })}
         </div>
       )
     })() : (() => {
@@ -1419,14 +1508,14 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           {field('revenue_account_id', accountSelect(d.revenueAccountId, lists?.revenue_accounts ?? [], set('revenue_account_id'), t('expenses.revenueAccount'), locked, unsureIncome('revenue_account_id')), { ai: claudes('revenue_account_id'), cls: ACCOUNT_CELL })}
           {field('vat_account_id', accountSelect(d.vatAccountId, pool, set('vat_account_id'), t('expenses.vatAccount'), locked, unsureIncome('vat_account_id')), { ai: claudes('vat_account_id'), cls: ACCOUNT_CELL })}
           {field('vat_percent', rateSelect(d.vatPercent, rates(d.vatAccountId), set('vat_percent'), t('expenses.rate'), locked, unsureIncome('vat_percent')), { ai: claudes('vat_percent') })}
-          {field('vatin', textField(t('expenses.vatin'), ov.vatin ?? d.vatin, set('vatin'), locked), { ai: !!s?.vatin && claudes('vatin') })}
-          {field('country', textField(t('expenses.country'), ov.country ?? d.country, set('country'), locked, 'text', 'AT'), { ai: !!s?.country && claudes('country') })}
+          {field('vatin', textField(t('expenses.vatin'), shownText('vatin', d.vatin), set('vatin'), locked), { ai: !!s?.vatin && claudes('vatin') })}
+          {field('country', textField(t('expenses.country'), shownText('country', d.country), set('country'), locked, 'text', 'AT'), { ai: !!s?.country && claudes('country') })}
         </div>
       )
     })()
 
-    const splits = review.lines ?? []
-    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, reviewWithSplit(review, next))
+    const splits = p.typed.lines?.length ? p.typed.lines : p.review.lines ?? []
+    const setSplits = (next: BankLineSplit[]) => setReview(v.line.id, splitOnLine(p.typed, p.prepared, ov.tax_percent, next))
     const total = Math.abs(Number(v.line.amount))
     const choices = v.kind === 'expense' ? ((row as MatchedTransaction).rule_choices ?? []) : []
     const vendorId = v.kind === 'expense' ? (row as MatchedTransaction).vendor?.id : undefined
@@ -1440,6 +1529,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       : handRead && !(handRead.unread === 'not_pdf' && handReadable(v)) ? (handRead.unread ? t(NOT_READ_KEY[handRead.unread]) : t('expenses.receiptReadTag'))
       : !handPdfLike(v.line) ? t(readDue ? 'expenses.receiptPhoto' : 'expenses.receiptPhotoUnread') : null
     const canRead = readDue && (!!reading[v.line.id] || !locked)
+    // Job 2: whose receipt it is as entered on the phone, not „Passt“ yet or not
+    const entry = handRead?.data ? entryOf({ data: handRead.data, sha256: handRead.sha256 }) : null
+    const fromPhone = [p.prepared?.merchant ?? entry?.merchant, p.prepared?.with ?? entry?.with].map(x => x?.trim()).filter(Boolean).join(', ')
 
     // 0. The bank's line, and whether the owner's edits are saved
     const meta = (
@@ -1494,6 +1586,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           </Button>
         )}
         {!hasReceiptItem && gmailButton}
+        {fromPhone && <p className="basis-full text-xs text-neutral-600 dark:text-neutral-300 break-words">{t('expenses.phone.from', { who: fromPhone })}</p>}
       </div>
     ) : !hasReceiptItem && (
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -1549,6 +1642,18 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             </>
           ) : <p className="break-words">{t(`expenses.photo.refused.${split.why}`, { receipt: money(split.receipt ?? 0), debit: money(split.debit) })}</p>
         }
+        case 'phone': return (
+          <>
+            <p className="font-semibold">{t('expenses.phone.todo')}</p>
+            <ul className="list-disc pl-4 space-y-1">{item.holds.map((h, i) => <li key={i} className="break-words">{h.text}</li>)}</ul>
+          </>
+        )
+        case 'photoWaits': return (
+          <>
+            <p className="break-words">{t('expenses.todo.photoWaits')}</p>
+            <p><Link href="/receipts" className="inline-flex min-h-9 items-center text-xs font-medium underline underline-offset-2">{t('nav.receipts')}</Link></p>
+          </>
+        )
         case 'attachLater': return (
           <>
             <p>{t('expenses.todo.attachLater', { id: item.bookingId })}</p>
@@ -1704,9 +1809,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         {/* the title and the dates: four columns from 1024 px only (a date field needs its width; at
             640–1023 px four cut the Lieferdatum off) */}
         <div className="grid grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr] gap-3">
-          {field('title', textField(t('expenses.title'), ov.title ?? payload.title, set('title'), locked), { cls: 'col-span-2 lg:col-span-1' })}
-          {field('date', textField(t('expenses.bookingDate'), ov.date ?? payload.date, set('date'), locked, 'date'))}
-          {field('date_invoice', textField(t('expenses.invoiceDate'), ov.date_invoice ?? payload.date_invoice ?? '', set('date_invoice'), locked, 'date'))}
+          {field('title', textField(t('expenses.title'), shownText('title', payload.title), set('title'), locked), { cls: 'col-span-2 lg:col-span-1' })}
+          {field('date', textField(t('expenses.bookingDate'), shownText('date', payload.date), set('date'), locked, 'date'))}
+          {field('date_invoice', textField(t('expenses.invoiceDate'), shownText('date_invoice', payload.date_invoice ?? ''), set('date_invoice'), locked, 'date'))}
           {/* D24 review: one cleared shows the date that is sent (a reverse charge always sends one) */}
           {field('date_delivery', textField(t('expenses.deliveryDate'), ov.date_delivery || payload.date_delivery || '', set('date_delivery'), locked, 'date'))}
         </div>
@@ -1760,7 +1865,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           </button>
           {moreOpen && (
             <div className="border-t border-neutral-200 dark:border-neutral-800 px-3 py-3 space-y-4">
-              {textField(t('expenses.description'), ov.description ?? payload.description, set('description'), locked)}
+              {textField(t('expenses.description'), shownText('description', payload.description), set('description'), locked)}
               {v.kind === 'expense' && field('split', (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1775,8 +1880,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                     </div>
                   </div>
                   {splits.map((s, i) => (
-                    <div key={i} className="grid grid-cols-[1fr_7rem_6rem_2.5rem] gap-2 items-end">
-                      {textField(t('expenses.splitLabel'), s.label, value => setSplits(splits.map((x, k) => (k === i ? { ...x, label: value } : x))), locked)}
+                    <div key={i} className="grid grid-cols-[1fr_6rem_2.5rem] sm:grid-cols-[1fr_7rem_6rem_2.5rem] gap-2 items-end">
+                      <div className="col-span-3 sm:col-span-1">{textField(t('expenses.splitLabel'), s.label, value => setSplits(splits.map((x, k) => (k === i ? { ...x, label: value } : x))), locked)}</div>
                       <label className="block text-xs space-y-1">
                         <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
                         <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
@@ -2214,10 +2319,20 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23 review: also without the reader — the inbox's PDFs are listed to discard (none: nothing shown)
   const drop = kind === 'expense' && (
     <div className="px-4 sm:px-6 empty:hidden">
-      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy} onRunning={setDropping} onDone={dropDone} inboxChanges={inboxChanges}
+      <ReceiptDrop reader={!!gmail?.reader} switchFrom={switchFrom} disabled={busy || phoneRun === 'attaching'} onRunning={setDropping} onDone={dropDone} inboxChanges={inboxChanges}
         amazonWaiting={claudeReady ? prepared.filter(p => amazonWaiting(p.v, p.row, switchFrom)).length : 0} compact level={lines.length ? 4 : 3} />
     </div>
   )
+
+  // Job 2: what the run over the phone's card receipts does or did; nothing while it only looks
+  const phoneNote = phoneRun === 'reading' || phoneRun === 'attaching' ? (
+    <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-300 px-4 sm:px-6"><Loader2 size={13} aria-hidden className="shrink-0 animate-spin" /> {t('expenses.phone.running')}</p>
+  ) : phoneSaid && (phoneSaid.count > 0 || phoneSaid.error) ? (
+    <div className="space-y-1 text-xs px-4 sm:px-6">
+      {phoneSaid.count > 0 && <p className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-300"><Check size={13} aria-hidden className="shrink-0 text-green-600 dark:text-green-400" /> {t('expenses.phone.attached', { count: phoneSaid.count })}</p>}
+      {phoneSaid.error && <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400"><AlertTriangle size={13} aria-hidden className="shrink-0 mt-px" /> <span className="min-w-0 break-words">{t('expenses.phone.failed', { error: phoneSaid.error })}</span></p>}
+    </div>
+  ) : null
 
   // The summary of the debits (none for the credits): what still needs the owner, what is done
   const summaryBlock = kind === 'expense' && (
@@ -2231,6 +2346,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <>
         {summaryBlock}
         {notices}
+        {phoneNote}
         {resultCard}
         {drop}
         {/* The debits' summary says it already */}
@@ -2320,6 +2436,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <p role="status" className="sr-only">{announcement}</p>
       {summaryBlock}
       {notices}
+      {phoneNote}
       {gmailNote}
       {!claudeReady && prepared.some(p => p.askable) && (
         <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} aria-hidden /> {t('expenses.ai.missing')}</p>
@@ -2428,7 +2545,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           goes on by itself with the lines a request had no time for */}
       {barShown && (
         <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-px -mt-[calc(0.75rem+1px)] px-4 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center gap-3">
-          <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
+          <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping || phoneRun !== 'done'} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
             {booking ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
           </Button>
           <span className="text-sm tabular-nums">{money(Math.round(chosen.reduce((s, p) => s + Number(p.v.line.amount), 0) * 100) / 100)}</span>

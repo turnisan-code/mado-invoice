@@ -306,7 +306,7 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   if (entry.fingerprint && payloadFingerprint(payload) !== entry.fingerprint) return { result: error(line.id, LINE_TEXT.changed, 'changed') }
   // Job 2: a page opened before the photo was read may book the same (its date not readable, say),
   // but as one line at one rate, where the page offers „So buchen“ now
-  if (entry.fingerprint && built.kind === 'expense' && lineSplit(line, tx, line.review ?? {}, payload, yearLists)?.kind === 'offer') {
+  if (entry.fingerprint && built.kind === 'expense' && lineSplit(line, tx, line.review ?? {}, payload, yearLists, built.prepared)?.kind === 'offer') {
     return { result: error(line.id, LINE_TEXT.changed, 'changed') }
   }
 
@@ -326,12 +326,15 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   // needs the Beleg the booking attaches or the owner's „ohne Beleg“ (review.no_receipt) — not
   // one that pays the Finanzamt or the Sozialversicherung, nor rent not paid by card (D22)
   const receipt = receiptKept(line, built.kind === 'expense' ? built.row : null)
-  if (built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, receipt)) {
+  if (built.kind === 'expense' && belegRequired(built.row, built.review, yearLists, receipt)) {
     return { result: error(line.id, LINE_TEXT.receiptRequired, 'receipt_required') }
   }
   // The Beleg the safety net asks for goes with the booking or nothing is posted; a Buchungsregel's
-  // receipt is attached after the post as before (9b: as time allows, said in the result)
-  const beleg = receipt && built.kind === 'expense' && belegRequired(built.row, line.review, yearLists, false)
+  // receipt is attached after the post as before (9b: as time allows, said in the result). A photo
+  // prepared on the phone goes with it too: the net leaves out a line whose rules tie, which the
+  // phone's Steuerkonto answers
+  const beleg = receipt && built.kind === 'expense'
+    && (belegRequired(built.row, built.review, yearLists, false) || (!!built.prepared && !built.row.vendor))
   return { payload, problems, year, kind, receipt, beleg, built, lists: yearLists }
 }
 

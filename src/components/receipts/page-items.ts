@@ -1,0 +1,56 @@
+// What „Belege“ lists (Job 2): the server's photos with what this device knows better — a photo on its
+// way up, a reading that just came, an entry just saved or not saved yet —, and what it still holds of
+// a photo that is no longer there. The two lists they stand in are lib/expenses/receipt-list.ts.
+//
+// Pure.
+import { inboxName } from '@/lib/expenses/drop-match'
+import { entryOf, type InboxPhoto } from '@/lib/expenses/receipt-data'
+import type { ReadQueue } from '@/lib/expenses/receipt-queue'
+import type { ListItem } from '@/lib/expenses/receipt-list'
+import type { LocalPhoto } from './saves'
+
+export type Reading = ReturnType<ReadQueue['state']>
+
+export const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line
+
+// The entry saved last: the list can have been asked for before it
+function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
+  const at = entryOf(p)?.at
+  if (!l?.saved || (at && Date.parse(at) >= Date.parse(l.saved.at))) return p
+  const sha256 = p.sha256 ?? l.sha256
+  return sha256 ? { ...p, data: { v: 1, sha256, not_lines: p.data?.not_lines ?? [], entry: l.saved } } : p
+}
+
+function withLocal(p: InboxPhoto, l: LocalPhoto | undefined, reading: Reading): InboxPhoto {
+  if (p.load_failed) return p
+  const read = reading && typeof reading === 'object' && 'item' in reading ? reading.item : null
+  // A failed reading that came with the list, too, is behind the one „Nochmals lesen“ brought
+  if (!read || p.read || p.photo || p.line) return newest(p, l)
+  const [mine, listed] = [entryOf(read), entryOf(p)]
+  const data = listed && (!mine || Date.parse(listed.at) > Date.parse(mine.at)) ? p.data : read.data
+  return newest({ ...read, path: p.path, added: p.added ?? read.added, data }, l)
+}
+
+/** `gone`: photos no longer there, with an entry only this device has. */
+export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPhoto[], reading: (path: string) => Reading, dropped: (path: string) => boolean): { list: ListItem[]; gone: LocalPhoto[] } {
+  const mine = new Map(local.map(l => [l.path, l]))
+  const row = (p: InboxPhoto): ListItem => {
+    const l = mine.get(p.path)
+    const r = reading(p.path)
+    const item = withLocal(p, l, r)
+    const never = neverRead(item)
+    return {
+      path: p.path, item, takenAt: p.added,
+      local: r === 'waiting' || r === 'reading' ? 'reading' : never && r ? 'failed' : null,
+      changed: !!l?.unsent && !l.saving && !p.load_failed,
+    }
+  }
+  const list = server.filter(p => !dropped(p.path)).map(row)
+  const listed = new Set(server.map(p => p.path))
+  for (const l of local) {
+    if (l.gone || !l.takenAt || listed.has(l.path)) continue
+    if (l.upload === 'ok') list.push(row({ path: l.path, name: inboxName(l.path), added: l.takenAt, sha256: l.sha256, read: null, photo: null, unread: null, data: null, chips: [] }))
+    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : 'failed', changed: false })
+  }
+  return { list, gone: local.filter(l => l.gone && !!l.unsent) }
+}

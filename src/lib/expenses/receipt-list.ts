@@ -1,0 +1,61 @@
+// The page „Belege“ (Job 2): its card receipts in two lists, „Zu prüfen“ (only the owner can go on: a
+// photo Mado can't read, no debit found for it, several, one it may not take by itself) and „Warten auf
+// den Kontoauszug“ (all else, also one whose details are still missing: „Später“ must not nag). The
+// dashboard counts them the same way.
+//
+// Pure and client-safe.
+import { CANT_TAKE, type MatchAnswer, type OpenWhy } from './photo-match'
+import { entryOf, noDebitYet, photoState, type InboxPhoto, type PhotoState } from './receipt-data'
+
+export interface ListItem {
+  path: string
+  item: InboxPhoto | null         // null: only on this device so far
+  takenAt: string | null
+  local: 'uploading' | 'reading' | 'failed' | null // what this device is doing with it; failed: the upload or the reading
+  changed: boolean                // a change to a confirmed entry that is only on this device
+}
+// What the row says besides its state: OpenWhy as the match gives it, but `several` of two photos for
+// one debit is `double`, and `none` or `several` with one line that may be it is `no_stamp` („Diese
+// Abbuchung?“): „Mehrere …“ is said only of more than one
+export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | Exclude<OpenWhy, 'none'> | null
+export interface ListRow extends ListItem {
+  state: PhotoState
+  hint: RowHint
+  lineIds: string[]               // the lines „Zeile wählen“ offers, or the ones that can't take it
+  near: string[]                  // … and then what it offers beside them
+}
+
+/**
+ * The photos as the page lists them, in the order given. `match`: null when it could not be asked;
+ * `newest`: the statement's newest day; `reader`: Mado can read photos. A photo never read is waiting to
+ * be read then, not „Nicht lesbar“.
+ */
+export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | null, newest: string | null, reader: boolean): Record<'check' | 'waiting', ListRow[]> {
+  const open = new Map(match?.open.map(o => [o.path, o]))
+  // The debits two photos are meant for: the same receipt twice, or two equal ones of which one is missing
+  const meant = new Map<string, number>()
+  for (const o of open.values()) if (o.why === 'several' && o.lineIds.length === 1) meant.set(o.lineIds[0], (meant.get(o.lineIds[0]) ?? 0) + 1)
+
+  const row = (l: ListItem): ListRow => {
+    const { item, local } = l
+    const never = !!item && !item.read && !item.photo && !item.unread && !item.load_failed
+    const state = photoState(item, local === 'uploading' ? 'uploading' : local === 'reading' || (never && reader && local !== 'failed') ? 'reading' : undefined)
+    const o = open.get(l.path)
+    const none = o?.why === 'none' && !o.lineIds.length
+    const busy = state === 'uploading' || state === 'reading' || state === 'attached'
+    const hint: RowHint = item?.load_failed ? 'load_failed'
+      : l.changed ? 'changed'
+      : busy || !o ? null
+      : none ? (state !== 'unread' && noDebitYet((item && entryOf(item)?.date) ?? item?.read?.date ?? null, newest) ? 'no_debit' : null)
+      : o.why === 'none' ? 'no_stamp'
+      : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
+      : o.why
+    const near = busy || !o ? [] : match?.near[l.path] ?? []
+    // A line that can't take it is named only where the row says why: under another hint it is none to choose
+    const unsaid = !!o && hint !== o.why && (CANT_TAKE as readonly OpenWhy[]).includes(o.why)
+    return { ...l, state, hint, ...(busy || unsaid || !o?.lineIds.length ? { lineIds: near, near: [] } : { lineIds: o.lineIds, near }) }
+  }
+  const check = (r: ListRow) => r.hint != null || r.state === 'unread' || (r.local === 'failed' && !r.item)
+  const rows = list.map(row)
+  return { check: rows.filter(check), waiting: rows.filter(r => !check(r)) }
+}

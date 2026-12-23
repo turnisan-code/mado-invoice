@@ -37,7 +37,7 @@ All keys are listed in `.env.example`; on Vercel set the same keys in the projec
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Bypasses RLS for the client portal, the two crons and the Claude connector (its sign-in at consent, OAuth codes and tokens, connections and request log; Claude's own queries run as the owner under RLS). |
 | `CRON_SECRET` | Bearer token Vercel Cron sends; both cron routes refuse to run without it. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client for Gmail (sending, and reading the Belege of the statement's debits) and the Drive archive. |
-| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line or dropped under „Belege ablegen“ (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs 30-day data retention on the key's Anthropic organization and workspace: under zero data retention every read and KI-Vorschlag fails (HTTP 400), unless Anthropic has authorized the organization for Opus 5.6. |
+| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line, dropped under „Belege ablegen“ (Kontoauszug → Ausgaben) or photographed under „Belege“; the files go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs 30-day data retention on the key's Anthropic organization and workspace: under zero data retention every read and KI-Vorschlag fails (HTTP 400), unless Anthropic has authorized the organization for Opus 5.6. |
 | `NEXT_PUBLIC_APP_URL` | Public origin, no trailing slash (`http://localhost:3000` locally). Builds the OAuth redirect, links in emails and the Claude connector's URLs. |
 | `MCP_SECRET` | Server only. Secret of the Claude connector, at least 32 random bytes in base64 (`openssl rand -base64 48`). Changing it disconnects Claude. |
 
@@ -350,7 +350,8 @@ directly):
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
   UID, country, split lines — each booked at the row's BA Betrag and BA USt, a restaurant's at
   50 / 100). A Beleg can be uploaded per line (private `receipts` bucket) and is attached to the
-  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“.
+  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“
+  (a photo from the phone under „Belege“).
   „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
@@ -540,6 +541,63 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
+  - **„Belege“ (`/receipts`) takes a card receipt as you pay.**
+    - „Foto hinzufügen“ uploads a photo, taken now or before, and Claude reads it. Keep the paper
+      until „Gespeichert ✓“: until then the photo is only in this browser tab. If the upload fails,
+      the page says why and „Erneut versuchen“ sends the same photo again, never a second one.
+    - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
+      then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
+      what you typed as a draft. While a value is missing or can't be, „Passt“ is grey and it says
+      why („Datum liegt in der Zukunft“); a rate line Mado read too much is emptied under „Ändern“.
+    - „Nicht lesbar“ is said of the photo only. Where the reading didn't go through (no network,
+      signed out, Claude not reachable), it says that; „Nochmals lesen“ tries again.
+    - „Zu prüfen“ lists what needs you, „Warten auf den Kontoauszug“ what is ready. As soon as the
+      statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
+      list. Where several debits match, or none for sure, „Zeile wählen“ offers them, with the day
+      and time the card was used. Where its debit already has a Beleg, is skipped or booked, it says
+      so and names the line; if the bank names another merchant there, it may be another shop's, so
+      „Zeile wählen“ stays.
+    - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
+      nicht übernommen“. If another device changed it too, you choose which one counts.
+    - Signed out or offline, nothing is dropped: it is sent once you are back, as long as the tab is
+      open. The browser asks before closing a tab that still has something to send.
+    - „Verwerfen“ asks first, since it deletes the photo and what you entered.
+  - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
+    guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
+    - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks
+      against it. Otherwise it says why: „Am Handy 44,00 €, abgebucht 44,01 €“, a Steuerkonto that
+      this year's Bookamat doesn't have or that you didn't name, other BA values than your
+      Buchungsregel's, a foreign bill, a car cost or something for the Anlagenverzeichnis, a card
+      payment on another day.
+    - Another tip than on the phone, up to 25 %: „So buchen“ takes the one that was debited, and
+      that settles it: the line is „Bereit“ until you change it.
+    - Lower BA Betrag for a private share, on the phone or at the line, and BA USt goes with it,
+      unless you set it apart. A meal keeps its 100 %.
+    - What you set at the line wins over the phone, and you tick that line yourself. The phone's
+      values are read from the photo each time, so they go with it on „Beleg entfernen“.
+    - Without a Buchungsregel, it is booked together with its photo or not at all.
+    - The page does this by itself as you open it: it reads up to 5 photos nobody read yet, matches
+      them all and puts each on its debit („Vom Handy zugeordnet: 3“). Gmail is searched and Claude
+      asked only after that; if it fails, the page says so and they go on. „N buchen“ waits for it
+      as well: a line booked before takes no photo any more.
+    - A line a photo may belong to that didn't go there — two debits fit, or you had the line open —
+      is not ticked by itself: „Foto wartet unter „Belege““. Assign it there, or tick the line and
+      book it without the photo. Claude's batches don't know of such a photo.
+    - A tick you gave goes when a photo comes; a line you took out stays out. Nothing is booked
+      before you tap „Buchen“.
+    - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is
+      one row with one rate. While the split is the phone's, the row's own rate can't be changed.
+    - It is attached by itself only while nothing else can be meant: the card was used on the
+      receipt's day or before six the next morning, the amount is what you confirmed (in a restaurant
+      a tip up to 25 % more, at the same merchant), and there is no second such debit or photo. Nor
+      when the bank names the restaurant at another debit that fits with a tip, or when an Austrian
+      bill meets another merchant's debit abroad. Else it is offered.
+    - What you enter goes with the photo wherever it is: also while it is being attached or removed.
+      An entry changed on another device in the meantime is shown, never overwritten. A line that is
+      booked or being booked doesn't change any more.
+    - Claude may batch such a line once it is „Bereit“: the card in Mado then says „Am Handy
+      vorbereitet“. One that is held is refused with its reason. The chat gets neither the title nor
+      the guest of an open line.
   - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is
@@ -548,7 +606,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       What is unassigned stays in Mado's private storage and is listed again on the page until
       discarded, also without the PDF reader or the switch-over date. „Verwerfen“ asks first, since
       it deletes the file.
-    - Each goes to one line only.
+    - Photos from the phone are not listed here: „Fotos warten: 3 · Belege“ leads to them.
+    - Each goes to one line only. A copy left behind of one that is on its line is cleared away.
     - Several invoices for one debit are said; merge them into one PDF first.
     - While they are being assigned, „N buchen“ waits.
     - Amazon debits without a Beleg are asked of Claude only once their Beleg is there.
@@ -556,8 +615,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - An uploaded Beleg is claimed at once, read or not: the same photo on a second line is refused,
       with the line that has it. Only a PDF may go to a second line (one invoice paid in two
       debits); Mado says so when it reads it.
-    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, with what was
-      read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
+    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, a photo from
+      the phone under „Belege“, with what was read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
       also a credit or a debit before the switch-over date. A receipt from Gmail is only taken off
       the line; Gmail still has it. If the storage doesn't give Mado the file, it stays in the
       storage and only the line is freed; the server log names the line.
@@ -578,8 +637,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
   - **No more Amazon Business tip:** Amazon Business EU S.à r.l. charges Austrian VAT to Austrian
     businesses too; with its ATU number it is „Vorsteuer Inland“.
   - **No migration:** a read is kept in `bank_lines.receipt_search.hand`, and a dropped PDF's read in
-    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from in a `.data.json`
-    file there, and in `receipt_search.hand.data` once it is on a line again.
+    a `.read.json` file beside it in the inbox; the lines a Beleg was removed from and what
+    you entered on the phone in a `.data.json` file there, and in `receipt_search.hand.data` once it is
+    on a line.
 - **Credits:** Claude is offered only income accounts and their VAT accounts.
 - **Lieferanten-Hinweise (KI)** (on the Buchungsregeln page, `settings.vendor_hints`): a payee
   prefix's name and country, for Claude and the guards. While none is saved, Bookmatic's 7
@@ -690,7 +750,8 @@ is blocked before it is sent.
   word for word as before. What the parser could not read is one amber line („Hinweise beim Lesen
   der Datei (n)“) that opens to the list. „Belege ablegen“ is a one-line strip at the top of
   „Braucht dich“ — „Belege auswählen“ on the right, the long hint as its tooltip and „n
-  Amazon-Abbuchungen warten auf ihren Beleg“ under it; the PDFs' results, the leftovers and the
+  Amazon-Abbuchungen warten auf ihren Beleg“ under it, and „Fotos warten: n · Belege“ while photos
+  from the phone wait there, a link to that page; the PDFs' results, the leftovers and the
   versions without the reader or the switch-over date are as before. The page's explanations —
   what it does, from when Mado books (or, with Gmail connected, that Gmail is searched by itself
   only from the switch-over date), the three groups, the re-check before booking and how „Belege

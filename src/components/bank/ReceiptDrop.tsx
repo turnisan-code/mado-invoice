@@ -19,13 +19,14 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
-import { n, type DictKey, type TFn } from '@/lib/i18n'
-import { apiErrorMessage } from '@/lib/api-errors'
-import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
+import { n } from '@/lib/i18n'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, isCardPhoto, partsOf, randomHex, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
+import { failText, reasonText } from './drop-text'
 
-// `n`: how many Belege were removed from their lines on this visit, `lineId`: the last one's
+// `n`: how often the inbox changed on this visit: a Beleg removed from its line (`lineId`: the last
+// one's), or the phone's photos attached by themselves (null)
 export type InboxChanges = { n: number; lineId: string | null }
 
 interface Props {
@@ -34,15 +35,15 @@ interface Props {
   reader: boolean
   // The switch-over date: without it nothing is matched (the drop route's 409)
   switchFrom: string | null
-  // A booking runs: nothing is dropped meanwhile
+  // A booking runs, or the phone's photos are attached: nothing is dropped meanwhile
   disabled: boolean
   // Open Amazon debits Claude is asked about only once their Beleg is there (lib/expenses/ai-page.ts)
   amazonWaiting: number
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
-  // Counts up when a Beleg was removed from a line: the inbox is listed again, and no result here
-  // says any more that a file is attached to it
+  // Counts up when a Beleg was removed from a line or photos went to theirs: the inbox is listed
+  // again, and no result here says any more that a file is attached to the line it was removed from
   inboxChanges: InboxChanges
   // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
   // reader or the switch-over date stay as they are)
@@ -53,8 +54,6 @@ interface Props {
 
 // Requests at a time (each a read of up to a minute)
 const DROPS_AT_ONCE = 2
-// The drop route's refusals the page shows in its words (D24: the storage failing the PDF too)
-const OWN_CODES = new Set(['no_switch', 'receipt_gone', 'not_candidate', 'has_receipt', 'not_attachable', 'reader_missing', 'receipt_load_failed'])
 const BUCKET = 'receipts'
 
 type Item = {
@@ -74,46 +73,9 @@ const inboxPaths = (): Promise<string[] | null> => inboxPdfs(async offset => {
   return error ? null : data ?? []
 })
 
-const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
-
-// Why a PDF was not attached, as the result list says it
-const REASON_KEY: Partial<Record<DropOpen['reason'], DictKey>> = {
-  no_match: 'expenses.drop.reason.noMatch',
-  ambiguous: 'expenses.drop.reason.ambiguous',
-  amount: 'expenses.drop.reason.amount',
-  only_amount: 'expenses.drop.reason.onlyAmount',
-  credit_note: 'expenses.drop.reason.creditNote',
-  not_invoice: 'expenses.drop.reason.notInvoice',
-  unreadable: 'expenses.drop.reason.unreadable',
-  not_pdf: 'expenses.drop.reason.notPdf',
-  too_large: 'expenses.drop.reason.tooLarge',
-  image_too_large: 'expenses.drop.reason.imageTooLarge',
-  pages: 'expenses.drop.reason.pages',
-  changed: 'expenses.drop.reason.changed',
-  removed: 'expenses.drop.reason.removed',
-}
 // The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice);
 // D23 review: 'taken' too — once the line's Beleg is removed, its booking failed or it is open again
 const RETRY = new Set<DropOpen['reason']>(['changed', 'booking', 'unreadable', 'taken'])
-
-function reasonText(t: TFn, r: DropOpen): string {
-  const key = REASON_KEY[r.reason]
-  if (key) return t(key)
-  if (r.reason === 'duplicate') return t('expenses.drop.reason.duplicate', { line: r.line ?? '' })
-  if (r.reason === 'booking') return t('expenses.drop.reason.booking', { line: r.line ?? '' })
-  if (r.reason === 'not_bookable') return t('expenses.drop.reason.notBookable', { reason: r.text ?? '' })
-  const taken = r.taken
-  if (!taken) return t('expenses.drop.reason.noMatch')
-  if (taken.state === 'pending') return t('expenses.drop.reason.booking', { line: taken.label })
-  return t(taken.state === 'has_receipt' ? 'expenses.drop.reason.taken.hasReceipt' : taken.state === 'booked' ? 'expenses.drop.reason.taken.booked' : 'expenses.drop.reason.taken.skipped', { line: taken.label })
-}
-
-async function failText(t: TFn, res: Response | null): Promise<string> {
-  if (!res) return t('messages.network')
-  const body = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown }
-  if (typeof body.error === 'string' && body.error && typeof body.code === 'string' && OWN_CODES.has(body.code)) return body.error
-  return apiErrorMessage(t, body)
-}
 
 export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, inboxChanges, compact = false, level = 3 }: Props) {
   const { t } = useT()
@@ -261,31 +223,38 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   const parts = partsOf(items.map(i => i.result))
   // The inbox's PDFs this list does not show yet
   const shown = new Set(items.map(i => i.path))
-  const leftovers = inbox.filter(p => !shown.has(p))
+  const leftovers = inbox.filter(p => !shown.has(p) && !isCardPhoto(p))
+  // Card receipts from the phone: prepared, assigned and discarded under „Belege“, here only counted
+  const photos = inbox.filter(isCardPhoto).length
   const busy = disabled || running
 
   // The inbox's PDFs this list does not show: assigned again, or discarded (D23 review: discarded
   // also without the reader or the switch-over date)
-  const leftoverList = leftovers.length > 0 && (
+  const leftoverList = (leftovers.length > 0 || photos > 0) && (
     <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-700 pt-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
-        {reader && switchFrom && (
-          <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
-            <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
-          </Button>
-        )}
-      </div>
-      <ul className="space-y-1">
-        {leftovers.map(path => (
-          <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
-            <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
-              <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {photos > 0 && <Link href="/receipts" className="inline-flex min-h-9 items-center text-xs font-medium underline underline-offset-2">{t('expenses.drop.photos', { count: photos })}</Link>}
+      {leftovers.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
+            {reader && switchFrom && (
+              <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
+                <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
+              </Button>
+            )}
+          </div>
+          <ul className="space-y-1">
+            {leftovers.map(path => (
+              <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
+                <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
+                  <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   )
 
