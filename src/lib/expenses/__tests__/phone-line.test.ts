@@ -66,9 +66,9 @@ const shop = (gross: number, o: Partial<ReceiptEntry> = {}, p: Partial<PhotoRead
   hand: { photo: photo({ merchant: 'Musterpapier', is_restaurant: false, bill: gross, tip: null, paid_total: null, vat_lines: [{ label: '', vat_percent: 20, amount_gross: gross }], ...p }) },
 })
 
-type Made = { entry?: ReceiptEntry | null; hand?: Partial<BankLineHandRead>; at?: string } & Partial<BankLine>
-function lineOf(debit: number, { entry: e = entry(), hand: h = {}, at = 'MUSTERWIRT\\\\WIEN\\1020', ...o }: Made = {}): BankLine {
-  const text = `Bezahlung Karte MC/000000700|POS 2900 D002 03.12. 20:15|${at}`
+type Made = { entry?: ReceiptEntry | null; hand?: Partial<BankLineHandRead>; at?: string; stamp?: string } & Partial<BankLine>
+function lineOf(debit: number, { entry: e = entry(), hand: h = {}, at = 'MUSTERWIRT\\\\WIEN\\1020', stamp = 'POS 2900 D002 03.12. 20:15', ...o }: Made = {}): BankLine {
+  const text = `Bezahlung Karte MC/000000700|${stamp}|${at}`
   const amount = -debit
   const hand: BankLineHandRead = {
     path: PATH, sha256: SHA, at: '2026-12-05T08:00:00Z', via: 'drop', pages: null, text: null, unread: null, photo: photo(),
@@ -264,6 +264,14 @@ describe('the server’s checks', () => {
     // On an account no rental is booked on, the note stays
     assert.deepEqual((await holdsOf(rental({ rental: true, account: 'Betriebs- und Geschäftsausstattung' }, 'rental'))).holds.map(h => h.why), ['checks', 'checks'])
     assert.deepEqual((await holdsOf(rental({}, 'rental'))).holds.map(h => h.why), ['checks'])
+  })
+  test('an Austrian bill on another merchant’s debit abroad, chosen by hand: held, its rate as it was', async () => {
+    const DUBLIN = 'E-COMM 18,90 372 D002 03.12. 03:12'
+    const p = await holdsOf(lineOf(18.9, { ...shop(18.9), stamp: DUBLIN, at: 'MUSTER STREAM\\\\DUBLIN|SPESEN: 0,00' }))
+    assert.deepEqual([p.pill, p.ticked, p.amounts, p.holds], ['review', false, ['18.90 20% 14/21'],
+      [{ why: 'checks', text: 'Beleg aus Österreich, Kartenzahlung bei einem anderen Händler im Ausland — richtige Abbuchung?' }]])
+    // The bill's own merchant, settled abroad
+    assert.equal((await holdsOf(lineOf(18.9, { ...shop(18.9), stamp: DUBLIN, at: 'MUSTERPAPIER\\\\DUBLIN' }))).ticked, true)
   })
   test('a Buchungsregel that doesn’t fit its own facts: held with the rule’s note', async () => {
     const p = await holdsOf(lineOf(44), { rules: [rule({ vatin: 'ATU12345675' })] })

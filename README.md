@@ -550,7 +550,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       what you typed as a draft.
     - „Zu prüfen“ lists what needs you, „Warten auf den Kontoauszug“ what is ready. As soon as the
       statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
-      list. Where several debits match, or none for sure, „Zeile wählen“ offers them.
+      list. Where several debits match, or none for sure, „Zeile wählen“ offers them, with the day
+      and time the card was used. Where its debit already has a Beleg, is skipped or booked, it says
+      so and names the line.
     - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: it is sent once you are back, as long as the tab is
@@ -575,8 +577,10 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is
       one row with one rate. While the split is the phone's, the row's own rate can't be changed.
     - It is attached by itself only while nothing else can be meant: the card was used on the
-      receipt's day or the next, the amount is what you confirmed (in a restaurant a tip up to 25 %
-      more, at the same merchant), and there is no second such debit or photo. Else it is offered.
+      receipt's day or before six the next morning, the amount is what you confirmed (in a restaurant
+      a tip up to 25 % more, at the same merchant), and there is no second such debit or photo. Nor
+      when the bank names the restaurant at another debit that fits with a tip, or when an Austrian
+      bill meets another merchant's debit abroad. Else it is offered.
     - What you enter goes with the photo wherever it is: also while it is being attached or removed.
       An entry changed on another device in the meantime is shown, never overwritten. A line that is
       booked or being booked doesn't change any more.

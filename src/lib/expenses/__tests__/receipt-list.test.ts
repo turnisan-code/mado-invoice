@@ -47,8 +47,10 @@ describe('groupReceipts — „Zu prüfen“ or „Warten auf den Kontoauszug“
   })
   test('what the match leaves to the owner is to check; no line at all is not, before eight days', () => {
     const one = (o: MatchAnswer['open'][number], newest = '2026-12-05', near = {}) => group([li(read('a', entered()))], answer([o], { near }), newest)
-    for (const why of ['cash', 'removed', 'booked', 'no_stamp', 'several'] as const) assert.deepEqual(one({ path: 'a', why, lineIds: ['l1'] }).check, [`a ready ${why} [l1]`])
+    for (const why of ['cash', 'removed', 'booked', 'has_beleg', 'skipped', 'no_stamp'] as const) assert.deepEqual(one({ path: 'a', why, lineIds: ['l1'] }).check, [`a ready ${why} [l1]`])
     assert.deepEqual(one({ path: 'a', why: 'none', lineIds: ['l1', 'l2'] }).check, ['a ready no_stamp [l1,l2]'])
+    // „Bar“ on the bill, and no debit like it: those near its day all the same
+    assert.deepEqual(one({ path: 'a', why: 'cash', lineIds: [] }, '2026-12-12', { a: ['l3'] }).check, ['a ready cash [l3]'])
     assert.deepEqual(one({ path: 'a', why: 'none', lineIds: [] }), { check: [], waiting: ['a ready'] })
     assert.deepEqual(one({ path: 'a', why: 'none', lineIds: [] }, '2026-12-12', { a: ['l3', 'l4'] }).check, ['a ready no_debit [l3,l4]'])
     assert.deepEqual(group([li(read('a'))], null, '2026-12-31').waiting, ['a missing'])
@@ -57,11 +59,11 @@ describe('groupReceipts — „Zu prüfen“ or „Warten auf den Kontoauszug“
     const typed = never('a', { unread: 'failed', ...entered({ confirmed: false, amounts_seen: false }) })
     assert.deepEqual(group([li(typed)], answer([{ path: 'a', why: 'none', lineIds: [] }], { near: { a: ['l3'] } }), '2026-12-31').check, ['a unread [l3]'])
   })
-  test('two photos for one and the same debit: a duplicate?; one photo, or two for two debits: several', () => {
+  test('two photos for one and the same debit: a duplicate?; one photo: this debit?; two for two debits: several', () => {
     const list = [li(read('a')), li(read('b'))]
     const several = (path: string, ...lineIds: string[]) => ({ path, why: 'several' as const, lineIds })
     assert.deepEqual(group(list, answer([several('a', 'l1'), several('b', 'l1')])).check, ['a missing double [l1]', 'b missing double [l1]'])
-    assert.deepEqual(group(list, answer([several('a', 'l1')])).check, ['a missing several [l1]'])
+    assert.deepEqual(group(list, answer([several('a', 'l1')])).check, ['a missing no_stamp [l1]'])
     assert.deepEqual(group(list, answer([several('a', 'l1', 'l2'), several('b', 'l1', 'l2')])).check, ['a missing several [l1,l2]', 'b missing several [l1,l2]'])
   })
   test('a change that is only here, and what can’t be loaded, come first', () => {

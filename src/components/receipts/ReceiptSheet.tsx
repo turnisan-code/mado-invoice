@@ -44,6 +44,8 @@ export interface ReceiptSheetProps {
   onPick: (lineId: string) => void
 }
 
+// Its debit is there, but takes no photo as it is: named, with the way there
+const FULL: readonly RowHint[] = ['booked', 'has_beleg', 'skipped']
 const WARN = 'text-sm text-amber-700 dark:text-amber-400'
 
 // What the phone's keyboard covers: the sheet gets as much more to scroll, so „Passt“ is never under it
@@ -74,7 +76,9 @@ export default function ReceiptSheet({
   const saved = local ? local.upload === 'ok' : !!item
   const there = saved && !local?.gone
   const blob = local?.blob ?? null
-  const choices = hint === 'booked' ? [] : lineIds.filter(id => lines[id])
+  const known = lineIds.filter(id => lines[id])
+  const full = FULL.includes(hint) ? known : null
+  const choices = full ? [] : known
   const back = () => (asking ? setAsking(false) : onClose())
 
   return (
@@ -113,7 +117,8 @@ export default function ReceiptSheet({
       {hint && hint !== 'load_failed' && !conflict && !asking && (
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
           <p className={WARN}>{t(`receipts.hint.${hint}`)}</p>
-          {hint === 'booked' && <Link href="/bank" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{t('expenses.receiptView')}</Link>}
+          {full?.map(id => <p key={id} className="break-words text-sm">{lines[id].label}</p>)}
+          {full && <Link href="/bank" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{t('expenses.receiptView')}</Link>}
           {choices.length > 0 && picker()}
         </div>
       )}

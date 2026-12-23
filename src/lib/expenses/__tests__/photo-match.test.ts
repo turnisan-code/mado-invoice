@@ -60,11 +60,57 @@ describe('a card receipt and its debit', () => {
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { stamp: '18.11. 14:09' })]), ['a none: '])
     // Paid online: the stamp names amount and country too, and the bank's fees follow the merchant
     const online = (amount: number, stamp: string) => debit('l1', amount, { at: 'E-COMM 44,00 372 D002', stamp, payee: 'MUSTER SOFTWARE\\\\DUBLIN|SPESEN: 0,00', posted: '23.11.2026' })
-    assert.deepEqual(said([photo('a')], [online(44, '19.11. 20:59')]), ['a→l1 card'])
-    assert.deepEqual(said([photo('a')], [online(44, '21.11. 20:59')]), ['a none: '])
-    assert.deepEqual(said([photo('a')], [online(45, '19.11. 20:59')]), ['a none: '])
+    const software = photo('a', { photo: { merchant: 'Muster Software', is_restaurant: false } })
+    assert.deepEqual(said([software], [online(44, '19.11. 20:59')]), ['a→l1 card'])
+    assert.deepEqual(said([software], [online(44, '21.11. 20:59')]), ['a none: '])
+    assert.deepEqual(said([software], [online(45, '19.11. 20:59')]), ['a none: '])
     // Across the year
     assert.deepEqual(said([photo('a', { read: { date: '2026-12-30' } })], [debit('l1', 44, { stamp: '30.12. 20:15', posted: '04.01.2027' })]), ['a→l1 card'])
+  })
+
+  test('the next day only before six in the morning: by day it is another payment, and only offered', () => {
+    assert.deepEqual(['20.11. 05:59', '20.11. 06:00', '20.11. 13:05'].map(stamp => said([photo('a')], [debit('l1', 44, { stamp })])[0]), ['a→l1 card', 'a none: l1', 'a none: l1'])
+    // The day's own debit has its Beleg, is skipped or booked: tomorrow's at the same price is not this photo's
+    for (const state of ['has_receipt', 'skipped', 'booked'] as const) {
+      const [r] = said([photo('a')], [debit('l1', 44, { state, ...(state === 'has_receipt' ? { beleg: true as const } : {}) }), debit('l2', 44, { stamp: '20.11. 13:05' })])
+      assert.doesNotMatch(r, /→/, state)
+    }
+    // Two days' lunches at one price: each has its own
+    assert.deepEqual(said([photo('a'), photo('b', { read: { date: '2026-11-20' } })], [debit('l1', 44), debit('l2', 44, { stamp: '20.11. 13:05' })]), ['a→l1 card', 'b→l2 card'])
+    // With a tip likewise
+    const bill = { read: { amount: 40 }, photo: { tip: null, paid_total: null } }
+    assert.deepEqual(['20.11. 00:20', '20.11. 13:05'].map(stamp => said([photo('a', bill)], [debit('l1', 44, { stamp })])[0]), ['a→l1 tip', 'a none: l1'])
+  })
+
+  test('the bill alone is another shop\'s debit, while the restaurant\'s own holds a tip: both offered', () => {
+    const bill = { read: { amount: 40 }, photo: { tip: null, paid_total: null } }
+    const fuel = (o: Parameters<typeof debit>[2] = {}) => debit('l1', 40, { stamp: '19.11. 17:40', payee: 'MUSTER TANKSTELLE\\\\WIEN\\1110', ...o })
+    assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44)]), ['a several: l1,l2'])
+    // Its own debit is booked, or has its Beleg: still not the other's
+    assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { state: 'booked' })]), ['a several: l1'])
+    assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { state: 'has_receipt', beleg: true })]), ['a several: l1'])
+    assert.deepEqual(said([photo('a', bill)], [fuel({ state: 'booked' }), debit('l2', 44)]), ['a several: l2'])
+    // Alone, or with the restaurant's of another day, it is attached: many merchants have another name at the bank
+    assert.deepEqual(said([photo('a', bill)], [fuel()]), ['a→l1 card'])
+    assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { stamp: '20.11. 13:05' })]), ['a→l1 card'])
+    assert.deepEqual(said([photo('a', { ...bill, not_lines: ['l2'] })], [fuel(), debit('l2', 44)]), ['a→l1 card'])
+    // The bank names the restaurant at the exact one too: that one
+    assert.deepEqual(said([photo('a', bill)], [debit('l1', 40), debit('l2', 44)]), ['a→l1 card'])
+    // Exactly another photo's: that one gets it, and it is offered to nobody else; a third doesn't take it with a tip
+    assert.deepEqual(said([photo('a', bill), photo('b')], [fuel(), debit('l2', 44)]), ['b→l2 card', 'a several: l1'])
+    assert.deepEqual(said([photo('a', bill), photo('c', { read: { amount: 36 }, photo: { bill: 36, tip: null, paid_total: null } })], [fuel(), debit('l2', 44)]), ['a several: l1,l2', 'c several: l2'])
+  })
+
+  test('an Austrian bill and another merchant\'s debit abroad: offered, never attached', () => {
+    const abroad = (o: Parameters<typeof debit>[2] = {}) => debit('l1', 44, { at: 'E-COMM 44,00 372 D002', stamp: '19.11. 03:12', payee: 'MUSTER STREAM\\\\DUBLIN|SPESEN: 0,00', ...o })
+    assert.deepEqual(said([photo('a')], [abroad()]), ['a several: l1'])
+    assert.deepEqual(said([photo('a', { read: { vatin: 'ATU87654321' }, photo: { country: null } })], [abroad()]), ['a several: l1'])
+    // … nor another photo in its place
+    assert.deepEqual(said([photo('a'), photo('b')], [abroad()]), ['a several: l1', 'b several: l1'])
+    // The merchant itself, settled abroad; a bill from abroad; a stamp that names Austria
+    assert.deepEqual(said([photo('a')], [abroad({ payee: 'MUSTERWIRT ONLINE\\\\DUBLIN' })]), ['a→l1 card'])
+    assert.deepEqual(said([photo('a', { photo: { country: 'IE' } })], [abroad()]), ['a→l1 card'])
+    assert.deepEqual(said([photo('a')], [abroad({ at: 'E-COMM 44,00 040 D002' })]), ['a→l1 card'])
   })
 
   test('the owner\'s figures before the reading: the one charged, tip and all', () => {
@@ -150,9 +196,17 @@ describe('a photo nobody read', () => {
 })
 
 describe('what is never attached, and why', () => {
-  test('a debit that has a Beleg, is skipped or booked; a booked twin leaves the photo open', () => {
-    assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'has_receipt', beleg: true })]), ['a none: '])
-    assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'skipped' })]), ['a none: '])
+  test('a debit that has a Beleg, is skipped or booked, and which; a booked twin leaves the photo open', () => {
+    const has = debit('l1', 44, { state: 'has_receipt', beleg: true })
+    const skipped = debit('l1', 44, { state: 'skipped' })
+    assert.deepEqual(said([photo('a')], [has]), ['a has_beleg: l1'])
+    assert.deepEqual(said([photo('a')], [skipped]), ['a skipped: l1'])
+    const bill = { read: { amount: 40 }, photo: { tip: null, paid_total: null } }
+    assert.deepEqual([has, skipped].map(d => said([photo('a', bill)], [d])[0]), ['a has_beleg: l1', 'a skipped: l1'])
+    // Another day's, one without a card stamp, or a free one that may be it: not said
+    assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'has_receipt', beleg: true, stamp: '20.11. 13:05' })]), ['a none: '])
+    assert.deepEqual(said([photo('a')], [{ ...plain('l1', 44, '20.11.2026'), state: 'has_receipt', beleg: true }]), ['a none: '])
+    assert.deepEqual(said([photo('a')], [has, plain('l2', 44, '20.11.2026')]), ['a no_stamp: l2'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked' })]), ['a booked: l1'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'pending' })]), ['a booked: l1'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked' }), debit('l2', 44)]), ['a several: l2'])

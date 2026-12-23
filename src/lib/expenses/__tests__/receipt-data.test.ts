@@ -329,10 +329,12 @@ describe('the line filled in from the phone', () => {
 })
 
 describe('what else keeps the line from being ticked', () => {
-  test('the days: the card\'s on the receipt\'s day or the next; without a stamp, posted within 7 days', () => {
+  test('the days: the card\'s on the receipt\'s day, or the next before six; without a stamp, posted within 7 days', () => {
     const why = (tx: ReturnType<typeof card>, date = '2026-12-03') => line({ debit: row(tx), entry: entry({ date }) }).why
     const DAYS = 'Belegdatum und Kartenzahlung passen nicht zusammen'
     assert.deepEqual([why(card(44)), why(card(44, '04.12. 00:10'))], [[], []])
+    // The next day's lunch at the same price, chosen for it
+    assert.deepEqual([why(card(44, '04.12. 06:00')), why(card(44, '04.12. 13:05'))], [['card_day'], ['card_day']])
     assert.deepEqual([why(card(44, '05.12. 12:00', '07.12.2026')), why(card(44, '02.12. 12:00'))], [['card_day'], ['card_day']])
     assert.deepEqual(line({ debit: row(card(44, '05.12. 12:00', '07.12.2026')) }).holds, [DAYS])
     // Posted four days after the card's day: the stamp counts, not the bank's date

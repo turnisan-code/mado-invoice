@@ -3833,6 +3833,8 @@ export const en = {
       cash: 'Paid in cash?',
       removed: 'Removed from its line',
       booked: 'Already booked',
+      has_beleg: 'This debit already has a receipt',
+      skipped: 'This line is skipped',
     },
     form: {
       saved: 'Saved ✓ · Card',

@@ -9,7 +9,7 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit, PhotoRead, Receip
 import type { BookamatAccounts, MatchedTransaction } from './types'
 import type { ReceiptRead } from './receipt-match'
 import { isPrivateAccountName } from './ai-answer'
-import { bookingDateOf, cardAbroad, cardDay, cardForeignAmount, realIso } from './booking-dates'
+import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, realIso } from './booking-dates'
 import { handPhotoNote, PHOTO_UNREAD_NOTE } from './hand-receipt'
 import { cents, eur } from './money'
 import { splitRates, type RateValues } from './photo-split'
@@ -377,7 +377,8 @@ export function withReceiptData(
   else {
     const card = cardDay(tx)
     const gap = dayNo(card ?? tx.date) - dayNo(date)
-    if (gap < 0 || gap > (card ? 1 : 7)) hold('card_day', 'Belegdatum und Kartenzahlung passen nicht zusammen')
+    // The next day only after midnight, as the match has it (photo-match.ts)
+    if (gap < 0 || gap > (!card ? 7 : cardAtNight(tx) ? 1 : 0)) hold('card_day', 'Belegdatum und Kartenzahlung passen nicht zusammen')
     if (date.slice(0, 4) !== year) hold('year', `Beleg von ${date.slice(0, 4)}, gebucht wird ${year}`)
   }
 

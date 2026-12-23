@@ -1,7 +1,7 @@
 import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingDateOf, cardAbroad, cardDay, cardForeignAmount, deDate, defaultBookingDate, fifteenDayHint, fifteenDayLoose, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
+import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, cardMoment, cardTime, deDate, defaultBookingDate, fifteenDayHint, fifteenDayLoose, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
 import { parseEasybankCsv } from '../csv-parser'
 import type { BookamatAccount } from '@/lib/expenses/types'
 
@@ -422,6 +422,14 @@ describe('cardDay and cardAbroad — a card receipt\'s debit', () => {
     assert.equal(cardDay(row(transferText, '2026-11-23')), null)
     assert.equal(cardDay(row('Bezahlung Karte                              MC/900002086|SHOP EXAMPLE WIEN', '2026-11-23')), null)
     assert.equal(cardDay(cardRow('POS          2900  D002 31.02. 14:09', '2026-11-23')), null)
+  })
+  test('the time on it, also where the bank breaks the line in it; before six it is the night', () => {
+    const at = (stamp: string) => cardRow(`POS          2900  D002 ${stamp}`, '2026-11-23')
+    assert.deepEqual([cardTime(at('19.11. 14:09')), cardMoment(at('19.11. 14:09')), cardMoment(at('19.11. 14|:09'))], ['14:09', '19.11. 14:09', '19.11. 14:09'])
+    assert.deepEqual(['00:00', '05:59', '06:00', '23:59'].map(t => cardAtNight(at(`20.11. ${t}`))), [true, true, false, false])
+    // Read from the row, not from another time in its text
+    const plain = row('Bezahlung Karte                              MC/900002086|SHOP EXAMPLE 00:10', '2026-11-23')
+    assert.deepEqual([cardTime(plain), cardMoment(plain), cardAtNight(plain)], [null, null, false])
   })
   test('a merchant abroad by the stamp\'s country; Austria\'s, a terminal number or a currency is none', () => {
     assert.equal(cardAbroad(cardRow('E-COMM         9,57 372 D002 01.10. 20:59', '2026-10-02')), true)

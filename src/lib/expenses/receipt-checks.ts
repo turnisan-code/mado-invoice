@@ -11,6 +11,7 @@ import type { AiSuggestion, BookamatAccounts, MatchedTransaction } from './types
 import type { LineReceipt } from './ai-answer'
 import { classifierFacts, type GuardFacts } from './classifier-guards'
 import { assetVerdict, carVerdict } from './expense-guards'
+import { otherMerchantAbroad } from './photo-match'
 import { resolveExpenseDefaults } from './row-defaults'
 import { ruleFactNotes } from './rule-facts'
 import { regionOfCountry } from './vat-origin'
@@ -22,7 +23,7 @@ export function receiptChecks(a: {
   merchant: string
   // The owner said on the phone that it is a rental car
   rental: boolean
-  hand: Pick<BankLineHandRead, 'photo'>; receipt: LineReceipt; lists: BookamatAccounts | null
+  hand: Pick<BankLineHandRead, 'photo' | 'read'>; receipt: LineReceipt; lists: BookamatAccounts | null
 }): string[] {
   const { row, lists, hand, receipt, rental } = a
   if (!lists) return ['Konten nicht geladen']
@@ -47,5 +48,9 @@ export function receiptChecks(a: {
     if (asset?.note) notes.push(asset.note)
   }
   if (row.vendor) notes.push(...ruleFactNotes(row.vendor, lists, facts))
+  // Never attached by itself (photo-match.ts), but the owner can choose it: Vorsteuer from another's bill
+  if (otherMerchantAbroad(row.transaction, { merchant: a.merchant, country: d.country || hand.photo?.country, vatin: d.vatin || hand.read?.vatin })) {
+    notes.push('Beleg aus Österreich, Kartenzahlung bei einem anderen Händler im Ausland — richtige Abbuchung?')
+  }
   return notes
 }

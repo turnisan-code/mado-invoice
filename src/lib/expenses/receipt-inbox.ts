@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BookingRule, ReceiptEntry } from '@/types'
 import { BookamatError } from '@/lib/bookamat'
-import { viennaDate, cardDay, realIso } from './booking-dates'
+import { viennaDate, cardDay, cardMoment, realIso } from './booking-dates'
 import { inboxName, isCardPhoto, withSidecars } from './drop-match'
 import { keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
 import { matchPhotos, type MatchAnswer } from './photo-match'
@@ -197,7 +197,8 @@ function withSharedRemovals(photos: readonly InboxPhoto[]): InboxPhoto[] {
 /**
  * The photos and the debits from the switch-over date on (photo-match.ts matchPhotos): which belong
  * together, and what to offer for every other photo. For one without any line that should have its
- * debit by now, or that Mado couldn't read: the free debits nearest its day (`near`). Nothing is written.
+ * debit by now, or that Mado couldn't read: the free debits nearest its day (`near`) — also where the
+ * bill says cash, since some print that whatever was used. Nothing is written.
  */
 export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expensesFrom: string, opts: { now?: () => number } = {}): Promise<MatchAnswer> {
   const [listed, rows, newest] = await Promise.all([
@@ -212,7 +213,7 @@ export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expe
   const near: MatchAnswer['near'] = {}
   for (const o of open) {
     const p = photos.find(x => x.path === o.path)
-    if (o.why !== 'none' || o.lineIds.length || !p || p.load_failed) continue
+    if ((o.why !== 'none' && o.why !== 'cash') || o.lineIds.length || !p || p.load_failed) continue
     const entered = entryOf(p)?.date ?? p.read?.date ?? null
     const date = realIso(entered) ? entered : null
     const about = date ?? (p.photo || !p.added || Number.isNaN(Date.parse(p.added)) ? null : viennaDate(new Date(p.added)))
@@ -221,6 +222,8 @@ export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expe
   }
 
   const named = new Set([...pairs.map(p => p.lineId), ...open.flatMap(o => o.lineIds), ...Object.values(near).flat()])
-  const lines = Object.fromEntries(rows.filter(r => named.has(r.c.id)).map(r => [r.c.id, { label: r.c.label, amount: r.c.tx.amount, booked_on: String(r.line.booked_on) }]))
+  // The label begins with the bank's day: two lunches at one price can share it, never the card's day and time
+  const labelOf = (c: (typeof rows)[number]['c']) => { const at = cardMoment(c.tx); return at ? `${c.label} · Karte ${at}` : c.label }
+  const lines = Object.fromEntries(rows.filter(r => named.has(r.c.id)).map(r => [r.c.id, { label: labelOf(r.c), amount: r.c.tx.amount, booked_on: String(r.line.booked_on) }]))
   return { pairs, open, lines, near }
 }

@@ -151,9 +151,20 @@ describe('the match', () => {
     assert.deepEqual((await match(s)).pairs, [])
   })
   test('a debit with a Beleg is no second choice for another, booked or not', async () => {
-    const s = world([debit(L1, 44, '19.11. 20:15', { status: 'booked', receipt_path: `${L1}/x.jpg` }), debit(L2, 44, '20.11. 09:10')])
+    const s = world([debit(L1, 44, '19.11. 20:15', { status: 'booked', receipt_path: `${L1}/x.jpg` }), debit(L2, 44, '20.11. 00:40')])
     s.photo()
     assert.deepEqual((await match(s)).pairs.map(p => p.lineId), [L2])
+  })
+  test('its debit has a Beleg already: that line is named, and no other debit offered in its place', async () => {
+    const s = world([debit(L1, 44, '19.11. 20:15', { receipt_path: `${L1}/x.jpg` }), { ...debit(L2, 12, '19.11. 09:10'), booked_on: '2026-12-20' }])
+    s.photo()
+    const m = await match(s)
+    assert.deepEqual([m.pairs, m.open, m.near, Object.keys(m.lines)], [[], [{ path: P, why: 'has_beleg', lineIds: [L1] }], {}, [L1]])
+  })
+  test('two debits of one payee and amount are told apart by the card’s day and time', async () => {
+    const s = world([debit(L1, 44, '19.11. 13:10'), debit(L2, 44, '20.11. 00:40')])
+    s.photo()
+    assert.deepEqual(Object.values((await match(s)).lines).map(l => l.label), ['21.11.2026 MUSTERWIRT 44,00 € · Karte 19.11. 13:10', '21.11.2026 MUSTERWIRT 44,00 € · Karte 20.11. 00:40'])
   })
   test('taken off a line: not that line’s by itself, whichever copy of the photo says so', async () => {
     const s = world()
@@ -181,6 +192,11 @@ describe('the match', () => {
     blind.photo(P, { read: sidecar({ read: null, photo: null, unread: 'failed' }) })
     blind.w.added.set(P, '2026-11-25T10:00:00Z')
     assert.deepEqual((await match(blind)).near, { [P]: [L2] })
+    // The bill says „Bar“, as some print it whatever was used: the same lines
+    const cash = world([{ ...debit(L2, 12, '19.11. 09:10'), booked_on: '2026-11-28' }])
+    cash.photo(P, { read: sidecar({ photo: { ...PHOTO, payment_words: 'Bar' } }) })
+    const c = await match(cash)
+    assert.deepEqual([c.pairs, c.open.map(o => o.why), c.near], [[], ['cash'], { [P]: [L2] }])
     const failed = world([{ ...debit(L2, 12, '19.11. 09:10'), booked_on: '2026-12-20' }])
     failed.photo(P, far)
     failed.w.added.set(P, '2026-11-19T13:30:00Z')

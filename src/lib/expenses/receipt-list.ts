@@ -15,7 +15,8 @@ export interface ListItem {
   changed: boolean                // a change to a confirmed entry that is only on this device
 }
 // What the row says besides its state: OpenWhy as the match gives it, but `several` of two photos for
-// one debit is `double`, and `none` with a line that may be it is `no_stamp` („Diese Abbuchung?“)
+// one debit is `double`, and `none` or `several` with one line that may be it is `no_stamp` („Diese
+// Abbuchung?“): „Mehrere …“ is said only of more than one
 export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | Exclude<OpenWhy, 'none'> | null
 export interface ListRow extends ListItem {
   state: PhotoState
@@ -46,9 +47,9 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
       : busy || !o ? null
       : none ? (state !== 'unread' && noDebitYet((item && entryOf(item)?.date) ?? item?.read?.date ?? null, newest) ? 'no_debit' : null)
       : o.why === 'none' ? 'no_stamp'
-      : o.why === 'several' && o.lineIds.length === 1 && (meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double'
+      : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
       : o.why
-    return { ...l, state, hint, lineIds: busy || !o ? [] : none ? match?.near[l.path] ?? [] : o.lineIds }
+    return { ...l, state, hint, lineIds: busy || !o ? [] : o.lineIds.length ? o.lineIds : match?.near[l.path] ?? [] }
   }
   const check = (r: ListRow) => r.hint != null || r.state === 'unread' || (r.local === 'failed' && !r.item)
   const rows = list.map(row)

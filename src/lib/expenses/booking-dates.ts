@@ -18,7 +18,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/
 const CARD_REF = /\bMC\/\d{6,}/
 // The card stamp after it: „dd.mm.“ and „hh:mm“ („POS 4711 D002 28.05. 09:15“). No check
 // after the time: a merchant can start with a digit („…18:05|1A SHOP“).
-const CARD_STAMP = /(?<![\d.])(\d{2})\.(\d{2})\.\s+\d{2}:\d{2}/
+const CARD_STAMP = /(?<![\d.])(\d{2})\.(\d{2})\.\s+(\d{2}:\d{2})/
 // A stamp further back than this is not the row's own: unreadable
 const MAX_CARD_LAG_DAYS = 31
 // A Valutadatum this many days before the posting date at most is the day of payment
@@ -109,6 +109,19 @@ export function payDay(tx: TxLike, kind: 'expense' | 'income' = 'expense'): PayD
 export function cardDay(tx: TxLike): string | null {
   const p = payDay(tx)
   return p.card && !p.stampUnreadable ? p.payDate ?? p.bankDate : null
+}
+
+// The time on that stamp, „20:15“; null where cardDay is
+export function cardTime(tx: TxLike): string | null {
+  const text = tx.raw?.col1 ?? tx.reference ?? ''
+  return cardDay(tx) ? text.slice(text.search(CARD_REF)).replace(/\|/g, '').match(CARD_STAMP)?.[3] ?? null : null
+}
+// Whether the card was used before six in the morning: only then can the receipt be of the day before
+export const cardAtNight = (tx: TxLike): boolean => (cardTime(tx) ?? '24:00') < '06:00'
+// „20.11. 13:05“, to tell two debits of one payee and amount apart
+export function cardMoment(tx: TxLike): string | null {
+  const [day, time] = [cardDay(tx), cardTime(tx)]
+  return day && time ? `${deDate(day).slice(0, 6)} ${time}` : null
 }
 
 // The Buchungsdatum a row books unless the owner sets one: the day of payment when it

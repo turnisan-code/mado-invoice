@@ -108,6 +108,11 @@ describe('ReceiptSheet', () => {
     assert.match(sheet, /const back = \(\) => \(asking \? setAsking\(false\) : onClose\(\)\)/)
     assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
   })
+  test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and none to choose', () => {
+    assert.match(sheet, /const FULL: readonly RowHint\[\] = \['booked', 'has_beleg', 'skipped'\]/)
+    assert.match(sheet, /const full = FULL\.includes\(hint\) \? known : null\n\s+const choices = full \? \[\] : known/)
+    assert.match(sheet, /\{full\?\.map\(id => <p [^>]*>\{lines\[id\]\.label\}<\/p>\)\}\s+\{full && <Link href="\/bank"/)
+  })
   test('no line is chosen while a change is only on this device', () => {
     assert.equal(count(sheet, 'disabled={busy || changed}'), 2)
   })
