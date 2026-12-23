@@ -14,7 +14,7 @@ import { aiInputsHash, lineAiInputs, lineReceiptOf } from '../ai-answer'
 import { photoFields, photoText } from '../photo-reader'
 import { lineAtRate, photoAsks, photoSplit, possibleTip, reviewWithField, reviewWithSplit, splitRates, type RateValues } from '../photo-split'
 import {
-  abroadNote, CARD_SLIP_NOTE, chargedAmount, handAmountNote, handNotInvoiceNote, handReadNote, HAND_CREDIT_NOTE, HAND_UNREAD_NOTE, noRateNote, noteOfSplit, PHOTO_UNREAD_NOTE,
+  abroadNote, CARD_SLIP_NOTE, chargedAmount, handAmountNote, handNotInvoiceNote, handReadNote, HAND_CREDIT_NOTE, HAND_UNREAD_NOTE, noRateNote, noteOfSplit, PHOTO_NO_TOTAL_NOTE, PHOTO_UNREAD_NOTE,
   rateNote, SPLIT_OTHER_NOTE,
 } from '../hand-receipt'
 import { currencyGate, needsOf, placeOf, say, type PlaceCtx } from '../line-place'
@@ -129,10 +129,18 @@ describe('a Buchungsregel’s row with a photo (Job 2)', () => {
     assert.deepEqual(shown(40, noTotal()), { ticked: true, status: 'ready', note: null })
     // a hairdresser's 40,00, and a slip of 44,00; a second rate left out
     assert.equal(shown(44, noTotal({ paid_total: 44 })).ticked, false)
-    assert.deepEqual(shown(40, noTotal({ vat_lines: [only(20, 30)] })), { ticked: false, status: 'needs_review', note: null })
+    assert.deepEqual(shown(40, noTotal({ vat_lines: [only(20, 30)] })), { ticked: false, status: 'needs_review', note: PHOTO_NO_TOTAL_NOTE })
     // nothing readable on it at all, whatever the rule's rate
     const dark = photoFields({ ...PHOTO_NOTHING })
     for (const percent of [20, 0]) assert.equal(shown(40, dark, percent).ticked, false, String(percent))
+    // said where nothing else says why the line waits, and only there
+    assert.equal(shown(40, dark, 0).note, PHOTO_NO_TOTAL_NOTE)
+    assert.equal(shown(40, dark, 20).note, noRateNote(20))
+    assert.equal(shown(40, noTotal({ is_restaurant: true })).note, PHOTO_NO_TOTAL_NOTE)
+    for (const over of [{ vat_lines: [FOOD, DRINKS] }, { tip: 4 }, { paid_total: 44 }, { vat_lines: [{ ...only(20), vat_percent: null }] }]) {
+      assert.equal(shown(44, noTotal(over)).note?.includes(PHOTO_NO_TOTAL_NOTE) ?? false, false, JSON.stringify(over))
+    }
+    assert.equal(PHOTO_NO_TOTAL_NOTE, '⚠ Gesamtbetrag auf dem Foto nicht gelesen — bitte prüfen')
   })
   test('no USt on it (a Kleinunternehmer, its table not read): said where the rule reclaims Austrian VAT', () => {
     const none = reading({ vat_lines: [] })
@@ -162,6 +170,10 @@ describe('a Buchungsregel’s row with a photo (Job 2)', () => {
     assert.equal(abroadNote('FR'), '⚠ Ausländischer Beleg (FR) — keine Vorsteuer Inland')
     // that check leaves out a car's costs
     assert.equal(shown(40, reading({ country: 'FR', vatin: 'FR12345678901', car_cost: 'running' })).note, abroadNote('FR'))
+    // and a rule that has an Austrian UID of its own (one made from a row booked before)
+    const known = { ...rule(10), vatin: 'ATU87654321' }
+    assert.deepEqual(shown(40, reading({ country: 'IT', vatin: 'IT12345678901', vat_lines: [only(10)] }), known), { ticked: false, status: 'needs_review', note: abroadNote('IT') })
+    assert.equal(shown(40, reading({ country: 'AT', vatin: 'ATU87654321', vat_lines: [only(10)] }), known).ticked, true)
     assert.deepEqual(shown(40, reading({ country: 'LU', vatin: 'ATU87654321' })), { ticked: true, status: 'ready', note: null })
     assert.equal(shown(40, reading({ country: 'FR', vatin: '' }), 0).ticked, true)
   })

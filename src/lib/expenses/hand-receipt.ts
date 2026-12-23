@@ -11,7 +11,7 @@ import type { EasybankTransaction, MatchedTransaction, Vendor } from './types'
 import { amountEvidence, isNegative, NOT_INVOICE, NOT_INVOICE_KIND } from './receipt-match'
 import { eur } from './money'
 import { photoAsks, possibleTip, type PhotoSplit } from './photo-split'
-import { isForeignCurrency, regionOfCountry, vatOrigin } from './vat-origin'
+import { countryFromVatin, isForeignCurrency, regionOfCountry, vatOrigin } from './vat-origin'
 
 export const HAND_UNREAD_NOTE = '⚠ Hochgeladener Beleg nicht lesbar — „Beleg lesen“ versucht es nochmals'
 export const HAND_CREDIT_NOTE = '⚠ Der hochgeladene Beleg ist eine Gutschrift — richtiger Beleg?'
@@ -25,6 +25,7 @@ export const SPLIT_OTHER_NOTE = '⚠ Aufteilung stammt von einem anderen Beleg �
 const pct = (n: number) => String(n).replace('.', ',')
 export const rateNote = (shown: number, rule: number): string => `⚠ Beleg zeigt ${pct(shown)} %, die Regel bucht ${pct(rule)} %`
 export const noRateNote = (rule: number): string => `⚠ Kein Steuersatz vom Beleg gelesen, die Regel bucht ${pct(rule)} %`
+export const PHOTO_NO_TOTAL_NOTE = '⚠ Gesamtbetrag auf dem Foto nicht gelesen — bitte prüfen'
 export const abroadNote = (country: string): string => `⚠ Ausländischer Beleg (${country}) — keine Vorsteuer Inland`
 
 const escape = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -89,10 +90,20 @@ function rateSaid(photo: PhotoRead, rule: Vendor): string | null {
 }
 
 // A bill from abroad, at whatever rate, where the rule reclaims Austrian VAT. By a foreign UID D20's
-// note says it (expense-guards.ts foreignVatVerdict), but not of a car cost
+// note says it (expense-guards.ts foreignVatVerdict), but not of a car cost, nor where the rule has an
+// Austrian UID of its own
 function abroadSaid(photo: PhotoRead, vatin: string | null | undefined, rule: Vendor): string | null {
   const from = vatOrigin(photo.country, vatin)
-  return reclaims(rule) && from.origin === 'foreign' && (!from.uidCountry || photo.car_cost) ? abroadNote(from.country) : null
+  const unsaid = !from.uidCountry || photo.car_cost || countryFromVatin(rule.vatin) === 'AT'
+  return reclaims(rule) && from.origin === 'foreign' && unsaid ? abroadNote(from.country) : null
+}
+
+// A photo that asks (photoAsks) only because no total was read: nothing else on the page says why.
+// Several rates, a tip, a rate not read and a slip are said by „Zu tun“ (photo-split.ts photoSplit)
+function noTotalSaid(photo: PhotoRead, read: BankLineHandRead['read']): string | null {
+  const oneRate = new Set(photo.vat_lines.map(l => l.vat_percent)).size <= 1
+  return oneRate && !photo.vat_unread && !photo.card_slip_only && photo.tip == null && read?.amount == null && read?.foreign_total == null
+    ? PHOTO_NO_TOTAL_NOTE : null
 }
 
 const joined = (...notes: (string | null | undefined)[]): string | null => notes.filter(Boolean).join(' · ') || null
@@ -109,9 +120,10 @@ export function rowWithHandRead(row: MatchedTransaction, hand: BankLineHandRead)
   const photo = hand.photo ?? null
   const tx = row.transaction
   const rule = row.vendor
-  const note = joined(handReadNote(hand, tx), ...(photo && rule ? [rateSaid(photo, rule), abroadSaid(photo, read?.vatin, rule)] : []))
+  const said = joined(handReadNote(hand, tx), ...(photo && rule ? [rateSaid(photo, rule), abroadSaid(photo, read?.vatin, rule)] : []))
   const foreign = read?.foreign_total != null && !(rule && reclaims(rule))
   const asks = !!photo && [tx.amount, tx.net_amount ?? tx.amount].every(debit => photoAsks(photo, debit, foreign))
+  const note = said ?? (asks ? noTotalSaid(photo, read) : null)
   return {
     ...row,
     extracted_invoice_number: printedInvoiceNumber(read?.invoice_number, hand.text) || row.extracted_invoice_number,

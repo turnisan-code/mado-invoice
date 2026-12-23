@@ -525,6 +525,7 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       total can't be read, the rates must add up to the debit.
     - If the rule reclaims Austrian VAT, a bill that shows no VAT rate or comes from abroad is
       „Prüfen“ too, and the line says so. A reverse-charge rule fits a bill with no VAT or 0 %.
+      A line that waits only because no total could be read says that.
     - **„So buchen: Speisen 10 % 27,50 · Getränke 20 % 12,50 · Trinkgeld 4,00“** books such a bill
       as split lines: one per VAT rate on „Vorsteuer Inland“, the tip at 0 % on „Keine Vorsteuer“,
       each with the Steuerkonto's 50 % / 100 %. The lines make up the debit exactly. Your tap ticks
