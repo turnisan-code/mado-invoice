@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, FileText, MessageSquareQuote, FileX, Repeat,
-  BookOpen, BarChart3, Settings, ShieldCheck, FolderKanban, Landmark, type LucideIcon,
+  BookOpen, BarChart3, Settings, ShieldCheck, FolderKanban, Landmark, ReceiptText, type LucideIcon,
 } from 'lucide-react'
 import type { DictKey } from '@/lib/i18n'
 
@@ -19,6 +19,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/projects',     label: 'projects.nav',    icon: FolderKanban },
   { href: '/invoices',     label: 'nav.invoices',    icon: FileText,        tab: 1 },
   { href: '/bank',         label: 'nav.bank',        icon: Landmark },
+  { href: '/receipts',     label: 'nav.receipts',    icon: ReceiptText },
   { href: '/quotes',       label: 'nav.quotes',      icon: MessageSquareQuote, tab: 3 },
   { href: '/credit-notes', label: 'nav.creditNotes', icon: FileX },
   { href: '/recurring',    label: 'nav.recurring',   icon: Repeat },

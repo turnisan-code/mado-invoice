@@ -19,11 +19,11 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
-import { n, type DictKey, type TFn } from '@/lib/i18n'
-import { apiErrorMessage } from '@/lib/api-errors'
-import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
+import { n } from '@/lib/i18n'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, randomHex, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
+import { failText, reasonText } from './drop-text'
 
 // `n`: how often the inbox changed on this visit: a Beleg removed from its line (`lineId`: the last
 // one's), or the phone's photos attached by themselves (null)
@@ -54,8 +54,6 @@ interface Props {
 
 // Requests at a time (each a read of up to a minute)
 const DROPS_AT_ONCE = 2
-// The drop route's refusals the page shows in its words (D24: the storage failing the PDF too)
-const OWN_CODES = new Set(['no_switch', 'receipt_gone', 'not_candidate', 'has_receipt', 'not_attachable', 'reader_missing', 'receipt_load_failed'])
 const BUCKET = 'receipts'
 
 type Item = {
@@ -75,46 +73,9 @@ const inboxPaths = (): Promise<string[] | null> => inboxPdfs(async offset => {
   return error ? null : data ?? []
 })
 
-const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
-
-// Why a PDF was not attached, as the result list says it
-const REASON_KEY: Partial<Record<DropOpen['reason'], DictKey>> = {
-  no_match: 'expenses.drop.reason.noMatch',
-  ambiguous: 'expenses.drop.reason.ambiguous',
-  amount: 'expenses.drop.reason.amount',
-  only_amount: 'expenses.drop.reason.onlyAmount',
-  credit_note: 'expenses.drop.reason.creditNote',
-  not_invoice: 'expenses.drop.reason.notInvoice',
-  unreadable: 'expenses.drop.reason.unreadable',
-  not_pdf: 'expenses.drop.reason.notPdf',
-  too_large: 'expenses.drop.reason.tooLarge',
-  image_too_large: 'expenses.drop.reason.imageTooLarge',
-  pages: 'expenses.drop.reason.pages',
-  changed: 'expenses.drop.reason.changed',
-  removed: 'expenses.drop.reason.removed',
-}
 // The answers sent again on the owner's „Erneut zuordnen“ (the read is kept: nothing read twice);
 // D23 review: 'taken' too — once the line's Beleg is removed, its booking failed or it is open again
 const RETRY = new Set<DropOpen['reason']>(['changed', 'booking', 'unreadable', 'taken'])
-
-function reasonText(t: TFn, r: DropOpen): string {
-  const key = REASON_KEY[r.reason]
-  if (key) return t(key)
-  if (r.reason === 'duplicate') return t('expenses.drop.reason.duplicate', { line: r.line ?? '' })
-  if (r.reason === 'booking') return t('expenses.drop.reason.booking', { line: r.line ?? '' })
-  if (r.reason === 'not_bookable') return t('expenses.drop.reason.notBookable', { reason: r.text ?? '' })
-  const taken = r.taken
-  if (!taken) return t('expenses.drop.reason.noMatch')
-  if (taken.state === 'pending') return t('expenses.drop.reason.booking', { line: taken.label })
-  return t(taken.state === 'has_receipt' ? 'expenses.drop.reason.taken.hasReceipt' : taken.state === 'booked' ? 'expenses.drop.reason.taken.booked' : 'expenses.drop.reason.taken.skipped', { line: taken.label })
-}
-
-async function failText(t: TFn, res: Response | null): Promise<string> {
-  if (!res) return t('messages.network')
-  const body = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown }
-  if (typeof body.error === 'string' && body.error && typeof body.code === 'string' && OWN_CODES.has(body.code)) return body.error
-  return apiErrorMessage(t, body)
-}
 
 export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaiting, onRunning, onDone, inboxChanges, compact = false, level = 3 }: Props) {
   const { t } = useT()

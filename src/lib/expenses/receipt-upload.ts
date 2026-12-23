@@ -14,16 +14,21 @@ type StorageFailure = { message: string; name?: string; statusCode?: string; sta
 const isThere = (e: StorageFailure) => e.statusCode === '409' || e.status === 409 || /already exists/i.test(e.message)
 const signedOut = (e: StorageFailure) => e.statusCode === '401' || e.status === 401 || /\bjwt\b/i.test(e.message)
 
+/** Whether the owner is signed in on this device. One that could not be renewed for lack of network is 'offline', not 'auth'. */
+export async function signedIn(client: Pick<SupabaseClient, 'auth'>): Promise<'ok' | 'auth' | 'offline'> {
+  if (navigator.onLine === false) return 'offline'
+  const { data, error } = await client.auth.getSession()
+  return data.session ? 'ok' : isAuthRetryableFetchError(error) ? 'offline' : 'auth'
+}
+
 /**
  * The session is asked first: without one supabase-js uploads with the public key, which the bucket
- * refuses as a missing right. A session that could not be renewed for lack of network is 'offline', not
- * 'auth'. Never throws.
+ * refuses as a missing right. Never throws.
  */
 export async function uploadPhoto(client: Pick<SupabaseClient, 'auth' | 'storage'>, path: string, blob: Blob): Promise<Sent> {
   try {
-    if (navigator.onLine === false) return 'offline'
-    const { data, error: signIn } = await client.auth.getSession()
-    if (!data.session) return isAuthRetryableFetchError(signIn) ? 'offline' : 'auth'
+    const session = await signedIn(client)
+    if (session !== 'ok') return session
     const { error } = await client.storage.from(BUCKET).upload(path, blob, { upsert: false, contentType: blob.type || 'image/jpeg' })
     if (!error || isThere(error)) return 'ok'
     if (signedOut(error)) return 'auth'

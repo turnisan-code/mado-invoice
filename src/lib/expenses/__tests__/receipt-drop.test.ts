@@ -293,7 +293,7 @@ describe('D24: a dropped PDF the storage fails to give', () => {
     } finally {
       console.error = quiet
     }
-    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ReceiptDrop.tsx'), 'utf8')
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'drop-text.ts'), 'utf8')
     assert.match(page, /const OWN_CODES = new Set\(\[[^\]]*'receipt_load_failed'[^\]]*\]\)/)
   })
 })

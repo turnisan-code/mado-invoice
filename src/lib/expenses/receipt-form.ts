@@ -293,7 +293,10 @@ export function putAway(s: FormState, stored: EntryBody | null): { send?: EntryB
   if (!s.dirty || !s.touched.length) return {}
   const draft = toEntry(s, false)
   if (!stored?.confirmed) return sameEntry(draft, stored ?? BLANK) ? {} : { send: draft }
-  return sameEntry(stored.amounts_seen ? toEntry(s, true) : { ...draft, confirmed: true }, stored) ? {} : { keep: draft }
+  if (stored.amounts_seen) return sameEntry(toEntry(s, true), stored) ? {} : { keep: draft }
+  // Confirmed before the reading, with the account then preselected: only what the owner chose counts
+  const own = <F extends 'title' | 'account' | 'ba_amount' | 'ba_tax'>(f: F) => (s.touched.includes(f) ? draft : stored)[f]
+  return sameEntry({ ...draft, confirmed: true, title: own('title'), account: own('account'), ba_amount: own('ba_amount'), ba_tax: own('ba_tax') }, stored) ? {} : { keep: draft }
 }
 
 // ─── What the form shows ────────────────────────────────────────────────────────

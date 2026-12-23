@@ -156,6 +156,8 @@ export const DATA_SIDECAR = '.data.json'
 const isSidecar = (name: string) => [SIDECAR, DATA_SIDECAR].some(end => name.toLowerCase().endsWith(end))
 // A file of the inbox with both: it never stays or goes without them
 export const withSidecars = (path: string): string[] => [path, `${path}${SIDECAR}`, `${path}${DATA_SIDECAR}`]
+// The random half of such a name
+export const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 // A dropped PDF's place in the inbox (dropPathOk, below): a random name of its own,
 // then its name — never one of dots only, nor a sidecar's
 export function inboxPath(name: string, hex16: string): string {

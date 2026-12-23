@@ -73,6 +73,7 @@ export const de = {
     switchTo: 'App auf {language} umstellen',
     recurring: 'Wiederkehrend',
     bank: 'Kontoauszug',
+    receipts: 'Belege',
   },
   account: {
     title: 'Konto & Sicherheit',
@@ -3806,6 +3807,11 @@ export const de = {
     loadFailed: 'Gerade nicht lesbar — Seite neu laden',
     discardAsk: 'Foto und Daten löschen?',
     privacy: 'Claude (Anthropic) liest die Fotos. Buchen schickt Foto, Namen und Beträge an Bookamat.',
+    notSaved: {
+      booked: 'Schon gebucht — bitte in Bookamat ändern',
+      busy: 'Wird gerade gebucht — gleich nochmals',
+      skipped: 'Zeile ist übersprungen — dort wieder öffnen',
+    },
     state: {
       uploading: 'Wird hochgeladen',
       reading: 'Mado liest …',

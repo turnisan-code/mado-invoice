@@ -276,6 +276,13 @@ describe('put away without „Passt“', () => {
     // „Zurücksetzen“
     assert.deepEqual([startForm(here, T).values.tip, startForm(here, T).dirty], [4, false])
   })
+  test('„Passt“ before the reading and closed: nothing changed, also once the reading is there; another account did', () => {
+    const typed = edit(startForm(null, T), 'with', 'Anna Muster')
+    const early = toEntry(typed, true)
+    assert.deepEqual([early.account, early.amounts_seen], ['Besprechungskosten', false])
+    assert.deepEqual([putAway(typed, early), putAway(withReading(typed, item(), LATER), early)], [{}, {}])
+    assert.equal(putAway(edit(typed, 'account', 'Büromaterial'), early).keep?.account, 'Büromaterial')
+  })
   test('the same entry, whenever it was saved; any field that differs is another', () => {
     const e = sent(startForm(item(), T))
     assert.equal(sameEntry({ ...e, at: 'x' } as EntryBody, e), true)

@@ -27,6 +27,7 @@ export interface ReceiptFormProps {
   onChange: (s: FormState) => void
   item: InboxPhoto | null         // null: not on the server yet
   reading: boolean                // on its way up, waiting to be read or being read
+  waitingFor?: string             // what is said meanwhile, if not „Mado liest …“; '': nothing
   busy: boolean
   // The year's Steuerkonten; null: not readable right now
   loadAccounts: (year: number) => Promise<AccountChoice[] | null>
@@ -46,7 +47,7 @@ const ROW = 'flex min-h-11 items-center justify-between gap-3'
 // The field left: „Fertig“ on the phone's keyboard puts it away
 const doneOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }
 
-export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
+export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, waitingFor, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
   const { t, lang } = useT()
   const id = useId()
   const top = useRef<HTMLDivElement>(null)
@@ -127,7 +128,7 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
     </p>
   )
 
-  const status = mode === 'reading' ? t('receipts.state.reading') : mode === 'unread' ? t('receipts.state.unread')
+  const status = mode === 'reading' ? waitingFor ?? t('receipts.state.reading') : mode === 'unread' ? t('receipts.state.unread')
     : running ? t('receipts.form.car') : mode === 'slip' ? t('receipts.form.slip')
     : foreign ? t('receipts.form.foreign') : mode === 'foreign' ? t('receipts.form.abroad') : ''
   // A rate chosen before the total has nothing on it yet: only the total is missing

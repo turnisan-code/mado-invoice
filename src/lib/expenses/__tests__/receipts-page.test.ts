@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MOBILE_MORE, MOBILE_TABS, NAV_ITEMS } from '@/components/layout/nav'
 import { de } from '../../i18n/de'
 import { en } from '../../i18n/en'
 
@@ -44,4 +45,50 @@ describe('ReceiptForm', () => {
 test('the same texts in both languages, each with its placeholders', () => {
   const leaves = (o: object, at = ''): string[] => Object.entries(o).flatMap(([k, v]) => (typeof v === 'string' ? [`${at}${k} ${v.match(/\{\w+\}/g) ?? ''}`] : leaves(v, `${at}${k}.`)))
   assert.deepEqual(leaves(de.receipts), leaves(en.receipts))
+})
+
+test('„Belege“ is in the menu, not one of the phone’s tabs', () => {
+  assert.equal(NAV_ITEMS.filter(i => i.href === '/receipts').length, 1)
+  assert.ok(MOBILE_MORE.some(i => i.href === '/receipts'))
+  assert.ok(!MOBILE_TABS.some(i => i.href === '/receipts'))
+})
+
+describe('ReceiptsPage', () => {
+  const page = read('ReceiptsPage.tsx').replace(/^\s*\/\/.*$/gm, '')
+  test('nothing is matched or attached while a form is open, nor while a photo or an entry is under way', () => {
+    assert.match(page, /const matching = !!data\?\.switch_from && !sheet && !still && /)
+    assert.match(page, /if \(!matching \|\| !data\) return/)
+    const loop = page.slice(page.indexOf('of answer.pairs'), page.indexOf('attach(path, lineId, true)'))
+    assert.match(loop, /if \(!live \|\| openPath\.current \|\| !data\.reader\) break/)
+    assert.match(loop, /photos\.dropped\(path\) \|\| photos\.find\(path\)\?\.unsent\) continue/)
+  })
+  test('leaving by any way saves what was entered: closed, put away, the page left', () => {
+    assert.match(page, /onClose=\{\(\) => \{ away\(\); close\(\) \}\}/)
+    assert.match(page, /const onHide = \(\) => leave\.current\(true\)/)
+    assert.match(page, /window\.addEventListener\('pagehide', onHide\)/)
+    assert.match(page, /if \(document\.visibilityState === 'hidden'\) onHide\(\)/)
+    assert.match(page, /window\.removeEventListener\('pagehide', onHide\)\s*onHide\(\)/)
+  })
+  test('one input, for photos only, and no camera forced: a photo taken before can be chosen', () => {
+    assert.equal(count(page, 'type="file"'), 1)
+    assert.match(page, /accept="image\/jpeg,image\/png"/)
+    assert.doesNotMatch(page, /capture/)
+  })
+  test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {
+    const at = page.indexOf('if (r.item?.load_failed) return')
+    assert.ok(at > 0 && at < page.indexOf('onClick={() => open(r.path, r.item)}'))
+  })
+})
+
+describe('ReceiptSheet', () => {
+  const sheet = read('ReceiptSheet.tsx').replace(/^\s*\/\/.*$/gm, '')
+  test('„Verwerfen“ is asked in the form itself: no second dialog over the first, and Escape closes the question first', () => {
+    assert.doesNotMatch(sheet, /<ConfirmDialog|useConfirm/)
+    assert.equal(count(sheet, '<Dialog'), 1)
+    assert.match(sheet, /const back = \(\) => \(asking \? setAsking\(false\) : onClose\(\)\)/)
+    assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
+  })
+  test('no line is chosen while a change is only on this device', () => {
+    assert.equal(count(sheet, 'disabled={busy || changed}'), 2)
+  })
 })

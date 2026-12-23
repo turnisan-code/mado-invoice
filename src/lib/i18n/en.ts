@@ -71,6 +71,7 @@ export const en = {
     switchTo: 'Switch the app to {language}',
     recurring: 'Recurring',
     bank: 'Bank statement',
+    receipts: 'Receipts',
   },
   account: {
     title: 'Account & security',
@@ -3807,6 +3808,11 @@ export const en = {
     loadFailed: 'Can’t be read right now — reload the page',
     discardAsk: 'Delete photo and data?',
     privacy: 'Claude (Anthropic) reads the photos. Booking sends photo, names and amounts to Bookamat.',
+    notSaved: {
+      booked: 'Already booked — please change it in Bookamat',
+      busy: 'Being booked right now — try again in a moment',
+      skipped: 'The line is skipped — reopen it there',
+    },
     state: {
       uploading: 'Uploading',
       reading: 'Mado is reading …',

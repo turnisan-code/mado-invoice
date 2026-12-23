@@ -16,7 +16,7 @@ export interface ListItem {
 }
 // What the row says besides its state: OpenWhy as the match gives it, but `several` of two photos for
 // one debit is `double`, and `none` with a line that may be it is `no_stamp` („Diese Abbuchung?“)
-export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | OpenWhy | null
+export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | Exclude<OpenWhy, 'none'> | null
 export interface ListRow extends ListItem {
   state: PhotoState
   hint: RowHint
