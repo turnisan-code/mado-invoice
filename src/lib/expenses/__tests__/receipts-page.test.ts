@@ -130,7 +130,7 @@ describe('ReceiptsPage', () => {
   })
   test('only the page itself matches and attaches; its list and form (useReceipts.tsx) can’t', () => {
     assert.doesNotMatch(hook, /\bmatchReceipts\b|import \{[^}]*\battach\b/)
-    assert.match(page, /useReceipts\(\{ owner, attach: choose \}\)/)
+    assert.match(page, /useReceipts\(\{ owner, page: '\/receipts', readAll: true, attach: choose \}\)/)
   })
   test('an entry on its way, or not sent yet, counts as saved: put away over a „Passt“ that waits, a change is only kept', () => {
     assert.match(hook, /const onWay = openLocal\?\.sending\?\.entry \?\? null\s+const left = sheet \? putAway\(sheet\.form, onWay \?\? saved\)/)
@@ -175,7 +175,7 @@ describe('ReceiptsPage', () => {
   test('the list does not wait for the session, as renewing it can take its time', () => {
     const effect = hook.slice(hook.indexOf('const wake = '), hook.indexOf('const expired = '))
     assert.match(effect, /void wake\(\)\.then\([\s\S]*?\}\)\s+void load\(true\)\s+\}\s+start\(\)/)
-    assert.match(effect, /onReturn\(\(\) => \{ void wake\(\); void load\(\) \}\)/)
+    assert.match(effect, /onReturn\(\(\) => \{ void wake\(\); if \(Date\.now\(\) - asked\.current >= every\) void load\(\) \}\)/)
   })
   test('an entry of an earlier visit: the list is asked for once more, so „Foto nicht mehr da“ is there at the start', () => {
     assert.match(hook, /photos\.view\(\)\.some\(l => l\.upload === 'ok' && l\.unsent\)\) void load\(true\)/)

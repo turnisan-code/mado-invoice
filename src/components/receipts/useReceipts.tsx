@@ -1,8 +1,8 @@
 'use client'
 
-// What „Belege“ does with its receipts, apart from the statement: the list as this device knows it,
-// whether the owner is still signed in, and the one form that can be open, from the photo just taken to
-// „Passt“, „Später“ or „Verwerfen“. Matching photos with the statement stays in ReceiptsPage.tsx.
+// What „Belege“ and the phone's dashboard share: the list as this device knows it, whether the owner is
+// still signed in, and the one form that can be open, from the photo just taken to „Passt“, „Später“ or
+// „Verwerfen“. Matching photos with the statement stays in ReceiptsPage.tsx.
 //
 // What was entered is never dropped: closing the form, putting the phone away or leaving the page saves
 // a draft, and what could not be saved stays on this device (saves.ts) and is said.
@@ -20,7 +20,7 @@ import { putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, ty
 import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
-import type { TakenFrom } from './camera-mark'
+import { box, type TakenFrom } from './camera-mark'
 import { onReturn } from './on-return'
 import { isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
@@ -55,10 +55,15 @@ const held = (path: string) => new Promise<void>(done => {
 
 export interface ReceiptsOptions {
   owner: ExpenseOwner
-  attach: (path: string, lineId: string) => Promise<DropResponse | Failed> // „Zeile wählen“
+  page: '/receipts' | '/dashboard' // where signing in leads back to
+  readAll: boolean                // also the photos nobody read yet; false: only those uploaded from here
+  every?: number                  // back on the page, the list is asked for again only after so long
+  attach?: (path: string, lineId: string) => Promise<DropResponse | Failed> // „Zeile wählen“; without it none is offered
+  onSaved?: () => void            // „Passt“ reached the server
+  came?: number                   // changes when a photo was put into the box (camera-mark.ts)
 }
 
-export function useReceipts({ owner, attach }: ReceiptsOptions) {
+export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, came }: ReceiptsOptions) {
   const { t, lang } = useT()
   // The owner's own UID on a receipt is none of the seller's
   setExpenseOwner(owner)
@@ -71,6 +76,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   // The photos being saved or attached: only their own form waits
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const loads = useRef(0)
+  const asked = useRef(0)
   const alive = useRef(true)
   const openPath = useRef<string | null>(null)
 
@@ -91,16 +97,19 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
 
   const load = useCallback(async (first = false) => {
     const mine = ++loads.current
+    asked.current = Date.now()
     const out = await listInbox()
     if (mine !== loads.current || !alive.current) return
     if (isFailed(out)) {
+      // Not had: back on the page it is asked for at once
+      asked.current = 0
       if (out === 'auth') setSignedOut(true)
       setFailed(out)
       return
     }
     setFailed(null)
     setData(out)
-    if (!out.reader) return
+    if (!out.reader || !readAll) return
     // One after another, each once; one whose answer never came once more
     for (const p of out.items) {
       if (!neverRead(p) || photos.dropped(p.path)) continue
@@ -108,7 +117,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
       if (state === 'offline' || state === 'auth') reads.wake(p.path)
       else reads.ask(p.path, first && isFailed(state))
     }
-  }, [])
+  }, [readAll])
 
   useEffect(() => { speak(t) }, [t])
   useEffect(() => {
@@ -123,9 +132,9 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
       void load(true)
     }
     start()
-    const stop = onReturn(() => { void wake(); void load() })
+    const stop = onReturn(() => { void wake(); if (Date.now() - asked.current >= every) void load() })
     return () => { alive.current = false; stop() }
-  }, [load])
+  }, [load, every])
 
   // A reading or an upload that found the session over, as any other request
   const expired = local.some(l => l.upload === 'auth') || rows.some(r => reads.state(r.path) === 'auth')
@@ -223,7 +232,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     if (!sheet || !now) return
     const { path } = sheet
     works(path, true)
-    const saving = photos.save(now, entry, { base, sha256: item?.sha256 })
+    const saving = photos.save(now, entry, { base, sha256: item?.sha256 }).then(out => { if (isDone(out) && alive.current) onSaved?.(); return out })
     const late = new Promise<'stored'>(done => { setTimeout(() => void photos.stored(now).then(ok => { if (ok) done('stored') }), PATIENCE_MS) })
     const out = await Promise.race([saving, late])
     if (out === 'stored') void saving.then(heard)
@@ -286,7 +295,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
 
   // „Zeile wählen“: what was entered goes first
   async function pick(lineId: string) {
-    if (!sheet || !now) return
+    if (!sheet || !now || !attach) return
     const { form, path } = sheet
     works(path, true)
     const send = left.send ?? onWay
@@ -326,6 +335,13 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     await Promise.all(paths.map(held))
   }
 
+  // Taken on the dashboard before this code was there, perhaps on an earlier visit to it: each once
+  const taker = useRef(take)
+  useEffect(() => { taker.current = take })
+  useEffect(() => {
+    for (let x = box.shift(); x; x = box.shift()) void taker.current(x.files, x.from).then(x.done)
+  }, [came])
+
   // The photo just added is there already: its form gives way to the other's, unless something is typed
   const twice = (path: string, as: string) => {
     const mine = openPath.current === path
@@ -344,7 +360,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
 
   // A full load, the session is lost; in a tab of its own while this one still has something to send
   const signIn = signedOut ? (
-    <a href="/login?next=/receipts" target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
+    <a href={`/login?next=${page}`} target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
   ) : null
 
   const uploadError = (l: LocalPhoto | null) => {
@@ -358,7 +374,8 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   const shows: (ReceiptSheetProps & { key: string }) | null = sheet && now ? {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
     reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true))),
-    hint: openRow?.hint ?? (changed ? 'changed' : null), changed: !!left.keep,
+    // What the match says of it is settled on „Belege“
+    hint: (attach && openRow?.hint) ?? (changed ? 'changed' : null), changed: !!left.keep,
     failed: openLocal && stored(openLocal) ? null : uploadError(openLocal), notRead: notRead(now), signIn,
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
@@ -370,8 +387,8 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
       : changed && saved?.confirmed ? () => { photos.keep(now, null); open(sheet.path, item) } : undefined,
     onReadAgain: item && !item.line && (data?.reader ?? true) ? () => reads.ask(now, true) : undefined,
     onRetry: () => void photos.retry(now),
-    lineIds: openRow?.lineIds ?? [], near: openRow?.near ?? [], lines: match?.lines ?? {}, onPick: id => void pick(id),
+    ...(attach && { lineIds: openRow?.lineIds ?? [], near: openRow?.near ?? [], lines: match?.lines ?? {}, onPick: (id: string) => void pick(id) }),
   } : null
 
-  return { t, lang, data, failed, signedOut, signIn, gone, groups, setMatch, matching, load, alive, openPath, open, heard, take, form: shows, words, notRead, uploadError }
+  return { t, lang, local, data, failed, signedOut, signIn, gone, groups, match, setMatch, matching, load, alive, openPath, open, heard, take, form: shows, words, notRead, uploadError }
 }

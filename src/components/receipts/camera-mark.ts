@@ -34,6 +34,9 @@ const put = (value: string | null) => {
 }
 const isMine = () => { try { return (JSON.parse(get() ?? 'null') as Mark | null)?.page === PAGE } catch { return false } }
 
+/** Photos taken on the dashboard before the code that handles them came: here, not in the component, so that they survive a change of page. */
+export const box: { files: File[]; from: TakenFrom; done: () => void }[] = []
+
 // Each visit to the camera until its photo is safe, or it was closed without one: a second one can begin
 // while the first photo is still on its way. The newest is the mark
 const visits: Mark[] = []

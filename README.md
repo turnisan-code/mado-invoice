@@ -550,6 +550,10 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - A photo taken with „Beleg fotografieren“ is in Mado only, not in the phone's Photos. If the phone
       ends Mado while the camera is open, the photo is lost, and Mado says so for a week: „Letztes Foto
       fehlt — bitte nochmals aufnehmen“ with the time, until ✕ or the next photo.
+    - The phone's dashboard has the same two buttons, and the form opens right there. Under them stand
+      what the phone still has to bring up and „2 prüfen · 3 warten“, the link to „Belege“. Nothing is
+      attached there: a photo whose debit has come counts as waiting until „Belege“ or „Kontoauszug“ is
+      opened. Numbers that aren't known for sure are left out. A wide screen shows none of this.
     - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
       then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
       what you typed as a draft. While a value is missing or can't be, „Passt“ is grey and it says
@@ -566,8 +570,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone
       until the server has them, also when Mado is closed. They go up by themselves once Mado is open
-      on any page, online and signed in to the same account. Opening Mado itself needs network:
-      without, take the photo with the phone's own camera and add it later with „Aus Fotos“.
+      on any page (on a wide screen any but the dashboard), online and signed in to the same account.
+      Opening Mado itself needs network: without, take the photo with the phone's own camera and add
+      it later with „Aus Fotos“.
     - Where the phone can't store them, it says „Beleg behalten, bis „Gespeichert ✓“ steht“ and the
       browser asks before closing a tab that still has something to send. A private window forgets
       them when it is closed, and Mado can't tell that it is one. In a tab, Safari may delete them

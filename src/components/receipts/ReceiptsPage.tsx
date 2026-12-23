@@ -3,7 +3,8 @@
 // „Belege“ (Job 2): card receipts photographed on the phone. A photo is uploaded and read, the owner
 // says who was there and taps „Passt“, and once the statement has the debit the photo goes to it by
 // itself. The photos stand in two lists (lib/expenses/receipt-list.ts); one opens as its form
-// (ReceiptSheet.tsx). The list, the session and the form are useReceipts.tsx.
+// (ReceiptSheet.tsx). The list, the session and the form are useReceipts.tsx, which the phone's
+// dashboard shares.
 //
 // Nothing is matched or attached while a form is open, and nothing is booked here.
 import { useEffect, useRef } from 'react'
@@ -33,7 +34,7 @@ const choose = (path: string, lineId: string) => attach(path, lineId, false)
 export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   const {
     t, lang, data, failed, signedOut, signIn, gone, groups, setMatch, matching, load, alive, openPath, open, heard, take, form, words, notRead, uploadError,
-  } = useReceipts({ owner, attach: choose })
+  } = useReceipts({ owner, page: '/receipts', readAll: true, attach: choose })
   // Pairs attached or tried on this visit: one that did not go is tried again on the next
   const tried = useRef(new Set<string>())
   const attaching = useRef<Promise<void>>(Promise.resolve())

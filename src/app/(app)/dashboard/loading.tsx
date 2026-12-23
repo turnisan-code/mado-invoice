@@ -8,6 +8,13 @@ export default function DashboardLoading() {
           <div className="h-8 w-24 bg-neutral-200 dark:bg-neutral-800 rounded-md" />
         </div>
       </div>
+      <div className="space-y-1 md:hidden">
+        <div className="flex gap-2">
+          <div className="h-12 flex-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg" />
+          <div className="h-12 w-32 bg-neutral-100 dark:bg-neutral-800 rounded-lg" />
+        </div>
+        <div className="h-11" />
+      </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[...Array(4)].map((_, i) => (
           <div key={i} className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 space-y-3">

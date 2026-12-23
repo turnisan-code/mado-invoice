@@ -10,6 +10,8 @@ import { n, type DictKey } from '@/lib/i18n'
 import { makePeriod, periodParams } from '@/app/(app)/reports/period'
 import ApplyCreditNotesButton from '@/components/layout/ApplyCreditNotesButton'
 import { clientDisplayName as clientName } from '@/lib/utils/clients'
+import DashboardCamera from '@/components/receipts/DashboardCamera'
+import { expenseOwnerOf } from '@/lib/expenses/owner'
 import { dashboardInvoiceTotals as docTotals, loadDashboardFigures } from '@/lib/services/reports'
 
 const card = 'bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700'
@@ -19,12 +21,15 @@ export default async function DashboardPage() {
   const { t, lang } = await getT()
 
   const now = today()
-  const {
+  const [{
     thisMonth, thisYear, overdue, overdueTotal, outstanding, outstandingCount, oldestOverdueDays,
     revenueThisMonth, paidThisMonthCount, momDelta, revenueThisYear, recentPaid, chartTotal,
     pendingQuotes: quotes, responses, unapplied, unarchived, unarchivedCount,
     months: monthFigures,
-  } = await loadDashboardFigures(supabase, now)
+  }, { data: settings }] = await Promise.all([
+    loadDashboardFigures(supabase, now),
+    supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle(),
+  ])
 
   // Last 12 months bar chart from payment dates
   const monthLabels = t('dashboard.months').split(',')
@@ -97,6 +102,8 @@ export default async function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <DashboardCamera owner={expenseOwnerOf(settings ?? {})} />
 
       {/* The most actionable warning first */}
       {overdue.length > 0 && (

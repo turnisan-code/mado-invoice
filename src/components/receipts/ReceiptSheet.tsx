@@ -3,7 +3,7 @@
 // One receipt under „Belege“ (Job 2), over the whole screen of a phone: its form, what the match says
 // of it („Zeile wählen“), the photo, and the two questions it can ask — „Verwerfen“, and which of two
 // entries counts when another device changed it. A Dialog of its own and no route: without network
-// another route would be an error page. What happens is the page's (ReceiptsPage.tsx).
+// another route would be an error page. What happens is the page's (useReceipts.tsx).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { ChevronLeft, ImageIcon, Loader2, RotateCcw } from 'lucide-react'
@@ -21,6 +21,7 @@ import type { LocalPhoto } from './saves'
 
 export interface ReceiptSheetProps {
   path: string
+  back?: string                   // the page it lies over, where that is not „Belege“
   form: FormState
   onForm: (s: FormState) => void
   item: InboxPhoto | null
@@ -28,9 +29,10 @@ export interface ReceiptSheetProps {
   reading: boolean
   busy: boolean
   hint: RowHint
-  lineIds: readonly string[]
-  near: readonly string[]         // to choose beside a line that can't take it
-  lines: MatchAnswer['lines']
+  // „Zeile wählen“, on „Belege“ only
+  lineIds?: readonly string[]
+  near?: readonly string[]        // to choose beside a line that can't take it
+  lines?: MatchAnswer['lines']
   // A change to a confirmed entry that only „Passt“ sends: a line chosen now would leave without it
   changed: boolean
   failed: string | null           // why the photo is not there
@@ -44,11 +46,13 @@ export interface ReceiptSheetProps {
   onUndo?: () => void
   onReadAgain?: () => void
   onRetry: () => void
-  onPick: (lineId: string) => void
+  onPick?: (lineId: string) => void
 }
 
 // Its debit is there, but takes no photo as it is: named, with the way there
 const FULL: readonly RowHint[] = CANT_TAKE
+const NONE: readonly string[] = []
+const NO_LINES: MatchAnswer['lines'] = {}
 const WARN = 'text-sm text-amber-700 dark:text-amber-400'
 
 // What the phone's keyboard covers: the sheet gets as much more to scroll, so „Passt“ is never under it
@@ -63,7 +67,7 @@ const covered = () => {
 }
 
 export default function ReceiptSheet({
-  path, form, onForm, item, local, reading, busy, hint, lineIds, near, lines, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
+  path, back: page, form, onForm, item, local, reading, busy, hint, lineIds = NONE, near = NONE, lines = NO_LINES, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
 }: ReceiptSheetProps) {
   const { t } = useT()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -95,7 +99,7 @@ export default function ReceiptSheet({
       panelClassName="overscroll-contain pt-4 max-sm:absolute max-sm:inset-0 max-sm:max-w-none max-sm:max-h-none max-sm:rounded-none max-sm:border-0 max-sm:pl-[max(1rem,env(safe-area-inset-left))] max-sm:pr-[max(1rem,env(safe-area-inset-right))] max-sm:pt-[calc(env(safe-area-inset-top)_+_0.5rem)] max-sm:pb-[calc(env(safe-area-inset-bottom)_+_1rem)] sm:max-w-md"
     >
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" className="-ml-2.5 h-11" onClick={onClose}><ChevronLeft aria-hidden /> {t('nav.receipts')}</Button>
+        <Button type="button" variant="ghost" className="-ml-2.5 h-11" onClick={onClose}><ChevronLeft aria-hidden /> {page ?? t('nav.receipts')}</Button>
         {(blob || there) && (
           <Button type="button" variant="outline" className="h-11" aria-pressed={!!photo} onClick={() => setPhoto(p => (p ? null : blob ? URL.createObjectURL(blob) : `/api/receipts/photo?path=${encodeURIComponent(path)}`))}>
             <ImageIcon aria-hidden /> {t('receipts.form.photo')}
@@ -171,7 +175,7 @@ export default function ReceiptSheet({
           <ul className="space-y-2">
             {choices.map(id => (
               <li key={id}>
-                <Button type="button" variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal bg-background py-1.5 text-left" disabled={busy || changed} onClick={() => onPick(id)}>{lines[id].label}</Button>
+                <Button type="button" variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal bg-background py-1.5 text-left" disabled={busy || changed} onClick={() => onPick?.(id)}>{lines[id].label}</Button>
               </li>
             ))}
           </ul>

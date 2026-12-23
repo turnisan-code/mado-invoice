@@ -1,7 +1,8 @@
 'use client'
 
-// „Beleg fotografieren“ and „Aus Fotos“; on a wide screen one button, „Foto hinzufügen“. It says too when
-// the last photo never arrived (camera-mark.ts).
+// „Beleg fotografieren“ and „Aus Fotos“, on „Belege“ and on the phone's dashboard; on a wide screen one
+// button, „Foto hinzufügen“. It says too when the last photo never arrived (camera-mark.ts). Nothing else
+// of the receipts' code comes with it, so that the dashboard can show it at once.
 //
 // An input taken out of the page while the camera is open never tells of its photo: `hidden` hides the
 // two, and is no reason not to render them.
