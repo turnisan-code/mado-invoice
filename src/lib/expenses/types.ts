@@ -204,6 +204,10 @@ export interface MatchedTransaction {
   // it from the list ('owner'). Only 'amount' and 'owner' are ticked or taken by „Alle“. A
   // row analysed before P2-11 has none.
   receipt_check?: ReceiptCheck
+  // What the server's checks say of a card receipt the owner prepared on the phone (Job 2: a car
+  // cost, an asset, a rule that does not fit), each a reason not to tick the line; [] when nothing
+  // does. Not there: not checked (lib/expenses/receipt-data.ts withReceiptData holds the line)
+  receipt_checks?: string[]
   // The PDFs and e-mails Analyse found but did not attach (set when nothing, or a doubtful
   // receipt, is attached); never with their data
   gmail_candidates?: GmailCandidate[]

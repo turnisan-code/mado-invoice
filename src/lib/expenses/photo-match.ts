@@ -1,0 +1,162 @@
+// Which debit a card receipt photographed on the phone belongs to (Job 2). Mado attaches one by itself
+// only when the card was used on the receipt's day or the next and the debit is what was charged — or,
+// for a restaurant, up to 25 % more (a tip) and the bank names the same merchant — and only while
+// nothing else could be meant: no second debit, no second photo. Else the photo is offered, never
+// attached. (A PDF or photo dropped on „Belege ablegen“ goes by its numbers: drop-match.ts.)
+//
+// Pure and client-safe.
+import type { DropCandidate } from './drop-match'
+import type { InboxPhoto } from './receipt-data'
+import { cardDay, cardForeignAmount, realIso, viennaDate } from './booking-dates'
+import { cents } from './money'
+import { entryOf, isMealAccount, receiptFigures } from './receipt-data'
+import { isNegative, NOT_INVOICE } from './receipt-match'
+import { isForeignCurrency } from './vat-origin'
+
+// Why a photo is left to the owner, in the order it is asked
+export type OpenWhy = 'booked' | 'several' | 'cash' | 'removed' | 'no_stamp' | 'none'
+// What /api/receipts/match answers: every line named, and for a photo without one the free debits
+// nearest its day
+export type MatchAnswer = ReturnType<typeof matchPhotos> & {
+  lines: Record<string, { label: string; amount: number; booked_on: string }>
+  near: Record<string, string[]>
+}
+
+// Lines offered at most
+const OFFERED = 5
+const dayNo = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000
+
+// Paid in cash, by the words that say how: „Bar“, „Barzahlung“, never „bargeldlos“ or „Barista“
+const CASH = /(?<![a-zäöüß])(?:bar(?:zahlung|geld|verkauf|bezahlt)?|cash)(?![a-zäöüß])/i
+
+// Words two different merchants share: no proof that a restaurant's debit is this bill
+const GENERAL = new Set([
+  'restaurant', 'gasthaus', 'gasthof', 'gaststaette', 'gastwirtschaft', 'gastronomie', 'cafe', 'caffe', 'kaffee', 'kaffeehaus', 'coffee', 'pizzeria', 'pizza', 'ristorante',
+  'trattoria', 'osteria', 'wirtshaus', 'hotel', 'imbiss', 'bistro', 'brasserie', 'baeckerei', 'konditorei', 'kebab', 'sushi', 'heuriger', 'kantine', 'buffet', 'kueche', 'kitchen', 'burger', 'grill', 'food',
+  'gmbh', 'filiale', 'shop', 'store', 'markt', 'haus', 'betriebs', 'betrieb', 'betriebe', 'handels', 'service', 'group', 'zentrum', 'center', 'city', 'station',
+  'wien', 'vienna', 'graz', 'linz', 'salzburg', 'innsbruck', 'klagenfurt', 'villach', 'wels', 'poelten', 'sankt', 'dornbirn', 'steyr', 'bregenz', 'eisenstadt', 'leoben', 'baden', 'krems', 'neustadt', 'moedling', 'schwechat',
+  'austria', 'oesterreich', 'bahnhof', 'hauptbahnhof', 'flughafen', 'airport', 'strasse', 'platz', 'gasse', 'hauptplatz', 'bezahlung', 'karte', 'sumup', 'zettle', 'paypal',
+])
+const wordsOf = (s: string) => new Set(s.toLowerCase()
+  .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z]+/).filter(w => w.length >= 4 && !GENERAL.has(w)))
+// The bank's payee without its town and postcode („MUSTERWIRT\WIEN\1020“)
+const payee = (d: DropCandidate) => d.tx.counterparty.split('\\')[0]
+
+// What a photo says to the match, the owner's entry before the reading
+function factsOf(p: InboxPhoto) {
+  const e = entryOf(p)
+  const { bill, charged } = receiptFigures(e, p.photo)
+  const currency = (e?.currency ?? p.read?.currency ?? '').trim().toUpperCase()
+  const foreign = isForeignCurrency(currency)
+  // In another currency the reading's total is no euro amount, and stands apart. What the owner
+  // confirmed beside it was seen with it
+  const amount = charged ?? (foreign ? p.read?.foreign_total ?? null : null)
+  const read = !!p.photo && !p.load_failed
+  const date = e?.date ?? p.read?.date ?? null
+  const uploaded = p.added && !Number.isNaN(Date.parse(p.added)) ? viennaDate(new Date(p.added)) : null
+  return {
+    p, date: realIso(date) ? date : null, amount, currency: foreign ? currency : null, bill: foreign ? null : bill, read, uploaded,
+    // A slip, a credit note, an order: no bill of its own
+    wrong: !!p.photo?.card_slip_only || p.read?.document_type === 'credit_note' || isNegative(p.read) || NOT_INVOICE.includes(p.read?.document_type ?? ''),
+    cash: p.photo?.cash_given != null || p.photo?.change != null || CASH.test(p.photo?.payment_words ?? ''),
+    restaurant: !!p.photo?.is_restaurant || isMealAccount(e?.account), words: wordsOf(e?.merchant ?? p.photo?.merchant ?? ''),
+    not: new Set(p.data?.not_lines ?? []),
+  }
+}
+type Facts = ReturnType<typeof factsOf>
+type Dated = Facts & { date: string }
+
+/**
+ * The photos under „Belege“ and the debits they may belong to: the pairs Mado attaches by itself, and
+ * of every other photo why it doesn't, with the free lines to offer (`booked`: the booked ones), the
+ * nearest day first. `debits`: every one of the statement's a card can have paid, those with a Beleg,
+ * booked or skipped too. A photo a line has already (`line`) takes no part.
+ *
+ * First the debits that are to the cent what was charged, then a restaurant's with a tip. A photo
+ * nobody read is never attached, but may be the one a debit belongs to: by its date and amount typed,
+ * or — not both known — any debit's of the days around its upload.
+ */
+export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly DropCandidate[]): {
+  pairs: { path: string; lineId: string; on: 'card' | 'tip' }[]
+  open: { path: string; why: OpenWhy; lineIds: string[] }[]
+} {
+  const all = photos.filter(p => !p.line).map(factsOf)
+  const card = new Map(debits.map(d => [d.id, cardDay(d.tx)]))
+  // Days from the receipt to the payment: the card's, else (no stamp) the bank's
+  const gap = (f: Dated, d: DropCandidate) => dayNo(card.get(d.id) ?? d.tx.date) - dayNo(f.date)
+  const inTime = (f: Dated, d: DropCandidate) => gap(f, d) >= 0 && gap(f, d) <= (card.get(d.id) ? 1 : 7)
+  // Another currency only against the card stamp's own amount, never the euros debited
+  const exact = (f: Facts, d: DropCandidate) => {
+    const stamp = cardForeignAmount(d.tx)
+    if (f.amount == null || isForeignCurrency(d.tx.currency)) return false
+    if (f.currency) return stamp?.currency === f.currency && cents(stamp.amount) === cents(f.amount)
+    return !stamp && cents(d.tx.amount) === cents(f.amount)
+  }
+  const withTip = (f: Facts, d: DropCandidate) => {
+    if (!f.restaurant || f.bill == null || cardForeignAmount(d.tx) || isForeignCurrency(d.tx.currency)) return false
+    const over = cents(d.tx.amount) - cents(f.bill)
+    return over > 2 && over * 4 <= cents(f.bill) && [...wordsOf(payee(d))].some(w => f.words.has(w))
+  }
+
+  // Photos whose date or amount nobody knows: whose debit is meant can't be said while one may be its.
+  // A slip or a cash bill is none
+  const unknown = all.filter(f => !f.wrong && !f.cash && (!f.date || f.amount == null))
+  const unclear = (d: DropCandidate) => unknown.some(f => {
+    const day = card.get(d.id)
+    if (!day || f.not.has(d.id)) return false
+    // Photographed from the day before the payment to three days after it (not known: any day)
+    const added = f.uploaded ? dayNo(f.uploaded) - dayNo(day) : 0
+    const around = added >= -1 && added <= 3
+    if (!f.read) return around
+    if (!(f.date ? inTime(f as Dated, d) : around)) return false
+    return f.amount == null ? !f.currency || cardForeignAmount(d.tx)?.currency === f.currency : exact(f, d) || withTip(f, d)
+  })
+
+  const pairs: ReturnType<typeof matchPhotos>['pairs'] = []
+  const open = new Map<string, { why: OpenWhy; lineIds: string[] }>()
+  const taken = new Set<string>()
+  const contested = new Set<string>()
+  const nearest = (f: Dated, ds: readonly DropCandidate[]) => [...ds]
+    .sort((a, b) => Math.abs(gap(f, a)) - Math.abs(gap(f, b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, OFFERED).map(d => d.id)
+  const done = (f: Facts) => open.has(f.p.path) || pairs.some(x => x.path === f.p.path)
+
+  const run = (on: 'card' | 'tip', fits: (f: Facts, d: DropCandidate) => boolean) => {
+    // Every debit it fits that has no Beleg yet, also a booked one: the photo may be that one's
+    const hits = all.filter((f): f is Dated => !!f.date && !f.wrong && !f.cash && !done(f)).map(f => ({
+      f, ds: debits.filter(d => card.get(d.id) && !d.beleg && d.state !== 'has_receipt' && d.state !== 'skipped' && !f.not.has(d.id) && !taken.has(d.id) && inTime(f, d) && fits(f, d)),
+    }))
+    const wanted = new Map<string, number>()
+    for (const { ds } of hits) for (const d of ds) wanted.set(d.id, (wanted.get(d.id) ?? 0) + 1)
+    for (const { f, ds } of hits) {
+      if (!ds.length || !f.read) continue
+      const [d] = ds
+      if (ds.length === 1 && d.state === 'free' && wanted.get(d.id) === 1 && !contested.has(d.id) && !unclear(d)) {
+        pairs.push({ path: f.p.path, lineId: d.id, on })
+        taken.add(d.id)
+      } else if (ds.every(x => x.state !== 'free')) open.set(f.p.path, { why: 'booked', lineIds: nearest(f, ds) })
+      else open.set(f.p.path, { why: 'several', lineIds: nearest(f, ds.filter(x => x.state === 'free')) })
+    }
+    // A debit that is exactly a photo's, attached or not, is no other's with a tip
+    for (const id of wanted.keys()) contested.add(id)
+  }
+  run('card', exact)
+  run('tip', withTip)
+
+  for (const f of all) {
+    if (done(f)) continue
+    if (!f.date) { open.set(f.p.path, { why: f.cash ? 'cash' : 'none', lineIds: [] }); continue }
+    const dated = f as Dated
+    const about = (d: DropCandidate, n: number | null) => !f.currency && n != null && Math.abs(cents(d.tx.amount) - cents(n)) <= 2
+    const like = debits.filter(d => d.state === 'free' && !taken.has(d.id) && inTime(dated, d)
+      && (exact(f, d) || withTip(f, d) || about(d, f.bill) || about(d, f.amount)))
+    const booked = debits.filter(d => (d.state === 'booked' || d.state === 'pending') && inTime(dated, d) && exact(f, d))
+    const why: OpenWhy = !like.length && booked.length ? 'booked'
+      : f.cash ? 'cash'
+      : like.length && like.every(d => f.not.has(d.id)) ? 'removed'
+      : like.length && like.every(d => !card.get(d.id)) ? 'no_stamp'
+      : 'none'
+    open.set(f.p.path, { why, lineIds: nearest(dated, why === 'booked' ? booked : like) })
+  }
+  return { pairs, open: all.flatMap(f => { const o = open.get(f.p.path); return o ? [{ path: f.p.path, ...o }] : [] }) }
+}

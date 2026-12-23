@@ -139,7 +139,7 @@ export function suggestReceiptRules(
 // ─── A rule's title ─────────────────────────────────────────────────────────────────
 
 // The months as date-fns' German locale writes them („MMMM“): this module takes no package
-const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember']
+export const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember']
 
 // The booking title of a rule's row: its template with {vendor}, {month} („Juli 2026“) and
 // {month_short} („07/2026“) of the payment's date (YYYY-MM-DD). A date that is none throws,

@@ -52,6 +52,17 @@ type TxLike = Pick<EasybankTransaction, 'date' | 'amount' | 'counterparty' | 're
 export const chargedAmount = (hand: Pick<BankLineHandRead, 'read'>, confirmed: number | null = null): number | null =>
   confirmed ?? hand.read?.amount ?? null
 
+// What the read says against the Beleg itself, whatever was debited: it failed, a credit note, no
+// invoice, only a card slip; null when nothing does (or nothing was read)
+export function handPhotoNote(hand: Pick<BankLineHandRead, 'read' | 'unread' | 'photo'>): string | null {
+  if (hand.unread === 'failed') return HAND_UNREAD_NOTE
+  const read = hand.read
+  if (!read) return null
+  if (read.document_type === 'credit_note' || isNegative(read)) return HAND_CREDIT_NOTE
+  if (read.document_type && NOT_INVOICE.includes(read.document_type)) return handNotInvoiceNote(NOT_INVOICE_KIND[read.document_type] ?? read.document_type)
+  return hand.photo?.card_slip_only ? CARD_SLIP_NOTE : null
+}
+
 // What the row says of the read: it failed, a credit note, no invoice, another total, a total in
 // another currency that nothing proves, only a card slip; null when nothing speaks against it (or
 // nothing was read). A tip only the debit shows (none where the owner confirmed the total) is no
@@ -59,20 +70,17 @@ export const chargedAmount = (hand: Pick<BankLineHandRead, 'read'>, confirmed: n
 export function handReadNote(
   hand: Pick<BankLineHandRead, 'read' | 'unread' | 'photo'>, tx: TxLike, confirmed: number | null = null,
 ): string | null {
-  if (hand.unread === 'failed') return HAND_UNREAD_NOTE
+  const said = handPhotoNote(hand)
   const read = hand.read
-  if (!read) return null
-  if (read.document_type === 'credit_note' || isNegative(read)) return HAND_CREDIT_NOTE
-  if (read.document_type && NOT_INVOICE.includes(read.document_type)) return handNotInvoiceNote(NOT_INVOICE_KIND[read.document_type] ?? read.document_type)
-  const slip = hand.photo?.card_slip_only ? CARD_SLIP_NOTE : null
+  if (!read || (said && said !== CARD_SLIP_NOTE)) return said
   const charged = chargedAmount(hand, confirmed)
-  if (amountEvidence({ ...read, amount: charged }, tx)) return slip
+  if (amountEvidence({ ...read, amount: charged }, tx)) return said
   if (charged != null) {
     const tip = confirmed == null && hand.photo && possibleTip(hand.photo, tx.net_amount ?? tx.amount)
     return tip ? null : handAmountNote(charged, tx.amount)
   }
   const currency = (read.currency ?? '').trim().toUpperCase()
-  return isForeignCurrency(currency) ? handCurrencyNote(currency) : slip
+  return isForeignCurrency(currency) ? handCurrencyNote(currency) : said
 }
 
 // Whether a Buchungsregel reclaims Austrian VAT: a rate above 0, and a supplier in Austria (one whose

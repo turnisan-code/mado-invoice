@@ -8,7 +8,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transactionOfCells } from '../csv-parser'
 import { rowLabel, type ReceiptRead } from '../receipt-match'
-import { dropFiles, inboxName, inboxPath, inboxPdfs, matchDrop, partsOf, storedName, INBOX_PAGE, type DropCandidate, type DropLineState, type DropResponse } from '../drop-match'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, isCardPhoto, matchDrop, partsOf, storedName, CARD_PHOTO_NAME, INBOX_PAGE, type DropCandidate, type DropLineState, type DropResponse } from '../drop-match'
 import { de } from '@/lib/i18n/de'
 import { en } from '@/lib/i18n/en'
 import { DROP_MAX_FILES, PDF_MAX_BYTES } from '../limits'
@@ -205,4 +205,11 @@ describe('D23 review: a debit named by its bank text’s invoice number is said 
     assert.equal(de.expenses.drop.retryAll, 'Erneut zuordnen')
     assert.equal(en.expenses.drop.retryAll, 'Assign again')
   })
+})
+
+test('a card receipt photographed under „Belege“ is known by its name in the inbox and on the line', () => {
+  const p = inboxPath(CARD_PHOTO_NAME, '0123456789abcdef')
+  assert.ok(isCardPhoto(p), p)
+  assert.ok(isCardPhoto('11111111-1111-4111-8111-111111111111/hand-0000aaaa-foto-karte.jpg'))
+  for (const other of ['inbox/0123456789abcdef-Rechnung.pdf', 'inbox/0123456789abcdef-foto.jpg', 'inbox/0123456789abcdef-foto-karte.jpg.data.json', 'inbox/0123456789abcdef-foto-karte.pdf']) assert.ok(!isCardPhoto(other), other)
 })

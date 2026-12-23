@@ -16,7 +16,8 @@ import { DROP_MAX_FILES, PDF_MAX_BYTES } from './limits'
 
 // A debit the drop matches (every one from the switch-over date on, booked ones too): what it has
 export type DropLineState = 'free' | 'has_receipt' | 'booked' | 'skipped' | 'pending'
-export type DropCandidate = { id: string; tx: EasybankTransaction; label: string; state: DropLineState }
+// (`beleg`: a booked or skipped one too: its state doesn't say it)
+export type DropCandidate = { id: string; tx: EasybankTransaction; label: string; state: DropLineState; beleg?: true }
 // What was read of a dropped PDF; `notLines`: the lines it was removed from
 export type DropDoc = { fileName: string; text: string | null; read: ReceiptRead | null; notLines?: readonly string[] }
 export type DropSuggestion = { lineId: string; label: string; why: 'order' | 'invoice' | 'amount' | 'removed'; amount: number }
@@ -37,7 +38,7 @@ export type DropOpen = {
   read: DropReadSummary | null; suggestions: DropSuggestion[]
 }
 export type DropResponse =
-  | { status: 'attached'; line_id: string; label: string; on: 'order' | 'invoice' | 'owner' }
+  | { status: 'attached'; line_id: string; label: string; on: 'order' | 'invoice' | 'owner' | 'card' }
   | DropOpen
   | { status: 'discarded' }
 
@@ -167,6 +168,10 @@ export const dropPathOk = (p: unknown): p is string =>
   typeof p === 'string' && /^inbox\/[0-9a-f]{16}-(?!\.+$)(?!.*\.(?:read|data)\.json$)[^/\\]{1,140}$/i.test(p)
 // Its name as the page shows it
 export const inboxName = (path: string): string => path.replace(/^inbox\/[0-9a-f]{16}-/i, '')
+
+// Job 2: a card receipt photographed under „Belege“, by the name it is uploaded under
+export const CARD_PHOTO_NAME = 'foto-karte.jpg'
+export const isCardPhoto = (path: string): boolean => /-foto-karte\.jpg$/i.test(path)
 
 // D23 review: the inbox's PDFs, oldest first, read page by page — the sidecars take a place each,
 // so one page of 100 shows only about 50 PDFs, or fewer; at most `pages` pages. null: a page

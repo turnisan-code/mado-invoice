@@ -528,10 +528,29 @@ export interface PhotoRead {
   vat_lines: { label: string; vat_percent: number; amount_gross: number }[]
   vat_unread: boolean            // a line's rate or amount was not readable: `vat_lines` lacks it
 }
+// What the owner entered for a card receipt on the phone (Job 2), before its debit is on the
+// statement (lib/expenses/receipt-data.ts). Amounts in `currency`. null: not entered — the reading
+// counts then, unless the amounts were seen
+export interface ReceiptEntry {
+  at: string                     // when it was saved, the server's time
+  confirmed: boolean             // „Passt“; false: a draft
+  amounts_seen: boolean          // the reading was on screen at „Passt“, or every amount was typed
+  merchant: string | null; date: string | null; currency: string | null
+  bill: number | null            // without the tip
+  tip: number | null
+  paid: number | null            // what was charged: bill and tip
+  rates: { percent: number; gross: number; label: string }[] | null
+  with: string                   // „Mit wem?“ in full
+  title: string                  // at most 50; '': made at the line
+  account: string                // the Steuerkonto's title; '': none chosen
+  ba_amount: number; ba_tax: number
+  rental: boolean                // „War ein Mietwagen“
+}
 // What travels with a Beleg besides its read (Job 2): the lines it was removed from, which it never
-// goes back to by itself. Beside its file in the inbox (`<path>.data.json`), on the line in
-// receipt_search.hand; `sha256`: the file it belongs to. A field not known here is kept as it is.
-export interface ReceiptData { v: 1; sha256: string; not_lines: string[] }
+// goes back to by itself, and what the owner entered on the phone. Beside its file in the inbox
+// (`<path>.data.json`), on the line in receipt_search.hand; `sha256`: the file it belongs to. A
+// field not known here is kept as it is.
+export interface ReceiptData { v: 1; sha256: string; not_lines: string[]; entry?: ReceiptEntry | null }
 // A Beleg uploaded by hand or dropped on „Kontoauszug“ (D23), as Mado read it: valid only while `path` is the
 // line's receipt_path and the line has no Gmail receipt
 export interface BankLineHandRead {
