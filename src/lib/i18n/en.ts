@@ -1957,6 +1957,7 @@ export const en = {
     receiptAlsoOn: 'This receipt is also attached to {line}',
     // Job 2: a Beleg removed from its line goes back into the inbox
     receiptBack: '“{file}” is back under “Drop receipts”.',
+    receiptBackPhoto: 'The photo is back under “Receipts”.',
     // D23: PDFs and photos dropped on “Bank statement” (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Drop receipts',
@@ -2002,6 +2003,7 @@ export const en = {
       discardTitle: 'Discard this receipt?',
       discardText: '“{file}” and what Mado read of it will be deleted.',
       retryAll: 'Assign again',
+      photos: 'Photos waiting: {count} · Receipts',
       leftover: 'Not assigned yet ({count})',
       tooMany: 'At most {max} receipts at once.',
       noSwitch: 'Set the switch-over date under booking rules first:',

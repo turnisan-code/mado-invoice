@@ -20,7 +20,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
-import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, randomHex, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
+import { dropFiles, inboxName, inboxPath, inboxPdfs, isCardPhoto, partsOf, randomHex, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { failText, reasonText } from './drop-text'
@@ -223,31 +223,38 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
   const parts = partsOf(items.map(i => i.result))
   // The inbox's PDFs this list does not show yet
   const shown = new Set(items.map(i => i.path))
-  const leftovers = inbox.filter(p => !shown.has(p))
+  const leftovers = inbox.filter(p => !shown.has(p) && !isCardPhoto(p))
+  // Card receipts from the phone: prepared, assigned and discarded under „Belege“, here only counted
+  const photos = inbox.filter(isCardPhoto).length
   const busy = disabled || running
 
   // The inbox's PDFs this list does not show: assigned again, or discarded (D23 review: discarded
   // also without the reader or the switch-over date)
-  const leftoverList = leftovers.length > 0 && (
+  const leftoverList = (leftovers.length > 0 || photos > 0) && (
     <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-700 pt-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
-        {reader && switchFrom && (
-          <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
-            <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
-          </Button>
-        )}
-      </div>
-      <ul className="space-y-1">
-        {leftovers.map(path => (
-          <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
-            <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
-              <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {photos > 0 && <Link href="/receipts" className="inline-flex min-h-9 items-center text-xs font-medium underline underline-offset-2">{t('expenses.drop.photos', { count: photos })}</Link>}
+      {leftovers.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-medium">{t('expenses.drop.leftover', { count: leftovers.length })}</p>
+            {reader && switchFrom && (
+              <Button type="button" variant="outline" size="sm" disabled={busy} className="min-h-9" onClick={() => retryInbox(leftovers)}>
+                <RotateCcw size={12} aria-hidden /> {t('expenses.drop.retryAll')}
+              </Button>
+            )}
+          </div>
+          <ul className="space-y-1">
+            {leftovers.map(path => (
+              <li key={path} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-xs">
+                <span className="break-all flex-1 min-w-0">{inboxName(path)}</span>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} className="min-h-9 self-start sm:self-auto" onClick={() => setDiscarding({ path, name: inboxName(path) })}>
+                  <Trash2 size={12} aria-hidden /> {t('expenses.drop.discard')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   )
 

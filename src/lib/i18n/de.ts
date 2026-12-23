@@ -1956,6 +1956,7 @@ export const de = {
     receiptAlsoOn: 'Dieser Beleg hängt auch an {line}',
     // Job 2: a Beleg removed from its line goes back into the inbox
     receiptBack: '„{file}“ liegt wieder unter „Belege ablegen“.',
+    receiptBackPhoto: 'Das Foto liegt wieder unter „Belege“.',
     // D23: PDFs and photos dropped on „Kontoauszug“ (lib/expenses/receipt-drop.ts)
     drop: {
       title: 'Belege ablegen',
@@ -2001,6 +2002,7 @@ export const de = {
       discardTitle: 'Beleg verwerfen?',
       discardText: '„{file}“ und was Mado davon gelesen hat, wird gelöscht.',
       retryAll: 'Erneut zuordnen',
+      photos: 'Fotos warten: {count} · Belege',
       leftover: 'Noch nicht zugeordnet ({count})',
       tooMany: 'Höchstens {max} Belege auf einmal.',
       noSwitch: 'Erst das Umstellungsdatum unter Buchungsregeln setzen:',

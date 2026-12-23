@@ -37,7 +37,7 @@ All keys are listed in `.env.example`; on Vercel set the same keys in the projec
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only. Bypasses RLS for the client portal, the two crons and the Claude connector (its sign-in at consent, OAuth codes and tokens, connections and request log; Claude's own queries run as the owner under RLS). |
 | `CRON_SECRET` | Bearer token Vercel Cron sends; both cron routes refuse to run without it. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client for Gmail (sending, and reading the Belege of the statement's debits) and the Drive archive. |
-| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line or dropped under „Belege ablegen“ (Kontoauszug → Ausgaben); the PDFs go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs 30-day data retention on the key's Anthropic organization and workspace: under zero data retention every read and KI-Vorschlag fails (HTTP 400), unless Anthropic has authorized the organization for Opus 5.6. |
+| `ANTHROPIC_API_KEY` | Server only. Claude Opus 5.6 reads the receipt PDFs a Gmail search finds and those uploaded on a line, dropped under „Belege ablegen“ (Kontoauszug → Ausgaben) or photographed under „Belege“; the files go to Anthropic's API. Without it receipts are found and listed but not read, and the page says so. Opus 5.6 needs 30-day data retention on the key's Anthropic organization and workspace: under zero data retention every read and KI-Vorschlag fails (HTTP 400), unless Anthropic has authorized the organization for Opus 5.6. |
 | `NEXT_PUBLIC_APP_URL` | Public origin, no trailing slash (`http://localhost:3000` locally). Builds the OAuth redirect, links in emails and the Claude connector's URLs. |
 | `MCP_SECRET` | Server only. Secret of the Claude connector, at least 32 random bytes in base64 (`openssl rand -base64 48`). Changing it disconnects Claude. |
 
@@ -350,7 +350,8 @@ directly):
   (Steuerkonto, Vorsteuerkonto — only those Bookamat links to it —, rate, BA Betrag/USt, dates,
   UID, country, split lines — each booked at the row's BA Betrag and BA USt, a restaurant's at
   50 / 100). A Beleg can be uploaded per line (private `receipts` bucket) and is attached to the
-  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“.
+  booking; „Beleg entfernen“ deletes nothing, it puts the Beleg back under „Belege ablegen“
+  (a photo from the phone under „Belege“).
   „Ansehen“ opens a line's Beleg as Mado keeps it, uploaded or from Gmail
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
@@ -540,6 +541,21 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
+  - **„Belege“ (`/receipts`) takes a card receipt as you pay.**
+    - „Foto hinzufügen“ uploads a photo, taken now or before, and Claude reads it. Keep the paper
+      until „Gespeichert ✓“: until then the photo is only in this browser tab. If the upload fails,
+      the page says why and „Erneut versuchen“ sends the same photo again, never a second one.
+    - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
+      then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
+      what you typed as a draft.
+    - „Zu prüfen“ lists what needs you, „Warten auf den Kontoauszug“ what is ready. As soon as the
+      statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
+      list. Where several debits match, or none for sure, „Zeile wählen“ offers them.
+    - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
+      nicht übernommen“. If another device changed it too, you choose which one counts.
+    - Signed out or offline, nothing is dropped: it is sent once you are back, as long as the tab is
+      open. The browser asks before closing a tab that still has something to send.
+    - „Verwerfen“ asks first, since it deletes the photo and what you entered.
   - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
     guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
     - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks
@@ -575,6 +591,7 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       What is unassigned stays in Mado's private storage and is listed again on the page until
       discarded, also without the PDF reader or the switch-over date. „Verwerfen“ asks first, since
       it deletes the file.
+    - Photos from the phone are not listed here: „Fotos warten: 3 · Belege“ leads to them.
     - Each goes to one line only.
     - Several invoices for one debit are said; merge them into one PDF first.
     - While they are being assigned, „N buchen“ waits.
@@ -583,8 +600,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - An uploaded Beleg is claimed at once, read or not: the same photo on a second line is refused,
       with the line that has it. Only a PDF may go to a second line (one invoice paid in two
       debits); Mado says so when it reads it.
-    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, with what was
-      read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
+    - „Beleg entfernen“ puts a Beleg uploaded or dropped back under „Belege ablegen“, a photo from
+      the phone under „Belege“, with what was read of it. It never goes back to that line by itself, but the line is offered first („Zu …“),
       also a credit or a debit before the switch-over date. A receipt from Gmail is only taken off
       the line; Gmail still has it. If the storage doesn't give Mado the file, it stays in the
       storage and only the line is freed; the server log names the line.

@@ -52,7 +52,7 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
 import type { GmailCandidate } from '@/lib/expenses/types'
 import { bankInvoice, gmailAttachable, gmailCandidateLine, gmailPreviewable } from '@/lib/expenses/receipt-match'
 import { handPdfLike, handReadable, handReadOf, handReceipt, onlyFailed } from '@/lib/expenses/receipt-state'
-import { inboxName, isPdfFile, isPhotoFile, type DropResponse } from '@/lib/expenses/drop-match'
+import { inboxName, isCardPhoto, isPdfFile, isPhotoFile, type DropResponse } from '@/lib/expenses/drop-match'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 import { bookedPrivately } from '@/lib/expenses/ai-answer'
 import { lineAtRate, reviewWithField, splitOnLine, TIP_LINE } from '@/lib/expenses/photo-split'
@@ -690,7 +690,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     if (res?.ok) {
       const { back } = await res.json().catch(() => ({})) as { back?: unknown }
       setSelection(s => without(s, [id]))
-      if (typeof back === 'string') toast.success(t('expenses.receiptBack', { file: inboxName(back) }))
+      if (typeof back === 'string') toast.success(isCardPhoto(back) ? t('expenses.receiptBackPhoto') : t('expenses.receiptBack', { file: inboxName(back) }))
       onReceiptBack(id)
       await onChanged()
     }

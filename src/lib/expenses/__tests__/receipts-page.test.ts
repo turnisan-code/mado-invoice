@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MOBILE_MORE, MOBILE_TABS, NAV_ITEMS } from '@/components/layout/nav'
+import { isCardPhoto } from '../drop-match'
 import { de } from '../../i18n/de'
 import { en } from '../../i18n/en'
 
@@ -39,6 +40,25 @@ describe('ReceiptForm', () => {
   })
   test('amber and grey text has its dark colour', () => {
     for (const cls of code.match(/'[^']*text-(?:neutral|amber)-\d00[^']*'/g) ?? []) assert.match(cls, /dark:text-/, cls)
+  })
+})
+
+describe('„Belege ablegen“ and a card receipt', () => {
+  const bank = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', file), 'utf8')
+  const drop = bank('ReceiptDrop.tsx')
+  test('it is no leftover to assign there: one link leads to „Belege“; any other photo stays one', () => {
+    assert.deepEqual(['inbox/0123456789abcdef-IMG_1.jpg', 'inbox/0123456789abcdef-foto-karte.jpg'].map(isCardPhoto), [false, true])
+    assert.match(drop, /const leftovers = inbox\.filter\(p => !shown\.has\(p\) && !isCardPhoto\(p\)\)/)
+    assert.match(drop, /const photos = inbox\.filter\(isCardPhoto\)\.length/)
+  })
+  test('the link is there without leftovers, without a reader and without a switch-over date', () => {
+    const list = drop.slice(drop.indexOf('const leftoverList = '), drop.indexOf('const discardDialog = '))
+    assert.match(list, /^const leftoverList = \(leftovers\.length > 0 \|\| photos > 0\) && \(/)
+    assert.match(list, /\{photos > 0 && <Link href="\/receipts" [^>]*>\{t\('expenses\.drop\.photos', \{ count: photos \}\)\}<\/Link>\}/)
+    assert.equal(count(drop, '{leftoverList}'), 3)
+  })
+  test('„Beleg entfernen“ says where such a photo is', () => {
+    assert.match(bank('ExpenseLines.tsx'), /isCardPhoto\(back\) \? t\('expenses\.receiptBackPhoto'\) : t\('expenses\.receiptBack', \{ file: inboxName\(back\) \}\)/)
   })
 })
 
