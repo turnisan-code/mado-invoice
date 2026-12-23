@@ -540,6 +540,16 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
+  - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
+    guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
+    - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks
+      against it. Otherwise it says why: „Am Handy 44,00 €, abgebucht 44,01 €“, a Steuerkonto that
+      this year's Bookamat doesn't have, a foreign bill, a car cost or something for the
+      Anlagenverzeichnis, a card payment on another day.
+    - Another tip than on the phone, up to 25 %: „So buchen“ takes the one that was debited.
+    - What you set at the line wins over the phone, and you tick that line yourself. The phone's
+      values are read from the photo each time, so they go with it on „Beleg entfernen“.
+    - Without a Buchungsregel, it is booked together with its photo or not at all.
   - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is

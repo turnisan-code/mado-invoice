@@ -3,7 +3,7 @@
 // the booking applies — the same assignment of bookings to lines (each booking to one line), over
 // every open line of the store, never a booking Mado recorded on another line.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BankBookingKind, BankLine, BankLineReceiptSearch, BookingRule } from '@/types'
+import type { BankBookingKind, BankLine, BankLineReceiptSearch, BankLineReview, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
 import { PAGED_ORDERING } from '@/lib/bookamat-search'
 import { vendorsOf } from './rules'
@@ -15,6 +15,9 @@ import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './ru
 import { withGmailCandidate } from './gmail-attach'
 import { handReadOf, photoLike } from './receipt-state'
 import { rowWithHandRead, rowWithOtherSplit, rowWithUnreadPhoto } from './hand-receipt'
+import { receiptChecks } from './receipt-checks'
+import { entryDate, receiptFigures, withReceiptData, type Prepared } from './receipt-data'
+import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
 import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
@@ -39,17 +42,20 @@ export function lineTransaction(line: Pick<BankLine, 'cells'>): EasybankTransact
 }
 
 // `ai`: Claude's last answer for the line as the page sees it (LineView.ai), when the row takes
-// answers (no Buchungsregel, no fixed rule); null else
+// answers (no Buchungsregel, no fixed rule); null else. A debit's `review`: the owner's with what they
+// prepared on the phone for its photo laid under it (`prepared`), as `row` has its fields; the line's
+// own `review` holds only what they set at the line
 export type LineRow =
-  | { kind: 'expense'; row: MatchedTransaction; ai?: AiView | null }
+  | { kind: 'expense'; row: MatchedTransaction; ai?: AiView | null; review: BankLineReview; prepared: Prepared | null }
   | { kind: 'bank_income'; row: MatchedIncomeTransaction; ai?: AiView | null }
 
 // A line as the engine books it: the Analyse (lib/expenses/analyse.ts) with what the owner set
-// on it — the rule picked, the fields, the split lines, the bookings said not to be it — and
-// Claude's stored answer (PR 9c), checked with `ai` (the owner's vendor hints in effect): every
-// caller that builds rows for the page or the booking passes the same. A stored answer that cannot
-// be read never takes the row down, nor the statement or the booking it is part of: the row is
-// built without it, with ai_error AI_UNREADABLE_NOTE, and the failure is logged.
+// on it — the rule picked, the fields, the split lines, the bookings said not to be it —, what they
+// prepared on the phone for its photo (receipt-data.ts), and Claude's stored answer (PR 9c),
+// checked with `ai` (the owner's vendor hints in effect): every caller that builds rows for the page
+// or the booking passes the same. A stored answer that cannot be read never takes the row
+// down, nor the statement or the booking it is part of: the row is built without it, with ai_error
+// AI_UNREADABLE_NOTE, and the failure is logged.
 export function lineRow(
   line: Pick<BankLine, 'cells' | 'amount' | 'review' | 'receipt_path'> & Partial<Pick<BankLine, 'receipt_search' | 'receipt_gmail' | 'ai_answer'>>,
   vendors: readonly Vendor[], lists: BookamatAccounts | null, ai: AiContext = NO_AI_CONTEXT,
@@ -100,7 +106,15 @@ export function lineRow(
     row = applyRulePick(row, review.rule_id, hand)
     // D23: what Mado read of a Beleg by hand — its fields, and a note when it speaks against it
     const handRead = hand ? handReadOf(line) : null
-    if (handRead) row = rowWithHandRead(row, handRead)
+    // What the owner prepared on the phone, laid over the review from here on. Its figures stand for
+    // those read
+    let laid = withReceiptData(review, handRead, row, lists)
+    const entry = laid.prepared ? handRead?.data?.entry ?? null : null
+    if (handRead) {
+      // `extracted_amount` is in euros
+      const paid = entry && !isForeignCurrency(entry.currency ?? handRead.read?.currency) ? receiptFigures(entry, handRead.photo ?? null).charged : null
+      row = rowWithHandRead(row, handRead, entry ? { paid, date: entryDate(entry, handRead) } : null)
+    }
     // Job 2: with a rule only — Claude's answer is „Prüfen“ by itself
     if (row.vendor && photoLike(line)) row = rowWithUnreadPhoto(row)
     // Claude's answer once the receipt is settled (a row no rule takes), then D20's notes on a
@@ -108,25 +122,34 @@ export function lineRow(
     // step makes such a row „Bereit“ again
     const receipt = lineReceiptOf(line)
     const before = row
+    // Where the phone names the Steuerkonto, Claude's answer is not used
+    const answer = laid.prepared?.accountFound ? { stored: null, outdated: false } : { stored, outdated }
+    const booked = laid.review
     row = withAnswer(
-      () => withStoredAnswer(before, lists, { stored, outdated, receipt, hints: ai.hints, review }),
+      () => withStoredAnswer(before, lists, { ...answer, receipt, hints: ai.hints, review: booked }),
       // As a row never asked (the safety net still says what it needs), else as it was
       () => {
         try {
-          return { ...withStoredAnswer(before, lists, { stored: null, outdated: false, receipt, hints: ai.hints, review }), ai_error: AI_UNREADABLE_NOTE }
+          return { ...withStoredAnswer(before, lists, { stored: null, outdated: false, receipt, hints: ai.hints, review: booked }), ai_error: AI_UNREADABLE_NOTE }
         } catch {
           return { ...before, ai_error: AI_UNREADABLE_NOTE }
         }
       },
     )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
+    if (entry && handRead && laid.prepared) {
+      row = { ...row, receipt_checks: receiptChecks({ row, override: booked.override, merchant: laid.prepared.merchant, rental: entry.rental, hand: handRead, receipt, lists }) }
+      // Again, with the checks, and with Claude's Steuerkonto where the phone's is none
+      laid = withReceiptData(review, handRead, row, lists)
+    }
     // Job 2: „Beleg entfernen“ takes a photo's split with it (receipt-back.ts), but not one the owner
     // changed, and a tab open since before can save it again
     if (review.split_from && review.split_from !== handRead?.sha256) row = rowWithOtherSplit(row)
     return {
       kind: 'expense',
-      row: { ...row, override, ...(review.lines?.length ? { booking_lines: review.lines } : {}), ack_duplicate_ids: ack },
-      ai: view(noRuleDebit(row)),
+      row: { ...row, override: laid.review.override ?? {}, ...(laid.review.lines?.length ? { booking_lines: laid.review.lines } : {}), ack_duplicate_ids: ack },
+      ai: view(noRuleDebit(row) && !laid.prepared?.accountFound),
+      ...laid,
     }
   }
   const credit = withAnswer(
@@ -275,7 +298,7 @@ export async function checkDuplicates(
 ): Promise<DuplicateCheck> {
   const rows = new Map<string, MatchedTransaction | MatchedIncomeTransaction>()
   const toAnalysed = (l: StoredLine, b: LineRow): AnalysedLine => (b.kind === 'expense'
-    ? { kind: 'expense', row: b.row, override: l.review?.override, ack: l.review?.ack_duplicate_ids }
+    ? { kind: 'expense', row: b.row, override: b.row.override, ack: l.review?.ack_duplicate_ids }
     : { kind: 'income', row: b.row, override: l.review?.override, ack: l.review?.ack_duplicate_ids })
   const given = lines.map(l => ({ line: l as StoredLine, built: l.built }))
   const w0 = duplicateWindow(given.map(g => toAnalysed(g.line, g.built)))

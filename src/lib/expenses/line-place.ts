@@ -15,6 +15,7 @@ import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
 import type { PhotoSplit } from './photo-split'
+import type { Prepared } from './receipt-data'
 import { canonical, OUT_OF_TIME_CODES } from './statement-page'
 
 export type Key = DictKey
@@ -99,7 +100,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -211,7 +212,7 @@ export function rowReason(r: Extract<LineResult, { status: 'error' | 'duplicate'
 }
 
 // Claude's „Unsicher“ parts still open on the line (openUnsure's fields, as parts)
-export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'lists' | 'net' | 'ai' | 'pendingLine'>): UncertainPart[] {
+export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'review' | 'lists' | 'net' | 'ai' | 'pendingLine'>): UncertainPart[] {
   const u = openUnsure(p)
   const said = new Set<UncertainPart>(p.ai?.uncertain ?? [])
   const table = UNSURE_FIELDS[p.v.kind] as Record<string, readonly UncertainPart[]>
@@ -320,7 +321,9 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   }
   // pill === 'review' (the pills before are all placed above)
   const parts = p.ai ? unsureParts(p) : []
-  const first: HintPart = photo ? warn(photo)
+  const held = p.prepared?.holds[0]
+  const first: HintPart = held && p.photoSplit?.kind !== 'offer' ? { text: { raw: held.text }, tone: 'warn' }
+    : photo ? warn(photo)
     : p.ai ? parts.length ? warn('expenses.hint.reviewAiUnsure', { parts: parts.map(x => ({ key: PART_KEY[x] })) }) : warn('expenses.hint.reviewAi')
     : v.kind === 'expense' && receiptDoubt(row as MatchedTransaction) ? warn('expenses.hint.reviewReceipt')
     : hasRuleFact(row.match_note) ? warn('expenses.hint.reviewRule')
@@ -573,6 +576,8 @@ export type TodoItem =
   | { kind: 'attachLater'; bookingId: string }
   // Job 2: „So buchen: Speisen …“, or why the photo's rates are not offered
   | { kind: 'photoSplit'; split: PhotoSplit }
+  // Prepared on the phone: all that keeps the line from being ticked, in the server's words
+  | { kind: 'phone'; holds: Prepared['holds'] }
   // the last booking's error (worded by ExpenseLines resultError)
   | { kind: 'notBooked'; result: Extract<LineResult, { status: 'error' }> }
   | { kind: 'pending' }
@@ -609,6 +614,7 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   if (pl.kind === 'attachLater') return [{ kind: 'attachLater', bookingId: v.booking!.booking_id }]
   const out: TodoItem[] = []
   if (p.photoSplit && booksHere(p)) out.push({ kind: 'photoSplit', split: p.photoSplit })
+  if (p.prepared?.holds.length && booksHere(p)) out.push({ kind: 'phone', holds: p.prepared.holds })
   const last: ErrorOrDuplicate | null = lastResultOf(p, ctx)
   if (last?.status === 'error') out.push({ kind: 'notBooked', result: last })
   if (p.pendingLine) out.push({ kind: 'pending' })
@@ -646,7 +652,7 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   }
   if (pill === 'review') {
     if (p.ai) out.push({ kind: 'reviewAi', parts: unsureParts(p) })
-    else {
+    else if (!p.prepared) {
       const note = noteParts(row.match_note).find(x => noteKind(x) === 'ruleFact' || (noteKind(x) === 'warn' && v.kind === 'expense' && receiptDoubt(row as MatchedTransaction)))
       if (note) out.push({ kind: 'reviewNote', note })
     }

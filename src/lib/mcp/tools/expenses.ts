@@ -119,15 +119,15 @@ function sourceOf(p: Shown): LineSource {
     }
   }
   if (p.v.ai) return { kind: 'ai_unused', why: p.v.ai.outdated ? 'outdated' : p.v.ai.error ? 'failed' : 'no_suggestion' }
-  const ov = p.review.override ?? {}
-  if (Object.keys(ov).length || p.review.lines?.length) return { kind: 'owner' }
+  const ov = p.stored.override ?? {}
+  if (Object.keys(ov).length || p.stored.lines?.length) return { kind: 'owner' }
   return { kind: 'none' }
 }
 
 function belegOf(p: Shown): LineBeleg {
   const { v } = p
   if (receiptAttached(v)) return { state: 'attached', name: v.line.receipt_name ? clip(v.line.receipt_name, NAME_MAX) : null, from: handReceipt(v.line) ? 'hand' : 'gmail' }
-  if (p.review.no_receipt) return { state: 'owner_none' }
+  if (p.stored.no_receipt) return { state: 'owner_none' }
   if (p.pill === 'receipt' || p.net.required) return { state: 'missing' }
   return { state: 'none' }
 }
@@ -145,7 +145,7 @@ export function statementLine(p: Shown, hold: BatchRefusal | null, setAsideFound
   }))
   // As the approval card shows them: #id, title, date, amount where Bookamat's window has the
   // booking, else its id
-  const setAside = (p.review.ack_duplicate_ids ?? []).map(id => {
+  const setAside = (p.stored.ack_duplicate_ids ?? []).map(id => {
     const b = setAsideFound.find(x => x.id === Number(id))
     return b ? { id: b.id, title: clip(b.title, NAME_MAX), date: b.date, amount: b.amount } : { id: Number(id) }
   })

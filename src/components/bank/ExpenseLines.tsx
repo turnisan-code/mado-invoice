@@ -548,7 +548,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // saved), then the lines read again: the row is built with it
   async function pickRuleFor(p: Prepared, ruleId: string) {
     setBusy(true)
-    setReview(p.v.line.id, { ...p.review, rule_id: ruleId })
+    setReview(p.v.line.id, { ...p.typed, rule_id: ruleId })
     if (await saved([p.v.line.id])) await onChanged()
     setBusy(false)
   }
@@ -1217,7 +1217,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   // Whether the row can still take a rule: a debit no rule books, open, no booking attempt, not split
   const canRuleOf = (p: Prepared): boolean =>
-    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.typed)
+    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.review)
 
   // The rule the row would make as it is now: its fields, its split, Claude's answer, its receipt's sender
   const draftOf = (p: Prepared): RuleDraft => {
@@ -1549,6 +1549,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             </>
           ) : <p className="break-words">{t(`expenses.photo.refused.${split.why}`, { receipt: money(split.receipt ?? 0), debit: money(split.debit) })}</p>
         }
+        case 'phone': return item.holds.map((h, i) => <p key={i} className="break-words">{h.text}</p>)
         case 'attachLater': return (
           <>
             <p>{t('expenses.todo.attachLater', { id: item.bookingId })}</p>

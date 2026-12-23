@@ -23,6 +23,9 @@ export function accountByTitle(list: readonly BookamatAccount[] | null | undefin
   return { id: 0, issue: hits.length ? 'ambiguous' : 'missing' }
 }
 
+// The Vorsteuerkonto a card receipt is booked on at a rate, by its exact title (accountByTitle)
+export const taxTitleAt = (rate: number): string => (rate > 0 ? 'Vorsteuer Inland' : 'Keine Vorsteuer')
+
 // What a rule names that the year's books lack or have twice
 export function ruleAccountIssues(rule: Pick<BookingRule, RuleAccountField>, lists: BookamatAccounts | null | undefined): RuleAccountIssue[] {
   if (!lists) return []

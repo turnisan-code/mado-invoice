@@ -16,7 +16,7 @@ import { splitRates, type RateValues } from './photo-split'
 import { resolveExpenseDefaults } from './row-defaults'
 import { normName } from './rule-accounts'
 import { MONTHS } from './rule-match'
-import { accountByTitle } from './rules'
+import { accountByTitle, taxTitleAt } from './rules'
 import { purchasePool } from './tax-accounts'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 import { counterpartyVatin } from './vatin'
@@ -25,8 +25,6 @@ import { counterpartyVatin } from './vatin'
 // another account
 export const MEAL_ACCOUNT = 'Besprechungskosten'
 export const isMealAccount = (title: string | null | undefined): boolean => normName(title) === normName(MEAL_ACCOUNT)
-const TAXED_ACCOUNT = 'Vorsteuer Inland'
-const ZERO_ACCOUNT = 'Keine Vorsteuer'
 
 const DAY = 86_400_000
 const dayNo = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / DAY
@@ -150,6 +148,10 @@ export function linkTipPaid(bill: number, changed: 'tip' | 'paid', value: number
   const tip = cents(value) - cents(bill)
   return { tip: tip >= 0 ? tip / 100 : null, paid: value }
 }
+
+// The receipt's date: the owner's, else as read (receiptFigures)
+export const entryDate = (e: Pick<ReceiptEntry, 'date' | 'amounts_seen'>, hand: Pick<BankLineHandRead, 'read'>): string | null =>
+  e.date ?? (e.amounts_seen ? null : hand.read?.date ?? null)
 
 // A guest's first names as initials: „Anna Muster“ → „A. Muster“
 const withInitials = (guest: string) => {
@@ -279,7 +281,7 @@ export function withReceiptData(
   const rule = row.vendor
   const meal = isMealAccount(e.account)
   const merchant = oneLine(e.merchant ?? photo?.merchant ?? '')
-  const date = e.date ?? (e.amounts_seen ? null : hand.read?.date ?? null)
+  const date = entryDate(e, hand)
 
   const phone: Record<string, string> = {}
   if (!picked) {
@@ -343,7 +345,7 @@ export function withReceiptData(
   const pool = purchasePool(lists?.purchasetax_accounts, cost?.purchasetaxaccounts)
   const lacking = new Set<string>()
   const taxAt = (rate: number): number | undefined => {
-    const title = rate > 0 ? TAXED_ACCOUNT : ZERO_ACCOUNT
+    const title = taxTitleAt(rate)
     const a = accountByTitle(pool, title)
     if (!a.id && lists && booked) lacking.add(`Vorsteuerkonto „${title}“ gibt es beim Steuerkonto in Bookamat ${year} ${a.issue === 'ambiguous' ? 'zweimal' : 'nicht'} — bitte wählen`)
     return a.id || undefined

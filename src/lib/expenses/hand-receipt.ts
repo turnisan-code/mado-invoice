@@ -122,9 +122,24 @@ const joined = (...notes: (string | null | undefined)[]): string | null => notes
  * something first (photoAsks; the bank's SPESEN are no difference; a bill in another currency is
  * none of a rule's that reclaims Austrian VAT), „Bereit“ is „Prüfen“ (a duplicate's hold is set
  * later, lib/expenses/analyse.ts annotateDuplicates).
+ *
+ * `confirmed`: the figures the owner confirmed on the phone. They stand for those read, and what the
+ * amounts and rates say against the debit is receipt-data.ts withReceiptData's: only what the Beleg
+ * itself is stays a note here.
  */
-export function rowWithHandRead(row: MatchedTransaction, hand: BankLineHandRead): MatchedTransaction {
+export function rowWithHandRead(
+  row: MatchedTransaction, hand: BankLineHandRead, confirmed: { paid: number | null; date: string | null } | null = null,
+): MatchedTransaction {
   const read = hand.read
+  if (confirmed) {
+    return {
+      ...row,
+      extracted_invoice_number: printedInvoiceNumber(read?.invoice_number, hand.text) || row.extracted_invoice_number,
+      extracted_invoice_date: confirmed.date || row.extracted_invoice_date,
+      extracted_amount: confirmed.paid ?? row.extracted_amount,
+      match_note: joined(row.match_note, handPhotoNote(hand)),
+    }
+  }
   const photo = hand.photo ?? null
   const tx = row.transaction
   const rule = row.vendor
