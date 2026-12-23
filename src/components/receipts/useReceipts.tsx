@@ -22,9 +22,9 @@ import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
 import { box, type TakenFrom } from './camera-mark'
 import { onReturn } from './on-return'
-import { isChanged, isKept, neverRead, pageItems, stored } from './page-items'
+import { inForm, isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
-import { device, listInbox, photos, reads, speak, twin, wakePhotos, type Inbox } from './requests'
+import { device, listInbox, photos, reads, relist, speak, twin, wakePhotos, type Inbox } from './requests'
 import { isDone, isFailed, isLost, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
@@ -42,13 +42,14 @@ const clock = () => Date.now()
 const TYPED_MS = 500, PATIENCE_MS = 4_000
 
 // Resolves once the photo can't be lost with this page: stored on this device, on the server, or discarded.
-// One that came with nothing in it never is any of these: it is missing until one taken after it is safe
-const held = (path: string, since: string) => new Promise<void>(done => {
+// One that came with nothing in it never is any of these: true, once one taken after it is safe
+const held = (path: string, since: string) => new Promise<boolean>(done => {
   const look = () => {
     const l = photos.find(path)
-    if (l && !l.safe && !(isLost(l) && photos.view().some(o => o.safe && o.takenAt! > since))) return
+    const missing = !!l && !l.safe
+    if (missing && !(isLost(l) && photos.view().some(o => o.safe && o.takenAt! > since))) return
     off()
-    done()
+    done(missing)
   }
   const off = device.subscribe(look)
   look()
@@ -123,6 +124,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   }, [readAll])
 
   useEffect(() => { speak(t) }, [t])
+  useEffect(() => { relist.current = load; return () => { relist.current = null } }, [load])
   useEffect(() => {
     alive.current = true
     // Side by side with the list: that comes also while renewing the session takes its time
@@ -165,7 +167,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const now = sheet && (photos.find(sheet.path)?.path ?? sheet.path)
   const openRow = rows.find(r => r.path === now) ?? null
   const openLocal: LocalPhoto | null = now ? photos.find(now) : null
-  const item = openRow?.item ?? sheet?.item ?? null
+  const item = inForm(openRow?.item ?? null, sheet?.item ?? null)
   const saved = item ? entryOf(item) : null
 
   // The reading came while the form is open: „Passt“ waits a second from now
@@ -337,7 +339,10 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     if (paths.length === 1) open(paths[0], null)
     // The others of this choice don't make up for one that is missing
     const since = new Date().toISOString()
-    await Promise.all(paths.map(path => held(path, since)))
+    await Promise.all(paths.map(async path => {
+      // Added again since: „bitte nochmals hinzufügen“ is done. Where something was entered, the owner says so
+      if (await held(path, since) && !photos.find(path)?.unsent) void photos.drop(path)
+    }))
   }
 
   // Taken on the dashboard before this code was there, perhaps on an earlier visit to it: each once

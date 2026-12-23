@@ -46,6 +46,18 @@ function withLocal(p: InboxPhoto, l: LocalPhoto | undefined, reading: Reading): 
   return newest({ ...read, path: p.path, added: p.added ?? read.added, data }, l)
 }
 
+/**
+ * The photo of an open form: as listed, unless the form knows more of it. The list can be older than another
+ * device's entry the owner just took, or come while what is kept beside the photo can't be read: a „Passt“
+ * would be taken for none, and a draft sent over it.
+ */
+export function inForm(listed: InboxPhoto | null, had: InboxPhoto | null): InboxPhoto | null {
+  if (!listed || !had) return listed ?? had
+  if (listed.load_failed) return had
+  const [now, before] = [entryOf(listed), entryOf(had)]
+  return before && (!now || Date.parse(before.at) > Date.parse(now.at)) ? { ...listed, data: had.data } : listed
+}
+
 /** `gone`: photos no longer there, or booked by now, with an entry only this device has. */
 export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPhoto[], reading: (path: string) => Reading, dropped: (path: string) => boolean): { list: ListItem[]; gone: LocalPhoto[] } {
   const mine = new Map(local.map(l => [l.path, l]))

@@ -175,7 +175,7 @@ describe('ReceiptsPage', () => {
     const requests = read('requests.ts')
     assert.match(requests, /prepare: file => within\([\s\S]*?, DRAW_MS, file\)/)
     assert.match(requests, /upload: \(path, blob\) => asOwner\(\(\) => within\([\s\S]*?, UPLOAD_MS, 'offline' as const\)/)
-    assert.match(requests, /list: \(\) => within\(listInbox\(\), DRAW_MS, null\)/)
+    assert.match(requests, /list: \(\) => within\(\(relist\.current \?\? listInbox\)\(\), DRAW_MS, null\)/)
   })
   test('typed text is stored a moment after the last key, as it is by then: „Passt“ may have come in between', () => {
     assert.match(hook, /setTimeout\(\(\) => typed\.current\(\), TYPED_MS\)/)
@@ -213,6 +213,12 @@ describe('ReceiptsPage', () => {
     assert.match(hook, /if \(mine && shown\.current\?\.form\.dirty\) return false/)
     assert.match(hook, /twin\.current = twice; return \(\) => \{ twin\.current = null \}/)
   })
+  test('… and the list asked for before it is said to be there is the page’s own: a photo another device discarded is not shown beside the new one', () => {
+    assert.match(hook, /relist\.current = load; return \(\) => \{ relist\.current = null \}/)
+  })
+  test('an open form never knows less of its photo than it did: a „Passt“ it once had is none a draft goes over', () => {
+    assert.match(hook, /const item = inForm\(openRow\?\.item \?\? null, sheet\?\.item \?\? null\)\s+const saved = item \? entryOf\(item\) : null/)
+  })
   test('„Beleg behalten“ stands there only where the phone can’t store', () => {
     assert.match(page, /\{photos\.storage\(\) === 'none' && <p [^>]*>\{t\('receipts\.keep'\)\}<\/p>\}/)
     assert.match(page, /t\('receipts\.privacy'\)\} \{t\('receipts\.privacyPhone'\)/)
@@ -229,6 +235,8 @@ describe('ReceiptsPage', () => {
     assert.match(hook, /onRetry: isLost\(openLocal\) \? undefined : /)
     assert.match(read('ReceiptSheet.tsx'), /signIn \?\? \(onRetry && <Button /)
     assert.match(page, /\{error && !signedOut && !isLost\(l\) && <Button /)
+    // The arrow is there instead: its form has „Verwerfen“
+    assert.match(page, /\{\(!error \|\| isLost\(l\)\) && more\}/)
     assert.match(read('DashboardReceipts.tsx'), /\{here\?\.say === 'failed' && !here\.paths\.every\(p => isLost\(photos\.find\(p\)\)\) && <Button /)
   })
   test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {

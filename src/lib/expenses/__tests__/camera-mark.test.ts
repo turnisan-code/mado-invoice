@@ -108,9 +108,12 @@ describe('the two buttons', () => {
     assert.match(take, /^async function take\([^\n]*\n\s+if \(files\.length > DROP_MAX_FILES\) return void toast\.error\(t\('expenses\.drop\.tooMany', \{ max: DROP_MAX_FILES \}\)/)
     assert.match(take, /if \(paths\.length === 1\) open\(paths\[0\], null\)/)
     // One with nothing in it is made up for by one taken later, never by another of the same choice
-    assert.match(take, /const since = new Date\(\)\.toISOString\(\)\s+await Promise\.all\(paths\.map\(path => held\(path, since\)\)\)/)
+    assert.match(take, /const since = new Date\(\)\.toISOString\(\)\s+await Promise\.all\(paths\.map\(async path => \{\s+if \(await held\(path, since\) /)
     assert.ok(take.indexOf('photos.add(') < take.indexOf('const since = '))
-    assert.match(hook, /const held = [\s\S]{0,140}if \(l && !l\.safe && !\(isLost\(l\) && photos\.view\(\)\.some\(o => o\.safe && o\.takenAt! > since\)\)\) return\n/)
+    assert.match(hook, /const held = [\s\S]{0,140}const missing = !!l && !l\.safe\s+if \(missing && !\(isLost\(l\) && photos\.view\(\)\.some\(o => o\.safe && o\.takenAt! > since\)\)\) return\n/)
+    // … and then it is let go: „Foto fehlt — bitte nochmals hinzufügen“ is done. Not with something entered for it
+    assert.match(hook, /off\(\)\s+done\(missing\)/)
+    assert.match(take, /if \(await held\(path, since\) && !photos\.find\(path\)\?\.unsent\) void photos\.drop\(path\)\n/)
   })
   test('✕ is 44 px, the buttons 48; where both don’t fit in one row (320 px) there are two', () => {
     assert.match(code, /<div className="flex flex-wrap gap-2">\s+<label /)

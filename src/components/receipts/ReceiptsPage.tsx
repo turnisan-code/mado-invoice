@@ -92,7 +92,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     if (r.item?.line) return <li key={r.path}><Link href="/bank" className={`${ROW} hover:bg-muted`}>{text}{more}</Link></li>
     return (
       <li key={r.path} className="sm:flex sm:items-center">
-        <button type="button" className={`${ROW} min-w-0 sm:flex-1 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none`} onClick={() => open(r.path, r.item)}>{text}{!error && more}</button>
+        <button type="button" className={`${ROW} min-w-0 sm:flex-1 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none`} onClick={() => open(r.path, r.item)}>{text}{(!error || isLost(l)) && more}</button>
         {error && !signedOut && !isLost(l) && <Button type="button" variant="outline" className="mb-3 ml-4 h-11 sm:mr-3 sm:mb-0 sm:ml-0" onClick={() => void photos.retry(r.path)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
       </li>
     )

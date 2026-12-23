@@ -104,7 +104,7 @@ export const photos = createSaves({
   }),
   open: openPhotoStore,
   listedAs: sha256 => listed.get(sha256) ?? null,
-  list: () => within(listInbox(), DRAW_MS, null),
+  list: () => within((relist.current ?? listInbox)(), DRAW_MS, null),
   twin: (path, as) => twin.current?.(path, as) ?? true,
   wait: pause,
   uploaded: path => { if (hasReader) queue.ask(path) },
@@ -115,6 +115,8 @@ export const photos = createSaves({
 let listed = new Map<string, string>()
 /** Said by the page whose form may be open: whether the photo just added may go on as `as`, the same one. */
 export const twin: { current: ((path: string, as: string) => boolean) | null } = { current: null }
+/** … and by the page that shows the list: asks for it, so that what comes is shown too. */
+export const relist: { current: (() => Promise<unknown>) | null } = { current: null }
 
 // Without a reader nothing is asked; until the list came, it is taken to be there
 let hasReader = true

@@ -1,8 +1,9 @@
 // What „Belege“ says of what only this device has (components/receipts/page-items.ts). Made-up receipts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isChanged, isKept, pageItems, stored } from '@/components/receipts/page-items'
+import { inForm, isChanged, isKept, pageItems, stored } from '@/components/receipts/page-items'
 import type { LocalPhoto, NotSaved } from '@/components/receipts/saves'
+import type { InboxPhoto } from '../receipt-data'
 import type { EntryBody } from '../receipt-form'
 
 const entry = (guest: string, confirmed: boolean): EntryBody => ({
@@ -68,5 +69,34 @@ describe('a photo or an entry stored on the phone', () => {
   test('beside it a change that only „Passt“ sends: both are said', () => {
     assert.deepEqual(said({ unsent: CHANGE, sending: PASST, failed: 'offline' }), ['stored', 'stored', true])
     assert.deepEqual(said({ unsent: CHANGE }), [null, null, true])
+  })
+})
+
+describe('the photo of an open form', () => {
+  const sha256 = 'a'.repeat(64)
+  const listed = (guest: string | null, at: string, o: Partial<InboxPhoto> = {}): InboxPhoto => ({
+    path: 'inbox/a', name: 'Foto.jpg', added: null, sha256, read: null, photo: null, unread: null, chips: [],
+    data: guest ? { v: 1, sha256, not_lines: [], entry: { ...entry(guest, true), at } } : null, ...o,
+  })
+  const [EARLY, LATE] = ['2026-11-19T12:00:00.000Z', '2026-11-19T12:05:00.000+00:00']
+  const guest = (p: InboxPhoto | null) => p?.data?.entry?.with ?? null
+  test('the entry of another device the owner took counts until the list has it too, or a later one', () => {
+    const taken = listed('Dora', LATE)
+    for (const old of [listed(null, EARLY, { unread: 'failed' }), listed('Anna', EARLY, { unread: 'failed' })]) {
+      const p = inForm(old, taken)
+      // The rest is as listed: a reading may have come since
+      assert.deepEqual([guest(p), p?.unread], ['Dora', 'failed'])
+    }
+    assert.equal(guest(inForm(listed('Emil', '2026-11-19T12:06:00.000Z'), taken)), 'Emil')
+    const same = listed('Dora', LATE)
+    assert.equal(inForm(same, taken), same)
+  })
+  test('a list that can’t tell what is beside the photo right now takes nothing from the form', () => {
+    const had = listed('Anna', EARLY)
+    assert.equal(inForm(listed(null, EARLY, { sha256: null, load_failed: true }), had), had)
+  })
+  test('listed for the first time, or no longer', () => {
+    const p = listed('Anna', EARLY)
+    assert.deepEqual([inForm(p, null), inForm(null, p), inForm(null, null)], [p, p, null])
   })
 })

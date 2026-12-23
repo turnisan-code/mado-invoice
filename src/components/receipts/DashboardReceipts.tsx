@@ -56,7 +56,10 @@ export default function DashboardReceipts({ owner, came, onSignedOut }: Dashboar
     waited.current = here && !form ? here.paths : []
     // Not one the server refused, or that another tab discarded
     const there = (path: string) => { const l = photos.find(path); return !!l && l.upload === 'ok' && !l.sending }
-    if (before.length && !here && !form && before.every(there)) toast.success(t('receipts.form.saved'), { id: 'receipts' })
+    // Nor in place of an error still to be read: what was typed goes up again as „Verwerfen“ is refused, and
+    // a green „Gespeichert“ would pass for its answer
+    const refused = toast.getToasts().some(x => x.id === 'receipts' && 'type' in x && x.type === 'error')
+    if (before.length && !here && !form && before.every(there) && !refused) toast.success(t('receipts.form.saved'), { id: 'receipts' })
   }, [here, form, t])
 
   const c = counts(data, !!failed, match, groups, gone)

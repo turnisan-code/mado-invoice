@@ -147,6 +147,32 @@ describe('a photo on the phone', () => {
       assert.deepEqual([d.log, twins], there ? [['prepare', 'list'], [['Q', 'P']]] : [['prepare', 'list', 'upload Q'], []], `${here} ${there}`)
     }
   })
+  test('… once for all that are added together, also when no answer comes: the new photo among them waits for one answer, not for each', async () => {
+    for (const answers of [true, false]) {
+      let now = 0
+      const known = ['h1', 'h2', 'h3']
+      const d: ReturnType<typeof phone> = phone(new Map(), {
+        listedAs: sha => (known.includes(sha) ? `there-${sha}` : null), now: () => Date.parse(T(5)) + now,
+        list: async () => { d.log.push('list'); now += 2_000; if (answers) d.saves.listed(d.saves.expected(), known.map(k => `there-${k}`)) },
+      })
+      await d.saves.start('a')
+      for (const n of [1, 2, 3, 4]) d.saves.add(`P${n}`, file(n), T(n))
+      await some(); await some()
+      assert.deepEqual(d.log, ['prepare', 'list', 'prepare', 'prepare', 'prepare', 'upload P4'], `${answers}`)
+      // Another time: by then it can have been discarded elsewhere
+      now += 60_000
+      d.log.length = 0
+      d.saves.add('Q', file(1), T(5)); await some()
+      assert.deepEqual(d.log, ['prepare', 'list'], `${answers}`)
+    }
+  })
+  test('left by a page that ended before it was drawn: the list is asked for first, as this page may have none yet; it does not go up a second time', async () => {
+    const disk: Disk = new Map([1, 2].map(n => [`P${n}`, { record: rec({ key: `P${n}`, path: `P${n}`, photo: 'raw', sha256: null, tries: 0 }), bytes: bytes(n) }]))
+    let list: string[] = []
+    const d: ReturnType<typeof phone> = phone(disk, { listedAs: sha => list.find(l => l === `there-${sha}`) ?? null, list: async () => { d.log.push('list'); list = ['there-h1'] } })
+    await d.saves.start('a'); await some(); await some()
+    assert.deepEqual(d.log, ['prepare', 'list', 'upload P2', 'prepare'])
+  })
   test('no room for it: not said to be safe, what was typed is; stored once there is room', async () => {
     let full = true
     const d = phone(new Map(), { full: () => full, upload: async () => 'offline' })
@@ -306,6 +332,21 @@ describe('„Verwerfen“', () => {
     assert.deepEqual(await d.saves.drop('P'), { error: 'x' }); await some()
     assert.deepEqual([d.log, d.saves.find('P')?.sending, d.saves.find('P')?.unsent], [[], null, { entry: NOTE('', 'Berta', false).entry, base: T(2) }])
     assert.deepEqual([d.disk.get('P')?.record.kept?.entry.with, d.jots.size], ['Berta', 0])
+  })
+  test('… and what stepped aside for it goes on by itself: a „Passt“ that waited for the upload, a photo that waited for its turn', async () => {
+    for (const waits of ['the entry', 'the photo']) {
+      const ends: (() => void)[] = []
+      const d = phone(new Map(), { discard: async () => ({ error: 'x' }), upload: p => { d.log.push(`upload ${p}`); return new Promise(done => ends.push(() => done('ok'))) } })
+      await d.saves.start('a')
+      if (waits === 'the photo') { d.saves.add('Q', file(2), T(2)); await some() }
+      d.saves.add('P', file(1), T(1)); await some()
+      if (waits === 'the entry') void d.saves.save('P', NOTE('', 'Anna', true).entry, { base: null })
+      const out = d.saves.drop('P'); await some()
+      if (waits === 'the entry') ends.shift()!()
+      assert.deepEqual(await out, { error: 'x' })
+      ends.shift()?.(); await some()
+      assert.deepEqual(d.log, waits === 'the entry' ? ['prepare', 'upload P', 'send Anna'] : ['prepare', 'upload Q', 'prepare', 'upload P'])
+    }
   })
   test('the store gave no answer to its mark: the photo does not come back, neither closed at once nor after a return', async () => {
     for (const silent of [1, 2]) {

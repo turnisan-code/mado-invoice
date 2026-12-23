@@ -369,7 +369,9 @@ export function createSaves(d: SavesDeps): Saves {
 
   // One after another: phones have room for one such canvas
   let line: Promise<unknown> = Promise.resolve()
+  let told = 0                   // when the server was last asked for its list here
   async function ready(p: Photo) {
+    const since = clock()
     if (p.file && p.disk === 'none' && !p.bytes) {
       const data = await p.file.arrayBuffer().catch(() => null)
       // Not to be read, or empty (iOS 26.5 can do that): uploaded it would count as saved, and the next
@@ -397,11 +399,16 @@ export function createSaves(d: SavesDeps): Saves {
       // Of its bytes, never the camera's file itself: that one can go up empty (iOS 26.5)
       p.blob = new Blob([data], { type: blob.type })
       p.made = true
-      p.file = null
       p.bytes = { data, type: blob.type, form: 'made' }
       const twin = same(p)
-      // There when it was last listed: another device may have discarded it since
-      if (typeof twin === 'string' || twin?.upload === 'ok') await d.list?.()
+      // There when it was last listed: another device may have discarded it since. And for a photo of an
+      // earlier visit there may be no list yet. Asked once for all that were added together, answered or
+      // not: the next photos wait behind it
+      if (told < since && (!p.file || typeof twin === 'string' || twin?.upload === 'ok')) {
+        told = clock()
+        await d.list?.()
+      }
+      p.file = null
       if (alias(p)) return
       await put(p)
     })
@@ -589,6 +596,8 @@ export function createSaves(d: SavesDeps): Saves {
     // Typed and not put away: its form was closed, so as if it had been. Over a „Passt“ it stays a change
     if (p.jot && p.way === 'send') void saves.save(p.path, p.jot.entry, { base: p.jot.base })
     else if (p.jot) saves.keep(p.path, p.jot.entry, p.jot.base)
+    // The photo or the entry that stepped aside for this goes on
+    saves.wake()
     emit()
     return out
   }

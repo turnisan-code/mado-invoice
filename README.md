@@ -550,7 +550,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - A photo taken with „Beleg fotografieren“ is in Mado only, not in the phone's Photos. If the phone
       ends Mado while the camera is open, the photo is lost, and Mado says so for a week: „Letztes Foto
       fehlt — bitte nochmals aufnehmen“ with the time, until ✕ or until the camera or „Aus Fotos“ is
-      opened again. A photo that came with nothing in it is „Foto fehlt — bitte nochmals hinzufügen“.
+      opened again. A photo that came with nothing in it is „Foto fehlt — bitte nochmals hinzufügen“,
+      until one added later is safe; with something entered for it, until „Verwerfen“.
     - The phone's dashboard has the same two buttons, and the form opens right there. Under them stand
       what the phone still has to bring up and „2 prüfen · 3 warten“, the link to „Belege“. Nothing is
       attached there: a photo whose debit has come counts as waiting until „Belege“ or „Kontoauszug“ is

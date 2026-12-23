@@ -94,8 +94,13 @@ describe('the dashboard', () => {
   })
   test('„Gespeichert ✓“ only for what the server has: not for one it refused or that another tab discarded', () => {
     assert.match(part, /const there = \(path: string\) => \{ const l = photos\.find\(path\); return !!l && l\.upload === 'ok' && !l\.sending \}/)
-    assert.match(part, /if \(before\.length && !here && !form && before\.every\(there\)\) toast\.success\(/)
+    assert.match(part, /if \(before\.length && !here && !form && before\.every\(there\) && !refused\) toast\.success\(/)
     assert.match(hook, /\.then\(out => \{ if \(isDone\(out\) && alive\.current\) onSaved\?\.\(\); return out \}\)/)
+  })
+  test('… and never in place of an error still to be read: „Nicht gelöscht“ stays when what was typed goes up right after it', () => {
+    assert.match(part, /const refused = toast\.getToasts\(\)\.some\(x => x\.id === 'receipts' && 'type' in x && x\.type === 'error'\)/)
+    assert.match(hook, /if \(out !== 'ok' && alive\.current\) say\(out\)/)
+    assert.match(hook, /toast\.error\(words\(f\), \{ id: 'receipts' \}\)/)
   })
   test('signing in leads back to the page it was asked for on, and its form says where „‹“ leads', () => {
     assert.match(hook, /href=\{`\/login\?next=\$\{page\}`\}/)
