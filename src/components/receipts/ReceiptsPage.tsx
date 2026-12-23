@@ -288,6 +288,8 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
       else toast.error(t(typeof saved === 'object' ? 'receipts.conflict.title' : saved === 'gone' ? 'receipts.gone' : `receipts.notSaved.${saved}`), { id: 'receipts' })
       return
     }
+    // A change that was typed back is none, as when the form is put away
+    if (!send) photos.keep(now, null)
     const out = await attach(saved?.path ?? now, lineId, false)
     if (!alive.current) return
     works(path, false)

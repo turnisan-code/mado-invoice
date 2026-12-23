@@ -52,6 +52,11 @@ describe('groupReceipts — „Zu prüfen“ or „Warten auf den Kontoauszug“
     // The line named may be another shop's: those to choose stand apart from it
     const beside = groupReceipts([li(read('a', entered()))], answer([{ path: 'a', why: 'has_beleg', lineIds: ['l1'] }], { near: { a: ['l3'] } }), '2026-12-05', true).check[0]
     assert.deepEqual([beside.hint, beside.lineIds, beside.near], ['has_beleg', ['l1'], ['l3']])
+    // A change not sent yet hides why: the line that can't take it is not offered then
+    for (const [near, offered] of [[{ a: ['l3'] }, ['l3']], [{}, []]] as const) {
+      const unsent = groupReceipts([li(read('a', entered()), { changed: true })], answer([{ path: 'a', why: 'has_beleg', lineIds: ['l1'] }], { near: near as Record<string, string[]> }), '2026-12-05', true).check[0]
+      assert.deepEqual([unsent.hint, unsent.lineIds, unsent.near], ['changed', offered, []])
+    }
     // „Bar“ on the bill, and no debit like it: those near its day all the same
     assert.deepEqual(one({ path: 'a', why: 'cash', lineIds: [] }, '2026-12-12', { a: ['l3'] }).check, ['a ready cash [l3]'])
     assert.deepEqual(one({ path: 'a', why: 'none', lineIds: [] }), { check: [], waiting: ['a ready'] })

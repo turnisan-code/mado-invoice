@@ -10,7 +10,7 @@ import { ChevronLeft, ImageIcon, Loader2, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/ConfirmDialog'
 import { useT } from '@/lib/i18n/client'
-import type { MatchAnswer } from '@/lib/expenses/photo-match'
+import { CANT_TAKE, type MatchAnswer } from '@/lib/expenses/photo-match'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
 import type { FormState } from '@/lib/expenses/receipt-form'
 import type { RowHint } from '@/lib/expenses/receipt-list'
@@ -47,7 +47,7 @@ export interface ReceiptSheetProps {
 }
 
 // Its debit is there, but takes no photo as it is: named, with the way there
-const FULL: readonly RowHint[] = ['booked', 'has_beleg', 'skipped']
+const FULL: readonly RowHint[] = CANT_TAKE
 const WARN = 'text-sm text-amber-700 dark:text-amber-400'
 
 // What the phone's keyboard covers: the sheet gets as much more to scroll, so „Passt“ is never under it

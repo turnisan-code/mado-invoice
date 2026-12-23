@@ -16,6 +16,8 @@ import { isForeignCurrency, vatOrigin } from './vat-origin'
 
 // Why a photo is left to the owner, in the order it is asked
 export type OpenWhy = 'booked' | 'has_beleg' | 'skipped' | 'several' | 'cash' | 'removed' | 'no_stamp' | 'none'
+// … of which these name debits that can't take it
+export const CANT_TAKE: readonly Extract<OpenWhy, 'booked' | 'has_beleg' | 'skipped'>[] = ['booked', 'has_beleg', 'skipped']
 // What /api/receipts/match answers: every line named, and for a photo without one it could take the
 // free debits nearest its day
 export type MatchAnswer = ReturnType<typeof matchPhotos> & {
@@ -38,6 +40,8 @@ const GENERAL = new Set([
   'wien', 'vienna', 'graz', 'linz', 'salzburg', 'innsbruck', 'klagenfurt', 'villach', 'wels', 'poelten', 'sankt', 'dornbirn', 'steyr', 'bregenz', 'eisenstadt', 'leoben', 'baden', 'krems', 'neustadt', 'moedling', 'schwechat',
   'austria', 'oesterreich', 'bahnhof', 'hauptbahnhof', 'flughafen', 'airport', 'strasse', 'platz', 'gasse', 'hauptplatz', 'bezahlung', 'karte', 'sumup', 'zettle', 'paypal',
 ])
+// Trades beside food. Only for what is offered: what is attached goes by GENERAL
+const TRADE = new Set(['taxi', 'tankstelle', 'garage', 'parkgarage', 'parkhaus', 'apotheke', 'drogerie', 'trafik', 'supermarkt', 'papier', 'elektro', 'blumen'])
 const wordsOf = (s: string) => new Set(s.toLowerCase()
   .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .split(/[^a-z]+/).filter(w => w.length >= 4 && !GENERAL.has(w)))
@@ -55,9 +59,12 @@ export const otherMerchantAbroad = (tx: DropCandidate['tx'], bill: { merchant: s
 /**
  * The debits named can't take the photo (one has a Beleg, is skipped or booked), and the bank names its
  * merchant at none of them: as well another shop's of the same amount, so the owner needs a choice.
+ * Two taxis share no more than the trade.
  */
-export const maybeAnothers = (p: InboxPhoto, o: { why: OpenWhy }, named: readonly DropCandidate[]): boolean =>
-  (o.why === 'booked' || o.why === 'has_beleg' || o.why === 'skipped') && !named.some(d => shareName(wordsOf(merchantOf(p)), d.tx))
+export function maybeAnothers(p: InboxPhoto, o: { why: OpenWhy }, named: readonly DropCandidate[]): boolean {
+  const words = new Set([...wordsOf(merchantOf(p))].filter(w => !TRADE.has(w)))
+  return (CANT_TAKE as readonly OpenWhy[]).includes(o.why) && !named.some(d => shareName(words, d.tx))
+}
 
 const merchantOf = (p: InboxPhoto) => entryOf(p)?.merchant ?? p.photo?.merchant ?? ''
 

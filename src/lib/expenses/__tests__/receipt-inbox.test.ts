@@ -175,6 +175,14 @@ describe('the match', () => {
       assert.deepEqual((await match(named)).near, {}, why)
     }
   })
+  test('… two taxis share the trade, not the name', async () => {
+    const near = async (payee: string) => {
+      const s = world([debit(L1, 44, '19.11. 08:10', { receipt_path: `${L1}/x.pdf` }, payee), debit(L2, 48, '19.11. 20:15', {}, 'TAXI HUBER\\\\WIEN')])
+      s.photo(P, { read: sidecar({ photo: { ...PHOTO, merchant: 'Taxi Huber', is_restaurant: false, bill: 44, tip: null, paid_total: null } }) })
+      return (await match(s)).near
+    }
+    assert.deepEqual([await near('TAXI MUSTER\\\\WIEN'), await near('TAXI HUBER\\\\WIEN')], [{ [P]: [L2] }, {}])
+  })
   test('two debits of one payee and amount are told apart by the card’s day and time', async () => {
     const s = world([debit(L1, 44, '19.11. 13:10'), debit(L2, 44, '20.11. 00:40')])
     s.photo()

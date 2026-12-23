@@ -4,7 +4,7 @@
 // dashboard counts them the same way.
 //
 // Pure and client-safe.
-import type { MatchAnswer, OpenWhy } from './photo-match'
+import { CANT_TAKE, type MatchAnswer, type OpenWhy } from './photo-match'
 import { entryOf, noDebitYet, photoState, type InboxPhoto, type PhotoState } from './receipt-data'
 
 export interface ListItem {
@@ -51,7 +51,9 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
       : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
       : o.why
     const near = busy || !o ? [] : match?.near[l.path] ?? []
-    return { ...l, state, hint, ...(busy || !o?.lineIds.length ? { lineIds: near, near: [] } : { lineIds: o.lineIds, near }) }
+    // A line that can't take it is named only where the row says why: under another hint it is none to choose
+    const unsaid = !!o && hint !== o.why && (CANT_TAKE as readonly OpenWhy[]).includes(o.why)
+    return { ...l, state, hint, ...(busy || unsaid || !o?.lineIds.length ? { lineIds: near, near: [] } : { lineIds: o.lineIds, near }) }
   }
   const check = (r: ListRow) => r.hint != null || r.state === 'unread' || (r.local === 'failed' && !r.item)
   const rows = list.map(row)

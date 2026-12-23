@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MOBILE_MORE, MOBILE_TABS, NAV_ITEMS } from '@/components/layout/nav'
 import { isCardPhoto } from '../drop-match'
+import { CANT_TAKE } from '../photo-match'
 import { de } from '../../i18n/de'
 import { en } from '../../i18n/en'
 
@@ -112,6 +113,8 @@ describe('ReceiptsPage', () => {
     const pick = page.slice(page.indexOf('async function pick('), page.indexOf('function take('))
     assert.equal(count(pick, 'close()'), 1)
     assert.match(pick, /if \(openPath\.current === path\) close\(\)/)
+    // A change typed back leaves nothing behind that reads as lost
+    assert.match(pick, /if \(!send\) photos\.keep\(now, null\)\s+const out = await attach\(/)
   })
   test('no network, signed out or the server failing is no „Nicht lesbar“, and a session that is over offers to sign in', () => {
     assert.match(page, /const notRead = \(path: string\) => \{ const r = reads\.state\(path\); return isFailed\(r\) \? words\(r\) : null \}/)
@@ -144,7 +147,8 @@ describe('ReceiptSheet', () => {
     assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
   })
   test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and to choose is only what may be meant instead', () => {
-    assert.match(sheet, /const FULL: readonly RowHint\[\] = \['booked', 'has_beleg', 'skipped'\]/)
+    assert.match(sheet, /const FULL: readonly RowHint\[\] = CANT_TAKE/)
+    assert.deepEqual(CANT_TAKE, ['booked', 'has_beleg', 'skipped'])
     assert.match(sheet, /const full = FULL\.includes\(hint\) \? known\(lineIds\) : null\n\s+const choices = known\(full \? near : lineIds\)/)
     assert.match(sheet, /\{full\?\.map\(id => <p [^>]*>\{lines\[id\]\.label\}<\/p>\)\}\s+\{full && <Link href="\/bank"/)
   })
