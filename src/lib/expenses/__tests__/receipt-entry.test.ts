@@ -98,6 +98,30 @@ describe('saved on the line that has the photo', () => {
     assert.deepEqual(await save(s, null, BODY), { at: AT, line_id: L1 })
     assert.deepEqual(s.writes, [])
   })
+  test('a second copy of the photo: its draft never replaces what was confirmed for the first, however new; „Passt“ does', async () => {
+    const s = world()
+    s.onLine(L1, dataOf({ entry: entry() }))
+    const second = pathOf('b')
+    s.photo(second)
+    const draft = { ...LATER, confirmed: false }
+    await assert.rejects(save(s, null, draft, { path: second }), changed(entry()))
+    assert.deepEqual(s.entryOn(L1), entry())
+    // Nor when it was saved before the first came to the line, and the page clears the copy away
+    const kept = s.json(`${second}.data.json`)?.entry
+    assert.equal(kept?.with, 'Berta Muster')
+    const r = await s.drop({ path: second, lineId: L1, card: true })
+    assert.deepEqual([r.status, s.inbox(), s.entryOn(L1)], ['attached', [], entry()])
+    // Confirmed, the newer one counts; a draft still takes another draft's place
+    const t = world()
+    t.onLine(L1, dataOf({ entry: entry() }))
+    t.photo(second)
+    const { at } = await save(t, null, LATER, { path: second })
+    assert.deepEqual(t.entryOn(L1), { ...LATER, at })
+    const u = world()
+    u.onLine(L1, dataOf({ entry: entry({ confirmed: false }) }))
+    u.photo(second)
+    assert.equal((await save(u, null, draft, { path: second })).line_id, L1)
+  })
   test('booked, skipped, a booking running: said, and nothing changed', async () => {
     const cases = [
       [{ status: 'booked' }, 'line_booked', ENTRY_TEXT.booked], [{ status: 'skipped' }, 'line_skipped', ENTRY_TEXT.skipped],

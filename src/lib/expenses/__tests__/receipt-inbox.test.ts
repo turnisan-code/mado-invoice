@@ -289,17 +289,30 @@ describe('attached by the page itself („card“)', () => {
     assert.equal(why(await card(s)), 'attached')
     assert.deepEqual([s.inbox(), s.entryOn(L1)], [[], entry()])
   })
+  const left = (o: Parameters<World['photo']>[1] = {}) => { const s = world(); s.onLine(L1, dataOf({ entry: entry() })); s.photo(P, { data: dataOf({ entry: entry() }), ...o }); return s }
   test('… but not while „Beleg entfernen“ may be running, nor without the line’s own copy', async () => {
-    const left = (o: Parameters<World['photo']>[1] = {}) => { const s = world(); s.onLine(L1, dataOf({ entry: entry() })); s.photo(P, { data: dataOf({ entry: entry() }), ...o }); return s }
-    // Put there a minute ago
-    const fresh = left({ read: sidecar({ at: '2026-11-23T07:59:00.000Z' }) })
-    // It names the line as the one it is taken off
-    const named = left({ data: dataOf({ entry: entry(), not_lines: [L1] }) })
+    // Put there a minute ago, to be taken off the line
+    const fresh = left({ read: sidecar({ at: '2026-11-23T07:59:00.000Z' }), data: dataOf({ entry: entry(), not_lines: [L1] }) })
     const lost = left()
     lost.w.files.delete(lost.line(L1).receipt_path!)
-    for (const s of [fresh, named, lost]) {
+    for (const s of [fresh, lost]) {
       assert.equal(why(await card(s)), 'duplicate')
       assert.deepEqual([s.inbox().length, s.writes], [3, []])
+    }
+  })
+  test('„Beleg entfernen“ broke off, the photo is on its line still: cleared away once that is long enough ago', async () => {
+    const s = left({ data: dataOf({ entry: entry(), not_lines: [L1] }) })
+    assert.equal(why(await card(s)), 'attached')
+    assert.deepEqual([s.inbox(), s.entryOn(L1), s.line(L1).receipt_path !== null], [[], entry(), true])
+  })
+  test('added again though its line has it: read by nobody, it goes two minutes after it was put there', async () => {
+    for (const status of ['open', 'booked'] as const) {
+      const s = world()
+      s.onLine(L1, dataOf({ entry: entry() }), { status })
+      s.photo(P, { read: null })
+      const at = async (added: string | null) => { if (added) s.w.added.set(P, added); return [why(await card(s)), s.inbox().length] }
+      assert.deepEqual([await at(null), await at('2026-11-23T08:00:00.000Z'), await at('2026-11-23T07:59:00.000Z')], [['duplicate', 1], ['duplicate', 1], ['duplicate', 1]], status)
+      assert.deepEqual([await at('2026-11-23T07:57:00.000Z'), s.entryOn(L1), s.line(L1).status], [['attached', 0], entry(), status])
     }
   })
   test('„Beleg entfernen“ in every moment of clearing away: the photo and its newest entry are somewhere', async () => {
@@ -337,6 +350,18 @@ describe('attached by the page itself („card“)', () => {
       assert.equal(s.json(`${back}.data.json`)?.entry?.with, 'Berta Muster', String(fails))
       assert.deepEqual(s.inbox(), [back, `${back}.data.json`, `${back}.read.json`], String(fails))
     }
+  })
+  test('a draft on its way then never replaces what was confirmed and went back with the photo', async () => {
+    const s = left()
+    let back = ''
+    s.w.before = async name => {
+      if (!name.startsWith(`remove ${P} `)) return
+      s.w.before = null
+      back = (await s.back(L1)).back!
+      await saveReceiptEntry(s.db, { path: P, sha256: SHA, base_at: AT, entry: { ...BODY, with: '', confirmed: false } }, s.deps, { now: s.now })
+    }
+    await card(s)
+    assert.deepEqual([s.json(`${back}.data.json`)?.entry, s.inbox().filter(p => p.startsWith(P))], [entry(), []])
   })
   test('not removed from the bucket: its entry stays beside it', async () => {
     const s = world()

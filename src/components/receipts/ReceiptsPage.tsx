@@ -51,7 +51,8 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   const [signedOut, setSignedOut] = useState(false)
   const [match, setMatch] = useState<MatchAnswer | null>(null)
   const [sheet, setSheet] = useState<Sheet | null>(null)
-  const [busy, setBusy] = useState(false)
+  // The photos being saved or attached: only their own form waits
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const loads = useRef(0)
   const alive = useRef(true)
   // Pairs attached or tried on this visit: one that did not go is tried again on the next
@@ -64,6 +65,9 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   const rows = [...groups.check, ...groups.waiting]
 
   const words = (f: Failed) => (f === 'auth' ? t('messages.api.unauthorized') : f === 'offline' ? t('messages.network') : f.error || t('messages.generic'))
+  // What kept a photo from being read, where that says nothing of the photo
+  const notRead = (path: string) => { const r = reads.state(path); return isFailed(r) ? words(r) : null }
+  const works = (path: string, on: boolean) => setBusy(s => new Set(on ? [...s, path] : [...s].filter(p => p !== path)))
   const say = (f: Failed) => {
     if (f === 'auth') setSignedOut(true)
     toast.error(words(f), { id: 'receipts' })
@@ -114,6 +118,10 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
       window.removeEventListener('online', onOnline)
     }
   }, [load])
+
+  // A reading that found the session over, as any other request
+  const expired = rows.some(r => reads.state(r.path) === 'auth')
+  useEffect(() => { if (expired) setSignedOut(true) }, [expired])
 
   // Closing the tab now would lose a photo or an entry: the browser asks
   const holds = local.some(l => l.upload !== 'ok' || l.unsent)
@@ -218,10 +226,10 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   async function save(entry: EntryBody, base: string | null) {
     if (!sheet || !now) return
     const { path } = sheet
-    setBusy(true)
+    works(path, true)
     const out = await photos.save(now, entry, { base, sha256: item?.sha256 })
     if (!alive.current) return
-    setBusy(false)
+    works(path, false)
     // The form was closed meanwhile: the list says the rest
     if (openPath.current !== path) return heard(out)
     if (isDone(out)) {
@@ -269,24 +277,25 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   // „Zeile wählen“: what was entered goes first
   async function pick(lineId: string) {
     if (!sheet || !now) return
-    const { form } = sheet
-    setBusy(true)
+    const { form, path } = sheet
+    works(path, true)
     const send = left.send ?? onWay
     const saved: Saved | null = send ? await photos.save(now, send, { base: left.send ? form.baseAt : openLocal!.unsent!.base, sha256: item?.sha256 }) : null
     if (saved && !isDone(saved)) {
       if (!alive.current) return
-      setBusy(false)
+      works(path, false)
       if (isFailed(saved)) say(saved)
       else toast.error(t(typeof saved === 'object' ? 'receipts.conflict.title' : saved === 'gone' ? 'receipts.gone' : `receipts.notSaved.${saved}`), { id: 'receipts' })
       return
     }
     const out = await attach(saved?.path ?? now, lineId, false)
     if (!alive.current) return
-    setBusy(false)
+    works(path, false)
     if (isFailed(out)) say(out)
     else if (out.status === 'attached') {
       toast.success(t('receipts.state.attached', { line: out.label }))
-      close()
+      // Another photo's form may be open by now
+      if (openPath.current === path) close()
     } else if (out.status === 'open') toast.error(t('expenses.drop.failed', { error: reasonText(t, out) }), { id: 'receipts' })
     void load()
   }
@@ -313,14 +322,14 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     const l = photos.find(r.path)
     const name = receiptLine(r.item, l?.unsent?.entry ?? null, lang) || taken(r.takenAt)
     const error = r.item ? null : uploadError(l)
-    const note = error ?? (r.hint === 'load_failed' ? t('receipts.loadFailed') : r.hint ? t(`receipts.hint.${r.hint}`) : t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
-    const works = r.state === 'uploading' || r.state === 'reading'
+    const note = error ?? (r.hint === 'load_failed' ? t('receipts.loadFailed') : r.hint ? t(`receipts.hint.${r.hint}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
+    const spins = r.state === 'uploading' || r.state === 'reading'
     const tone = error ? 'text-sm text-red-600 dark:text-red-400' : r.hint || r.state === 'unread' ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
     const text = (
       <span className="min-w-0 flex-1">
         <span className="block break-words font-medium">{name}</span>
         <span className={`flex items-center gap-1.5 ${tone}`}>
-          {works && !error && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
+          {spins && !error && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
           <span className="min-w-0 break-words">{note}</span>
         </span>
       </span>
@@ -390,10 +399,10 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
 
       {sheet && now && (
         <ReceiptSheet
-          key={sheet.path} path={now} form={sheet.form} onForm={form => setSheet(s => s && { ...s, form })} item={item} local={openLocal} busy={busy}
-          reading={!!openRow && (!openRow.item || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true)))}
+          key={sheet.path} path={now} form={sheet.form} onForm={form => setSheet(s => s && { ...s, form })} item={item} local={openLocal} busy={busy.has(sheet.path)}
+          reading={!!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true)))}
           hint={openRow?.hint ?? (onDevice ? 'changed' : null)} lineIds={openRow?.lineIds ?? []} lines={match?.lines ?? {}} changed={!!left.keep}
-          failed={uploadError(openLocal)} signIn={signIn}
+          failed={uploadError(openLocal)} notRead={notRead(now)} signIn={signIn}
           conflict={sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip')))}
           onConflict={decide}
           onSubmit={() => void save(toEntry(sheet.form, true), sheet.form.baseAt)}

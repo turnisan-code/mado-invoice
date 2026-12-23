@@ -34,6 +34,13 @@ describe('ReceiptForm', () => {
       assert.match(code.slice(code.lastIndexOf('<Button', at), at), /disabled=\{locked\}/, act)
     }
   })
+  test('„Welcher Satz?“ is there while it is due, once it was answered, and under „Ändern“ for one rate — not over rates that fit', () => {
+    assert.match(code, /\{view\.rate && \(view\.rate === 'ask' \|\| state\.pick != null \|\| \(fields && rates\.length <= 1\)\) && \(/)
+    assert.doesNotMatch(code, /setAsked/)
+  })
+  test('a day to come opens the date', () => {
+    assert.match(code, /problems\.includes\('date'\) \|\| problems\.includes\('future'\) \|\|[^\n]+ setEditing\(true\)/)
+  })
   test('what changes is said to a screen reader in one place, and that place is always there', () => {
     assert.equal(count(code, 'aria-live="polite"'), 1)
     assert.match(code, /<div className=\{status \? '[^']+' : 'sr-only'\}>\s*<p aria-live="polite"/)
@@ -67,6 +74,13 @@ test('the same texts in both languages, each with its placeholders', () => {
   assert.deepEqual(leaves(de.receipts), leaves(en.receipts))
 })
 
+test('the statement page says that Claude reads the photos under „Belege“ too, and names the form’s own field', () => {
+  assert.match(de.bankImport.privacy, new RegExp(`oder unter „${de.nav.receipts}“ fotografierst, liest Claude`))
+  assert.match(en.bankImport.privacy, new RegExp(`or photograph under “${en.nav.receipts}”`))
+  assert.ok(de.bankImport.privacy.includes(`„${de.receipts.form.with}“`))
+  assert.ok(en.bankImport.privacy.includes(`“${en.receipts.form.with}”`))
+})
+
 test('„Belege“ is in the menu, not one of the phone’s tabs', () => {
   assert.equal(NAV_ITEMS.filter(i => i.href === '/receipts').length, 1)
   assert.ok(MOBILE_MORE.some(i => i.href === '/receipts'))
@@ -88,6 +102,27 @@ describe('ReceiptsPage', () => {
     assert.match(page, /window\.addEventListener\('pagehide', onHide\)/)
     assert.match(page, /if \(document\.visibilityState === 'hidden'\) onHide\(\)/)
     assert.match(page, /window\.removeEventListener\('pagehide', onHide\)\s*onHide\(\)/)
+  })
+  test('one photo being saved or attached holds its own form only, and closes no other’s', () => {
+    assert.match(page, /const \[busy, setBusy\] = useState<ReadonlySet<string>>\(new Set\(\)\)/)
+    assert.match(page, /busy=\{busy\.has\(sheet\.path\)\}/)
+    assert.equal(count(page, 'works(path, true)'), 2)
+    assert.equal(count(page, 'works(path, false)'), 3)
+    assert.match(page, /if \(openPath\.current !== path\) return heard\(out\)/)
+    const pick = page.slice(page.indexOf('async function pick('), page.indexOf('function take('))
+    assert.equal(count(pick, 'close()'), 1)
+    assert.match(pick, /if \(openPath\.current === path\) close\(\)/)
+  })
+  test('no network, signed out or the server failing is no „Nicht lesbar“, and a session that is over offers to sign in', () => {
+    assert.match(page, /const notRead = \(path: string\) => \{ const r = reads\.state\(path\); return isFailed\(r\) \? words\(r\) : null \}/)
+    assert.match(page, /\(r\.state === 'unread' \? notRead\(r\.path\) : null\) \?\? t\(`receipts\.state\.\$\{r\.state\}`/)
+    assert.match(page, /notRead=\{notRead\(now\)\}/)
+    assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
+    assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
+    assert.match(page, /const expired = rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\s+useEffect\(\(\) => \{ if \(expired\) setSignedOut\(true\) \}, \[expired\]\)/)
+  })
+  test('„Nochmals lesen“ of a photo listed as not readable is seen in its form', () => {
+    assert.match(page, /reading=\{!!openRow && \(!openRow\.item \|\| openRow\.local === 'reading' \|\| /)
   })
   test('one input, for photos only, and no camera forced: a photo taken before can be chosen', () => {
     assert.equal(count(page, 'type="file"'), 1)

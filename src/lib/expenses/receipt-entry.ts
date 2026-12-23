@@ -54,13 +54,15 @@ const after = (now: number, before: string | null | undefined): string =>
 const canon = (v: unknown): string => JSON.stringify(v, (_, x: unknown) =>
   (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x))
 const same = (a: ReceiptEntry | EntryBody, b: ReceiptEntry | EntryBody): boolean => canon({ ...a, at: '' }) === canon({ ...b, at: '' })
-const newer = (a: ReceiptEntry, b: ReceiptEntry | null | undefined): boolean => !b || Date.parse(a.at) > Date.parse(b.at)
+// Whether an entry kept beside a photo counts before the one its line (or its other copy) has: only a
+// newer one, and never a draft before what the owner confirmed
+const counts = (a: ReceiptEntry, b: ReceiptEntry | null | undefined): boolean => !b || (Date.parse(a.at) > Date.parse(b.at) && (a.confirmed || !b.confirmed))
 
 /**
  * The entry onto the line that has the photo with these bytes; its `at` there, or null when the line
  * has it no more (or has it by hand, not read yet: nothing to keep an entry with). `base`: the `at`
  * the entry was based on, against the line's own; 'newer': an entry kept beside the photo, which only
- * a newer one on the line stands against. 409: EntryChanged, 'line_booked', 'line_skipped', or
+ * a newer one on the line stands against, or, if it is a draft, a confirmed one. 409: EntryChanged, 'line_booked', 'line_skipped', or
  * 'line_busy' while a booking runs.
  */
 export async function saveEntryOnLine(
@@ -77,7 +79,7 @@ export async function saveEntryOnLine(
     if (line.status === 'booked') throw new ReceiptError('line_booked', ENTRY_TEXT.booked, 409)
     if (line.status === 'skipped') throw new ReceiptError('line_skipped', ENTRY_TEXT.skipped, 409)
     if (line.bookamat_pending || (line.bookamat_claim && Date.parse(line.bookamat_claim) > now() - CLAIM_TTL_MS)) throw new ReceiptError('line_busy', ENTRY_TEXT.busy, 409)
-    if (base === 'newer' ? !newer(entry, kept) : (kept?.at ?? null) !== base.at) throw new EntryChanged(kept)
+    if (base === 'newer' ? !counts(entry, kept) : (kept?.at ?? null) !== base.at) throw new EntryChanged(kept)
     const at = after(now(), line.receipt_search?.at)
     const next: ReceiptData = { ...data, v: 1, sha256, not_lines: data?.not_lines ?? [], entry }
     const step = await setLineReceipt(supabase, line, {
@@ -131,7 +133,7 @@ type SaveRequest = { path: string; sha256?: string | null } & ({ carried: Receip
 async function save(supabase: SupabaseClient, req: SaveRequest, deps: EntryDeps, now: () => number): Promise<Saved> {
   // The entry to write over `kept`, or thrown when it was not based on it
   const over = (kept: ReceiptEntry | null): ReceiptEntry => {
-    if (req.carried ? !newer(req.carried, kept) : (kept?.at ?? null) !== req.base_at) throw new EntryChanged(kept)
+    if (req.carried ? !counts(req.carried, kept) : (kept?.at ?? null) !== req.base_at) throw new EntryChanged(kept)
     return req.carried ?? { ...req.entry, at: after(now(), kept?.at) }
   }
   let path = req.path
@@ -183,7 +185,7 @@ async function save(supabase: SupabaseClient, req: SaveRequest, deps: EntryDeps,
 }
 
 const onlyChanged = (err: unknown): null => {
-  // A newer entry is on the line: that one counts
+  // A newer entry is on the line, or the one the owner confirmed: that one counts
   if (err instanceof EntryChanged) return null
   throw err
 }

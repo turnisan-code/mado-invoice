@@ -271,13 +271,14 @@ export async function dropReceipt(
     return found.includes(true)
   }
 
-  // The photo's own line, asked again: an attach that ended early left the files. Only when the line's
-  // copy is there with these bytes
+  // The photo's own line, asked again: an attach or „Beleg entfernen“ that ended early left the files, or
+  // the owner added the photo once more (never read then: its own time counts). Not while either may
+  // still be running, and only when the line's copy is there with these bytes
   async function finished(): Promise<boolean> {
     const line = await loadLine(supabase, req.lineId!)
     const hand = handReadOf(line)
-    const readAt = Date.parse(sidecarOf(await deps.inbox.loadText(sidecar, { strict: true }))?.at ?? '')
-    if (hand?.sha256 !== sha256 || !(now() - readAt > LEFT_BEHIND_MS) || data?.not_lines.includes(line.id)) return false
+    const at = sidecarOf(await deps.inbox.loadText(sidecar, { strict: true }))?.at ?? (await deps.inbox.stat(req.path))?.added
+    if (hand?.sha256 !== sha256 || !(now() - Date.parse(at ?? '') > LEFT_BEHIND_MS)) return false
     const copy = await deps.load(hand.path)
     if (!copy || createHash('sha256').update(copy).digest('hex') !== sha256) return false
     await leaveInbox(supabase, req.path, { lineId: line.id, sha256, attachedAt: hand.data?.entry?.at ?? null }, deps, now)

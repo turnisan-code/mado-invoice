@@ -49,6 +49,7 @@ const BLANK: EntryBody = {
 }
 const FIELDS = Object.keys(BLANK).filter(k => k !== 'confirmed' && k !== 'amounts_seen') as FormField[]
 
+const DAY = 86_400_000
 const near = (a: number, b: number) => Math.abs(cents(a) - cents(b)) <= 2
 const isAtRate = (rate: number) => rate === 0 || AT_VAT_RATES.includes(rate)
 const sumOf = (rates: Rates) => rates.reduce((s, r) => s + cents(r.gross), 0)
@@ -207,7 +208,9 @@ export function edit<K extends FormField>(s: FormState, field: K, value: EntryBo
   const next: FormState = { ...s, values, touched: touch(s, field), dirty: true }
   if (field === 'bill') {
     const bill = amountOf(value as number | null)
-    return { ...next, values: { ...values, bill, ...linked(s.values, s.anchor, bill), rates: ratesAt(s, bill) } }
+    // The bill was misread, not its rates: they make up this one, so none is asked for any more
+    const read = s.pick && s.pick.base.length > 1 && bill != null && Math.abs(sumOf(s.pick.base) - cents(bill)) <= 2 ? s.pick.base : null
+    return { ...next, ...(read ? { pick: null } : {}), values: { ...values, bill, ...linked(s.values, s.anchor, bill), rates: read ?? ratesAt(s, bill) } }
   }
   if (field === 'tip' || field === 'paid') {
     const amount = amountOf(value as number | null)
@@ -259,7 +262,8 @@ function shown(s: FormState): EntryBody {
   return {
     ...v, confirmed: true, amounts_seen: true, merchant: v.merchant?.trim() || null, date: v.date || null,
     ...(foreign ? { bill: null, tip: null, paid: null } : {}),
-    rates: foreign || v.rental ? null : v.rates,
+    // A line read that is none of the bill's is emptied: it stays on screen and isn't sent
+    rates: foreign || v.rental ? null : v.rates?.some(r => cents(r.gross) > 0) ? v.rates.filter(r => cents(r.gross) !== 0) : v.rates,
     with: v.with.trim(), title: v.title.trim() || ruleTitle(s),
   }
 }
@@ -313,7 +317,7 @@ export interface FormView {
   // abroad; Besprechungskosten; anything else
   mode: 'reading' | 'meal' | 'shop' | 'foreign' | 'car' | 'slip' | 'unread'
   title: ReturnType<typeof receiptTitle> | null
-  problems: ReturnType<typeof entryProblems>
+  problems: (ReturnType<typeof entryProblems>[number] | 'future')[]
   settled: boolean                // the amounts have been on screen long enough for a tap
   canConfirm: boolean             // „Passt“
   who: boolean                    // „Mit wem?“
@@ -335,7 +339,9 @@ export function formView(s: FormState, item: InboxPhoto | null, reading: boolean
     : abroad ? 'foreign'
     : meal ? 'meal' : 'shop'
   // While the reading is still to come it fills in what is missing
-  const problems = entryProblems({ ...all, amounts_seen: mode !== 'reading' })
+  const problems: FormView['problems'] = entryProblems({ ...all, amounts_seen: mode !== 'reading' })
+  // It would wait for that day's statement. A day of grace: the phone may be ahead of UTC
+  if (all.date && Date.parse(`${all.date}T00:00:00Z`) - now > DAY) problems.unshift('future')
   const settled = s.seenAt == null || now - s.seenAt >= SETTLE_MS
   const own = v.title.trim()
   const made = own || ruleTitle(s)

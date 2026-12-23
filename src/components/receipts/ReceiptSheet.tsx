@@ -32,6 +32,7 @@ export interface ReceiptSheetProps {
   // A change to a confirmed entry that only „Passt“ sends: a line chosen now would leave without it
   changed: boolean
   failed: string | null           // why the photo is not there
+  notRead: string | null          // why it has no reading: no network, signed out, the server
   signIn: React.ReactNode         // „Neu anmelden“, while signed out
   conflict: { mine: string; theirs: string } | null
   onConflict: (mine: boolean) => void
@@ -60,7 +61,7 @@ const covered = () => {
 }
 
 export default function ReceiptSheet({
-  path, form, onForm, item, local, reading, busy, hint, lineIds, lines, changed, failed, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
+  path, form, onForm, item, local, reading, busy, hint, lineIds, lines, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
 }: ReceiptSheetProps) {
   const { t } = useT()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -150,7 +151,7 @@ export default function ReceiptSheet({
       <div hidden={asking || !!conflict}>
         <ReceiptForm
           kind="card" submitLabel={t('receipts.form.ok')} state={form} onChange={onForm} item={item} reading={reading} busy={busy}
-          waitingFor={saved ? undefined : failed ? '' : t('receipts.state.uploading')}
+          waitingFor={saved ? undefined : failed ? '' : t('receipts.state.uploading')} notRead={notRead ?? undefined}
           loadAccounts={loadAccounts} onSubmit={onSubmit} onLater={onClose} onDiscard={() => setAsking(true)} onUndo={onUndo} onReadAgain={onReadAgain}
         />
       </div>

@@ -103,6 +103,13 @@ describe('„Passt“', () => {
     s = edit(edit(s, 'bill', 1), 'bill', 18.9)
     assert.deepEqual([view(s, unread()).canConfirm, sent(s).rates, sent(s).amounts_seen], [true, [{ percent: 20, gross: 18.9, label: '' }], true])
   })
+  test('a day to come: said, as it would wait for that day’s statement; tomorrow may be today where the phone is', () => {
+    // T is 15 January 2027, 08:00 UTC
+    const at = (date: string) => { const s = edit(startForm(item(), T), 'date', date); return [view(s, item()).problems, view(s, item()).canConfirm] }
+    assert.deepEqual([at('2027-11-19'), at('2027-01-17'), at('2027-01-16'), at('2027-01-15')], [[['future'], false], [['future'], false], [[], true], [[], true]])
+    const early = edit(startForm(null, T), 'date', '2027-11-19')
+    assert.equal(view(early, null, LATER, true).canConfirm, false)
+  })
   test('what was typed before the reading and does not add up holds it at once', () => {
     const s = edit(pickRate(edit(startForm(null, T), 'bill', 40), 20), 'rates', [{ percent: 20, gross: 30, label: '' }])
     assert.equal(view(s, null, LATER, true).canConfirm, false)
@@ -169,6 +176,33 @@ describe('rates', () => {
     assert.deepEqual([rates(p), view(p, partial).canConfirm], [['27.5 10%', '12.5 20%'], true])
     assert.deepEqual([rates(pickRate(p, 13)), rates(edit(p, 'bill', 50))], [['27.5 10%', '12.5 13%'], ['27.5 10%', '22.5 20%']])
     assert.deepEqual(rates(edit(p, 'rates', [{ percent: 10, gross: 30, label: '' }])), ['30 10%'])
+  })
+  test('the bill was misread, not its rates: corrected, they are back as read and none is asked for', () => {
+    const misread = item({ bill: 44, tip: null, paid_total: null })
+    const s = startForm(misread, T)
+    assert.equal(view(s, misread).rate, 'ask')
+    const both = [{ percent: 10, gross: 27.5, label: 'Speisen' }, { percent: 20, gross: 12.5, label: 'Getränke' }]
+    // Right away, or once the 4,00 too much had been given a rate; typed digit by digit
+    for (const from of [s, pickRate(s, 0), pickRate(s, 20)]) {
+      const e = edit(edit(from, 'bill', 4), 'bill', 40)
+      assert.deepEqual([view(e, misread).rate, e.pick, sent(e).rates, view(e, misread).canConfirm], ['change', null, both, true])
+    }
+    // Another bill is asked for again, and one rate read stays the answer for the rest of it
+    assert.deepEqual(edit(pickRate(s, 20), 'bill', 45).values.rates?.map(r => r.gross), [27.5, 17.5])
+    assert.notEqual(edit(pickRate(startForm(partial, T), 20), 'bill', 27.5).pick, null)
+  })
+  test('a line read too much is emptied: the others make up the bill as they are; one below zero is still a mistake', () => {
+    const deposit = item({ vat_lines: [line(10, 27.5, 'Speisen'), line(20, 12.5, 'Getränke'), line(0, 4, 'Pfand')], tip: null, paid_total: null })
+    const s = startForm(deposit, T)
+    assert.deepEqual(view(s, deposit).problems, ['sum'])
+    const at = (gross: number) => edit(s, 'rates', s.values.rates!.map((r, i) => (i === 2 ? { ...r, gross } : r)))
+    const e = at(0)
+    assert.deepEqual([view(e, deposit).problems, view(e, deposit).canConfirm, view(e, deposit).rate], [[], true, 'change'])
+    assert.deepEqual(sent(e).rates?.map(r => [r.percent, r.gross]), [[10, 27.5], [20, 12.5]])
+    // Its field stays: it may be filled in again
+    assert.equal(e.values.rates?.length, 3)
+    assert.deepEqual([view(at(-4), deposit).canConfirm, view(at(3), deposit).problems], [false, ['sum']])
+    assert.deepEqual(view(edit(s, 'rates', [{ percent: 20, gross: 0, label: '' }]), deposit).problems, ['rate', 'sum'])
   })
   test('no rate read: grey, then all of the bill; the one rate follows the bill', () => {
     const none = item({ ...SHOP, vat_lines: [] })

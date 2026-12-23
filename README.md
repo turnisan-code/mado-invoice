@@ -547,7 +547,10 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       the page says why and „Erneut versuchen“ sends the same photo again, never a second one.
     - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
       then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
-      what you typed as a draft.
+      what you typed as a draft. While a value is missing or can't be, „Passt“ is grey and it says
+      why („Datum liegt in der Zukunft“); a rate line Mado read too much is emptied under „Ändern“.
+    - „Nicht lesbar“ is said of the photo only. Where the reading didn't go through (no network,
+      signed out, Claude not reachable), it says that; „Nochmals lesen“ tries again.
     - „Zu prüfen“ lists what needs you, „Warten auf den Kontoauszug“ what is ready. As soon as the
       statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
       list. Where several debits match, or none for sure, „Zeile wählen“ offers them, with the day
@@ -600,7 +603,7 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       discarded, also without the PDF reader or the switch-over date. „Verwerfen“ asks first, since
       it deletes the file.
     - Photos from the phone are not listed here: „Fotos warten: 3 · Belege“ leads to them.
-    - Each goes to one line only.
+    - Each goes to one line only. A copy left behind of one that is on its line is cleared away.
     - Several invoices for one debit are said; merge them into one PDF first.
     - While they are being assigned, „N buchen“ waits.
     - Amazon debits without a Beleg are asked of Claude only once their Beleg is there.

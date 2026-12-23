@@ -28,6 +28,7 @@ export interface ReceiptFormProps {
   item: InboxPhoto | null         // null: not on the server yet
   reading: boolean                // on its way up, waiting to be read or being read
   waitingFor?: string             // what is said meanwhile, if not „Mado liest …“; '': nothing
+  notRead?: string                // why there is no reading, where that is not the photo's fault
   busy: boolean
   // The year's Steuerkonten; null: not readable right now
   loadAccounts: (year: number) => Promise<AccountChoice[] | null>
@@ -47,13 +48,12 @@ const ROW = 'flex min-h-11 items-center justify-between gap-3'
 // The field left: „Fertig“ on the phone's keyboard puts it away
 const doneOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }
 
-export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, waitingFor, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
+export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, waitingFor, notRead, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
   const { t, lang } = useT()
   const id = useId()
   const top = useRef<HTMLDivElement>(null)
   const [now, setNow] = useState(() => Date.now())
   const [editing, setEditing] = useState(false)
-  const [asked, setAsked] = useState(false)
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [accounts, setAccounts] = useState<{ year: number; list: AccountChoice[] | null } | null>(null)
@@ -79,8 +79,7 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
   // What the rates leave of the bill: „Welcher Satz?“ asks for that
   const rest = values.bill != null && rates.length > 0 ? cents(values.bill) - sum : 0
   const off = Math.abs(rest) > 2 && view.rate !== 'ask'
-  if (seen && !running && !editing && (problems.includes('date') || problems.includes('total') || off)) setEditing(true)
-  if (view.rate === 'ask' && !asked) setAsked(true)
+  if (seen && !running && !editing && (problems.includes('date') || problems.includes('future') || problems.includes('total') || off)) setEditing(true)
   const fields = !running && (editing || mode === 'unread')
 
   const year = Number((values.date ?? '').slice(0, 4)) || new Date(now).getFullYear()
@@ -128,7 +127,7 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
     </p>
   )
 
-  const status = mode === 'reading' ? waitingFor ?? t('receipts.state.reading') : mode === 'unread' ? t('receipts.state.unread')
+  const status = mode === 'reading' ? waitingFor ?? t('receipts.state.reading') : mode === 'unread' ? notRead ?? t('receipts.state.unread')
     : running ? t('receipts.form.car') : mode === 'slip' ? t('receipts.form.slip')
     : foreign ? t('receipts.form.foreign') : mode === 'foreign' ? t('receipts.form.abroad') : ''
   // A rate chosen before the total has nothing on it yet: only the total is missing
@@ -181,7 +180,8 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
         </div>
       )}
 
-      {view.rate && (view.rate === 'ask' || asked || (fields && rates.length <= 1)) && (
+      {/* Once answered it stays, to be answered again; not where the rates read make up the bill after all */}
+      {view.rate && (view.rate === 'ask' || state.pick != null || (fields && rates.length <= 1)) && (
         <div role="group" aria-labelledby={`${id}-rate`} className="space-y-1.5">
           <p id={`${id}-rate`} className={LABEL}>{t('receipts.form.rate')}{rest > 2 && <span className="tabular-nums"> · {formatMoney(rest / 100)}</span>}</p>
           <div className="flex flex-wrap gap-2">

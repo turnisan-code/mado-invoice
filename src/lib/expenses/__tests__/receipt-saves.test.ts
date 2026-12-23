@@ -178,6 +178,23 @@ describe('what the page lists', () => {
     assert.deepEqual(list('reading').map(l => [l.item?.sha256, l.local]), [[SHA, 'reading']])
     assert.equal(list({ item: photo({ read: READ, photo: PHOTO }) })[0].item?.photo?.merchant, 'Musterwirt')
   })
+  test('„Nochmals lesen“ of a photo the list has as not readable: being read, then as it was read', () => {
+    const draft = { v: 1 as const, sha256: SHA, not_lines: [], entry: entry({ at: A2, confirmed: false }) }
+    const failed = photo({ unread: 'failed', data: draft })
+    const of = (r: Reading, p = failed) => {
+      const { list } = pageItems([p], [], () => r, no)
+      const [row] = Object.values(groupReceipts(list, null, null, true)).flat()
+      return [row.local, row.state, row.item?.photo?.merchant ?? null, row.item?.data?.entry?.at ?? null]
+    }
+    assert.deepEqual([of(null), of('waiting'), of('reading')], [[null, 'unread', null, A2], ['reading', 'reading', null, A2], ['reading', 'reading', null, A2]])
+    // With what was entered since, where the answer has none
+    const answer: Reading = { item: photo({ read: READ, photo: PHOTO }) }
+    assert.deepEqual(of(answer), [null, 'missing', 'Musterwirt', A2])
+    // It failed again, or never came: as before. One read, or on its line, needs none
+    assert.deepEqual([of({ item: photo({ unread: 'failed' }) }), of('offline')], [[null, 'unread', null, A2], [null, 'unread', null, A2]])
+    assert.deepEqual(of('offline', photo({ read: READ, photo: PHOTO })), [null, 'missing', 'Musterwirt', null])
+    assert.deepEqual(of(answer, photo({ line: { id: 'l-1', label: 'Zeile' } })), [null, 'attached', null, null])
+  })
   test('the entry just saved counts before a list asked for earlier, never before a newer one', async () => {
     const d = device({ send: [{ at: A2 }] })
     await d.saves.save(P, mine(), { base: null, sha256: SHA })
@@ -207,8 +224,13 @@ describe('what the page lists', () => {
   })
   test('one line per receipt: the owner’s words before the reading’s; two entries by what differs', () => {
     const p = photo({ read: READ, photo: PHOTO })
-    assert.equal(receiptLine(p, null, 'de').replace(/\s/g, ' '), 'Musterwirt · 19.11. · € 44,00')
-    assert.equal(receiptLine(p, { ...mine(), merchant: 'Gasthaus Beispiel', paid: 45 }, 'en').replace(/\s/g, ' '), 'Gasthaus Beispiel · 19 Nov · € 45,00')
+    const now = Date.parse('2026-11-23T08:00:00Z')
+    assert.equal(receiptLine(p, null, 'de', now).replace(/\s/g, ' '), 'Musterwirt · 19.11. · € 44,00')
+    // Another year is shown: it may be misread
+    const later = mine({ date: '2027-11-19' })
+    assert.deepEqual([receiptLine(p, later, 'de', now), receiptLine(p, later, 'en', now)].map(x => x.split(' · ')[1]), ['19.11.2027', '19 Nov 2027'])
+    assert.match(differing(mine(), later, p, 'de', 'Trinkgeld', now)[1], /19\.11\.2027/)
+    assert.equal(receiptLine(p, { ...mine(), merchant: 'Gasthaus Beispiel', paid: 45 }, 'en', now).replace(/\s/g, ' '), 'Gasthaus Beispiel · 19 Nov · € 45,00')
     assert.equal(receiptLine(photo(), null, 'de'), '')
     const usd = photo({ read: { ...READ, currency: 'USD', foreign_total: 12 } as typeof READ, photo: { ...PHOTO, bill: null, tip: null, paid_total: null } })
     assert.match(receiptLine(usd, null, 'de'), /12,00 USD$/)

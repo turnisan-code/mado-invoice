@@ -24,7 +24,8 @@ function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
 function withLocal(p: InboxPhoto, l: LocalPhoto | undefined, reading: Reading): InboxPhoto {
   if (p.load_failed) return p
   const read = reading && typeof reading === 'object' && 'item' in reading ? reading.item : null
-  if (!read || !neverRead(p)) return newest(p, l)
+  // A failed reading that came with the list, too, is behind the one „Nochmals lesen“ brought
+  if (!read || p.read || p.photo || p.line) return newest(p, l)
   const [mine, listed] = [entryOf(read), entryOf(p)]
   const data = listed && (!mine || Date.parse(listed.at) > Date.parse(mine.at)) ? p.data : read.data
   return newest({ ...read, path: p.path, added: p.added ?? read.added, data }, l)
@@ -40,7 +41,7 @@ export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPh
     const never = neverRead(item)
     return {
       path: p.path, item, takenAt: p.added,
-      local: !never ? null : r === 'waiting' || r === 'reading' ? 'reading' : r ? 'failed' : null,
+      local: r === 'waiting' || r === 'reading' ? 'reading' : never && r ? 'failed' : null,
       changed: !!l?.unsent && !l.saving && !p.load_failed,
     }
   }
