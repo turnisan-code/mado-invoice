@@ -72,7 +72,7 @@ import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
 import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
-import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
+import { fieldUnsure, heldForPhoto, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { rateStillOpen, ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
@@ -430,11 +430,13 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // D23: PDFs dropped („Belege ablegen“) being assigned: „N buchen“ waits (critic 9)
   const [dropping, setDropping] = useState(false)
   // Job 2: how far the run over the phone's card receipts is (none for the credits, nor without
-  // Claude's reader or the switch-over date): Gmail and Claude wait for 'done', „N buchen“ and
-  // „Belege ablegen“ only while it attaches; what it did, to say. `runWaits`: what waits for a
-  // booking or a drop to end; `phoneRan`: the list's life it ran in
+  // Claude's reader or the switch-over date): Gmail, Claude and „N buchen“ wait for 'done' (a line
+  // booked before takes no photo any more), „Belege ablegen“ only while it attaches; what it did, to
+  // say, and the lines a photo still waits for. `runWaits`: what waits for a booking or a drop to end;
+  // `phoneRan`: the list's life it ran in
   const [phoneRun, setPhoneRun] = useState<PhoneRunStep>(kind === 'expense' && gmail?.reader && gmail.switchFrom ? 'waiting' : 'done')
   const [phoneSaid, setPhoneSaid] = useState<{ count: number; error: string | null } | null>(null)
+  const [photoWaits, setPhotoWaits] = useState<ReadonlySet<string>>(new Set())
   const runHeld = useRef(false)
   const runWaits = useRef<(() => void)[]>([])
   const phoneRan = useRef<AbortSignal | null>(null)
@@ -492,9 +494,9 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   // Each line's booking as it would be posted, and what stops it (lib/expenses/line-state.ts: the
   // rules Claude's batches keep to as well)
-  const prepared = useMemo(() => lines.map(v => lineOnPage(v, reviewOf(v), year => accounts[year] ?? null, year =>
-    accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year }))),
-  [lines, reviewOf, accounts, accountsErrors, t])
+  const prepared = useMemo(() => lines.map(v => heldForPhoto(lineOnPage(v, reviewOf(v), year => accounts[year] ?? null, year =>
+    accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year })), photoWaits)),
+  [lines, reviewOf, accounts, accountsErrors, photoWaits, t])
 
   type Prepared = (typeof prepared)[number]
   // A line Gmail is searched for, Claude is asked about (until the lines are read again with
@@ -1192,7 +1194,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const go = async () => {
       if (signal.aborted) return
       try {
-        const { attached, count, changed, error } = await PHONE_RUNS.run({
+        const { attached, count, waiting, changed, error } = await PHONE_RUNS.run({
           list: async () => (await (await request('/api/receipts')).json() as { items: InboxPhoto[] }).items,
           read: async path => (await (await request('/api/receipts/read', { path })).json() as { item: InboxPhoto }).item,
           match: async () => await (await request('/api/receipts/match', {})).json() as MatchAnswer,
@@ -1209,6 +1211,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         })
         if (signal.aborted) return
         setPhoneSaid({ count, error })
+        setPhotoWaits(new Set(waiting))
         if (count || error) setAnnouncement([count ? t('expenses.phone.attached', { count }) : '', error ? t('expenses.phone.failed', { error }) : ''].filter(Boolean).join(' '))
         if (!changed) return
         onReceiptBack(null)
@@ -1643,6 +1646,12 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           <>
             <p className="font-semibold">{t('expenses.phone.todo')}</p>
             <ul className="list-disc pl-4 space-y-1">{item.holds.map((h, i) => <li key={i} className="break-words">{h.text}</li>)}</ul>
+          </>
+        )
+        case 'photoWaits': return (
+          <>
+            <p className="break-words">{t('expenses.todo.photoWaits')}</p>
+            <p><Link href="/receipts" className="inline-flex min-h-9 items-center text-xs font-medium underline underline-offset-2">{t('nav.receipts')}</Link></p>
           </>
         )
         case 'attachLater': return (
@@ -2536,7 +2545,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           goes on by itself with the lines a request had no time for */}
       {barShown && (
         <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-px -mt-[calc(0.75rem+1px)] px-4 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center gap-3">
-          <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping || phoneRun === 'attaching'} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
+          <Button type="button" id={`book-${kind}`} disabled={!chosen.length || busy || dropping || phoneRun !== 'done'} onClick={() => void book()} className="px-4 flex-1 sm:flex-none" aria-describedby={`book-hint-${kind}`}>
             {booking ? t('expenses.booking') : plural(chosen.length, 'expenses.bookOne', 'expenses.bookOther')}
           </Button>
           <span className="text-sm tabular-nums">{money(Math.round(chosen.reduce((s, p) => s + Number(p.v.line.amount), 0) * 100) / 100)}</span>

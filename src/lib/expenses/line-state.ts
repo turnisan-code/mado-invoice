@@ -120,7 +120,16 @@ export function lineOnPage<V extends PageLineInput>(
     && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required
       && split?.kind !== 'offer'))
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
-  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, ticked: pill === 'ready' && bookable }
+  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, photoWaits: false, ticked: pill === 'ready' && bookable }
+}
+
+/**
+ * A „Bereit“ line without a Beleg that a photo under „Belege“ may belong to (`waits`: phone-run.ts):
+ * booked now, it would go without the photo and what the owner entered for it, and a booked debit
+ * takes none. So the page doesn't tick it by itself; the owner's own tick counts.
+ */
+export function heldForPhoto<P extends { v: { line: { id: string; receipt_path: string | null } }; pill: LinePill; photoWaits: boolean; ticked: boolean }>(p: P, waits: ReadonlySet<string>): P {
+  return p.pill === 'ready' && !p.v.line.receipt_path && waits.has(p.v.line.id) ? { ...p, pill: 'review', photoWaits: true, ticked: false } : p
 }
 
 // ─── „Unsicher“ (PR 9c) ──────────────────────────────────────────────────────────

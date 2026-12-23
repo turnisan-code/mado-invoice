@@ -2180,6 +2180,7 @@ export const de = {
       reviewAi: 'Claudes Konten prüfen, dann ankreuzen',
       reviewAiUnsure: 'Claudes Konten prüfen — unsicher: {parts}',
       reviewPhoto: 'Mehrere Steuersätze oder Trinkgeld — „So buchen“',
+      photoWaits: 'Foto wartet unter „Belege“',
       reviewPhotoOwn: 'Foto prüfen, dann ankreuzen',
       reviewReceipt: 'Beleg prüfen, dann ankreuzen',
       reviewRule: 'Hinweis der Regel prüfen, dann ankreuzen',
@@ -2276,6 +2277,7 @@ export const de = {
       checkAi: 'Claudes Konten unten mit dem Beleg vergleichen.',
       ownAccounts: 'oder Konten unten selbst wählen',
       dup: 'Bookamat hat „{title}“ am {date} (#{id})',
+      photoWaits: 'Unter „Belege“ wartet ein Foto, das zu dieser Abbuchung gehören kann. Dort zuordnen — oder hier ankreuzen und ohne das Foto buchen.',
       attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
     },
     // Job 2: the card receipts prepared on the phone, and what one of them asks at its line

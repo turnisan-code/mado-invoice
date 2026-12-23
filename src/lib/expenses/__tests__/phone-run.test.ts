@@ -10,6 +10,7 @@ import { phoneRuns, PhoneRequestError, PHONE_READS_MAX, PHONE_READS_MS, type Pho
 import { splitOnLine } from '../photo-split'
 import { parseReview } from '../review'
 import type { InboxPhoto } from '../receipt-data'
+import type { OpenWhy } from '../photo-match'
 import type { BankLineReview } from '@/types'
 
 const inbox = (path: string, o: Partial<InboxPhoto> = {}): InboxPhoto => ({ path, name: `${path}.jpg`, read: { amount: 44 }, photo: null, unread: null, line: null, ...o } as unknown as InboxPhoto)
@@ -17,16 +18,16 @@ const fresh = (path: string) => inbox(path, { read: null })
 const onLine = (path: string, id: string) => inbox(path, { line: { id } as InboxPhoto['line'] })
 
 // The page's requests as stand-ins, with what was asked in order; `now` moves by `took` per read
-function world(photos: InboxPhoto[], pairs: [string, string][], o: Partial<PhoneRunIo> & { took?: number } = {}) {
+function world(photos: InboxPhoto[], pairs: [string, string][], o: Partial<PhoneRunIo> & { took?: number; open?: [string, OpenWhy, string[]][] } = {}) {
   const log: string[] = []
   let now = 0
-  const { took = 0, ...io } = o
+  const { took = 0, open = [], ...io } = o
   return {
     log,
     io: {
       list: async () => { log.push('list'); return photos },
       read: async (path: string) => { log.push(`read ${path}`); now += took; return inbox(path) },
-      match: async () => { log.push('match'); return { pairs: pairs.map(([path, lineId]) => ({ path, lineId })) } as Awaited<ReturnType<PhoneRunIo['match']>> },
+      match: async () => { log.push('match'); return { pairs: pairs.map(([path, lineId]) => ({ path, lineId })), open: open.map(([path, why, lineIds]) => ({ path, why, lineIds })) } as Awaited<ReturnType<PhoneRunIo['match']>> },
       attach: async (path: string, lineId: string) => { log.push(`attach ${path} ${lineId}`); return true },
       idle: async () => { log.push('idle') },
       skip: () => false,
@@ -43,12 +44,12 @@ const failing = (status: number | null, text = 'geht nicht') => async (): Promis
 describe('the run over the phone’s card receipts', () => {
   test('what nobody read is read, then matched, then attached once no booking runs', async () => {
     const w = world([fresh('a'), inbox('b')], [['a', 'l-1'], ['b', 'l-2']])
-    assert.deepEqual(await run(w), { attached: ['l-1', 'l-2'], count: 2, changed: true, error: null })
+    assert.deepEqual(await run(w), { attached: ['l-1', 'l-2'], count: 2, waiting: [], changed: true, error: null })
     assert.deepEqual(w.log, ['list', '[reading]', 'read a', 'match', 'idle', '[attaching]', 'attach a l-1', 'attach b l-2'])
   })
   test('no photo there: nothing is said and nothing else asked', async () => {
     const w = world([], [])
-    assert.deepEqual(await run(w), { attached: [], count: 0, changed: false, error: null })
+    assert.deepEqual(await run(w), { attached: [], count: 0, waiting: [], changed: false, error: null })
     assert.deepEqual(w.log, ['list'])
   })
   test('no more reads than its limit, and none begun after 30 s: the others wait, the match goes on', async () => {
@@ -76,7 +77,7 @@ describe('the run over the phone’s card receipts', () => {
   })
   test('what is left of a photo its line has is cleared first, and not counted; with nothing else no match is asked', async () => {
     const both = world([onLine('d', 'l-9'), inbox('a')], [['a', 'l-1']])
-    assert.deepEqual(await run(both), { attached: ['l-9', 'l-1'], count: 1, changed: true, error: null })
+    assert.deepEqual(await run(both), { attached: ['l-9', 'l-1'], count: 1, waiting: [], changed: true, error: null })
     const only = world([onLine('d', 'l-9')], [])
     assert.equal((await run(only)).count, 0)
     assert.ok(!only.log.includes('match'))
@@ -90,18 +91,33 @@ describe('the run over the phone’s card receipts', () => {
     assert.deepEqual((await run(w)).attached, ['l-1'])
   })
 
+  test('the lines a photo still waits for: offered to the owner, or left open; not one that has it, nor what it can’t be', async () => {
+    const two = [inbox('a'), inbox('b')]
+    // Two debits it may be, one of them another photo's by now
+    assert.deepEqual((await run(world(two, [['b', 'l-2']], { open: [['a', 'several', ['l-1', 'l-2']]] }))).waiting, ['l-1'])
+    for (const why of ['no_stamp', 'none'] as const) assert.deepEqual((await run(world(two, [], { open: [['a', why, ['l-1']]] }))).waiting, ['l-1'])
+    for (const why of ['booked', 'has_beleg', 'skipped', 'cash', 'removed'] as const) assert.deepEqual((await run(world(two, [], { open: [['a', why, ['l-1']]] }))).waiting, [])
+    // Its own debit, but the owner has the line open, it changed meanwhile, or the server failed; or
+    // another tab discarded the photo
+    assert.deepEqual((await run(world(two, [['a', 'l-1'], ['b', 'l-2']], { skip: id => id === 'l-1' }))).waiting, ['l-1'])
+    for (const attach of [failing(409), failing(500), failing(null), async () => false]) assert.deepEqual((await run(world([inbox('a')], [['a', 'l-1']], { attach }))).waiting, ['l-1'])
+    assert.deepEqual((await run(world([inbox('a')], [['a', 'l-1']], { attach: failing(404) }))).waiting, [])
+    // No answer ends the run: the ones after it wait as well
+    assert.deepEqual((await run(world(two, [['a', 'l-1'], ['b', 'l-2']], { attach: failing(null) }))).waiting, ['l-1', 'l-2'])
+  })
+
   describe('whatever fails, it ends and says so', () => {
     for (const step of ['list', 'match'] as const) {
       test(step, async () => {
         for (const status of [500, null]) {
           const out = await run(world([inbox('a')], [['a', 'l-1']], { [step]: failing(status) }))
-          assert.deepEqual(out, { attached: [], count: 0, changed: false, error: 'geht nicht' })
+          assert.deepEqual(out, { attached: [], count: 0, waiting: [], changed: false, error: 'geht nicht' })
         }
       })
     }
     test('one read: the others go on', async () => {
       const w = world([fresh('a'), fresh('b')], [['b', 'l-2']], { read: path => (path === 'a' ? failing(503)() : Promise.resolve(inbox(path))) })
-      assert.deepEqual(await run(w), { attached: ['l-2'], count: 1, changed: true, error: 'geht nicht' })
+      assert.deepEqual(await run(w), { attached: ['l-2'], count: 1, waiting: [], changed: true, error: 'geht nicht' })
     })
     test('one attach: the others go on, and the lines are read again (it may be on the line); no answer at all ends it', async () => {
       const at = (status: number | null) => {
@@ -109,12 +125,12 @@ describe('the run over the phone’s card receipts', () => {
         const attach = w.io.attach
         return run({ ...w, io: { ...w.io, attach: (path: string, id: string) => (path === 'a' ? failing(status)() : attach(path, id)) } })
       }
-      assert.deepEqual(await at(500), { attached: ['l-2'], count: 1, changed: true, error: 'geht nicht' })
-      assert.deepEqual(await at(null), { attached: [], count: 0, changed: true, error: 'geht nicht' })
+      assert.deepEqual(await at(500), { attached: ['l-2'], count: 1, waiting: ['l-1'], changed: true, error: 'geht nicht' })
+      assert.deepEqual(await at(null), { attached: [], count: 0, waiting: ['l-1', 'l-2'], changed: true, error: 'geht nicht' })
     })
     test('taken, gone or no longer sure meanwhile: no error, nothing changed', async () => {
-      for (const attach of [failing(404), failing(409), async () => false]) {
-        assert.deepEqual(await run(world([inbox('a')], [['a', 'l-1']], { attach })), { attached: [], count: 0, changed: false, error: null })
+      for (const [attach, waiting] of [[failing(404), []], [failing(409), ['l-1']], [async () => false, ['l-1']]] as const) {
+        assert.deepEqual(await run(world([inbox('a')], [['a', 'l-1']], { attach })), { attached: [], count: 0, waiting: [...waiting], changed: false, error: null })
       }
     })
   })
@@ -138,7 +154,7 @@ describe('the run over the phone’s card receipts', () => {
     assert.deepEqual(second.log, [])
     answer()
     await one
-    assert.deepEqual(await two, { attached: ['l-1'], count: 1, changed: true, error: null })
+    assert.deepEqual(await two, { attached: ['l-1'], count: 1, waiting: [], changed: true, error: null })
     // … once only
     assert.deepEqual((await runs.run(world([], []).io)).attached, [])
   })
@@ -186,8 +202,8 @@ describe('the page', () => {
   test('Claude is not asked by itself about a line whose Steuerkonto was chosen on the phone', () => {
     assert.match(between('const decided = useMemo(', '\n  // '), /ownerDecided\([^\n]+\) \|\| p\.prepared\?\.accountFound\)\n/)
   })
-  test('„N buchen“ and „Belege ablegen“ wait while it attaches; it waits for them', () => {
-    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping \|\| phoneRun === 'attaching'\}/)
+  test('„N buchen“ waits for its end (a line booked before takes no photo any more), „Belege ablegen“ while it attaches; it waits for them', () => {
+    assert.match(page, /disabled=\{!chosen\.length \|\| busy \|\| dropping \|\| phoneRun !== 'done'\}/)
     assert.match(page, /disabled=\{busy \|\| phoneRun === 'attaching'\} onRunning=\{setDropping\}/)
     assert.match(page, /runHeld\.current = busy \|\| dropping\n/)
   })
@@ -198,6 +214,14 @@ describe('the page', () => {
     assert.doesNotMatch(started, /tickLines|setSelection|\/book/)
     // a line the owner took out stays out
     assert.match(page, /if \(!byPhone\) setSelection\(s => without\(s, attached\)\)/)
+  })
+  test('a line a photo still waits for is not ticked by itself, known before „N buchen“ opens', () => {
+    assert.match(page, /heldForPhoto\(lineOnPage\([\s\S]{0,300}?, photoWaits\)\),\n {2}\[lines, [^\]]*photoWaits, t\]\)/)
+    const at = started.indexOf('setPhotoWaits(new Set(waiting))')
+    assert.ok(at > 0 && at < started.indexOf("setPhoneRun('done')"))
+    assert.ok(at < started.indexOf('if (!changed) return'))
+    assert.match(page, /const isChecked = [^\n]+ \?\? p\.ticked\)\n/)
+    assert.match(page, /case 'photoWaits': return \([\s\S]{0,160}?<Link href="\/receipts"/)
   })
   test('the fields show what was prepared, and save only the owner’s edits', () => {
     const editor = between('const own = (p.typed.override ?? {})', '\n    // 5. The footer')

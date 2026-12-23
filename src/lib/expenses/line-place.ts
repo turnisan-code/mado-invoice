@@ -100,7 +100,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'photoWaits' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -322,7 +322,8 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   // pill === 'review' (the pills before are all placed above)
   const parts = p.ai ? unsureParts(p) : []
   const held = p.prepared?.holds[0]
-  const first: HintPart = held && p.photoSplit?.kind !== 'offer' ? { text: { raw: held.text }, tone: 'warn' }
+  const first: HintPart = p.photoWaits ? warn('expenses.hint.photoWaits')
+    : held && p.photoSplit?.kind !== 'offer' ? { text: { raw: held.text }, tone: 'warn' }
     : photo ? warn(photo)
     : p.ai ? parts.length ? warn('expenses.hint.reviewAiUnsure', { parts: parts.map(x => ({ key: PART_KEY[x] })) }) : warn('expenses.hint.reviewAi')
     : v.kind === 'expense' && receiptDoubt(row as MatchedTransaction) ? warn('expenses.hint.reviewReceipt')
@@ -578,6 +579,8 @@ export type TodoItem =
   | { kind: 'photoSplit'; split: PhotoSplit }
   // Prepared on the phone: all that keeps the line from being ticked, in the server's words
   | { kind: 'phone'; holds: Prepared['holds'] }
+  // A photo under „Belege“ may be this line's (line-state.ts heldForPhoto)
+  | { kind: 'photoWaits' }
   // the last booking's error (worded by ExpenseLines resultError)
   | { kind: 'notBooked'; result: Extract<LineResult, { status: 'error' }> }
   | { kind: 'pending' }
@@ -615,6 +618,7 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   const out: TodoItem[] = []
   if (p.photoSplit && booksHere(p)) out.push({ kind: 'photoSplit', split: p.photoSplit })
   if (p.prepared?.holds.length && booksHere(p)) out.push({ kind: 'phone', holds: p.prepared.holds })
+  if (p.photoWaits && booksHere(p)) out.push({ kind: 'photoWaits' })
   const last: ErrorOrDuplicate | null = lastResultOf(p, ctx)
   if (last?.status === 'error') out.push({ kind: 'notBooked', result: last })
   if (p.pendingLine) out.push({ kind: 'pending' })

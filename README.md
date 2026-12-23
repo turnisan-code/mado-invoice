@@ -577,8 +577,11 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - Without a Buchungsregel, it is booked together with its photo or not at all.
     - The page does this by itself as you open it: it reads up to 5 photos nobody read yet, matches
       them all and puts each on its debit („Vom Handy zugeordnet: 3“). Gmail is searched and Claude
-      asked only after that; if it fails, the page says so and they go on. „N buchen“ waits while
-      photos are being attached. The line you have open waits for the next visit.
+      asked only after that; if it fails, the page says so and they go on. „N buchen“ waits for it
+      as well: a line booked before takes no photo any more.
+    - A line a photo may belong to that didn't go there — two debits fit, or you had the line open —
+      is not ticked by itself: „Foto wartet unter „Belege““. Assign it there, or tick the line and
+      book it without the photo. Claude's batches don't know of such a photo.
     - A tick you gave goes when a photo comes; a line you took out stays out. Nothing is booked
       before you tap „Buchen“.
     - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is

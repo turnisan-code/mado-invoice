@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { lineRow } from '../lines'
 import { vendorsOf } from '../rules'
-import { lineOnPage } from '../line-state'
+import { heldForPhoto, lineOnPage } from '../line-state'
 import { aiInputsHash, lineAiInputs, AI_UNREADABLE_NOTE, HAND_RECEIPT_AI_NOTE } from '../ai-answer'
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { LINE_TEXT, type LineResult } from '../book'
@@ -107,6 +107,9 @@ const IG_ANSWER = {
 const OFFICE_ANSWER = { ...IG_ANSWER, cost_account_id: 20, purchasetax_account_id: 21, country: 'AT', supplier_region: 'AT', title: 'Muster Kabel GmbH 12/2026' }
 const GMAIL_NOTE = '⚠ 2 Belege in Gmail gefunden, keiner mit 12,50 €'
 
+// Of a Buchungsregel that needs no Beleg
+const noBeleg = (o: Partial<BankLine> = {}) => shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), o), [{ ...CLOUD, skip_receipt: true }])
+
 // Every row of §3.1 as a real line (one place per name)
 const F = {
   attachLater: () => shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), { status: 'booked', receipt_path: BELEG, receipt_name: 'Beleg.pdf' }), [CLOUD], { booking: booking('900001', null) }),
@@ -152,6 +155,7 @@ const F = {
   ruleFact: () => shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), { receipt_path: BELEG }), [CLOUD], {},
     { status: 'needs_review', match_note: 'Regel: Cloudspeicher Muster · ⚠ Buchungsregel „Cloudspeicher Muster“: 20 % laut Regel, Beleg sagt 0 %' }),
   review: () => shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), { receipt_path: BELEG }), [CLOUD], {}, { status: 'needs_review' }),
+  photoWaits: (o: Partial<BankLine> = {}) => { const p = noBeleg(o); return heldForPhoto(p, new Set([p.v.line.id])) },
 }
 
 // Every row above with the context it is placed in
@@ -394,6 +398,18 @@ describe('placeOf: one case per §3.1 row', () => {
     assert.deepEqual(hintOf(placeOf(F.review(), ctx)), [['warn', 'expenses.hint.review']])
   })
 
+  test('a „Bereit“ line a photo under „Belege“ may belong to: not ticked by itself and says so, but the owner may', () => {
+    const p = noBeleg()
+    assert.deepEqual([p.pill, p.bookable, p.ticked, placeOf(p, ctx).group], ['ready', true, true, 'ready'])
+    const held = F.photoWaits(), pl = placeOf(held, ctx)
+    assert.deepEqual([held.pill, held.bookable, held.ticked], ['review', true, false])
+    assert.deepEqual([pl.group, pl.kind, hintOf(pl)], ['needs', 'review', [['warn', 'expenses.hint.photoWaits']]])
+    assert.deepEqual(needsOf(held, pl, ctx), [{ kind: 'photoWaits' }])
+    for (const t of [de, en]) assert.ok(say(t, pl.hint[0].text).includes(t('nav.receipts')) && t('expenses.todo.photoWaits').includes(t('nav.receipts')))
+    // Another line, one with its Beleg, one the page wouldn't tick anyway: as they were
+    assert.equal(heldForPhoto(p, new Set(['l-0'])), p)
+    for (const other of [F.ready(), F.receiptTick(), F.choice(), F.booked(), F.claude()]) assert.equal(heldForPhoto(other, new Set([other.v.line.id])), other)
+  })
   test('a page hint (a credit suggested for an invoice) is the last hint part in needs and ready, never in done', () => {
     const HINT = 'Evtl. Zahlung zu Rechnung 2026-0099'
     const at = (p: PlaceLine) => placeOf(p, { ...ctx, pageHints: { [p.v.line.line_key]: HINT } })

@@ -2180,6 +2180,7 @@ export const en = {
       reviewAi: 'Check Claude’s accounts, then tick',
       reviewAiUnsure: 'Check Claude’s accounts — unsure: {parts}',
       reviewPhoto: 'Several VAT rates or a tip — “Book like this”',
+      photoWaits: 'A photo waits under “Receipts”',
       reviewPhotoOwn: 'Check the photo, then tick',
       reviewReceipt: 'Check the receipt, then tick',
       reviewRule: 'Check the rule’s note, then tick',
@@ -2275,6 +2276,7 @@ export const en = {
       checkAi: 'Compare Claude’s accounts below with the receipt.',
       ownAccounts: 'or choose the accounts below yourself',
       dup: 'Bookamat has “{title}” on {date} (#{id})',
+      photoWaits: 'A photo under “Receipts” may belong to this debit. Assign it there — or tick the line here to book it without the photo.',
       attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
     },
     // Job 2: the card receipts prepared on the phone, and what one of them asks at its line
