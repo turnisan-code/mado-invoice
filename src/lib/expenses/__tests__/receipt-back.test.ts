@@ -496,7 +496,7 @@ describe('the page and the route', () => {
     const statement = src('components', 'bank', 'StatementPage.tsx')
     // both lists: a credit's Beleg goes back into the inbox the debits' list shows
     assert.equal(statement.split('onReceiptBack={receiptBack} inboxChanges={inboxChanges}').length - 1, 2)
-    assert.match(statement, /const receiptBack = useCallback\(\(lineId: string\) => setInboxChanges\(c => \(\{ n: c\.n \+ 1, lineId \}\)\), \[\]\)/)
+    assert.match(statement, /const receiptBack = useCallback\(\(lineId: string \| null\) => setInboxChanges\(c => \(\{ n: c\.n \+ 1, lineId \}\)\), \[\]\)/)
     // … and no result there says any more that a file is attached to that line
     assert.match(src('components', 'bank', 'ReceiptDrop.tsx'),
       /void inboxPaths\(\)\.then\(paths => \{\n\s+setItems\(list => list\.filter\(i => !\(i\.result\?\.status === 'attached' && i\.result\.line_id === inboxChanges\.lineId\)\)\)\n[^}]+\}\)\n[^\n]+\n\s+\}, \[inboxChanges\]\)\n/)
@@ -515,7 +515,7 @@ describe('the page and the route', () => {
     assert.match(tap, /setReview\(id, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, split_from: p\.photoSplit\.sha256, split_edited: undefined \}\)\n\s+tickLines\(true, \[p\.v\]\)/)
     assert.match(page, /onClick=\{\(\) => bookAsRead\(p\)\}/)
     // the one place the editor changes a split
-    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, reviewWithSplit\(review, next\)\)/)
+    assert.match(page, /const setSplits = \(next: BankLineSplit\[\]\) => setReview\(v\.line\.id, splitOnLine\(p\.typed, p\.prepared, ov\.tax_percent, next\)\)/)
     assert.equal(page.match(/setReview\([^\n]*\blines\b/g)?.length, 1)
     assert.match(page, /rateSelect\(s\.vat_percent, [^\n]+ \? lineAtRate\(x, Number\(value\), lists, Number\(payload\.amounts\[0\]\?\.costaccount\) \|\| 0\) : x\)/)
     assert.match(page, /const setOverride = \([^\n]+\n\s+setReview\(p\.v\.line\.id, reviewWithField\(p\.typed, key, value\)\)/)

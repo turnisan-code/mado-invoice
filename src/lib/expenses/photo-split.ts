@@ -245,6 +245,18 @@ export const reviewWithSplit = (review: BankLineReview, lines: BankLineSplit[]):
   ({ ...review, lines, ...(lines.length && review.split_from ? { split_edited: true } : { split_from: undefined, split_edited: undefined }) })
 
 /**
+ * reviewWithSplit as the line's editor saves it (`typed`: the owner's own review). The lines it shows
+ * may be those prepared on the phone, in no review: changed, they are the owner's, of that photo's
+ * rates; emptied, the rate the row shows is kept with that (`rate`) — with none of their own set, the
+ * phone's lines would be back.
+ */
+export function splitOnLine(typed: BankLineReview, prepared: Pick<Prepared, 'sha256'> | null, rate: string | undefined, lines: BankLineSplit[]): BankLineReview {
+  if (!prepared) return reviewWithSplit(typed, lines)
+  const next = reviewWithSplit(typed.lines?.length ? typed : { ...typed, split_from: prepared.sha256 }, lines)
+  return lines.length || next.override?.tax_percent ? next : { ...next, override: { ...next.override, tax_percent: rate || '0' } }
+}
+
+/**
  * The review with a field the owner set (`null`: taken back). Their Vorsteuerkonto for the row is
  * also its split lines': „So buchen“'s stop naming theirs, or the row would show „Keine Vorsteuer“
  * and book „Vorsteuer Inland“.

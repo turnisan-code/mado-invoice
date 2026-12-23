@@ -25,7 +25,8 @@ import { dropFiles, inboxName, inboxPath, inboxPdfs, partsOf, INBOX_PAGE, type D
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { prepareReceiptFile } from '@/lib/expenses/receipt-image'
 
-// `n`: how many Belege were removed from their lines on this visit, `lineId`: the last one's
+// `n`: how often the inbox changed on this visit: a Beleg removed from its line (`lineId`: the last
+// one's), or the phone's photos attached by themselves (null)
 export type InboxChanges = { n: number; lineId: string | null }
 
 interface Props {
@@ -34,15 +35,15 @@ interface Props {
   reader: boolean
   // The switch-over date: without it nothing is matched (the drop route's 409)
   switchFrom: string | null
-  // A booking runs: nothing is dropped meanwhile
+  // A booking runs, or the phone's photos are attached: nothing is dropped meanwhile
   disabled: boolean
   // Open Amazon debits Claude is asked about only once their Beleg is there (lib/expenses/ai-page.ts)
   amazonWaiting: number
   onRunning: (on: boolean) => void
   // The lines read again; `attached`: the debits a PDF was attached to (asked about again, D23)
   onDone: (attached: string[]) => Promise<void>
-  // Counts up when a Beleg was removed from a line: the inbox is listed again, and no result here
-  // says any more that a file is attached to it
+  // Counts up when a Beleg was removed from a line or photos went to theirs: the inbox is listed
+  // again, and no result here says any more that a file is attached to the line it was removed from
   inboxChanges: InboxChanges
   // The strip at the top of „Braucht dich“: one line instead of the box (the variants without the
   // reader or the switch-over date stay as they are)

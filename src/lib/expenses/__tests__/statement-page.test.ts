@@ -1,15 +1,15 @@
 // What the „Kontoauszug“ page keeps of its own (lib/expenses/statement-page.ts): a tick that holds
-// only for the Claude answer it was given under, the owner's copy of a line's review until the
-// lines come back as saved, an automatic Gmail search an earlier drawing of the list never saw end,
-// the asks a list did not live to see end, and „N buchen“ going on with the lines a request had no
-// time for (D24). Made-up times, ids and fingerprints only.
+// only for the Claude answer and the photo it was given under, the owner's copy of a line's review
+// until the lines come back as saved, an automatic Gmail search an earlier drawing of the list never
+// saw end, the asks a list did not live to see end, and „N buchen“ going on with the lines a request
+// had no time for (D24). Made-up times, ids and fingerprints only.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, MAX_CONTINUES, OUT_OF_TIME_CODES,
+  bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, MAX_CONTINUES, OUT_OF_TIME_CODES,
 } from '../statement-page'
 import { SEARCH_MAX_DURATION_S } from '../receipts'
 import { CLASSIFY_MAX_DURATION_S } from '../classify'
@@ -19,21 +19,34 @@ import { makeT } from '@/lib/i18n'
 const AT_1 = '2026-11-20T08:00:00.123456+00:00'
 const AT_2 = '2026-11-20T08:00:41.5+00:00'
 
-describe('a tick counts only under the Claude answer it was given under', () => {
+describe('a tick counts only under the Claude answer and the photo it was given under', () => {
+  const none = null
   test('the same answer (or none, both times): the owner’s tick or untick', () => {
-    assert.equal(tickOf({ on: true, ai: AT_1 }, AT_1), true)
-    assert.equal(tickOf({ on: false, ai: AT_1 }, AT_1), false)
-    assert.equal(tickOf({ on: true, ai: null }, null), true)
-    assert.equal(tickOf({ on: true, ai: null }, undefined), true)
+    assert.equal(tickOf({ on: true, ai: AT_1, photo: none }, AT_1, none), true)
+    assert.equal(tickOf({ on: false, ai: AT_1, photo: none }, AT_1, none), false)
+    assert.equal(tickOf({ on: true, ai: null, photo: none }, null, none), true)
+    assert.equal(tickOf({ on: true, ai: null, photo: none }, undefined, none), true)
   })
   test('an answer that came since, or one that went: no tick of the owner’s counts', () => {
     // Ticked before Claude was asked, the answer came: the line is not ticked by that click
-    assert.equal(tickOf({ on: true, ai: null }, AT_1), undefined)
+    assert.equal(tickOf({ on: true, ai: null, photo: none }, AT_1, none), undefined)
     // „Erneut fragen“: a new answer
-    assert.equal(tickOf({ on: true, ai: AT_1 }, AT_2), undefined)
+    assert.equal(tickOf({ on: true, ai: AT_1, photo: none }, AT_2, none), undefined)
     // The answer is gone (a Buchungsregel books the line now)
-    assert.equal(tickOf({ on: false, ai: AT_1 }, null), undefined)
-    assert.equal(tickOf(undefined, AT_1), undefined)
+    assert.equal(tickOf({ on: false, ai: AT_1, photo: none }, null, none), undefined)
+    assert.equal(tickOf(undefined, AT_1, none), undefined)
+  })
+  test('a photo that came since, or another entry for it: the tick is gone, an untick stays', () => {
+    const line = (hand: object | null) => ({ receipt_path: 'l-1/hand-0000aaaa-foto.jpg', receipt_search: hand && { origin: 'hand', hand: { path: 'l-1/hand-0000aaaa-foto.jpg', at: AT_1, sha256: 'a'.repeat(64), pages: null, text: null, unread: null, read: null, ...hand } } }) as unknown as Parameters<typeof photoKey>[0]
+    const first = photoKey(line({ data: { entry: { at: AT_1 } } })), later = photoKey(line({ data: { entry: { at: AT_2 } } }))
+    assert.equal(photoKey(line(null)), null)
+    assert.equal(new Set([null, photoKey(line({})), first, later, photoKey(line({ sha256: 'b'.repeat(64), data: { entry: { at: AT_1 } } }))]).size, 5)
+    for (const now of [first, later]) {
+      const before = now === first ? null : first
+      assert.equal(tickOf({ on: true, ai: null, photo: before }, null, now), undefined)
+      assert.equal(tickOf({ on: false, ai: null, photo: before }, null, now), false)
+    }
+    assert.equal(tickOf({ on: true, ai: null, photo: first }, null, first), true)
   })
 })
 

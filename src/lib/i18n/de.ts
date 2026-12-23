@@ -2275,6 +2275,14 @@ export const de = {
       dup: 'Bookamat hat „{title}“ am {date} (#{id})',
       attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
     },
+    // Job 2: the card receipts prepared on the phone, and what one of them asks at its line
+    phone: {
+      from: 'Vom Handy: {who}',
+      running: 'Belege vom Handy werden zugeordnet …',
+      attached: 'Vom Handy zugeordnet: {count}',
+      failed: 'Belege vom Handy gerade nicht zugeordnet: {error}',
+      todo: 'Am Handy vorbereitet — noch prüfen:',
+    },
     // Job 2: what a photo of a Beleg shows, as split lines, or why they are not offered
     // (lib/expenses/photo-split.ts photoSplit)
     photo: {

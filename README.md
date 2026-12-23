@@ -550,6 +550,14 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - What you set at the line wins over the phone, and you tick that line yourself. The phone's
       values are read from the photo each time, so they go with it on „Beleg entfernen“.
     - Without a Buchungsregel, it is booked together with its photo or not at all.
+    - The page does this by itself as you open it: it reads up to 5 photos nobody read yet, matches
+      them all and puts each on its debit („Vom Handy zugeordnet: 3“). Gmail is searched and Claude
+      asked only after that; if it fails, the page says so and they go on. „N buchen“ waits while
+      photos are being attached. The line you have open waits for the next visit.
+    - A tick you gave goes when a photo comes; a line you took out stays out. Nothing is booked
+      before you tap „Buchen“.
+    - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is
+      one row with one rate. While the split is the phone's, the row's own rate can't be changed.
     - It is attached by itself only while nothing else can be meant: the card was used on the
       receipt's day or the next, the amount is what you confirmed (in a restaurant a tip up to 25 %
       more, at the same merchant), and there is no second such debit or photo. Else it is offered.

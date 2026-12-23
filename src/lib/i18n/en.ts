@@ -2274,6 +2274,14 @@ export const en = {
       dup: 'Bookamat has “{title}” on {date} (#{id})',
       attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
     },
+    // Job 2: the card receipts prepared on the phone, and what one of them asks at its line
+    phone: {
+      from: 'From your phone: {who}',
+      running: 'Matching receipts from your phone …',
+      attached: 'Attached from your phone: {count}',
+      failed: 'Receipts from your phone not matched right now: {error}',
+      todo: 'Prepared on your phone — still to check:',
+    },
     // Job 2: what a photo of a Beleg shows, as split lines, or why they are not offered
     // (lib/expenses/photo-split.ts photoSplit)
     photo: {
