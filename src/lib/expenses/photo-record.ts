@@ -62,6 +62,8 @@ export interface PhotoStore {
 }
 
 export const DONE_MS = 86_400_000
+/** In localStorage while something may wait: only then does a page without receipts load the code for it. */
+export const WAITS = 'mado-photos'
 export const isDue = (r: PhotoRecord, user: string): boolean => r.v === 1 && r.user === user
 
 // Of two entries for one photo, whether the first goes: never a draft before a „Passt“, else the later one

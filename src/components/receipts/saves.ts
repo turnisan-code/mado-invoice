@@ -244,7 +244,15 @@ export function createSaves(d: SavesDeps): Saves {
       let r: PhotoRecord | null
       try {
         r = await write(true)
-      } catch {
+      } catch (e) {
+        // It gives no answer: none here until Mado wakes, or each further step would wait as long, and the
+        // upload with it
+        if (e instanceof Error && e.message === 'timeout') {
+          opened = Promise.resolve(null)
+          broken = none = true
+          emit()
+          return false
+        }
         // Perhaps too large for what is free: what was typed is small
         const small = !!took && (!!p.send || !!p.kept) && await write(false).then(() => true, () => false)
         broken = true

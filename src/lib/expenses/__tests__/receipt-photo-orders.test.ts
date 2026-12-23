@@ -117,6 +117,8 @@ const NO_STORE: Story[] = [{ name: 'no store', acts: ['photo', 'later', 'passt',
 
 describe('nothing said to be safe is lost', () => {
   for (const story of SHORT) test(`every order: ${story.name}`, async () => { assert.ok(await every(story) > 10) })
+  // Which guard of saves.ts these runs need is chance: whoever changes one takes each out again and sees
+  // a test fail
   test('random orders of longer stories', () => some(LONG, 6000, 2))
   test('random orders without a store', () => some(NO_STORE, 500, 1))
 })

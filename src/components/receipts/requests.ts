@@ -1,17 +1,18 @@
-// The requests of the page „Belege“ (Job 2) and what this tab holds of its photos: one store for as
-// long as the tab is open (saves.ts, the reading queue), so another page of Mado in between loses
-// nothing and reads nothing twice.
+// The requests of the page „Belege“ (Job 2) and what this tab holds of its photos (saves.ts, the reading
+// queue): one of each for as long as the tab is open, so another page of Mado in between loses nothing
+// and reads nothing twice. What waits is also stored on the device (photo-store.ts), until it is sent.
 import type { BookamatAccounts } from '@/lib/expenses/types'
 import type { ReceiptEntry } from '@/types'
 import type { TFn } from '@/lib/i18n'
 import { failText } from '@/components/bank/drop-text'
 import type { DropResponse } from '@/lib/expenses/drop-match'
 import type { MatchAnswer } from '@/lib/expenses/photo-match'
+import { openPhotoStore } from '@/lib/expenses/photo-store'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
 import { accountChoices, type AccountChoice } from '@/lib/expenses/receipt-form'
 import { prepareReceiptFile, uprightPhoto } from '@/lib/expenses/receipt-image'
 import { createReadQueue, type Failed, type ReadAnswer } from '@/lib/expenses/receipt-queue'
-import { sha256Hex, signedIn, uploadPhoto, type Sent } from '@/lib/expenses/receipt-upload'
+import { asUser, sessionUser, sha256Hex, uploadPhoto, type Sent } from '@/lib/expenses/receipt-upload'
 import { createClient } from '@/lib/supabase/client'
 import type { Reading } from './page-items'
 import { createSaves, type LocalPhoto, type Saved, type SaveRequest } from './saves'
@@ -50,7 +51,14 @@ async function call<T>(path: string, body?: unknown, keepalive = false): Promise
 
 const LOST = { receipt_gone: 'gone', line_booked: 'booked', line_busy: 'busy', line_skipped: 'skipped' } as const
 
-async function send(req: SaveRequest, keepalive: boolean): Promise<Saved> {
+// Whose photos these are: the first session of this page load, as signing in or out loads it anew
+let owner: string | null = null
+// Not known at the start for lack of network: nothing was stored so far, and from now on it is
+const asOwner = <T>(go: () => Promise<T>) => asUser(createClient(), owner, () => { if (!owner) void wakePhotos(); return go() })
+
+// A page that is closing has no time to ask whose session it is: the server refuses another one's photo
+const send = (req: SaveRequest, keepalive: boolean): Promise<Saved> => (keepalive ? put(req, true) : asOwner(() => put(req, false)))
+async function put(req: SaveRequest, keepalive: boolean): Promise<Saved> {
   const out = await call<{ at: string; line_id?: string; path?: string }>('/api/receipts/data', req, keepalive)
   if (out.ok) return { at: out.body.at, ...(out.body.path ? { path: out.body.path } : {}), ...(out.body.line_id ? { lineId: out.body.line_id } : {}) }
   if (out.code === 'entry_changed') return { current: (out.current ?? null) as ReceiptEntry | null }
@@ -88,18 +96,24 @@ export const photos = createSaves({
   // One the browser can't show goes up as it is: it is entered by hand then
   prepare: file => within(uprightPhoto(file).then(async blob => blob ?? (await prepareReceiptFile(file)).file), DRAW_MS, file),
   hash: sha256Hex,
-  upload: (path, blob) => within(uploadPhoto(createClient(), path, blob), UPLOAD_MS, 'offline' as const),
+  upload: (path, blob) => asOwner(() => within(uploadPhoto(createClient(), path, blob), UPLOAD_MS, 'offline' as const)),
   send,
-  discard: async (path): Promise<Sent> => {
+  discard: path => asOwner(async (): Promise<Sent> => {
     const out = await call('/api/bank-lines/drop', { path, discard: true })
     return out.ok ? 'ok' : out.failed
-  },
-  // The same photo again stays a second receipt: its form is open, and knows nothing of the first one's entry
-  twin: () => false,
+  }),
+  open: openPhotoStore,
+  listedAs: sha256 => listed.get(sha256) ?? null,
+  twin: (path, as) => twin.current?.(path, as) ?? true,
   wait: pause,
   uploaded: path => { if (hasReader) queue.ask(path) },
   changed,
 })
+
+// The server's photos by their bytes, as last listed
+let listed = new Map<string, string>()
+/** Said by the page whose form may be open: whether the photo just added may go on as `as`, the same one. */
+export const twin: { current: ((path: string, as: string) => boolean) | null } = { current: null }
 
 // Without a reader nothing is asked; until the list came, it is taken to be there
 let hasReader = true
@@ -124,13 +138,26 @@ export const reads = {
 
 // ─── The page's other requests ──────────────────────────────────────────────────
 
-export const session = () => signedIn(createClient()).catch((): 'offline' => 'offline')
+let waking: Promise<'ok' | 'auth' | 'offline'> | null = null
+/** What this phone still has goes up: as a page of Mado opens, and back on it (on-return.ts), online or signed in. */
+export function wakePhotos(): Promise<'ok' | 'auth' | 'offline'> {
+  return waking ??= (async () => {
+    const s = await sessionUser(createClient()).catch(() => 'offline' as const)
+    if (typeof s !== 'object') return s
+    if (owner && owner !== s.user) return 'auth'
+    if (owner) photos.wake()
+    else await photos.start(owner = s.user)
+    for (const l of photos.view()) reads.wake(l.path)
+    return 'ok' as const
+  })().finally(() => { waking = null })
+}
 
 export async function listInbox(): Promise<Inbox | Failed> {
   const expected = photos.expected()
   const out = await call<Inbox>('/api/receipts')
   if (!out.ok) return out.failed
   hasReader = out.body.reader
+  listed = new Map(out.body.items.flatMap(i => (i.sha256 ? [[i.sha256, i.path] as const] : [])))
   photos.listed(expected, out.body.items.map(i => i.path))
   return out.body
 }

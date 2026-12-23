@@ -13,7 +13,7 @@ import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
 import type { ListRow } from '@/lib/expenses/receipt-list'
-import { isKept } from './page-items'
+import { isKept, stored } from './page-items'
 import ReceiptSheet from './ReceiptSheet'
 import { attach, matchReceipts, photos } from './requests'
 import { isFailed, type LocalPhoto } from './saves'
@@ -67,10 +67,11 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   function row(r: ListRow) {
     const l = photos.find(r.path)
     const name = receiptLine(r.item, l?.unsent?.entry ?? null, lang) || taken(r.takenAt)
-    const error = r.item ? null : uploadError(l)
-    const note = error ?? (r.hint === 'load_failed' ? t('receipts.loadFailed') : r.hint ? t(`receipts.hint.${r.hint}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
-    const spins = r.state === 'uploading' || r.state === 'reading'
-    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : r.hint || r.state === 'unread' ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
+    const here = l && (r.local === 'stored' || r.local === 'uploading') ? stored(l) : null
+    const error = r.item || here ? null : uploadError(l)
+    const note = error ?? (r.hint === 'load_failed' ? t('receipts.loadFailed') : r.hint ? t(`receipts.hint.${r.hint}`) : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
+    const spins = r.local !== 'stored' && (r.state === 'uploading' || r.state === 'reading')
+    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : r.hint || (r.state === 'unread' && !here) ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
     const text = (
       <span className="min-w-0 flex-1">
         <span className="block break-words font-medium">{name}</span>
@@ -123,7 +124,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
             <input type="file" accept="image/jpeg,image/png" className="sr-only" onChange={e => { take(e.target.files); e.target.value = '' }} />
           </label>
         )}
-        <p className={QUIET}>{t('receipts.keep')}</p>
+        {photos.storage() === 'none' && <p className={QUIET}>{t('receipts.keep')}</p>}
       </div>
 
       {data && !data.switch_from && (
@@ -141,7 +142,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
       {section(t('receipts.check'), [...gone.map(goneRow), ...groups.check.map(row)])}
       {section(t('receipts.waiting'), groups.waiting.map(row))}
 
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('receipts.privacy')}</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('receipts.privacy')} {t('receipts.privacyPhone')}</p>
 
       {form && <ReceiptSheet {...form} key={form.key} />}
     </div>

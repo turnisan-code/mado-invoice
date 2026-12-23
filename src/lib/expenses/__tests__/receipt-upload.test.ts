@@ -4,7 +4,7 @@ import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js'
-import { sha256Hex, uploadPhoto } from '../receipt-upload'
+import { asUser, sha256Hex, uploadPhoto } from '../receipt-upload'
 
 const PATH = 'inbox/0000aaaa0000aaaa-foto-karte.jpg'
 const JPEG = new Blob([new Uint8Array(10)], { type: 'image/jpeg' })
@@ -61,6 +61,22 @@ describe('uploadPhoto', () => {
   test('anything else is said, never thrown', async () => {
     assert.deepEqual(await uploadPhoto(client({ upload: { name: 'StorageApiError', message: 'zu groß', statusCode: '413' } }).c, PATH, JPEG), { error: 'zu groß' })
     assert.deepEqual(await uploadPhoto(client({ throws: true }).c, PATH, JPEG), { error: 'kaputt' })
+  })
+})
+
+describe('asUser', () => {
+  const auth = (user: string | null, error: unknown = null) => ({ auth: { getSession: async () => ({ data: { session: user && { user: { id: user } } }, error }) } }) as unknown as Client
+  const run = async (session: Client, user: string | null) => { let went = false; const out = await asUser(session, user, async () => { went = true; return 'ok' }); return [out, went] }
+  test('another account is signed in by now: auth, and nothing goes', async () => {
+    assert.deepEqual(await run(auth('a'), 'a'), ['ok', true])
+    assert.deepEqual(await run(auth('b'), 'a'), ['auth', false])
+  })
+  test('whose it is was not known yet: it was taken in this session, and goes', async () => {
+    assert.deepEqual(await run(auth('a'), null), ['ok', true])
+  })
+  test('signed out, or no network to renew the session: said as that, and nothing goes', async () => {
+    assert.deepEqual(await run(auth(null), 'a'), ['auth', false])
+    assert.deepEqual(await run(auth(null, new AuthRetryableFetchError('Failed to fetch', 0)), 'a'), ['offline', false])
   })
 })
 

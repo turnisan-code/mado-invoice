@@ -1,7 +1,7 @@
-// What „Belege“ says of an entry only this device has (components/receipts/page-items.ts). Made-up receipts.
+// What „Belege“ says of what only this device has (components/receipts/page-items.ts). Made-up receipts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isChanged, isKept, pageItems } from '@/components/receipts/page-items'
+import { isChanged, isKept, pageItems, stored } from '@/components/receipts/page-items'
 import type { LocalPhoto, NotSaved } from '@/components/receipts/saves'
 import type { EntryBody } from '../receipt-form'
 
@@ -34,8 +34,35 @@ describe('an entry only this device has', () => {
   })
   test('any other failure leaves it in the list', () => {
     for (const failed of ['busy', 'skipped', 'offline', 'auth', { error: 'x' }] satisfies NotSaved[]) {
-      const { list, gone } = items(photo({ unsent: PASST, sending: PASST, failed }))
+      const { list, gone } = items(photo({ unsent: PASST, sending: PASST, failed, safe: false }))
       assert.deepEqual([list.length, gone.length], [1, 0], JSON.stringify(failed))
     }
+  })
+})
+
+describe('a photo or an entry stored on the phone', () => {
+  const UP = { unsent: PASST, sending: PASST }
+  const said = (o: Partial<LocalPhoto>) => { const l = photo(o); const { list: [row] } = items(l); return [stored(l), row.local, row.changed] }
+  test('a photo on its way up, waiting for network or for signing in: said as that, and no failure', () => {
+    assert.deepEqual(said({ upload: 'running' }), ['storedUp', 'uploading', false])
+    assert.deepEqual(said({ upload: 'offline' }), ['stored', 'stored', false])
+    assert.deepEqual(said({ upload: 'auth' }), ['storedAuth', 'stored', false])
+  })
+  test('the same, but not stored: a failure', () => {
+    assert.deepEqual(said({ upload: 'running', safe: false }), [null, 'uploading', false])
+    for (const upload of ['offline', 'auth'] as const) assert.deepEqual(said({ upload, safe: false }), [null, 'failed', false])
+  })
+  test('stored, and refused by the server: only the owner can settle it', () => {
+    assert.deepEqual(said({ upload: { error: 'zu groß' } }), [null, 'failed', false])
+    for (const failed of ['busy', 'skipped', { current: null }, { error: 'x' }] satisfies NotSaved[]) assert.deepEqual(said({ ...UP, failed }), [null, null, true])
+  })
+  test('its photo is there and the entry waits: not „Änderung nicht übernommen“', () => {
+    assert.deepEqual(said({ ...UP, failed: 'offline' }), ['stored', 'stored', false])
+    assert.deepEqual(said({ ...UP, failed: 'auth' }), ['storedAuth', 'stored', false])
+    assert.deepEqual(said({ ...UP, failed: 'offline', safe: false }), [null, null, true])
+  })
+  test('beside it a change that only „Passt“ sends: both are said', () => {
+    assert.deepEqual(said({ unsent: CHANGE, sending: PASST, failed: 'offline' }), ['stored', 'stored', true])
+    assert.deepEqual(said({ unsent: CHANGE }), [null, null, true])
   })
 })

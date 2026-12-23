@@ -156,7 +156,49 @@ describe('ReceiptsPage', () => {
   test('an upload or a photo being drawn that never ends does not hold up the next one', () => {
     const requests = read('requests.ts')
     assert.match(requests, /prepare: file => within\([\s\S]*?, DRAW_MS, file\)/)
-    assert.match(requests, /upload: \(path, blob\) => within\([\s\S]*?, UPLOAD_MS, 'offline' as const\)/)
+    assert.match(requests, /upload: \(path, blob\) => asOwner\(\(\) => within\([\s\S]*?, UPLOAD_MS, 'offline' as const\)/)
+  })
+  test('typed text is stored a moment after the last key, as it is by then: „Passt“ may have come in between', () => {
+    assert.match(hook, /setTimeout\(\(\) => typed\.current\(\), TYPED_MS\)/)
+    assert.match(hook, /typed\.current = jot/)
+  })
+  test('putting the form away stores it first: a page that ends may get no further', () => {
+    const away = hook.slice(hook.indexOf('function away('), hook.indexOf('const jot = '))
+    const [jot, save, keep] = ['photos.jot(', 'photos.save(', 'photos.keep('].map(c => away.indexOf(c))
+    assert.ok(jot > 0 && jot < save && jot < keep)
+  })
+  test('„Passt“ waits for the server, then for the phone’s word, and never says more than is true', () => {
+    assert.match(hook, /photos\.stored\(now\)\.then\(ok => \{ if \(ok\) done\('stored'\) \}\), PATIENCE_MS\)/)
+    assert.match(hook, /\(\(out === 'offline' \|\| out === 'auth'\) && l\?\.safe\)/)
+    // What comes later is still said
+    assert.match(hook, /if \(out === 'stored'\) void saving\.then\(heard\)/)
+    assert.match(hook, /if \(typeof out === 'object' && 'current' in out\) toast\.error\(t\('receipts\.conflict\.title'\)/)
+    const sheet = read('ReceiptSheet.tsx')
+    assert.match(sheet, /there && !here \? 'font-medium text-green-700/)
+    assert.match(sheet, /: here \? t\(`receipts\.\$\{here\}`\) : saved \? t\('receipts\.form\.saved'\)/)
+  })
+  test('the list does not wait for the session, as renewing it can take its time', () => {
+    const effect = hook.slice(hook.indexOf('const wake = '), hook.indexOf('const expired = '))
+    assert.match(effect, /void wake\(\)\.then\([\s\S]*?\}\)\s+void load\(true\)\s+\}\s+start\(\)/)
+    assert.match(effect, /onReturn\(\(\) => \{ void wake\(\); void load\(\) \}\)/)
+  })
+  test('an entry of an earlier visit: the list is asked for once more, so „Foto nicht mehr da“ is there at the start', () => {
+    assert.match(hook, /photos\.view\(\)\.some\(l => l\.upload === 'ok' && l\.unsent\)\) void load\(true\)/)
+  })
+  test('the same photo again: no form with something typed in it gives way', () => {
+    assert.match(hook, /if \(mine && shown\.current\?\.form\.dirty\) return false/)
+    assert.match(hook, /twin\.current = twice; return \(\) => \{ twin\.current = null \}/)
+  })
+  test('„Beleg behalten“ stands there only where the phone can’t store', () => {
+    assert.match(page, /\{photos\.storage\(\) === 'none' && <p [^>]*>\{t\('receipts\.keep'\)\}<\/p>\}/)
+    assert.match(page, /t\('receipts\.privacy'\)\} \{t\('receipts\.privacyPhone'\)/)
+  })
+  test('nothing goes up in another account’s session; waking is asked for once at a time, and again after a failure', () => {
+    const requests = read('requests.ts')
+    assert.match(requests, /const send = [^\n]*\(keepalive \? put\(req, true\) : asOwner\(\(\) => put\(req, false\)\)\)/)
+    assert.match(requests, /discard: path => asOwner\(/)
+    assert.match(requests, /if \(owner && owner !== s\.user\) return 'auth'/)
+    assert.match(requests, /return waking \?\?= [\s\S]*?\.finally\(\(\) => \{ waking = null \}\)/)
   })
   test('the photo missing on the phone is said in words, never as a code', () => {
     assert.match(hook, /error === LOST\.error \? t\('receipts\.lost'\)/)
@@ -183,5 +225,33 @@ describe('ReceiptSheet', () => {
   })
   test('no line is chosen while a change is only on this device', () => {
     assert.equal(count(sheet, 'disabled={busy || changed}'), 2)
+  })
+})
+
+describe('what waits on the phone', () => {
+  const store = readFileSync(join(import.meta.dirname, '..', 'photo-store.ts'), 'utf8').replace(/^\s*\/\/.*$/gm, '')
+  test('stored means on the disk: a step is done when its transaction is, and that one is strict', () => {
+    assert.match(store, /\{ durability: 'strict' \}/)
+    assert.match(store, /tx\.oncomplete = \(\) => ok\(out\)/)
+    assert.equal(count(store, 'ok(out)'), 1)
+  })
+  test('an open form’s words are written without waiting for an answer: the page may be ending', () => {
+    assert.match(store, /jots\.put\(jot\); jots\.transaction\.commit\?\.\(\)/)
+  })
+  test('a store that stays silent holds up nothing for good', () => {
+    assert.match(store, /await limit\(open\(\), OPEN_MS\)/)
+    assert.match(store, /\}\), STEP_MS\)/)
+  })
+  test('it goes up on every page of Mado; its code comes only when something waits, never for a desktop’s dashboard', () => {
+    const waiting = read('PhotosWaiting.tsx').replace(/^\s*\/\/.*$/gm, '')
+    assert.match(waiting, /if \(path === '\/dashboard' && window\.matchMedia\('\(min-width: 48rem\)'\)\.matches\) return/)
+    assert.match(waiting, /if \(!waits\(\)\) return\s+import\('\.\/requests'\)\.then\(m => \{ m\.speak\(t\); return m\.wakePhotos\(\) \}\)/)
+    assert.doesNotMatch(waiting, /from '\.\/(?:requests|saves|useReceipts)'/)
+    assert.match(readFileSync(join(import.meta.dirname, '..', '..', '..', 'app', '(app)', 'layout.tsx'), 'utf8'), /<PhotosWaiting \/>/)
+  })
+  test('renewing the session has a limit, and no other request gets it', () => {
+    const client = readFileSync(join(import.meta.dirname, '..', '..', 'supabase', 'client.ts'), 'utf8')
+    assert.match(client, /String\(input\)\.includes\('\/auth\/v1\/token\?grant_type=refresh_token'\) \? \{ \.\.\.init, signal: AbortSignal\.timeout\(RENEW_MS\) \} : init\)/)
+    assert.match(client, /global: \{ fetch: limited \}/)
   })
 })

@@ -217,6 +217,17 @@ describe('a photo on the phone', () => {
     for (const p of ['P', 'Q']) { d.saves.add(p, new File([], 'IMG.jpg', { type: 'image/jpeg' }), T(1)); await some() }
     assert.deepEqual([d.log, d.saves.view().map(l => [l.path, l.upload, l.safe])], [[], [['P', { error: 'lost' }, false], ['Q', { error: 'lost' }, false]]])
   })
+  test('storage that gives no answer: asked once, not at each step; again when Mado wakes', async () => {
+    let asked = 0
+    const never = async () => { asked++; throw new Error('timeout') }
+    let opened = 0
+    const d = phone(new Map(), { open: async () => { opened++; return { all: async () => ({ records: [], jots: [] }), jot: never, unjot: never, get: never, update: never } } })
+    await d.saves.start('a')
+    d.saves.add('P', file(1), T(1)); await some(); await some()
+    assert.deepEqual([asked, d.log, d.saves.storage(), opened], [1, ['prepare', 'upload P'], 'none', 1])
+    d.saves.wake(); await some()
+    assert.equal(opened, 2)
+  })
   test('its bytes can’t be read just now: said as that, and tried again on waking', async () => {
     let read = false
     const disk: Disk = new Map([['P', { record: rec({}), bytes: bytes(1) }]])
@@ -262,6 +273,15 @@ describe('an entry on the phone', () => {
     await d.saves.save('P', NOTE('', 'Anna', false).entry, { base: null }); await some()
     const l = d.saves.find('P')!
     assert.deepEqual([l.failed, l.sending, l.unsent?.entry.with, l.unsent?.base, l.saved?.with], [null, null, 'Anna', T(2), 'Anna Muster'])
+  })
+  test('replaced and sent by another tab: the one still behind does not bring it back', async () => {
+    const d = phone(new Map(), { send: async () => 'offline' })
+    await d.saves.start('a')
+    await d.saves.save('P', NOTE('', 'Anna', false).entry, { base: null }); await some()
+    const { record } = d.disk.get('P')!
+    d.disk.set('P', { record: { ...record, send: null, past: [record.send!.id], saved: { ...NOTE('', 'Anna Muster', true).entry, at: T(2) } }, bytes: null })
+    d.saves.keep('P', NOTE('', 'Anna, Max', false).entry, T(2)); await some()
+    assert.deepEqual([d.disk.get('P')!.record.send, d.disk.get('P')!.record.kept?.entry.with, d.saves.find('P')!.sending], [null, 'Anna, Max', null])
   })
   test('signed out: of three entries that wait one is asked for, and all three stay', async () => {
     const disk: Disk = new Map(['P', 'Q', 'R'].map(k => [k, { record: rec({ key: k, path: k, photo: 'sent', send: NOTE(`n${k}`, k, true) }), bytes: null }]))

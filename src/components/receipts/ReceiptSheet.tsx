@@ -14,6 +14,7 @@ import { CANT_TAKE, type MatchAnswer } from '@/lib/expenses/photo-match'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
 import type { FormState } from '@/lib/expenses/receipt-form'
 import type { RowHint } from '@/lib/expenses/receipt-list'
+import { stored } from './page-items'
 import ReceiptForm from './ReceiptForm'
 import { loadAccounts } from './requests'
 import type { LocalPhoto } from './saves'
@@ -77,6 +78,7 @@ export default function ReceiptSheet({
 
   const saved = local ? local.upload === 'ok' : !!item
   const there = saved && !local?.gone
+  const here = local && stored(local)
   const blob = local?.blob ?? null
   const known = (ids: readonly string[]) => ids.filter(id => lines[id])
   const full = FULL.includes(hint) ? known(lineIds) : null
@@ -101,8 +103,8 @@ export default function ReceiptSheet({
         )}
       </div>
 
-      <h3 ref={heading} tabIndex={-1} className={`text-sm outline-none ${saved && !local?.gone ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
-        {item?.line ? t('receipts.state.attached', { line: item.line.label }) : local?.gone ? t('receipts.gone') : saved ? t('receipts.form.saved') : t('receipts.keep')}
+      <h3 ref={heading} tabIndex={-1} className={`text-sm outline-none ${there && !here ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
+        {item?.line ? t('receipts.state.attached', { line: item.line.label }) : local?.gone ? t('receipts.gone') : here ? t(`receipts.${here}`) : saved ? t('receipts.form.saved') : t('receipts.keep')}
       </h3>
       {failed && (
         <div className="space-y-2">
@@ -152,7 +154,7 @@ export default function ReceiptSheet({
       <div hidden={asking || !!conflict}>
         <ReceiptForm
           kind="card" submitLabel={t('receipts.form.ok')} state={form} onChange={onForm} item={item} reading={reading} busy={busy}
-          waitingFor={saved ? undefined : failed ? '' : t('receipts.state.uploading')} notRead={notRead ?? undefined}
+          waitingFor={saved ? undefined : failed || here === 'stored' || here === 'storedAuth' ? '' : t('receipts.state.uploading')} notRead={notRead ?? undefined}
           loadAccounts={loadAccounts} onSubmit={onSubmit} onLater={onClose} onDiscard={() => setAsking(true)} onUndo={onUndo} onReadAgain={onReadAgain}
         />
       </div>

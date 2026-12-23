@@ -542,9 +542,10 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
   - **„Belege“ (`/receipts`) takes a card receipt as you pay.**
-    - „Foto hinzufügen“ uploads a photo, taken now or before, and Claude reads it. Keep the paper
-      until „Gespeichert ✓“: until then the photo is only in this browser tab. If the upload fails,
-      the page says why and „Erneut versuchen“ sends the same photo again, never a second one.
+    - „Foto hinzufügen“ uploads a photo, taken now or before, and Claude reads it. Until it is up,
+      the phone keeps it and says so („Am Handy gesichert — wartet auf Netz“). If an upload is
+      refused, the page says why and „Erneut versuchen“ sends the same photo again, never a second
+      one. A photo that is there already is not added twice.
     - Enter „Mit wem?“, check the amounts and tap „Passt“; also before the photo is read: it
       then says „Beträge prüfen“, since you haven't seen them. „Später“, „‹ Belege“ or leaving the page keeps
       what you typed as a draft. While a value is missing or can't be, „Passt“ is grey and it says
@@ -559,8 +560,13 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       „Zeile wählen“ stays.
     - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
       nicht übernommen“. If another device changed it too, you choose which one counts.
-    - Signed out or offline, nothing is dropped: it is sent once you are back, as long as the tab is
-      open. The browser asks before closing a tab that still has something to send.
+    - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone
+      until the server has them, also when Mado is closed. They go up by themselves once Mado is open
+      on any page, online and signed in to the same account. Opening Mado itself needs network.
+    - Where the phone can't store them, it says „Beleg behalten, bis „Gespeichert ✓“ steht“ and the
+      browser asks before closing a tab that still has something to send. A private window forgets
+      them when it is closed, and Mado can't tell that it is one. In a tab, Safari may delete them
+      after 7 days of use without a visit to Mado; not so for Mado on the Home Screen.
     - „Verwerfen“ asks first, since it deletes the photo and what you entered.
   - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
     guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.

@@ -3800,6 +3800,10 @@ export const de = {
   // „Belege“: card receipts photographed on the phone (components/receipts)
   receipts: {
     add: 'Foto hinzufügen',
+    stored: 'Am Handy gesichert — wartet auf Netz',
+    storedUp: 'Am Handy gesichert — wird hochgeladen',
+    storedAuth: 'Am Handy gesichert — wartet auf Anmeldung',
+    twice: 'Dieses Foto ist schon da',
     lost: 'Letztes Foto fehlt — bitte nochmals aufnehmen',
     keep: 'Beleg behalten, bis „Gespeichert ✓“ steht',
     signIn: 'Neu anmelden',
@@ -3812,6 +3816,7 @@ export const de = {
     loadFailed: 'Gerade nicht lesbar — Seite neu laden',
     discardAsk: 'Foto und Daten löschen?',
     privacy: 'Claude (Anthropic) liest die Fotos. Buchen schickt Foto, Namen und Beträge an Bookamat.',
+    privacyPhone: 'Bis zum Hochladen liegt das Foto nur am Handy.',
     notSaved: {
       booked: 'Schon gebucht — bitte in Bookamat ändern',
       busy: 'Wird gerade gebucht — gleich nochmals',

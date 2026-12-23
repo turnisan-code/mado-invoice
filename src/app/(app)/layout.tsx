@@ -7,6 +7,7 @@ import { isGoogleExpired } from '@/lib/public-settings'
 import Sidebar from '@/components/layout/Sidebar'
 import MobileHeader from '@/components/layout/MobileHeader'
 import PageTransition from '@/components/layout/PageTransition'
+import PhotosWaiting from '@/components/receipts/PhotosWaiting'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -26,6 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // clip keeps wide content from panning the page sideways without creating a scroll container.
   return (
     <div className="flex min-h-dvh pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] bg-neutral-50 dark:bg-neutral-950">
+      <PhotosWaiting />
       <Sidebar />
       <div className="flex-1 flex flex-col min-w-0">
         <MobileHeader />

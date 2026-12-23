@@ -15,10 +15,25 @@ const isThere = (e: StorageFailure) => e.statusCode === '409' || e.status === 40
 const signedOut = (e: StorageFailure) => e.statusCode === '401' || e.status === 401 || /\bjwt\b/i.test(e.message)
 
 /** Whether the owner is signed in on this device. One that could not be renewed for lack of network is 'offline', not 'auth'. */
-export async function signedIn(client: Pick<SupabaseClient, 'auth'>): Promise<'ok' | 'auth' | 'offline'> {
+async function signedIn(client: Pick<SupabaseClient, 'auth'>): Promise<'ok' | 'auth' | 'offline'> {
   if (navigator.onLine === false) return 'offline'
   const { data, error } = await client.auth.getSession()
   return data.session ? 'ok' : isAuthRetryableFetchError(error) ? 'offline' : 'auth'
+}
+
+/**
+ * `go` only in the session of the account the photo was taken under: another one's never gets it. null:
+ * not known yet, so it was taken in this very session.
+ */
+export async function asUser<T>(client: Pick<SupabaseClient, 'auth'>, user: string | null, go: () => Promise<T>): Promise<T | 'auth' | 'offline'> {
+  const session = await sessionUser(client)
+  return typeof session !== 'object' ? session : session.user === (user ?? session.user) ? go() : 'auth'
+}
+
+/** Whose session this device has: known without network too, as long as it need not be renewed. */
+export async function sessionUser(client: Pick<SupabaseClient, 'auth'>): Promise<{ user: string } | 'auth' | 'offline'> {
+  const { data, error } = await client.auth.getSession()
+  return data.session ? { user: data.session.user.id } : isAuthRetryableFetchError(error) ? 'offline' : 'auth'
 }
 
 /**

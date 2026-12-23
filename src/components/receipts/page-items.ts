@@ -13,10 +13,20 @@ export type Reading = ReturnType<ReadQueue['state']>
 
 export const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line
 
+/**
+ * What this phone has stored and brings up by itself, by its text's key. null: nothing, or it is not
+ * stored, or only the owner can settle it.
+ */
+export function stored(l: LocalPhoto): 'storedUp' | 'stored' | 'storedAuth' | null {
+  if (!l.safe) return null
+  const of = (s: unknown) => (s === 'offline' ? 'stored' : s === 'auth' ? 'storedAuth' : null)
+  if (l.upload !== 'ok') return l.upload === 'running' ? 'storedUp' : of(l.upload)
+  return !l.sending || l.saving ? null : l.failed ? of(l.failed) : 'storedUp'
+}
 /** A change only „Passt“ sends, beside what goes by itself. */
 export const isKept = (l: LocalPhoto): boolean => !!l.unsent && l.unsent.entry !== l.sending?.entry
-/** An entry of the owner's that is not saved: „Änderung nicht übernommen“. */
-export const isChanged = (l: LocalPhoto): boolean => !!l.unsent && (isKept(l) || !l.saving)
+/** An entry of the owner's that does not count, and won't by itself: „Änderung nicht übernommen“. */
+export const isChanged = (l: LocalPhoto): boolean => !!l.unsent && (isKept(l) || (!l.saving && !stored(l)))
 
 // The entry saved last: the list can have been asked for before it
 function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
@@ -46,7 +56,7 @@ export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPh
     const never = neverRead(item)
     return {
       path: p.path, item, takenAt: p.added,
-      local: r === 'waiting' || r === 'reading' ? 'reading' : never && r ? 'failed' : null,
+      local: r === 'waiting' || r === 'reading' ? 'reading' : l && stored(l) ? 'stored' : never && r ? 'failed' : null,
       changed: !!l && isChanged(l) && !p.load_failed,
     }
   }
@@ -55,7 +65,7 @@ export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPh
   for (const l of local) {
     if (l.gone || l.failed === 'booked' || !l.takenAt || listed.has(l.path)) continue
     if (l.upload === 'ok') list.push(row({ path: l.path, name: inboxName(l.path), added: l.takenAt, sha256: l.sha256, read: null, photo: null, unread: null, data: null, chips: [] }))
-    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : 'failed', changed: false })
+    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : stored(l) ? 'stored' : 'failed', changed: false })
   }
   return { list, gone: local.filter(l => (l.gone || l.failed === 'booked') && !!l.unsent) }
 }

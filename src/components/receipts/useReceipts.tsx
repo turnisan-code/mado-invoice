@@ -5,7 +5,7 @@
 // „Passt“, „Später“ or „Verwerfen“. Matching photos with the statement stays in ReceiptsPage.tsx.
 //
 // What was entered is never dropped: closing the form, putting the phone away or leaving the page saves
-// a draft, and what could not be saved stays in this tab (saves.ts) and is said.
+// a draft, and what could not be saved stays on this device (saves.ts) and is said.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { reasonText } from '@/components/bank/drop-text'
@@ -19,9 +19,10 @@ import { putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, ty
 import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
-import { isChanged, isKept, neverRead, pageItems } from './page-items'
+import { onReturn } from './on-return'
+import { isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
-import { device, listInbox, photos, reads, session, speak, type Inbox } from './requests'
+import { device, listInbox, photos, reads, speak, twin, wakePhotos, type Inbox } from './requests'
 import { isDone, isFailed, LOST, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
@@ -35,6 +36,8 @@ type Sheet = {
 // The moment a form opens or its reading arrives: read once each, though the second is during a render,
 // where the lint rule allows no `Date.now()`
 const clock = () => Date.now()
+// Typed, and stored a moment after. „Passt“ waits so long for the server before the phone's word is enough
+const TYPED_MS = 500, PATIENCE_MS = 4_000
 
 export interface ReceiptsOptions {
   owner: ExpenseOwner
@@ -96,24 +99,18 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   useEffect(() => { speak(t) }, [t])
   useEffect(() => {
     alive.current = true
-    const wake = (first = false) => {
-      void session().then(s => {
-        if (!alive.current || s === 'offline') return
-        setSignedOut(s === 'auth')
-        if (s === 'ok') photos.wake()
+    // Side by side with the list: that comes also while renewing the session takes its time
+    const wake = () => wakePhotos().then(s => { if (alive.current && s !== 'offline') setSignedOut(s === 'auth') })
+    const start = () => {
+      void wake().then(() => {
+        // An entry of an earlier visit: only a list asked for from now on says whether its photo is still there
+        if (alive.current && photos.view().some(l => l.upload === 'ok' && l.unsent)) void load(true)
       })
-      void load(first)
+      void load(true)
     }
-    const onVisible = () => { if (document.visibilityState === 'visible') wake() }
-    const onOnline = () => wake()
-    wake(true)
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('online', onOnline)
-    return () => {
-      alive.current = false
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('online', onOnline)
-    }
+    start()
+    const stop = onReturn(() => { void wake(); void load() })
+    return () => { alive.current = false; stop() }
   }, [load])
 
   // A reading that found the session over, as any other request
@@ -162,6 +159,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
   // How a save ended that nobody waits for; what is not saved is said in the list
   const heard = (out: Saved) => {
     if (!alive.current) return
+    if (typeof out === 'object' && 'current' in out) toast.error(t('receipts.conflict.title'), { id: 'receipts' })
     if (out === 'booked') toast.error(t('receipts.notSaved.booked'), { id: 'receipts' })
     if (out === 'auth') setSignedOut(true)
     if (out === 'gone' || (isDone(out) && (out.lineId || out.path))) void load()
@@ -176,14 +174,25 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     if (!sheet || !now || photos.dropped(now)) return
     const { form } = sheet
     const { send, keep } = left
+    // First, and in one go: a page that ends may get no further
+    photos.jot(now, left, form.baseAt)
     if (send) void photos.save(now, send, { base: form.baseAt, sha256: item?.sha256, keepalive }).then(heard)
     else if (keep) photos.keep(now, keep, form.baseAt)
     // Typed back: what goes by itself stays. Nothing typed at all: a change may have come from another tab
     else if (form.dirty) photos.undo(now)
   }
+  const jot = () => { if (sheet && now && (left.send || left.keep || openLocal)) photos.jot(now, left, sheet.form.baseAt) }
   const leave = useRef(away)
+  const typed = useRef(jot)
   const shown = useRef(sheet)
-  useEffect(() => { leave.current = away; shown.current = sheet })
+  useEffect(() => { leave.current = away; typed.current = jot; shown.current = sheet })
+  const opened = sheet?.form
+  useEffect(() => {
+    if (!opened) return
+    // What is there by then, not as of the last key: „Passt“ may have come in between
+    const timer = setTimeout(() => typed.current(), TYPED_MS)
+    return () => clearTimeout(timer)
+  }, [opened])
   useEffect(() => {
     const onHide = () => leave.current(true)
     const onHidden = () => { if (document.visibilityState === 'hidden') onHide() }
@@ -200,9 +209,23 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     if (!sheet || !now) return
     const { path } = sheet
     works(path, true)
-    const out = await photos.save(now, entry, { base, sha256: item?.sha256 })
+    const saving = photos.save(now, entry, { base, sha256: item?.sha256 })
+    const late = new Promise<'stored'>(done => { setTimeout(() => void photos.stored(now).then(ok => { if (ok) done('stored') }), PATIENCE_MS) })
+    const out = await Promise.race([saving, late])
+    if (out === 'stored') void saving.then(heard)
     if (!alive.current) return
     works(path, false)
+    const l = photos.find(path)
+    if (out === 'stored' || ((out === 'offline' || out === 'auth') && l?.safe)) {
+      // It goes up by itself: the phone's word is enough
+      if (out === 'auth') setSignedOut(true)
+      const form = shown.current?.form
+      if (openPath.current === path && (!form || sameEntry(toEntry(form, true), entry))) {
+        close()
+        toast(t(`receipts.${(l && stored(l)) ?? 'storedUp'}`), { id: 'receipts' })
+      }
+      return
+    }
     // The form was closed meanwhile: the list says the rest
     if (openPath.current !== path) return heard(out)
     if (isDone(out)) {
@@ -283,6 +306,20 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     open(path, null)
   }
 
+  // The photo just added is there already: its form gives way to the other's, unless something is typed
+  const twice = (path: string, as: string) => {
+    const mine = openPath.current === path
+    if (mine && shown.current?.form.dirty) return false
+    toast(t('receipts.twice'), { id: 'receipts-twice' })
+    if (mine) {
+      const there = rows.find(r => r.path === as)
+      if (there && !there.item?.line && !there.item?.load_failed) open(as, there.item)
+      else close()
+    }
+    return true
+  }
+  useEffect(() => { twin.current = twice; return () => { twin.current = null } })
+
   // ─── What is shown ───
 
   // A full load, the session is lost; in a tab of its own while this one still has something to send
@@ -302,7 +339,7 @@ export function useReceipts({ owner, attach }: ReceiptsOptions) {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
     reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true))),
     hint: openRow?.hint ?? (changed ? 'changed' : null), changed: !!left.keep,
-    failed: uploadError(openLocal), notRead: notRead(now), signIn,
+    failed: openLocal && stored(openLocal) ? null : uploadError(openLocal), notRead: notRead(now), signIn,
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
     onSubmit: () => void save(toEntry(sheet.form, true), sheet.form.baseAt),
