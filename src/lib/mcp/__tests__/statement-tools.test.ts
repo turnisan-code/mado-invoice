@@ -98,12 +98,42 @@ function aiLine(id: string, o: Partial<BankLine> = {}): BankLine {
 }
 const AI = aiLine(uuid(0xe7))
 
+// Job 2: a restaurant's receipt of 44,00 € the owner prepared on the phone, on its debit
+const GUEST = 'Anna Muster'
+function phoneLine(id: string, debit: number, o: Partial<BankLine> = {}): BankLine {
+  const path = `${id}/hand-0000aaaa-foto.jpg`
+  const at = '2026-06-15T08:00:00Z'
+  const sha256 = 'a'.repeat(64)
+  return bankLine(id, 'Bezahlung Karte MC/000000700|POS 2900 D002 14.06. 20:15|MUSTERWIRT\\\\WIEN\\1020', -debit, {
+    receipt_path: path, receipt_name: 'foto.jpg',
+    receipt_search: {
+      at, chosen: null, check: null, read: null, text: null, note: null, plain_note: null, candidates: [], failed: [], origin: 'hand',
+      hand: {
+        path, sha256, at, via: 'drop', pages: null, text: null, unread: null,
+        read: { amount: 44, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: null, date: '2026-06-14', vatin: null, document_type: 'receipt' },
+        photo: {
+          merchant: 'Musterwirt', country: 'AT', is_restaurant: true, car_cost: null, bill: 40, tip: 4, paid_total: 44, cash_given: null, change: null, payment_words: '',
+          card_slip_only: false, vat_lines: [{ label: 'Speisen', vat_percent: 10, amount_gross: 40 }], vat_unread: false,
+        },
+        data: {
+          v: 1, sha256, not_lines: [], entry: {
+            at, confirmed: true, amounts_seen: true, merchant: 'Musterwirt', date: '2026-06-14', currency: 'EUR', bill: 40, tip: 4, paid: 44,
+            rates: [{ percent: 10, gross: 40, label: 'Speisen' }], with: GUEST, title: '', account: 'Besprechungskosten', ba_amount: 50, ba_tax: 100, rental: false,
+          },
+        },
+      },
+    },
+    ...o,
+  })
+}
+
 const ACCOUNTS: Record<string, unknown[]> = {
   'preferences/costaccounts/?group=2': [
     { id: 11, name: 'Lizenzgebühren', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 12, name: 'Miete und Pacht', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 14, name: 'Internet', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }] },
     { id: 15, name: 'Sozialversicherung', group: '2', purchasetaxaccounts: [{ id: 23, name: 'Keine Vorsteuer' }] },
+    { id: 16, name: 'Besprechungskosten', group: '2', purchasetaxaccounts: [{ id: 21, name: 'Vorsteuer Inland' }, { id: 23, name: 'Keine Vorsteuer' }] },
   ],
   'preferences/costaccounts/?group=1': [
     { id: 32, name: 'Erlöse 20 %', group: '1', purchasetaxaccounts: [{ id: 25, name: 'Umsatzsteuer Inland' }] },
@@ -406,6 +436,42 @@ describe('9d: list_statement_lines pages in (booked_on, id) order, within a bank
     const roomy = await list({ lines: [RENT] }, {}, { deadline: Date.now() + ANALYSIS_MARGIN_MS + 10_000 })
     assert.ok(sent.length > 0)
     assert.equal(roomy.data.lines[0].may_prepare, true)
+  })
+})
+
+describe('Job 2: a receipt prepared on the phone in Claude’s tools', () => {
+  test('its source is the phone, not the owner’s own entries nor Claude; a rule they picked at the line stays theirs', async () => {
+    const ready = phoneLine(uuid(0xf1), 44)
+    const tip = phoneLine(uuid(0xf2), 45)
+    const tied = ['a', 'b'].map(x => rule({ id: `r-${x}`, name: `Wirtshaus ${x}`, match_strings: ['MUSTERWIRT'], cost_account: 'Besprechungskosten' }))
+    const first = await list({ lines: [ready, tip] })
+    const lines = byId(first.data)
+    assert.deepEqual([...lines.values()].map(l => [l.source, l.may_prepare]), [[{ kind: 'phone' }, true], [{ kind: 'phone' }, false]])
+    assert.deepEqual(lines.get(ready.id)!.accounts.map(a => [a.amount, a.cost, a.tax]), [['40.00', 'Besprechungskosten', 'Vorsteuer Inland'], ['4.00', 'Besprechungskosten', 'Keine Vorsteuer']])
+    assert.deepEqual(lines.get(tip.id)!.not_preparable, { code: 'not_ready', reason: 'Am Handy vorbereitet, aber noch zu prüfen: Trinkgeld am Handy 4,00 €, laut Abbuchung 5,00 € — auf „Kontoauszug“ ansehen' })
+    const { data } = await list({ lines: [phoneLine(uuid(0xf3), 44, { review: { rule_id: 'r-b' } }), phoneLine(uuid(0xf4), 44)], rules: tied })
+    assert.deepEqual(data.lines.map(l => l.source), [{ kind: 'rule', name: 'Wirtshaus b', picked_by: 'owner' }, { kind: 'phone' }])
+    // Not prepared, with nothing of the owner's at the line: no source
+    const draft = phoneLine(uuid(0xf5), 44)
+    draft.receipt_search!.hand!.data!.entry!.confirmed = false
+    assert.deepEqual((await list({ lines: [draft] })).data.lines[0].source, { kind: 'none' })
+    // A picked rule that is gone: what the phone fills in is not the owner's own entry
+    assert.deepEqual((await list({ lines: [phoneLine(uuid(0xf6), 44, { review: { rule_id: 'r-gone' } })] })).data.lines[0].source, { kind: 'none' })
+  })
+  test('no answer names the guest; the card the owner approves does', async () => {
+    const ready = phoneLine(uuid(0xf1), 44)
+    const tip = phoneLine(uuid(0xf2), 45)
+    assert.ok(!answerText((await list({ lines: [ready, tip] })).result).includes(GUEST))
+    const { db, run } = await prepare({ lines: [ready, tip] }, [ready.id])
+    assert.ok(!answerText(await run).includes(GUEST))
+    const card = (db.rpcs[0].params.p_preview as { lines: (CardLine & { source: unknown; title: string })[] }).lines[0]
+    assert.deepEqual([card.source, card.title], [{ kind: 'phone' }, `Besprechungskosten - ${GUEST} – Juni 2026`])
+    await assert.rejects((await prepare({ lines: [ready, tip] }, [ready.id, tip.id])).run, (e: unknown) => e instanceof McpToolError && !JSON.stringify([e.message, e]).includes(GUEST))
+  })
+  test('the approval card words it, in both languages', () => {
+    const view = readFileSync(new URL('../../../app/mcp/approve/ActionView.tsx', import.meta.url), 'utf8')
+    assert.match(view, /case 'phone':\n\s+return t\('mcp\.approve\.expenses\.sourcePhone'\)/)
+    assert.deepEqual([makeT('de')('mcp.approve.expenses.sourcePhone'), t('mcp.approve.expenses.sourcePhone')], ['Am Handy vorbereitet', 'Prepared on your phone'])
   })
 })
 

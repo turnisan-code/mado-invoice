@@ -324,6 +324,29 @@ describe('the row of a prepared line', () => {
   })
 })
 
+describe('Claude’s batch', () => {
+  test('a line that is held is refused with what the phone’s receipt lacks, before Claude’s answer', async () => {
+    const refused = async (line: BankLine, world: World = {}) => {
+      const b = await batch(line, world)
+      assert.ok(!b.ok)
+      return [b.code, b.reason]
+    }
+    const said = (hold: string) => ['not_ready', `Am Handy vorbereitet, aber noch zu prüfen: ${hold} — auf „Kontoauszug“ ansehen`]
+    assert.deepEqual(await refused(lineOf(45)), said('Trinkgeld am Handy 4,00 €, laut Abbuchung 5,00 €'))
+    const other = answered(lineOf(18.9, shop(18.9, { account: 'Papierwaren' })))
+    assert.deepEqual(await refused(other), said('Steuerkonto „Papierwaren“ gibt es in Bookamat 2026 nicht — bitte wählen'))
+    // Without a prepared photo: as before
+    assert.equal((await refused(answered(lineOf(18.9, { ...shop(18.9), entry: null }))))[0], 'ai_suggestion')
+  })
+  test('one that is ready names the phone as its source, on a rule’s line too', async () => {
+    for (const world of [{}, { rules: [rule()] }, { rules: TIED }]) {
+      const b = await batch(lineOf(44), world)
+      assert.ok(b.ok)
+      assert.deepEqual([b.preview.source, b.preview.beleg], [{ kind: 'phone' }, { state: 'attached', name: 'foto-karte.jpg', from: 'hand', required: !world.rules || world.rules === TIED }])
+    }
+  })
+})
+
 describe('the photo goes with its booking', () => {
   const DOWN: LoadReceipt = async () => ({ ok: false, reason: 'failed', detail: '503 Service Unavailable' })
   const JPEG: LoadReceipt = async () => ({ ok: true, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), name: 'foto-karte.jpg' })

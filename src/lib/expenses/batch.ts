@@ -58,11 +58,13 @@ export type BatchAmount = {
 
 // Where the booking comes from: a Buchungsregel (`pick`: chosen among several by the owner or by
 // the receipt's invoice address), a fixed rule (an own transfer, a card settlement), Claude's
-// suggestion, or the owner's own fields
+// suggestion, a receipt the owner prepared on the phone (receipt-data.ts), or their own fields at
+// the line
 export type BatchSource =
   | { kind: 'rule'; id: string; name: string; pick?: 'owner' | 'address' }
   | { kind: 'fixed'; reasoning: string }
   | { kind: 'ai'; model: string | null; at: string | null; reasoning: string }
+  | { kind: 'phone' }
   | { kind: 'owner' }
 
 // The line's Beleg: the one the booking attaches (uploaded by hand or from Gmail; `required`: the
@@ -153,7 +155,7 @@ export const dupText = (d: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'total'
  * stored; a Beleg D15 (1) asks for; else the state it shows („Beleg fehlt“, „Regel wählen“,
  * „Prüfen“, „Nicht erkannt“).
  */
-export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net'>): BatchRefusal | null {
+export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net' | 'prepared'>): BatchRefusal | null {
   if (p.ticked) return null
   const { pill } = p
   if (pill === 'booked') return refusal('booked', 'Bereits gebucht', pill)
@@ -162,6 +164,8 @@ export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'p
   if (pill === 'blocked') return refusal('blocked', p.v.madoDocument ?? p.v.gate ?? (p.refund ? refundNote(p.refund) : de('expenses.pill.blocked')), pill)
   if (pill === 'failed') return refusal('duplicate_check_failed', `${LINE_TEXT.checkFailed} (${p.row.duplicate_check_failed ?? '—'})`, pill)
   if ((pill === 'duplicate' || pill === 'possible') && p.dup) return refusal(p.dup.certain ? 'duplicate' : 'possible_duplicate', dupText(p.dup), pill)
+  // Before Claude's answer, which such a line may show too: what is to check is what the phone says
+  if (pill === 'review' && p.prepared?.holds.length) return refusal('not_ready', de('expenses.batch.phoneHold', { hold: p.prepared.holds[0].text }), pill)
   if (aiSuggestionOf(p.row)) return refusal('ai_suggestion', de('expenses.batch.aiSuggestion'), pill)
   const blocking = blockingProblems(p.problems)
   if (pill === 'ready' && blocking.length) return refusal('problems', `Nicht gebucht — ${problemText(blocking)}`, pill)
@@ -274,7 +278,9 @@ export function amountsOf(payload: Pick<BookingPayload, 'amounts'>, lists: Booka
   }))
 }
 
-function sourceOf(row: MatchedTransaction, ai: AiView | null): BatchSource {
+function sourceOf(row: MatchedTransaction, ai: AiView | null, phone: boolean): BatchSource {
+  // Also on a rule's line: the Steuerkonto, rates and title booked are those of the phone
+  if (phone) return { kind: 'phone' }
   if (row.vendor) return { kind: 'rule', id: row.vendor.id, name: row.vendor.name, ...(row.rule_pick ? { pick: row.rule_pick } : {}) }
   const s = row.ai_suggested
   if (s?.source === 'rule') return { kind: 'fixed', reasoning: s.reasoning }
@@ -300,7 +306,7 @@ function previewOf(load: BookingLoad, line: LoadedLine, tx: EasybankTransaction,
     description: payload.description,
     amounts: amountsOf(payload, lists),
     country: normalizeCountry(payload.country), vatin: payload.vatin,
-    source: sourceOf(row, prep.built.ai ?? null), beleg, acknowledged,
+    source: sourceOf(row, prep.built.ai ?? null, prep.built.kind === 'expense' && !!prep.built.prepared && !line.review?.rule_id), beleg, acknowledged,
     notes: prep.problems.filter(p => !p.blocking).map(p => p.message),
   }
 }

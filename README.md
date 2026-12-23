@@ -550,6 +550,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - What you set at the line wins over the phone, and you tick that line yourself. The phone's
       values are read from the photo each time, so they go with it on „Beleg entfernen“.
     - Without a Buchungsregel, it is booked together with its photo or not at all.
+    - Claude may batch such a line once it is „Bereit“: the card in Mado then says „Am Handy
+      vorbereitet“. One that is held is refused with its reason. The chat gets neither the title nor
+      the guest of an open line.
   - **„Belege ablegen“ takes up to 30 PDFs or photos at once.**
     - Each is read and attached to the open debit (from the switch-over date on, no Beleg yet) whose
       Amazon order number („303-1234567-1234567“, also inside „Invoice # DE-…“) or invoice number is
