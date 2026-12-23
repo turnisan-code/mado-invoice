@@ -143,9 +143,9 @@ describe('ReceiptSheet', () => {
     assert.match(sheet, /const back = \(\) => \(asking \? setAsking\(false\) : onClose\(\)\)/)
     assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
   })
-  test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and none to choose', () => {
+  test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and to choose is only what may be meant instead', () => {
     assert.match(sheet, /const FULL: readonly RowHint\[\] = \['booked', 'has_beleg', 'skipped'\]/)
-    assert.match(sheet, /const full = FULL\.includes\(hint\) \? known : null\n\s+const choices = full \? \[\] : known/)
+    assert.match(sheet, /const full = FULL\.includes\(hint\) \? known\(lineIds\) : null\n\s+const choices = known\(full \? near : lineIds\)/)
     assert.match(sheet, /\{full\?\.map\(id => <p [^>]*>\{lines\[id\]\.label\}<\/p>\)\}\s+\{full && <Link href="\/bank"/)
   })
   test('no line is chosen while a change is only on this device', () => {

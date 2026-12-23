@@ -13,7 +13,7 @@ import { BookamatError } from '@/lib/bookamat'
 import { viennaDate, cardDay, cardMoment, realIso } from './booking-dates'
 import { inboxName, isCardPhoto, withSidecars } from './drop-match'
 import { keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
-import { matchPhotos, type MatchAnswer } from './photo-match'
+import { matchPhotos, maybeAnothers, type MatchAnswer } from './photo-match'
 import { entryOf, noDebitYet, receiptFigures, type AccountChip, type InboxPhoto } from './receipt-data'
 import { cardDebits, dropCandidates, type DropDeps } from './receipt-drop'
 import { shaKey } from './receipt-match'
@@ -198,7 +198,8 @@ function withSharedRemovals(photos: readonly InboxPhoto[]): InboxPhoto[] {
  * The photos and the debits from the switch-over date on (photo-match.ts matchPhotos): which belong
  * together, and what to offer for every other photo. For one without any line that should have its
  * debit by now, or that Mado couldn't read: the free debits nearest its day (`near`) — also where the
- * bill says cash, since some print that whatever was used. Nothing is written.
+ * bill says cash, since some print that whatever was used, and beside a debit that can't take it but may
+ * be another shop's. Nothing is written.
  */
 export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expensesFrom: string, opts: { now?: () => number } = {}): Promise<MatchAnswer> {
   const [listed, rows, newest] = await Promise.all([
@@ -213,11 +214,13 @@ export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expe
   const near: MatchAnswer['near'] = {}
   for (const o of open) {
     const p = photos.find(x => x.path === o.path)
-    if ((o.why !== 'none' && o.why !== 'cash') || o.lineIds.length || !p || p.load_failed) continue
+    if (!p || p.load_failed) continue
+    const beside = maybeAnothers(p, o, debits.filter(d => o.lineIds.includes(d.id)))
+    if (!beside && ((o.why !== 'none' && o.why !== 'cash') || o.lineIds.length)) continue
     const entered = entryOf(p)?.date ?? p.read?.date ?? null
     const date = realIso(entered) ? entered : null
     const about = date ?? (p.photo || !p.added || Number.isNaN(Date.parse(p.added)) ? null : viennaDate(new Date(p.added)))
-    if (!about || (p.photo && !noDebitYet(date, newest))) continue
+    if (!about || (!beside && p.photo && !noDebitYet(date, newest))) continue
     near[o.path] = [...free].sort((a, b) => Math.abs(a.day - dayNo(about)) - Math.abs(b.day - dayNo(about)) || (a.id < b.id ? -1 : 1)).slice(0, NEAR).map(d => d.id)
   }
 

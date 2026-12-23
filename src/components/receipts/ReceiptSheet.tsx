@@ -28,6 +28,7 @@ export interface ReceiptSheetProps {
   busy: boolean
   hint: RowHint
   lineIds: readonly string[]
+  near: readonly string[]         // to choose beside a line that can't take it
   lines: MatchAnswer['lines']
   // A change to a confirmed entry that only „Passt“ sends: a line chosen now would leave without it
   changed: boolean
@@ -61,7 +62,7 @@ const covered = () => {
 }
 
 export default function ReceiptSheet({
-  path, form, onForm, item, local, reading, busy, hint, lineIds, lines, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
+  path, form, onForm, item, local, reading, busy, hint, lineIds, near, lines, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
 }: ReceiptSheetProps) {
   const { t } = useT()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -77,9 +78,9 @@ export default function ReceiptSheet({
   const saved = local ? local.upload === 'ok' : !!item
   const there = saved && !local?.gone
   const blob = local?.blob ?? null
-  const known = lineIds.filter(id => lines[id])
-  const full = FULL.includes(hint) ? known : null
-  const choices = full ? [] : known
+  const known = (ids: readonly string[]) => ids.filter(id => lines[id])
+  const full = FULL.includes(hint) ? known(lineIds) : null
+  const choices = known(full ? near : lineIds)
   const back = () => (asking ? setAsking(false) : onClose())
 
   return (

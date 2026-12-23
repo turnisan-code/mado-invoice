@@ -210,6 +210,8 @@ describe('what is never attached, and why', () => {
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked' })]), ['a booked: l1'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'pending' })]), ['a booked: l1'])
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked' }), debit('l2', 44)]), ['a several: l2'])
+    // Taken off it before: that debit is not its own, whatever became of it
+    for (const state of ['has_receipt', 'skipped', 'booked'] as const) assert.deepEqual(said([photo('a', { not_lines: ['l1'] })], [debit('l1', 44, { state })]), ['a none: '], state)
     // A booked one with its Beleg is no rival
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked', beleg: true }), debit('l2', 44)]), ['a→l2 card'])
   })

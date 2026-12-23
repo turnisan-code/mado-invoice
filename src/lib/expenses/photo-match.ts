@@ -16,8 +16,8 @@ import { isForeignCurrency, vatOrigin } from './vat-origin'
 
 // Why a photo is left to the owner, in the order it is asked
 export type OpenWhy = 'booked' | 'has_beleg' | 'skipped' | 'several' | 'cash' | 'removed' | 'no_stamp' | 'none'
-// What /api/receipts/match answers: every line named, and for a photo without one the free debits
-// nearest its day
+// What /api/receipts/match answers: every line named, and for a photo without one it could take the
+// free debits nearest its day
 export type MatchAnswer = ReturnType<typeof matchPhotos> & {
   lines: Record<string, { label: string; amount: number; booked_on: string }>
   near: Record<string, string[]>
@@ -52,6 +52,15 @@ const shareName = (words: ReadonlySet<string>, tx: DropCandidate['tx']) => [...w
 export const otherMerchantAbroad = (tx: DropCandidate['tx'], bill: { merchant: string; country?: string | null; vatin?: string | null }): boolean =>
   cardAbroad(tx) && vatOrigin(bill.country, bill.vatin).origin === 'AT' && !shareName(wordsOf(bill.merchant), tx)
 
+/**
+ * The debits named can't take the photo (one has a Beleg, is skipped or booked), and the bank names its
+ * merchant at none of them: as well another shop's of the same amount, so the owner needs a choice.
+ */
+export const maybeAnothers = (p: InboxPhoto, o: { why: OpenWhy }, named: readonly DropCandidate[]): boolean =>
+  (o.why === 'booked' || o.why === 'has_beleg' || o.why === 'skipped') && !named.some(d => shareName(wordsOf(merchantOf(p)), d.tx))
+
+const merchantOf = (p: InboxPhoto) => entryOf(p)?.merchant ?? p.photo?.merchant ?? ''
+
 // What a photo says to the match, the owner's entry before the reading
 function factsOf(p: InboxPhoto) {
   const e = entryOf(p)
@@ -64,7 +73,7 @@ function factsOf(p: InboxPhoto) {
   const read = !!p.photo && !p.load_failed
   const date = e?.date ?? p.read?.date ?? null
   const uploaded = p.added && !Number.isNaN(Date.parse(p.added)) ? viennaDate(new Date(p.added)) : null
-  const merchant = e?.merchant ?? p.photo?.merchant ?? ''
+  const merchant = merchantOf(p)
   return {
     p, date: realIso(date) ? date : null, amount, currency: foreign ? currency : null, bill: foreign ? null : bill, read, uploaded,
     // A slip, a credit note, an order: no bill of its own
@@ -170,10 +179,11 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
     const about = (d: DropCandidate, n: number | null) => !f.currency && n != null && Math.abs(cents(d.tx.amount) - cents(n)) <= 2
     const like = debits.filter(d => d.state === 'free' && !taken.has(d.id) && inTime(dated, d)
       && (exact(f, d) || withTip(f, d) || about(d, f.bill) || about(d, f.amount)))
-    const booked = debits.filter(d => (d.state === 'booked' || d.state === 'pending') && inTime(dated, d) && exact(f, d))
-    // Its own debit is there, but can't take it: said, or the owner looks for it among others
+    const booked = debits.filter(d => (d.state === 'booked' || d.state === 'pending') && !f.not.has(d.id) && inTime(dated, d) && exact(f, d))
+    // Its own debit is there, but can't take it: said, or the owner looks for it among others. None it
+    // was taken off
     const [has, skipped] = like.length || booked.length ? [[], []] : (['has_receipt', 'skipped'] as const)
-      .map(state => debits.filter(d => d.state === state && sameDay(dated, d) && (exact(f, d) || withTip(f, d))))
+      .map(state => debits.filter(d => d.state === state && !f.not.has(d.id) && sameDay(dated, d) && (exact(f, d) || withTip(f, d))))
     const why: OpenWhy = !like.length && booked.length ? 'booked'
       : has.length ? 'has_beleg'
       : skipped.length ? 'skipped'

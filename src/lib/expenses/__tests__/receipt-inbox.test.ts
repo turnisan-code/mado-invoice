@@ -161,6 +161,20 @@ describe('the match', () => {
     const m = await match(s)
     assert.deepEqual([m.pairs, m.open, m.near, Object.keys(m.lines)], [[], [{ path: P, why: 'has_beleg', lineIds: [L1] }], {}, [L1]])
   })
+  test('… but where the bank names another merchant there, it may be another shop’s: the free ones to choose too', async () => {
+    // A meal of 40 whose tip was not entered; 40 at another shop that day; its own debit under the operator's name
+    const bill = { read: sidecar({ read: { ...READ, amount: 40 }, photo: { ...PHOTO, tip: null, paid_total: null } }), data: dataOf({ entry: entry({ tip: null, paid: null }) }) }
+    const own = debit(L2, 44, '19.11. 20:15', {}, 'HUBER GASTRO GMBH\\\\WIEN\\1020')
+    for (const [why, o] of [['has_beleg', { receipt_path: `${L1}/x.pdf` }], ['skipped', { status: 'skipped' }], ['booked', { status: 'booked' }]] as const) {
+      const s = world([debit(L1, 40, '19.11. 17:40', o, 'MUSTER TANKSTELLE\\\\WIEN\\1100'), own])
+      s.photo(P, bill)
+      const m = await match(s)
+      assert.deepEqual([m.pairs, m.open, m.near, Object.keys(m.lines).sort()], [[], [{ path: P, why, lineIds: [L1] }], { [P]: [L2] }, [L1, L2]], why)
+      const named = world([debit(L1, 40, '19.11. 17:40', o), own])
+      named.photo(P, bill)
+      assert.deepEqual((await match(named)).near, {}, why)
+    }
+  })
   test('two debits of one payee and amount are told apart by the card’s day and time', async () => {
     const s = world([debit(L1, 44, '19.11. 13:10'), debit(L2, 44, '20.11. 00:40')])
     s.photo()

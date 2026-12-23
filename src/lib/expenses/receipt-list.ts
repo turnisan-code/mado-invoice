@@ -21,7 +21,8 @@ export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | Exclud
 export interface ListRow extends ListItem {
   state: PhotoState
   hint: RowHint
-  lineIds: string[]               // the lines „Zeile wählen“ offers
+  lineIds: string[]               // the lines „Zeile wählen“ offers, or the ones that can't take it
+  near: string[]                  // … and then what it offers beside them
 }
 
 /**
@@ -49,7 +50,8 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
       : o.why === 'none' ? 'no_stamp'
       : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
       : o.why
-    return { ...l, state, hint, lineIds: busy || !o ? [] : o.lineIds.length ? o.lineIds : match?.near[l.path] ?? [] }
+    const near = busy || !o ? [] : match?.near[l.path] ?? []
+    return { ...l, state, hint, ...(busy || !o?.lineIds.length ? { lineIds: near, near: [] } : { lineIds: o.lineIds, near }) }
   }
   const check = (r: ListRow) => r.hint != null || r.state === 'unread' || (r.local === 'failed' && !r.item)
   const rows = list.map(row)

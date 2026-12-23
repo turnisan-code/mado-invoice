@@ -401,7 +401,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
         <ReceiptSheet
           key={sheet.path} path={now} form={sheet.form} onForm={form => setSheet(s => s && { ...s, form })} item={item} local={openLocal} busy={busy.has(sheet.path)}
           reading={!!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true)))}
-          hint={openRow?.hint ?? (onDevice ? 'changed' : null)} lineIds={openRow?.lineIds ?? []} lines={match?.lines ?? {}} changed={!!left.keep}
+          hint={openRow?.hint ?? (onDevice ? 'changed' : null)} lineIds={openRow?.lineIds ?? []} near={openRow?.near ?? []} lines={match?.lines ?? {}} changed={!!left.keep}
           failed={uploadError(openLocal)} notRead={notRead(now)} signIn={signIn}
           conflict={sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip')))}
           onConflict={decide}
