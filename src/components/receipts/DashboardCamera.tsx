@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react'
 import Link from 'next/link'
 import { catchError, type ErrorInfo } from 'next/error'
-import { ChevronRight, RotateCcw } from 'lucide-react'
+import { ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/client'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
@@ -65,6 +65,7 @@ export default function DashboardCamera({ owner }: { owner: ExpenseOwner }) {
     <div className="space-y-1 md:hidden">
       <ReceiptCamera onTake={onTake} hidden={signedOut} />
       {failed && again('messages.network', load)}
+      {came > 0 && !Part && !failed && <p role="status" className="flex items-center gap-2 px-1 pt-1 text-sm text-neutral-600 dark:text-neutral-400"><Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" /> {t('receipts.keep')}</p>}
       {Part ? (
         <Guarded broken={reset => <>{again('messages.generic', reset)}<ReceiptsLink /></>}>
           <Part owner={owner} came={came} onSignedOut={setSignedOut} />

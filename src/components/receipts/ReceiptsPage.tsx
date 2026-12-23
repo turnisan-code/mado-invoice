@@ -18,7 +18,7 @@ import { isKept, stored } from './page-items'
 import ReceiptCamera from './ReceiptCamera'
 import ReceiptSheet from './ReceiptSheet'
 import { attach, matchReceipts, photos } from './requests'
-import { isFailed, type LocalPhoto } from './saves'
+import { isFailed, isLost, type LocalPhoto } from './saves'
 import { takenAt } from './taken-at'
 import { useReceipts } from './useReceipts'
 import { receiptLine } from './words'
@@ -69,11 +69,13 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
   function row(r: ListRow) {
     const l = photos.find(r.path)
     const name = receiptLine(r.item, l?.unsent?.entry ?? null, lang) || taken(r.takenAt)
-    const here = l && (r.local === 'stored' || r.local === 'uploading') ? stored(l) : null
+    const here = l && r.hint !== 'load_failed' && r.hint !== 'changed' && (r.local === 'stored' || r.local === 'uploading') ? stored(l) : null
+    // What only this phone has comes before what the match says
+    const hint = here ? null : r.hint
     const error = r.item || here ? null : uploadError(l)
-    const note = error ?? (r.hint === 'load_failed' ? t('receipts.loadFailed') : r.hint ? t(`receipts.hint.${r.hint}`) : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
+    const note = error ?? (hint === 'load_failed' ? t('receipts.loadFailed') : hint ? t(`receipts.hint.${hint}`) : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
     const spins = r.local !== 'stored' && (r.state === 'uploading' || r.state === 'reading')
-    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : r.hint || (r.state === 'unread' && !here) ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
+    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : hint || (r.state === 'unread' && !here) ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
     const text = (
       <span className="min-w-0 flex-1">
         <span className="block break-words font-medium">{name}</span>
@@ -91,7 +93,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     return (
       <li key={r.path} className="sm:flex sm:items-center">
         <button type="button" className={`${ROW} min-w-0 sm:flex-1 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none`} onClick={() => open(r.path, r.item)}>{text}{!error && more}</button>
-        {error && !signedOut && <Button type="button" variant="outline" className="mb-3 ml-4 h-11 sm:mr-3 sm:mb-0 sm:ml-0" onClick={() => void photos.retry(r.path)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
+        {error && !signedOut && !isLost(l) && <Button type="button" variant="outline" className="mb-3 ml-4 h-11 sm:mr-3 sm:mb-0 sm:ml-0" onClick={() => void photos.retry(r.path)}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
       </li>
     )
   }

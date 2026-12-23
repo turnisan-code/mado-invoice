@@ -58,12 +58,6 @@ export default function ReceiptCamera({ onTake, hidden = false }: ReceiptCameraP
   )
   return (
     <div hidden={hidden} className="space-y-2">
-      {lost && (
-        <div role="status" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 pl-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
-          <p className="min-w-0 flex-1 py-2.5">{t(lost.from === 'camera' ? 'receipts.lost' : 'receipts.lostChoice')} <span className="whitespace-nowrap">· {takenAt(lost.at, lang)}</span></p>
-          <button type="button" aria-label={t('common.close')} className="flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/40" onClick={cameraMark.dismiss}><X size={18} aria-hidden /></button>
-        </div>
-      )}
       <div className="flex flex-wrap gap-2">
         <label className={buttonVariants({ className: `${BUTTON} flex-auto md:hidden` })}><Camera aria-hidden /> {t('receipts.camera')}{input('camera')}</label>
         <label className={buttonVariants({ className: `${BUTTON} ${SECOND} md:px-5` })}>
@@ -71,6 +65,12 @@ export default function ReceiptCamera({ onTake, hidden = false }: ReceiptCameraP
           <span className="md:hidden">{t('receipts.library')}</span><span className="hidden md:inline">{t('receipts.add')}</span>{input('library')}
         </label>
       </div>
+      {lost && (
+        <div role="status" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 pl-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+          <p className="min-w-0 flex-1 py-2.5">{t(lost.from === 'camera' ? 'receipts.lost' : 'receipts.lostChoice')} <span className="whitespace-nowrap">· {takenAt(lost.at, lang)}</span></p>
+          <button type="button" aria-label={t('common.close')} className="flex size-11 shrink-0 items-center justify-center rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/40" onClick={cameraMark.dismiss}><X size={18} aria-hidden /></button>
+        </div>
+      )}
     </div>
   )
 }

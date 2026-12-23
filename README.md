@@ -549,7 +549,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       one. A photo that is there already is not added twice.
     - A photo taken with „Beleg fotografieren“ is in Mado only, not in the phone's Photos. If the phone
       ends Mado while the camera is open, the photo is lost, and Mado says so for a week: „Letztes Foto
-      fehlt — bitte nochmals aufnehmen“ with the time, until ✕ or the next photo.
+      fehlt — bitte nochmals aufnehmen“ with the time, until ✕ or until the camera or „Aus Fotos“ is
+      opened again. A photo that came with nothing in it is „Foto fehlt — bitte nochmals hinzufügen“.
     - The phone's dashboard has the same two buttons, and the form opens right there. Under them stand
       what the phone still has to bring up and „2 prüfen · 3 warten“, the link to „Belege“. Nothing is
       attached there: a photo whose debit has come counts as waiting until „Belege“ or „Kontoauszug“ is
@@ -569,7 +570,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone
-      until the server has them, also when Mado is closed. They go up by themselves once Mado is open
+      until the server has them, also when Mado is closed. The entry alone stays about a day longer, so
+      a later change is recognised; signing out deletes none of it. They go up by themselves once Mado is open
       on any page (on a wide screen any but the dashboard), online and signed in to the same account.
       Opening Mado itself needs network: without, take the photo with the phone's own camera and add
       it later with „Aus Fotos“.

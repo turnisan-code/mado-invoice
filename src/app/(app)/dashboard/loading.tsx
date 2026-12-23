@@ -1,17 +1,28 @@
+'use client'
+
+import { Camera, Images } from 'lucide-react'
+import { buttonVariants } from '@/components/ui/button'
+import { useT } from '@/lib/i18n/client'
+
+// Whether the header and the camera's buttons take one row or two depends on their words and the phone's
+// width. So the same words stand here unseen: nothing moves under the finger when the page comes
+const GREY = 'pointer-events-none bg-neutral-200 text-transparent dark:bg-neutral-800'
+
 export default function DashboardLoading() {
+  const { t } = useT()
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-6 animate-pulse">
-      <div className="flex items-center justify-between">
-        <div className="h-7 w-28 bg-neutral-200 dark:bg-neutral-800 rounded-md" />
+      <div aria-hidden className="flex items-center justify-between gap-3 flex-wrap">
+        <div className={`rounded-md text-2xl font-semibold ${GREY}`}>{t('dashboard.title')}</div>
         <div className="flex gap-2">
-          <div className="h-8 w-24 bg-neutral-200 dark:bg-neutral-800 rounded-md" />
-          <div className="h-8 w-24 bg-neutral-200 dark:bg-neutral-800 rounded-md" />
+          <div className={buttonVariants({ variant: 'ghost', className: GREY })}>{t('dashboard.newQuote')}</div>
+          <div className={buttonVariants({ variant: 'ghost', className: GREY })}>{t('dashboard.newInvoice')}</div>
         </div>
       </div>
-      <div className="space-y-1 md:hidden">
-        <div className="flex gap-2">
-          <div className="h-12 flex-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg" />
-          <div className="h-12 w-32 bg-neutral-100 dark:bg-neutral-800 rounded-lg" />
+      <div aria-hidden className="space-y-1 md:hidden">
+        <div className="flex flex-wrap gap-2">
+          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 text-base ${GREY}` })}><Camera /> {t('receipts.camera')}</div>
+          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 text-base ${GREY}` })}><Images /> {t('receipts.library')}</div>
         </div>
         <div className="h-11" />
       </div>

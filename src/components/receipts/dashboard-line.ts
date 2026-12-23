@@ -19,7 +19,8 @@ export type OnPhone = { say: 'keep' | 'failed' | 'stored' | 'storedAuth' | 'stor
 
 /**
  * What is still on this phone, the most urgent first: a photo to be kept on paper as it is only in this
- * page, one the server refused, then what waits and what is on its way. null: all of it is in Mado.
+ * page, one the server refused, then what waits and what is on its way. null: nothing here goes up by
+ * itself or failed to go up.
  */
 export function onPhone(local: readonly LocalPhoto[], signedOut: boolean): OnPhone | null {
   // An entry that won't go by itself is not on its way: „Belege“ says so, and it counts as one to check

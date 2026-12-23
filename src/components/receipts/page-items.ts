@@ -21,7 +21,7 @@ export function stored(l: LocalPhoto): 'storedUp' | 'stored' | 'storedAuth' | nu
   if (!l.safe) return null
   const of = (s: unknown) => (s === 'offline' ? 'stored' : s === 'auth' ? 'storedAuth' : null)
   if (l.upload !== 'ok') return l.upload === 'running' ? 'storedUp' : of(l.upload)
-  return !l.sending || l.saving ? null : l.failed ? of(l.failed) : 'storedUp'
+  return !l.sending ? null : l.failed ? of(l.failed) : 'storedUp'
 }
 /** A change only „Passt“ sends, beside what goes by itself. */
 export const isKept = (l: LocalPhoto): boolean => !!l.unsent && l.unsent.entry !== l.sending?.entry

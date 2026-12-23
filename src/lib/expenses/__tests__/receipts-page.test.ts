@@ -44,7 +44,19 @@ describe('ReceiptForm', () => {
   })
   test('what changes is said to a screen reader in one place, and that place is always there', () => {
     assert.equal(count(code, 'aria-live="polite"'), 1)
-    assert.match(code, /<div className=\{status \? '[^']+' : 'sr-only'\}>\s*<p aria-live="polite"/)
+    assert.match(code, /<div className=\{status \|\| mode === 'reading' \? '[^']+' : 'sr-only'\}>\s*<p aria-live="polite"/)
+  })
+  test('until the photo is up its line is empty, but there: the one above says it, and nothing moves once Mado reads', () => {
+    assert.match(code, /mode === 'reading' \? \(uploaded \? t\('receipts\.state\.reading'\) : ''\)/)
+    assert.match(code, /status \|\| mode === 'reading' \? 'flex min-h-5 /)
+    assert.match(code, /\{mode === 'reading' && uploaded && <Loader2 /)
+    const sheet = read('ReceiptSheet.tsx')
+    assert.match(sheet, /uploaded=\{saved\}/)
+    assert.match(sheet, /\{local\?\.upload === 'running' && <Loader2 /)
+    assert.equal(count(sheet, "t('receipts.state.uploading')"), 0)
+  })
+  test('„Passt“ is drawn by its timer itself: React’s own draws nothing any more once iOS ended Safari’s network process', () => {
+    assert.match(code, /setTimeout\(\(\) => flushSync\(\(\) => setNow\(Date\.now\(\)\)\), /)
   })
   test('amber and grey text has its dark colour', () => {
     for (const cls of code.match(/'[^']*text-(?:neutral|amber)-\d00[^']*'/g) ?? []) assert.match(cls, /dark:text-/, cls)
@@ -123,10 +135,21 @@ describe('ReceiptsPage', () => {
     assert.match(hook, /notRead: notRead\(now\)/)
     assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
     assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
-    assert.match(hook, /const expired = local\.some\(l => l\.upload === 'auth'\) \|\| rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\n[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
+    assert.match(hook, /const expired = local\.some\(l => l\.upload === 'auth' \|\| l\.failed === 'auth'\) \|\| rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\n[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
+    // Also where the server only refused the list: the session on this device can look good still
+    assert.match(hook, /const signedOut = over \|\| failed === 'auth'/)
+    // What was typed is stored at the tap: Safari drops a write that begins as the page goes
+    assert.match(hook, /<a href=\{`\/login\?next=\$\{page\}`\} onClick=\{\(\) => typed\.current\(\)\} /)
   })
   test('„Nochmals lesen“ of a photo listed as not readable is seen in its form', () => {
     assert.match(hook, /reading: !!openRow && \(!openRow\.item \|\| openRow\.local === 'reading' \|\| /)
+  })
+  test('… and once asking for it failed, its form no longer says „Mado liest …“', () => {
+    assert.match(hook, /neverRead\(openRow\.item\) && openRow\.local !== 'failed' && !isFailed\(reads\.state\(now\)\) && /)
+  })
+  test('a row says that its entry waits on the phone before what the match says of it, not before what stops it', () => {
+    assert.match(page, /const here = l && r\.hint !== 'load_failed' && r\.hint !== 'changed' && [^\n]*\? stored\(l\) : null\s+const hint = here \? null : r\.hint\n/)
+    assert.equal(count(page.slice(page.indexOf('const hint = '), page.indexOf('const text = ')), 'r.hint'), 1)
   })
   test('only the page itself matches and attaches; its list and form (useReceipts.tsx) can’t', () => {
     assert.doesNotMatch(hook, /\bmatchReceipts\b|import \{[^}]*\battach\b/)
@@ -167,6 +190,11 @@ describe('ReceiptsPage', () => {
     assert.match(hook, /\(\(out === 'offline' \|\| out === 'auth'\) && l\?\.safe\)/)
     // What comes later is still said
     assert.match(hook, /if \(out === 'stored'\) void saving\.then\(heard\)/)
+    assert.match(hook, /toast\(t\(`receipts\.\$\{\(l && stored\(l\)\) \?\? 'storedUp'\}`\)/)
+    // Typed meanwhile: that waits for „Passt“ again, whichever of the two came
+    const same = String.raw`\(?!form \|\| sameEntry\(toEntry\(form, true\), entry\)\)`
+    assert.match(hook, new RegExp(String.raw`if \(openPath\.current === path && ${same}\) \{\s+close\(\)`))
+    assert.match(hook, new RegExp(String.raw`if ${same} close\(\)\n`))
     assert.match(hook, /if \(typeof out === 'object' && 'current' in out\) toast\.error\(t\('receipts\.conflict\.title'\)/)
     const sheet = read('ReceiptSheet.tsx')
     assert.match(sheet, /there && !here \? 'font-medium text-green-700/)
@@ -195,8 +223,12 @@ describe('ReceiptsPage', () => {
     assert.match(requests, /if \(owner && owner !== s\.user\) return 'auth'/)
     assert.match(requests, /return waking \?\?= [\s\S]*?\.finally\(\(\) => \{ waking = null \}\)/)
   })
-  test('the photo missing on the phone is said in words, never as a code', () => {
-    assert.match(hook, /error === LOST\.error \? t\('receipts\.lost'\)/)
+  test('the photo missing on the phone is said in words, never as a code, and without „Erneut versuchen“: it can’t help', () => {
+    assert.match(hook, /return isLost\(l\) \? t\('receipts\.lostOne'\)/)
+    assert.match(hook, /onRetry: isLost\(openLocal\) \? undefined : /)
+    assert.match(read('ReceiptSheet.tsx'), /signIn \?\? \(onRetry && <Button /)
+    assert.match(page, /\{error && !signedOut && !isLost\(l\) && <Button /)
+    assert.match(read('DashboardReceipts.tsx'), /\{here\?\.say === 'failed' && !here\.paths\.every\(p => isLost\(photos\.find\(p\)\)\) && <Button /)
   })
   test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {
     const at = page.indexOf('if (r.item?.load_failed) return')
@@ -242,11 +274,16 @@ describe('what waits on the phone', () => {
     assert.match(waiting, /if \(path === '\/dashboard' && window\.matchMedia\('\(min-width: 48rem\)'\)\.matches\) return/)
     assert.match(waiting, /if \(!waits\(\)\) return\s+import\('\.\/requests'\)\.then\(m => \{ m\.speak\(t\); return m\.wakePhotos\(\) \}\)/)
     assert.doesNotMatch(waiting, /from '\.\/(?:requests|saves|useReceipts)'/)
+    // At the start, and again whenever the owner is back
+    assert.match(waiting, /\n\s+wake\(\)\n\s+return onReturn\(wake\)\n/)
     assert.match(readFileSync(join(import.meta.dirname, '..', '..', '..', 'app', '(app)', 'layout.tsx'), 'utf8'), /<PhotosWaiting \/>/)
   })
   test('renewing the session has a limit, and no other request gets it', () => {
     const client = readFileSync(join(import.meta.dirname, '..', '..', 'supabase', 'client.ts'), 'utf8')
     assert.match(client, /String\(input\)\.includes\('\/auth\/v1\/token\?grant_type=refresh_token'\) \? \{ \.\.\.init, signal: AbortSignal\.timeout\(RENEW_MS\) \} : init\)/)
     assert.match(client, /global: \{ fetch: limited \}/)
+    // auth-js asks once more only if less than 30 s went by
+    const ms = Number(client.match(/const RENEW_MS = ([\d_]+)\n/)![1].replaceAll('_', ''))
+    assert.ok(ms >= 20_000 && ms < 30_000, `${ms}`)
   })
 })

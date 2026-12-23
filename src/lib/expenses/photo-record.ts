@@ -31,8 +31,8 @@ export interface PhotoRecord {
 }
 
 /**
- * What stands in an open form, stored while it is typed and as the page goes: one write that reads
- * nothing first, as a page that ends has no time for an answer. One per tab and photo.
+ * What stands in an open form, stored while it is typed and as the page is put away: one write that
+ * reads nothing first, as a page that ends has no time for an answer. One per tab and photo.
  */
 export interface Jot {
   key: string                 // the photo's and the tab's

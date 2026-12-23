@@ -25,7 +25,7 @@ import { onReturn } from './on-return'
 import { isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
 import { device, listInbox, photos, reads, speak, twin, wakePhotos, type Inbox } from './requests'
-import { isDone, isFailed, LOST, UNREAD, type LocalPhoto, type Saved } from './saves'
+import { isDone, isFailed, isLost, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
 type Sheet = {
@@ -41,11 +41,12 @@ const clock = () => Date.now()
 // Typed, and stored a moment after. „Passt“ waits so long for the server before the phone's word is enough
 const TYPED_MS = 500, PATIENCE_MS = 4_000
 
-// Resolves once the photo can't be lost with this page: stored on this device, on the server, or discarded
-const held = (path: string) => new Promise<void>(done => {
+// Resolves once the photo can't be lost with this page: stored on this device, on the server, or discarded.
+// One that came with nothing in it never is any of these: it is missing until one taken after it is safe
+const held = (path: string, since: string) => new Promise<void>(done => {
   const look = () => {
     const l = photos.find(path)
-    if (l && !l.safe) return
+    if (l && !l.safe && !(isLost(l) && photos.view().some(o => o.safe && o.takenAt! > since))) return
     off()
     done()
   }
@@ -70,11 +71,13 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const { local } = useSyncExternalStore(device.subscribe, device.now, device.onServer)
   const [data, setData] = useState<Inbox | null>(null)
   const [failed, setFailed] = useState<Failed | null>(null)
-  const [signedOut, setSignedOut] = useState(false)
+  const [over, setSignedOut] = useState(false)
   const [match, setMatch] = useState<MatchAnswer | null>(null)
   const [sheet, setSheet] = useState<Sheet | null>(null)
   // The photos being saved or attached: only their own form waits
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+  // Also when only the list was told so: the session on this device can look good still
+  const signedOut = over || failed === 'auth'
   const loads = useRef(0)
   const asked = useRef(0)
   const alive = useRef(true)
@@ -137,7 +140,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   }, [load, every])
 
   // A reading or an upload that found the session over, as any other request
-  const expired = local.some(l => l.upload === 'auth') || rows.some(r => reads.state(r.path) === 'auth')
+  const expired = local.some(l => l.upload === 'auth' || l.failed === 'auth') || rows.some(r => reads.state(r.path) === 'auth')
   const [wasExpired, setWasExpired] = useState(false)
   if (expired !== wasExpired) {
     setWasExpired(expired)
@@ -332,7 +335,9 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       return path
     })
     if (paths.length === 1) open(paths[0], null)
-    await Promise.all(paths.map(held))
+    // The others of this choice don't make up for one that is missing
+    const since = new Date().toISOString()
+    await Promise.all(paths.map(path => held(path, since)))
   }
 
   // Taken on the dashboard before this code was there, perhaps on an earlier visit to it: each once
@@ -358,22 +363,23 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
 
   // ─── What is shown ───
 
-  // A full load, the session is lost; in a tab of its own while this one still has something to send
+  // A full load, the session is lost; in a tab of its own while this one still has something to send. What
+  // was typed is stored at the tap: Safari drops a write that begins as the page goes
   const signIn = signedOut ? (
-    <a href={`/login?next=${page}`} target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
+    <a href={`/login?next=${page}`} onClick={() => typed.current()} target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
   ) : null
 
   const uploadError = (l: LocalPhoto | null) => {
     if (!l || !isFailed(l.upload)) return null
     if (typeof l.upload !== 'object') return words(l.upload)
     const { error } = l.upload
-    return error === LOST.error ? t('receipts.lost') : error === UNREAD.error ? t('receipts.loadFailed') : t('expenses.receiptFailed', { error })
+    return isLost(l) ? t('receipts.lostOne') : error === UNREAD.error ? t('receipts.loadFailed') : t('expenses.receiptFailed', { error })
   }
 
   const changed = !!openLocal && isChanged(openLocal)
   const shows: (ReceiptSheetProps & { key: string }) | null = sheet && now ? {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
-    reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && (data?.reader ?? true))),
+    reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && !isFailed(reads.state(now)) && (data?.reader ?? true))),
     // What the match says of it is settled on „Belege“
     hint: (attach && openRow?.hint) ?? (changed ? 'changed' : null), changed: !!left.keep,
     failed: openLocal && stored(openLocal) ? null : uploadError(openLocal), notRead: notRead(now), signIn,
@@ -386,7 +392,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     onUndo: left.keep || (openLocal && isKept(openLocal)) ? () => { photos.undo(now); open(sheet.path, item) }
       : changed && saved?.confirmed ? () => { photos.keep(now, null); open(sheet.path, item) } : undefined,
     onReadAgain: item && !item.line && (data?.reader ?? true) ? () => reads.ask(now, true) : undefined,
-    onRetry: () => void photos.retry(now),
+    onRetry: isLost(openLocal) ? undefined : () => void photos.retry(now),
     ...(attach && { lineIds: openRow?.lineIds ?? [], near: openRow?.near ?? [], lines: match?.lines ?? {}, onPick: (id: string) => void pick(id) }),
   } : null
 

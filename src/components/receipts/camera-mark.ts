@@ -1,7 +1,7 @@
 // A photo the phone lost. While the camera is open iOS may end Mado's page, and the photo with it: the
 // page starts anew and knows nothing. So opening the camera or the photos leaves a mark on this device,
 // taken off once the photo can't be lost any more or none was taken. A mark of another page is a photo
-// that never arrived, and the buttons say so (ReceiptCamera.tsx).
+// that never arrived, and the buttons say so (ReceiptCamera.tsx) until ✕ or until one of them is tapped.
 //
 // Without storage (private mode) there is no mark, and nothing is said.
 
@@ -58,7 +58,7 @@ const arrived = (): Mark | undefined => {
 const closed = () => ended(arrived())
 
 export const cameraMark = {
-  /** The camera or the photos are being opened. */
+  /** The camera or the photos are being opened. Another page's mark gives way: its photo is taken anew. */
   set(from: TakenFrom) {
     closed()
     open = { page: PAGE, at: Date.now(), from }
@@ -70,7 +70,7 @@ export const cameraMark = {
   /** A photo came: its mark stays until `safe(visit)`, whatever is tapped or taken meanwhile. */
   arrived,
   safe: ended,
-  /** Closed without a photo. Another page's mark stays. */
+  /** Closed without a photo. This alone leaves another page's mark. */
   closed,
   /** ✕ */
   dismiss() { put(null) },

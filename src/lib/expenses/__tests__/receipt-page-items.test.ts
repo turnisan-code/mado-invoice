@@ -61,6 +61,10 @@ describe('a photo or an entry stored on the phone', () => {
     assert.deepEqual(said({ ...UP, failed: 'auth' }), ['storedAuth', 'stored', false])
     assert.deepEqual(said({ ...UP, failed: 'offline', safe: false }), [null, null, true])
   })
+  test('an entry being sent is on the phone until the server has it: said as one that goes up', () => {
+    assert.deepEqual(said({ ...UP, saving: true }), ['storedUp', 'stored', false])
+    assert.deepEqual(said({ ...UP, saving: true, safe: false }), [null, null, false])
+  })
   test('beside it a change that only „Passt“ sends: both are said', () => {
     assert.deepEqual(said({ unsent: CHANGE, sending: PASST, failed: 'offline' }), ['stored', 'stored', true])
     assert.deepEqual(said({ unsent: CHANGE }), [null, null, true])

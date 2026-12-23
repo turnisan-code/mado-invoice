@@ -9,6 +9,7 @@
 // comes, so neither the text nor the keyboard goes. What is missing opens its own fields, and they stay
 // open while they are being filled in.
 import { useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Loader2, RotateCcw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -27,7 +28,7 @@ export interface ReceiptFormProps {
   onChange: (s: FormState) => void
   item: InboxPhoto | null         // null: not on the server yet
   reading: boolean                // on its way up, waiting to be read or being read
-  waitingFor?: string             // what is said meanwhile, if not „Mado liest …“; '': nothing
+  uploaded: boolean               // until then the line above says it all; this one stays empty, so nothing moves
   notRead?: string                // why there is no reading, where that is not the photo's fault
   busy: boolean
   // The year's Steuerkonten; null: not readable right now
@@ -48,7 +49,7 @@ const ROW = 'flex min-h-11 items-center justify-between gap-3'
 // The field left: „Fertig“ on the phone's keyboard puts it away
 const doneOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }
 
-export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, waitingFor, notRead, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
+export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, uploaded, notRead, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
   const { t, lang } = useT()
   const id = useId()
   const top = useRef<HTMLDivElement>(null)
@@ -64,11 +65,12 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
   const running = mode === 'car' && !values.rental
   const seen = mode !== 'reading' && mode !== 'unread'
 
-  // „Passt“ comes alive a second after the amounts did
+  // „Passt“ comes alive a second after the amounts did. Drawn within the timer itself: once iOS has ended
+  // Safari's network process, React draws nothing any more that a timer sets, and „Passt“ stayed grey
   const { seenAt } = state
   useEffect(() => {
     if (seenAt == null) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
+    const timer = setTimeout(() => flushSync(() => setNow(Date.now())), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
     return () => clearTimeout(timer)
   }, [seenAt])
 
@@ -127,7 +129,7 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
     </p>
   )
 
-  const status = mode === 'reading' ? waitingFor ?? t('receipts.state.reading') : mode === 'unread' ? notRead ?? t('receipts.state.unread')
+  const status = mode === 'reading' ? (uploaded ? t('receipts.state.reading') : '') : mode === 'unread' ? notRead ?? t('receipts.state.unread')
     : running ? t('receipts.form.car') : mode === 'slip' ? t('receipts.form.slip')
     : foreign ? t('receipts.form.foreign') : mode === 'foreign' ? t('receipts.form.abroad') : ''
   // A rate chosen before the total has nothing on it yet: only the total is missing
@@ -135,9 +137,9 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
 
   return (
     <div ref={top} className="space-y-4">
-      <div className={status ? 'flex flex-wrap items-center justify-between gap-2' : 'sr-only'}>
+      <div className={status || mode === 'reading' ? 'flex min-h-5 flex-wrap items-center justify-between gap-2' : 'sr-only'}>
         <p aria-live="polite" className={`flex items-center gap-2 ${mode === 'reading' ? QUIET : WARN}`}>
-          {mode === 'reading' && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
+          {mode === 'reading' && uploaded && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
           {status}
         </p>
         {mode === 'unread' && onReadAgain && (

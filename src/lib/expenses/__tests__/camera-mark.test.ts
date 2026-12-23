@@ -51,11 +51,14 @@ describe('the mark of a photo on its way', () => {
     cameraMark.safe(two)
     assert.equal(mark(), null)
   })
-  test('another page’s mark stays until ✕ or the next photo', () => {
+  test('another page’s mark stays until ✕ or until the camera is opened again, even if it is closed without a photo', () => {
     other()
     cameraMark.closed()
     assert.ok(cameraMark.lost())
     cameraMark.dismiss()
+    assert.equal(mark(), null)
+    other()
+    cameraMark.set('camera'); cameraMark.closed()
     assert.equal(mark(), null)
   })
   test('another tab’s mark taken off there is no longer said here', () => {
@@ -104,12 +107,32 @@ describe('the two buttons', () => {
     const take = hook.slice(hook.indexOf('async function take('), hook.indexOf('const twice = '))
     assert.match(take, /^async function take\([^\n]*\n\s+if \(files\.length > DROP_MAX_FILES\) return void toast\.error\(t\('expenses\.drop\.tooMany', \{ max: DROP_MAX_FILES \}\)/)
     assert.match(take, /if \(paths\.length === 1\) open\(paths\[0\], null\)/)
-    assert.match(take, /await Promise\.all\(paths\.map\(held\)\)/)
-    assert.match(hook, /const held = [\s\S]{0,140}if \(l && !l\.safe\) return\n/)
+    // One with nothing in it is made up for by one taken later, never by another of the same choice
+    assert.match(take, /const since = new Date\(\)\.toISOString\(\)\s+await Promise\.all\(paths\.map\(path => held\(path, since\)\)\)/)
+    assert.ok(take.indexOf('photos.add(') < take.indexOf('const since = '))
+    assert.match(hook, /const held = [\s\S]{0,140}if \(l && !l\.safe && !\(isLost\(l\) && photos\.view\(\)\.some\(o => o\.safe && o\.takenAt! > since\)\)\) return\n/)
   })
   test('✕ is 44 px, the buttons 48; where both don’t fit in one row (320 px) there are two', () => {
     assert.match(code, /<div className="flex flex-wrap gap-2">\s+<label /)
     assert.match(code, /const BUTTON = 'h-12 /)
     assert.match(code, /aria-label=\{t\('common\.close'\)\} className="flex size-11 /)
+  })
+  test('what is said of a photo stands under the buttons: they stay where they are when it comes and goes', () => {
+    assert.ok(code.indexOf("t('receipts.camera')") < code.indexOf('{lost && ('))
+    assert.equal(code.split('{lost && (').length - 1, 1)
+  })
+  test('the dashboard’s placeholder has the same words in the same rows, so the camera does not move when the page comes', () => {
+    const [grey, real] = [src('app', '(app)', 'dashboard', 'loading.tsx'), src('app', '(app)', 'dashboard', 'page.tsx')]
+    for (const [text, there] of [["t('dashboard.title')", real], ["t('dashboard.newQuote')", real], ["t('dashboard.newInvoice')", real], ["t('receipts.camera')", code], ["t('receipts.library')", code]]) {
+      assert.ok(grey.includes(`{${text}}`), text)
+      assert.ok(there.includes(`{${text}}`), text)
+    }
+    for (const row of ['flex items-center justify-between gap-3 flex-wrap', 'text-2xl font-semibold']) for (const s of [grey, real]) assert.ok(s.includes(row), row)
+    assert.ok(grey.includes('<div className="flex flex-wrap gap-2">'))
+    assert.equal(grey.split('`h-12 flex-auto gap-2 px-4 text-base ${GREY}`').length - 1, 2)
+    assert.match(code, /const BUTTON = 'h-12 cursor-pointer gap-2 px-4 text-base /)
+  })
+  test('a photo taken before the dashboard’s part has come: „Beleg behalten“, with a sign that something is under way', () => {
+    assert.match(src('components', 'receipts', 'DashboardCamera.tsx'), /\{came > 0 && !Part && !failed && <p role="status" [^\n]*<Loader2 [^\n]*\{t\('receipts\.keep'\)\}<\/p>\}/)
   })
 })

@@ -86,7 +86,8 @@ export async function openPhotoStore(): Promise<PhotoStore | null> {
       })
     },
     // Closed here and now: a page that goes would not live to see the write answered, and without that the
-    // browser takes the transaction back
+    // browser takes the transaction back. Safari does so even then for a write begun in `pagehide`: there
+    // the one before it counts, when Mado is put away, at a tap that leads away, or a moment after typing
     jot: jot => {
       mark(true)
       return step<void>('readwrite', (_, __, jots) => { jots.put(jot); jots.transaction.commit?.() })

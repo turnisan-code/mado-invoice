@@ -45,7 +45,7 @@ export interface ReceiptSheetProps {
   onDiscard: () => void
   onUndo?: () => void
   onReadAgain?: () => void
-  onRetry: () => void
+  onRetry?: () => void
   onPick?: (lineId: string) => void
 }
 
@@ -107,13 +107,14 @@ export default function ReceiptSheet({
         )}
       </div>
 
-      <h3 ref={heading} tabIndex={-1} className={`text-sm outline-none ${there && !here ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
+      <h3 ref={heading} tabIndex={-1} className={`flex items-center gap-2 text-sm outline-none ${there && !here ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
+        {local?.upload === 'running' && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
         {item?.line ? t('receipts.state.attached', { line: item.line.label }) : local?.gone ? t('receipts.gone') : here ? t(`receipts.${here}`) : saved ? t('receipts.form.saved') : t('receipts.keep')}
       </h3>
       {failed && (
         <div className="space-y-2">
           <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400">{failed}</p>
-          {signIn ?? <Button type="button" variant="outline" className="h-11" onClick={onRetry}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
+          {signIn ?? (onRetry && <Button type="button" variant="outline" className="h-11" onClick={onRetry}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>)}
         </div>
       )}
       {!failed && signIn}
@@ -158,7 +159,7 @@ export default function ReceiptSheet({
       <div hidden={asking || !!conflict}>
         <ReceiptForm
           kind="card" submitLabel={t('receipts.form.ok')} state={form} onChange={onForm} item={item} reading={reading} busy={busy}
-          waitingFor={saved ? undefined : failed || here === 'stored' || here === 'storedAuth' ? '' : t('receipts.state.uploading')} notRead={notRead ?? undefined}
+          uploaded={saved} notRead={notRead ?? undefined}
           loadAccounts={loadAccounts} onSubmit={onSubmit} onLater={onClose} onDiscard={() => setAsking(true)} onUndo={onUndo} onReadAgain={onReadAgain}
         />
       </div>

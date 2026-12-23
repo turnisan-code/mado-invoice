@@ -3810,6 +3810,7 @@ export const de = {
     storedAuth: 'Am Handy gesichert — wartet auf Anmeldung',
     twice: 'Dieses Foto ist schon da',
     lost: 'Letztes Foto fehlt — bitte nochmals aufnehmen',
+    lostOne: 'Foto fehlt — bitte nochmals hinzufügen',
     lostChoice: 'Letztes Foto fehlt — bitte nochmals wählen',
     keep: 'Beleg behalten, bis „Gespeichert ✓“ steht',
     signIn: 'Neu anmelden',
@@ -3822,7 +3823,7 @@ export const de = {
     loadFailed: 'Gerade nicht lesbar — Seite neu laden',
     discardAsk: 'Foto und Daten löschen?',
     privacy: 'Claude (Anthropic) liest die Fotos. Buchen schickt Foto, Namen und Beträge an Bookamat.',
-    privacyPhone: 'Bis zum Hochladen liegt das Foto nur am Handy.',
+    privacyPhone: 'Bis zum Hochladen liegen Foto und Eingaben nur auf diesem Gerät, auch nach dem Abmelden.',
     notSaved: {
       booked: 'Schon gebucht — bitte in Bookamat ändern',
       busy: 'Wird gerade gebucht — gleich nochmals',
