@@ -175,6 +175,7 @@ describe('ReceiptsPage', () => {
     const requests = read('requests.ts')
     assert.match(requests, /prepare: file => within\([\s\S]*?, DRAW_MS, file\)/)
     assert.match(requests, /upload: \(path, blob\) => asOwner\(\(\) => within\([\s\S]*?, UPLOAD_MS, 'offline' as const\)/)
+    assert.match(requests, /list: \(\) => within\(listInbox\(\), DRAW_MS, null\)/)
   })
   test('typed text is stored a moment after the last key, as it is by then: „Passt“ may have come in between', () => {
     assert.match(hook, /setTimeout\(\(\) => typed\.current\(\), TYPED_MS\)/)

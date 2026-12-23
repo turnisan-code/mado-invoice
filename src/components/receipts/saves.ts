@@ -59,6 +59,8 @@ export interface SavesDeps {
   open?(): Promise<PhotoStore | null>
   /** The path of a photo the server listed with these bytes. */
   listedAs?(sha256: string): string | null
+  /** Asks the server for its list again; without an answer all stays as it was. */
+  list?(): Promise<unknown>
   /** The same photo again: `path` is the one under `as`, and goes on as that. false: both stay. */
   twin?(path: string, as: string): boolean
   /** Resolves after so long: what failed for lack of network is tried again then. */
@@ -397,6 +399,9 @@ export function createSaves(d: SavesDeps): Saves {
       p.made = true
       p.file = null
       p.bytes = { data, type: blob.type, form: 'made' }
+      const twin = same(p)
+      // There when it was last listed: another device may have discarded it since
+      if (typeof twin === 'string' || twin?.upload === 'ok') await d.list?.()
       if (alias(p)) return
       await put(p)
     })
@@ -409,11 +414,16 @@ export function createSaves(d: SavesDeps): Saves {
     try { return await s!.get(p.key) } catch { throw new Error(UNREAD.error) }
   }
 
-  // The same photo added twice goes up once, unless something was entered for the second
+  // The same photo, added on this device or listed by the server
+  function same(p: Photo): Photo | string | null {
+    const path = d.listedAs?.(p.sha256!)
+    return all().find(q => q !== p && !q.dropped && !q.gone && q.takenAt && q.sha256 === p.sha256) ?? (path && path !== p.path ? path : null)
+  }
+
+  // Added twice it goes up once, unless something was entered for the second
   function alias(p: Photo): boolean {
     if (p.send || p.kept || p.jot || p.dropped) return false
-    const path = d.listedAs?.(p.sha256!)
-    const q = all().find(q => q !== p && !q.dropped && !q.gone && q.takenAt && q.sha256 === p.sha256) ?? (path && path !== p.path ? at(path) : null)
+    const twin = same(p), q = typeof twin === 'string' ? at(twin) : twin
     if (!q || q === p || q.dropped || !(d.twin?.(p.path, q.path) ?? true)) return false
     p.finished = true
     void put(p)

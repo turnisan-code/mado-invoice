@@ -104,6 +104,7 @@ export const photos = createSaves({
   }),
   open: openPhotoStore,
   listedAs: sha256 => listed.get(sha256) ?? null,
+  list: () => within(listInbox(), DRAW_MS, null),
   twin: (path, as) => twin.current?.(path, as) ?? true,
   wait: pause,
   uploaded: path => { if (hasReader) queue.ask(path) },

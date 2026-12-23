@@ -132,6 +132,21 @@ describe('a photo on the phone', () => {
       assert.equal([...d.disk.values()].filter(s => !s.record.done).length, 0)
     }
   })
+  test('… but the server is asked again first: one another device discarded meanwhile goes up anew, taken here before or only listed', async () => {
+    for (const here of [true, false]) for (const there of [true, false]) {
+      let list = ['P']
+      const twins: string[][] = []
+      const d: ReturnType<typeof phone> = phone(new Map(), {
+        listedAs: () => (list.includes('P') ? 'P' : null), twin: (a, b) => { twins.push([a, b]); return true },
+        list: async () => { d.log.push('list'); if (!there) list = []; d.saves.listed(d.saves.expected(), list) },
+      })
+      await d.saves.start('a')
+      if (here) { list = []; d.saves.add('P', file(1), T(1)); await some(); list = ['P'] }
+      d.log.length = 0
+      d.saves.add('Q', file(1), T(2)); await some()
+      assert.deepEqual([d.log, twins], there ? [['prepare', 'list'], [['Q', 'P']]] : [['prepare', 'list', 'upload Q'], []], `${here} ${there}`)
+    }
+  })
   test('no room for it: not said to be safe, what was typed is; stored once there is room', async () => {
     let full = true
     const d = phone(new Map(), { full: () => full, upload: async () => 'offline' })
