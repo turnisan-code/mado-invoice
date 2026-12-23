@@ -26,7 +26,8 @@ export function receiptChecks(a: {
   hand: Pick<BankLineHandRead, 'photo' | 'read'>; receipt: LineReceipt; lists: BookamatAccounts | null
 }): string[] {
   const { row, lists, hand, receipt, rental } = a
-  if (!lists) return ['Konten nicht geladen']
+  // The line says so already (receipt-data.ts)
+  if (!lists) return []
   const d = resolveExpenseDefaults(row, a.override, id => lists.cost_accounts.find(c => Number(c.id) === id)?.name)
   const facts: GuardFacts = {
     ...classifierFacts({ transaction: row.transaction, invoiceText: receipt.text, receipt: receipt.facts }),
@@ -34,17 +35,20 @@ export function receiptChecks(a: {
     carCost: rental ? 'rental' : hand.photo ? hand.photo.car_cost : undefined,
   }
   const notes: string[] = []
-  // A Steuerkonto the fitting rule books was settled with the rule
-  if (d.costAccountId !== Number(row.vendor?.cost_account_id)) {
+  // A Steuerkonto the fitting rule books was settled with the rule; a car's cost only together with its
+  // Vorsteuerkonto: a rule without Vorsteuer says nothing of the 20 % the phone books there
+  const byRule = d.costAccountId === Number(row.vendor?.cost_account_id)
+  const taxByRule = byRule && d.purchasetaxAccountId === Number(row.vendor?.purchasetax_account_id)
+  if (!taxByRule) {
     const s: AiSuggestion = {
       cost_account_id: d.costAccountId, purchasetax_account_id: d.purchasetaxAccountId, bank_account_id: 0, tax_percent: d.taxPercent,
       deductibility_amount_percent: d.deductAmountPercent, country: d.country, supplier_region: regionOfCountry(d.country), vatin: d.vatin,
       title: a.merchant, category: '', reasoning: '', requires_invoice: true, source: 'rule',
     }
-    const car = carVerdict(s, lists, facts)
+    const car = carVerdict(s, lists, facts, false)
     // A rental the owner named, booked without Vorsteuer already: the note would only repeat it
     if (car?.note && !(rental && !car.wrong)) notes.push(car.note)
-    const asset = assetVerdict(s, lists, facts)
+    const asset = byRule ? null : assetVerdict(s, lists, facts)
     if (asset?.note) notes.push(asset.note)
   }
   if (row.vendor) notes.push(...ruleFactNotes(row.vendor, lists, facts))

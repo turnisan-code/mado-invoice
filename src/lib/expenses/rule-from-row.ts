@@ -25,6 +25,7 @@ import { statementBankAccountId } from './bank-account'
 import { cleanCounterparty } from './invoice-parsing'
 import { holderNameOf } from './own-transfer'
 import { noRuleDebit } from './ai-answer'
+import type { Prepared } from './receipt-data'
 
 // A Buchungsregel as POST /api/booking-rules takes it
 export type RuleDraft = Omit<BookingRule, 'id' | 'created_at' | 'updated_at'>
@@ -51,6 +52,12 @@ export const ruleFromRowFits = (
   row: Pick<MatchedTransaction, 'transaction' | 'vendor' | 'rule_choices'>,
   review: Pick<BankLineReview, 'lines'> | null | undefined,
 ): boolean => noRuleDebit(row) && !(review?.lines?.length)
+
+// Whether a line prepared on the phone stands at 0 % only until the owner settles its amounts: the
+// debit is not what they confirmed there (receipt-data.ts), and they set no rate at the line (`typed`).
+// A rule drafted from it would book every later debit without Vorsteuer
+export const rateStillOpen = (prepared: Pick<Prepared, 'offer' | 'holds'> | null | undefined, typed: Pick<BankLineReview, 'override'>): boolean =>
+  !!prepared && (!!prepared.offer || prepared.holds.some(h => h.why === 'amount')) && !typed.override?.tax_percent
 
 // The title a rule names an account by: the account's, when the year's list has it once; else ''
 function titleOf(list: readonly BookamatAccount[] | null | undefined, id: number): string {

@@ -507,7 +507,8 @@ const carRentalNote = (abroad: boolean): string => abroad
 // Always „niedrig“. A row the AI called private is left to the private checks — except a
 // running cost already on a private Steuerkonto: that is the proposal itself, so a silent
 // verdict (a Vorsteuer on it set right) tells the classifier to add no private note.
-export function carVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): Verdict | null {
+// `applied`: the patch is taken, so the note may say it is proposed; else it asks for it.
+export function carVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts, applied = true): Verdict | null {
   const kind = carCostKind(facts, s)
   if (!kind) return null
   const cost = costOf(s, lists)
@@ -528,7 +529,7 @@ export function carVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerF
     const kvName = kv?.name ?? 'Keine Vorsteuer'
     // Without that Steuerkonto in the year's books, the note says to create it first
     const proposal = priv
-      ? `als Privatentnahme vorgeschlagen („${priv.name}“, „${kvName}“, 0 %).`
+      ? `${applied ? 'als Privatentnahme vorgeschlagen' : 'bitte als Privatentnahme buchen'} („${priv.name}“, „${kvName}“, 0 %).`
       : `als Privatentnahme buchen — „Privatentnahmen (allgemein)“ gibt es in bookamat nicht: dort anlegen, dann mit „${kvName}“, 0 % buchen.`
     return {
       kind: 'car', wrong: true,

@@ -207,8 +207,8 @@ describe('the page', () => {
     assert.match(editor, /rateSelect\(d\.taxPercent, [^\n]+ locked \|\| phoneLines, /)
     assert.match(page, /setReview\([^\n]+\{ \.\.\.p\.typed, rule_id/)
   })
-  test('„Als Buchungsregel speichern“ goes by what the line books: a meal split on the phone makes no rule', () => {
-    assert.match(between('const canRuleOf = ', '\n\n'), /ruleFromRowFits\(p\.row as MatchedTransaction, p\.review\)/)
+  test('„Als Buchungsregel speichern“ goes by what the line books: a meal split on the phone makes no rule, nor does a rate still open', () => {
+    assert.match(between('const canRuleOf = ', '\n\n'), /ruleFromRowFits\(p\.row as MatchedTransaction, p\.review\) && !rateStillOpen\(p\.prepared, p\.typed\)/)
     assert.match(between('const draftOf = ', '\n  }\n'), /override: p\.review\.override/)
   })
 })

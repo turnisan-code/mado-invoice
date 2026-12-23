@@ -210,6 +210,10 @@ const isRuleNote = (part: string) => RULE_NOTE_STARTS.some(s => part.startsWith(
 const isReceiptNote = isGmailReceiptNote
 const noteParts = (note: string | null | undefined) => (note || '').split(' · ').filter(Boolean)
 
+// The note without asking for a rule: the owner's own answer leaves nothing to choose
+export const withoutChoiceNote = (note: string): string =>
+  noteParts(note).filter(p => !CHOICE_NOTE_STARTS.some(s => p.startsWith(s))).join(' · ')
+
 // ─── A row's state ──────────────────────────────────────────────────────────────────
 
 // A row whose rules tie, not yet decided: no rule applied, the rules to pick from

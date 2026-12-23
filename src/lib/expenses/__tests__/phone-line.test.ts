@@ -14,9 +14,12 @@ import { analyseStored } from '../statement'
 import { lineOnPage, openUnsure } from '../line-state'
 import { needsOf, placeOf, say, type PlaceCtx } from '../line-place'
 import { payloadFingerprint } from '../fingerprint'
-import { aiInputsHash, lineAiInputs } from '../ai-answer'
+import { receiptChecks } from '../receipt-checks'
+import { rateStillOpen } from '../rule-from-row'
+import { aiInputsHash, lineAiInputs, NO_RECEIPT } from '../ai-answer'
 import { PHOTO_UNREAD_NOTE, SPLIT_OTHER_NOTE } from '../hand-receipt'
 import { makeT } from '@/lib/i18n'
+import type { MatchedTransaction } from '../types'
 import type { BankLine, BankLineHandRead, BankLineReview, BookingRule, PhotoRead, ReceiptEntry } from '@/types'
 
 const OWN = 'AT611904300234573201'
@@ -211,8 +214,23 @@ describe('„So buchen“ of a prepared line', () => {
     assert.deepEqual([p.bookable, p.ticked], [false, false])
     const tapped = lineOf(45, { hand: { photo: misread }, review: { lines: p.photoSplit.lines, split_from: p.photoSplit.sha256 } })
     const q = await shown(tapped)
-    assert.deepEqual([q.photoSplit, q.bookable, q.ticked, amountsOf(q)], [null, true, false, ['27.50 10% 11/21', '12.50 20% 11/21', '5.00 0% 11/23']])
+    assert.deepEqual([q.photoSplit, q.bookable, q.ticked, amountsOf(q)], [null, true, true, ['27.50 10% 11/21', '12.50 20% 11/21', '5.00 0% 11/23']])
     assert.equal(codeOf(await dry(tapped, {}, payloadFingerprint(q.payload))), 'dry_run')
+    // The tap settled the tip: nothing left to say, for Claude's batch neither
+    assert.deepEqual([q.pill, whyOf(q), (await batch(tapped)).ok], ['ready', [], true])
+  })
+  test('taken but changed since, of another debit, or with something else open: still the owner’s to tick', async () => {
+    const taken = (await shown(lineOf(45))).photoSplit
+    assert.ok(taken?.kind === 'offer')
+    const { lines, sha256: split_from } = taken
+    const why = async (debit: number, review: BankLineReview, e = entry()) => { const p = await shown(lineOf(debit, { entry: e, review })); return [p.ticked, whyOf(p)] }
+    assert.deepEqual(await why(45, { lines, split_from }), [true, []])
+    assert.deepEqual(await why(45, { lines, split_from, split_edited: true }), [false, ['tip', 'edited']])
+    assert.deepEqual(await why(45, { lines, split_from: 'b'.repeat(64) }), [false, ['tip', 'edited']])
+    assert.deepEqual(await why(45, { lines: lines.map((l, i) => (i ? l : { ...l, vat_percent: 20 })), split_from }), [false, ['tip', 'edited']])
+    assert.deepEqual(await why(45, { lines: [{ ...lines[0], amount_gross: 26.5 }, { ...lines[1], amount_gross: 13.5 }, lines[2]], split_from }), [false, ['tip', 'edited']])
+    assert.deepEqual(await why(45, { lines, split_from, override: { description: 'Notiz' } }), [false, ['edited']])
+    assert.deepEqual(await why(45, { lines, split_from }, entry({ with: '' })), [false, ['name']])
   })
   test('no Steuerkonto: said, not offered — its tap would tick a line that can’t be booked', async () => {
     const p = await shown(lineOf(45, { entry: entry({ account: 'Bewirtung Sonstiges' }) }))
@@ -237,8 +255,27 @@ describe('the server’s checks', () => {
     assert.deepEqual([p.pill, p.ticked, p.holds.map(h => h.why)], ['review', false, ['checks']])
     assert.match(p.holds[0].text, /^⚠ Kfz-Kosten fürs eigene Auto/)
     assert.equal((await holdsOf(fuel({ account: 'Privatentnahmen (allgemein)' }))).ticked, true)
-    assert.equal((await holdsOf(fuel(), { rules: [rule({ cost_account: 'Büromaterial' })] })).ticked, true)
+    assert.equal((await holdsOf(fuel(), { rules: [rule({ cost_account: 'Büromaterial', ba_amount: 100 })] })).ticked, true)
     assert.equal((await holdsOf(fuel(), { rules: [rule()] })).ticked, false)
+    // The account stays the owner's: the note asks for the Privatentnahme, it says of none that it is proposed
+    assert.match(p.holds[0].text, /bitte als Privatentnahme buchen \(„Privatentnahmen \(allgemein\)“, „Keine Vorsteuer“, 0 %\)/)
+    assert.deepEqual([p.amounts, /vorgeschlagen/.test(p.holds[0].text)], [['60.00 20% 14/21'], false])
+  })
+  test('a rule that books the same Steuerkonto without Vorsteuer says nothing of a car’s 20 % typed before the reading: held', async () => {
+    const travel = rule({ cost_account: 'Reisekosten (Fahrtkosten)', tax_account: 'Keine Vorsteuer', tax_percent: 0, ba_amount: 100 })
+    for (const [car_cost, text] of [['running', /^⚠ Kfz-Kosten/], ['rental', /^⚠ Mietwagen/]] as const) {
+      const p = await holdsOf(lineOf(20, shop(20, { account: 'Reisekosten (Fahrtkosten)' }, { car_cost })), { rules: [travel] })
+      assert.deepEqual([p.pill, p.ticked, p.amounts, p.holds.map(h => h.why)], ['review', false, ['20.00 20% 17/21'], ['checks']], car_cost)
+      assert.match(p.holds[0].text, text)
+    }
+    // A taxi: the bill's 10 % beside the rule's 0 % is the phone's word
+    assert.equal((await holdsOf(lineOf(20, shop(20, { account: 'Reisekosten (Fahrtkosten)' })), { rules: [travel] })).ticked, true)
+    // An asset the rule books stays settled by it
+    const laptop = { account: 'Betriebs- und Geschäftsausstattung' }
+    assert.equal((await holdsOf(lineOf(300, shop(300, laptop)), { rules: [rule({ cost_account: laptop.account, tax_account: 'Keine Vorsteuer', tax_percent: 0, ba_amount: 100 })] })).ticked, true)
+  })
+  test('the year’s accounts not loaded: said once', () => {
+    assert.deepEqual(receiptChecks({ row: {} as MatchedTransaction, override: {}, merchant: '', rental: false, hand: { photo: photo(), read: null }, receipt: NO_RECEIPT, lists: null }), [])
   })
   test('the photo’s answer decides, not a word in the bank’s text: read, no car cost', async () => {
     assert.equal((await holdsOf(lineOf(18.9, { ...shop(18.9), at: 'MUSTERSHOP TANKSTELLE\\\\WIEN\\1070' }))).ticked, true)
@@ -302,6 +339,21 @@ describe('the row of a prepared line', () => {
     const other = answered(lineOf(19.9, shop(18.9, { account: 'Papierwaren' })))
     const o = await shown(other)
     assert.deepEqual([amountsOf(o), codeOf(await dry(other, {}, payloadFingerprint(o.payload)))], [['19.90 0% 15/23'], 'dry_run'])
+  })
+  test('rules that tie leave nothing to choose once the phone named the Steuerkonto', async () => {
+    const CHOOSE = /^⚠ Mehrere Buchungsregeln passen: /
+    const p = await shown(lineOf(44), { rules: TIED })
+    assert.deepEqual([p.ticked, p.choice, p.row.match_note], [true, false, null])
+    // Without the phone's, or with one the year's books don't have, the note stays
+    assert.match((await shown(lineOf(44, { entry: null }), { rules: TIED })).row.match_note ?? '', CHOOSE)
+    assert.match((await shown(lineOf(44, { entry: entry({ account: 'Bewirtung Sonstiges' }) }), { rules: TIED })).row.match_note ?? '', CHOOSE)
+  })
+  test('no Buchungsregel from a rate that is still open: the 0 % shown until the amounts are settled', async () => {
+    const open = async (line: BankLine) => { const p = await shown(line); return rateStillOpen(p.prepared, p.typed) }
+    assert.deepEqual([await open(lineOf(45)), await open(lineOf(23.9, shop(18.9)))], [true, true])
+    // Exact, another day's or a debit without a tip: the rate is the bill's; and one the owner set
+    assert.deepEqual([await open(lineOf(18.9, shop(18.9))), await open(lineOf(18.9, shop(18.9, { date: '2026-12-01' }))), await open(lineOf(40))], [false, false, false])
+    assert.deepEqual([await open(lineOf(23.9, { ...shop(18.9), review: { override: { tax_percent: '20' } } })), await open(lineOf(23.9, { ...shop(18.9), entry: null }))], [false, false])
   })
   test('the duplicate check compares the title that is booked, the phone’s', async () => {
     // Another debit's booking of the same sum and day, and this one's by its title

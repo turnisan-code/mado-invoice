@@ -9,11 +9,12 @@ import type { BankLineHandRead, BankLineReview, BankLineSplit, PhotoRead, Receip
 import type { BookamatAccounts, MatchedTransaction } from './types'
 import type { ReceiptRead } from './receipt-match'
 import { isPrivateAccountName } from './ai-answer'
+import { locksOf } from './account-locks'
 import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, realIso } from './booking-dates'
 import { handPhotoNote, PHOTO_UNREAD_NOTE } from './hand-receipt'
 import { cents, eur } from './money'
 import { splitRates, type RateValues } from './photo-split'
-import { resolveExpenseDefaults } from './row-defaults'
+import { defaultDeductTaxPercent, isBewirtungAccount, resolveExpenseDefaults } from './row-defaults'
 import { normName } from './rule-accounts'
 import { MONTHS } from './rule-match'
 import { accountByTitle, taxTitleAt } from './rules'
@@ -30,6 +31,7 @@ const DAY = 86_400_000
 const dayNo = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / DAY
 const near = (a: number, b: number) => Math.abs(a - b) <= 2
 const isAtRate = (rate: number) => rate === 0 || AT_VAT_RATES.includes(rate)
+const asPercent = (n: number) => `${String(n).replace('.', ',')} %`
 
 // ─── The photos under „Belege“ ──────────────────────────────────────────────────
 
@@ -226,6 +228,15 @@ function isAbroad(e: ReceiptEntry, hand: BankLineHandRead, row: MatchedTransacti
   return !entered.some(r => r > 0) && (hand.photo?.vat_lines ?? []).some(l => !isAtRate(l.vat_percent))
 }
 
+// „So buchen“ was tapped at the line and its lines are untouched: that settles the tip
+function tookOffer(offer: RateValues, stored: BankLineReview, sha256: string, debit: number): boolean {
+  if (stored.split_from !== sha256 || stored.split_edited) return false
+  const split = splitRates(offer, debit)
+  const lines = stored.lines ?? []
+  return split.kind === 'lines' && split.lines.length === lines.length
+    && split.lines.every((l, i) => cents(l.amount_gross) === cents(lines[i].amount_gross) && l.vat_percent === lines[i].vat_percent)
+}
+
 /**
  * The bill as the lines the debit is booked in: exactly what was confirmed (up to 2 cents off: booked,
  * and said), else, for a restaurant, its rates without the tip entered — the bill alone, or an `offer`
@@ -307,17 +318,29 @@ export function withReceiptData(
   // The Steuerkonto: the phone's, unless the owner chose one or a rule at the line
   const found = accountByTitle(lists?.cost_accounts, e.account)
   const chosen = set('cost_account_id') ? Number(own.cost_account_id) || 0 : null
-  if (found.id && !picked) {
-    phone.cost_account_id = String(found.id)
-    phone.deductibility_amount_percent = String(e.ba_amount)
-    phone.deductibility_tax_percent = String(e.ba_tax)
-  }
-  if (!picked && !chosen && lists && !found.id) {
-    hold('account', !e.account.trim() ? 'Steuerkonto wählen'
-      : `Steuerkonto „${e.account.trim()}“ gibt es in Bookamat ${year} ${found.issue === 'ambiguous' ? 'zweimal' : 'nicht'} — bitte wählen`)
-  }
+  if (found.id && !picked) phone.cost_account_id = String(found.id)
   const booked = chosen ?? (Number(phone.cost_account_id) || Number(rule ? rule.cost_account_id : row.ai_suggested?.cost_account_id) || 0)
   const cost = lists?.cost_accounts?.find(a => Number(a.id) === booked)
+  if (!picked && !chosen && lists && !found.id) {
+    hold('account', e.account.trim() ? `Steuerkonto „${e.account.trim()}“ gibt es in Bookamat ${year} ${found.issue === 'ambiguous' ? 'zweimal' : 'nicht'} — bitte wählen`
+      : !booked ? 'Steuerkonto wählen'
+      // Filled in below, but the owner named none: they look at it
+      : `Steuerkonto von ${rule ? 'der Buchungsregel' : 'Claude'} — bitte prüfen`)
+  }
+  if (found.id && !picked) {
+    const [ownShare, ownTaxShare] = [set('deductibility_amount_percent'), set('deductibility_tax_percent')]
+    // BA USt follows a share changed at the line where it followed the phone's (row-defaults.ts)
+    const follows = (share: number) => defaultDeductTaxPercent(isBewirtungAccount(cost?.name ?? e.account), share)
+    phone.deductibility_amount_percent = String(e.ba_amount)
+    phone.deductibility_tax_percent = String(ownShare && !ownTaxShare && e.ba_tax === follows(e.ba_amount) ? follows(Number(own.deductibility_amount_percent)) : e.ba_tax)
+    // The form shows a share only when it is not 100: one the rule sets lower can be missed there
+    if (rule && booked === found.id && booked === Number(rule.cost_account_id) && !ownShare && !ownTaxShare) {
+      const [locks, share, taxShare] = [locksOf(cost), Number(rule.deductibility_amount_percent), Number(rule.deductibility_tax_percent ?? 100)]
+      if ((locks.amount == null && e.ba_amount !== share) || (locks.tax == null && e.ba_tax !== taxShare)) {
+        hold('account', `Die Buchungsregel rechnet mit ${asPercent(share)} / ${asPercent(taxShare)} — bitte prüfen`)
+      }
+    }
+  }
 
   // The amounts
   const abroad = isAbroad(e, hand, row, own)
@@ -335,6 +358,8 @@ export function withReceiptData(
     const values: RateValues = { bill: figures.bill, tip: figures.tip, paid: figures.paid, restaurant: meal || !!photo?.is_restaurant, lines: rates };
     ({ lines, offer } = linesOf(values, figures.charged, tx.amount, hold))
   }
+  const took = !!offer && tookOffer(offer, stored, hand.sha256, tx.amount)
+  if (took) holds.splice(holds.findIndex(h => h.why === 'tip'), 1)
   // „Passt“ can't be tapped on figures that don't add up: should some be here all the same, no tick
   if (e.amounts_seen && !holds.some(h => h.why === 'amount') && entryProblems(e).includes('sum')) hold('amount', 'Beträge am Handy passen nicht zusammen — bitte prüfen')
 
@@ -382,8 +407,9 @@ export function withReceiptData(
     if (date.slice(0, 4) !== year) hold('year', `Beleg von ${date.slice(0, 4)}, gebucht wird ${year}`)
   }
 
-  if (meal && !guest) hold('name', '„Mit wem?“ fehlt')
-  if (Object.keys(own).length || stored.lines?.length || picked || stored.split_from) hold('edited', 'An der Zeile geändert — prüfen und ankreuzen')
+  // The line has no such field: a title written there is where the guest goes, and the owner's to tick
+  if (meal && !guest && !set('title')) hold('name', '„Mit wem?“ fehlt — im Titel ergänzen')
+  if (Object.keys(own).length || picked || (!took && (stored.lines?.length || stored.split_from))) hold('edited', 'An der Zeile geändert — prüfen und ankreuzen')
   // Without a reading nothing says what kind of bill it is
   const said = handPhotoNote(hand) ?? (photo ? null : PHOTO_UNREAD_NOTE)
   if (said) hold('photo', said)

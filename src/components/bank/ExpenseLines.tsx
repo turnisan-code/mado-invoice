@@ -73,7 +73,7 @@ import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
 import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
 import { fieldUnsure, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
-import { ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
+import { rateStillOpen, ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
@@ -1294,9 +1294,10 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // „Als Buchungsregel speichern“: the rule the row would make, for the owner to check; once saved,
   // the lines are read again and the row is booked by it.
 
-  // Whether the row can still take a rule: a debit no rule books, open, no booking attempt, not split
+  // Whether the row can still take a rule: a debit no rule books, open, no booking attempt, not split,
+  // its rate settled
   const canRuleOf = (p: Prepared): boolean =>
-    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.review)
+    p.v.kind === 'expense' && p.v.line.status === 'open' && !p.pendingLine && ruleFromRowFits(p.row as MatchedTransaction, p.review) && !rateStillOpen(p.prepared, p.typed)
 
   // The rule the row would make as it is now: its fields, its split, Claude's answer, its receipt's sender
   const draftOf = (p: Prepared): RuleDraft => {

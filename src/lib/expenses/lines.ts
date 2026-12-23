@@ -11,7 +11,7 @@ import {
   analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, withRuleFactNotes, withStoredAnswer,
   type AnalysedLine, type StoredGmailFind,
 } from './analyse'
-import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses } from './rule-match'
+import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses, withoutChoiceNote } from './rule-match'
 import { withGmailCandidate } from './gmail-attach'
 import { handReadOf, photoLike } from './receipt-state'
 import { rowWithHandRead, rowWithOtherSplit, rowWithUnreadPhoto } from './hand-receipt'
@@ -137,6 +137,8 @@ export function lineRow(
       },
     )
     row = withRuleFactNotes(row, lists, receiptKept(line, row) ? receipt : NO_RECEIPT)
+    // Nor does it wait for a rule to be chosen where several fit: the phone's answer books it
+    if (laid.prepared?.accountFound && row.match_note) row = { ...row, match_note: withoutChoiceNote(row.match_note) || null }
     if (entry && handRead && laid.prepared) {
       row = { ...row, receipt_checks: receiptChecks({ row, override: booked.override, merchant: laid.prepared.merchant, rental: entry.rental, hand: handRead, receipt, lists }) }
       // Again, with the checks, and with Claude's Steuerkonto where the phone's is none

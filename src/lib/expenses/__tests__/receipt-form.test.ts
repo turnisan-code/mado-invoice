@@ -236,6 +236,15 @@ describe('the Steuerkonto and the title', () => {
     const other = takeChip(startForm(item(SHOP, { chips }), T), { account: 'Telefon', ba_amount: 60, ba_tax: 60, from: 'earlier' })
     assert.deepEqual(names(other, item(SHOP, { chips })), ['Büromaterial', 'Fachliteratur', '✓Telefon'])
   })
+  test('a private share: BA USt goes with BA Betrag while it is typed, unless it was set apart; a meal keeps its 100', () => {
+    const typed = (s: FormState, ...shares: number[]) => { const v = sent(shares.reduce((x, n) => edit(x, 'ba_amount', n), s)); return [v.ba_amount, v.ba_tax] }
+    const shop = startForm(item(SHOP), T)
+    assert.deepEqual([typed(shop, 6, 60), typed(takeChip(shop, { account: 'Telefon', ba_amount: 100, ba_tax: 100, from: 'earlier' }), 6, 60)], [[60, 60], [60, 60]])
+    assert.deepEqual(typed(edit(edit(shop, 'ba_amount', 60), 'ba_tax', 100), 7, 70), [70, 100])
+    assert.deepEqual([typed(startForm(item(), T), 3, 30), typed(startForm(item(), T), 0), typed(startForm(item(), T), 0, 5, 50)], [[30, 100], [0, 0], [50, 100]])
+    // Typed before the reading, it stays
+    assert.deepEqual(typed(withReading(edit(startForm(null, T), 'ba_amount', 60), item(SHOP), T)), [60, 60])
+  })
   test('„Anderes …“: no Privatentnahmen, Bookamat’s fixed values, a meal at 50 %', () => {
     const taxes = undefined
     assert.deepEqual(accountChoices({ cost_accounts: [

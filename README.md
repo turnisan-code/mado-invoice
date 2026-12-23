@@ -562,9 +562,13 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
     - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks
       against it. Otherwise it says why: „Am Handy 44,00 €, abgebucht 44,01 €“, a Steuerkonto that
-      this year's Bookamat doesn't have, a foreign bill, a car cost or something for the
-      Anlagenverzeichnis, a card payment on another day.
-    - Another tip than on the phone, up to 25 %: „So buchen“ takes the one that was debited.
+      this year's Bookamat doesn't have or that you didn't name, other BA values than your
+      Buchungsregel's, a foreign bill, a car cost or something for the Anlagenverzeichnis, a card
+      payment on another day.
+    - Another tip than on the phone, up to 25 %: „So buchen“ takes the one that was debited, and
+      that settles it: the line is „Bereit“ until you change it.
+    - Lower BA Betrag for a private share, on the phone or at the line, and BA USt goes with it,
+      unless you set it apart. A meal keeps its 100 %.
     - What you set at the line wins over the phone, and you tick that line yourself. The phone's
       values are read from the photo each time, so they go with it on „Beleg entfernen“.
     - Without a Buchungsregel, it is booked together with its photo or not at all.

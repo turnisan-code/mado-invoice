@@ -360,6 +360,13 @@ describe('what else keeps the line from being ticked', () => {
     const twice = of([MEAL, { ...MEAL, id: 99 }])
     assert.deepEqual([twice.holds, twice.payload.amounts[0].costaccount], [['Steuerkonto „Besprechungskosten“ gibt es in Bookamat 2026 zweimal — bitte wählen'], 0])
     assert.deepEqual(line({ entry: entry({ account: '', with: '' }) }).holds, ['Steuerkonto wählen'])
+    // None named on the phone, but the row fills one in: to look at, not to choose
+    const none = shop({ account: '' })
+    const at = (o: Partial<MatchedTransaction>) => line({ debit: row(card(18.9), o), entry: none, hand: { photo: SHOP_PHOTO, read: { ...READ, amount: 18.9 } } })
+    const byRule = at({ vendor: vendor() })
+    assert.deepEqual([byRule.booked, byRule.holds], [['18.90 20% 14/21'], ['Steuerkonto von der Buchungsregel — bitte prüfen']])
+    assert.deepEqual(at({ ai_suggested: { cost_account_id: 14 } as MatchedTransaction['ai_suggested'] }).holds, ['Steuerkonto von Claude — bitte prüfen'])
+    assert.deepEqual(at({}).holds, ['Steuerkonto wählen'])
     assert.deepEqual(line({ lists: null }).why, ['account'])
     // The tax accounts: only those the Steuerkonto allows
     const noTaxed = of([{ ...MEAL, purchasetaxaccounts: [TAXES[2]] }])
@@ -371,8 +378,38 @@ describe('what else keeps the line from being ticked', () => {
       ['Vorsteuerkonto „Keine Vorsteuer“ gibt es beim Steuerkonto in Bookamat 2026 zweimal — bitte wählen'])
   })
 
+  test('the BA values: the phone’s, held where the rule that books the same Steuerkonto has others', () => {
+    const at = (o: { vendor?: Vendor; e?: Partial<ReceiptEntry>; stored?: BankLineReview; lists?: BookamatAccounts }) => {
+      const l = line({ debit: row(card(18.9), { vendor: o.vendor ?? null }), entry: shop(o.e), stored: o.stored, lists: o.lists, hand: { photo: SHOP_PHOTO, read: { ...READ, amount: 18.9 } } })
+      return [Number(l.payload.amounts[0].deductibility_amount_percent), Number(l.payload.amounts[0].deductibility_tax_percent), l.holds]
+    }
+    const partly = (amount: number, tax: number, o: Partial<Vendor> = {}) => vendor({ deductibility_amount_percent: amount, deductibility_tax_percent: tax, ...o })
+    assert.deepEqual(at({ vendor: partly(60, 60) }), [100, 100, ['Die Buchungsregel rechnet mit 60 % / 60 % — bitte prüfen']])
+    assert.deepEqual(at({ vendor: partly(100, 62.5) }), [100, 100, ['Die Buchungsregel rechnet mit 100 % / 62,5 % — bitte prüfen']])
+    assert.deepEqual([at({ vendor: partly(60, 60), e: { ba_amount: 60, ba_tax: 60 } }), at({ vendor: vendor() }), at({})], [[60, 60, []], [100, 100, []], [100, 100, []]])
+    // Another Steuerkonto than the rule's, or one that fixes both: the rule's say nothing
+    assert.deepEqual(at({ vendor: partly(60, 60, { cost_account_id: 17 }) })[2], [])
+    const fixed = lists({ cost_accounts: [{ ...OFFICE, deductibility_tax_percent: '100.00', deductibility_amount_percent: '100.00' }] })
+    assert.deepEqual(at({ vendor: partly(60, 60), lists: fixed })[2], [])
+    // Set at the line, they are the owner's
+    assert.deepEqual(at({ vendor: partly(60, 60), stored: { override: { deductibility_amount_percent: '80' } } }), [80, 80, ['An der Zeile geändert — prüfen und ankreuzen']])
+  })
+
+  test('a private share typed at the line takes BA USt with it, as on any line — not one set apart, nor a meal’s', () => {
+    const ba = (e: ReceiptEntry, override: Record<string, string>) => {
+      const o = line({ entry: e, stored: { override } }).review.override
+      return [o?.deductibility_amount_percent, o?.deductibility_tax_percent]
+    }
+    assert.deepEqual([ba(shop(), { deductibility_amount_percent: '60' }), ba(shop({ ba_amount: 80, ba_tax: 80 }), { deductibility_amount_percent: '60' })], [['60', '60'], ['60', '60']])
+    assert.deepEqual([ba(shop({ ba_amount: 60 }), { deductibility_amount_percent: '40' }), ba(shop(), { deductibility_amount_percent: '60', deductibility_tax_percent: '90' })], [['40', '100'], ['60', '90']])
+    assert.deepEqual([ba(entry(), { deductibility_amount_percent: '30' }), ba(entry(), { deductibility_amount_percent: '0' })], [['30', '100'], ['0', '0']])
+  })
+
   test('a meal needs its guest', () => {
-    assert.deepEqual(line({ entry: entry({ with: '  ' }) }).holds, ['„Mit wem?“ fehlt'])
+    assert.deepEqual(line({ entry: entry({ with: '  ' }) }).holds, ['„Mit wem?“ fehlt — im Titel ergänzen'])
+    // Written there it is no longer said, the line is still the owner's to tick
+    assert.deepEqual(line({ entry: entry({ with: '' }), stored: { override: { title: 'Besprechungskosten - Dora Beispiel' } } }).why, ['edited'])
+    assert.deepEqual(line({ entry: entry({ with: '' }), stored: { override: { description: 'Notiz' } } }).why, ['name', 'edited'])
   })
 
   test('anything set at the line is the owner\'s to tick; „Trotzdem buchen“ is not', () => {

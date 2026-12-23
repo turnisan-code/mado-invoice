@@ -10,6 +10,7 @@ import { locksOf } from './account-locks'
 import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
 import { entryOf, entryProblems, isMealAccount, linkTipPaid, MEAL_ACCOUNT, receiptTitle, TITLE_MAX, type AccountChip, type InboxPhoto } from './receipt-data'
+import { defaultDeductTaxPercent, isBewirtungAccount } from './row-defaults'
 import { MONTHS } from './rule-match'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
@@ -216,6 +217,12 @@ export function edit<K extends FormField>(s: FormState, field: K, value: EntryBo
     return { ...next, touched, tipOffer: null, anchor: field, values: { ...typed, ...linked(typed, field, s.values.bill) } }
   }
   if (field === 'rates') return { ...next, pick: null }
+  // BA USt follows a private share as it does at the line (row-defaults.ts), unless it was set apart
+  if (field === 'ba_amount') {
+    const follows = (share: number) => defaultDeductTaxPercent(isBewirtungAccount(values.account), share)
+    return s.values.ba_tax === follows(s.values.ba_amount)
+      ? { ...next, touched: touch(next, 'ba_tax'), values: { ...values, ba_tax: follows(values.ba_amount) } } : next
+  }
   // A guest named before the reading: a meal
   return field === 'with' && s.seenAt == null ? preselect(next, null) : next
 }
