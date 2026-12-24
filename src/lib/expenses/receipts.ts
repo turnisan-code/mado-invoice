@@ -110,6 +110,7 @@ export const HAND_TEXT = {
   gone: 'Der Beleg ist nicht mehr da — Seite neu laden',
   // D24: the storage failed to give the copy, both tries (lib/expenses/receipt-load.ts)
   loadFailed: (detail: string) => `Der Beleg lässt sich gerade nicht laden (Speicher nicht erreichbar: ${detail}) — später erneut versuchen`,
+  notRemoved: (detail: string) => `Nicht gelöscht (Speicher nicht erreichbar: ${detail}) — später erneut versuchen`,
 } as const
 export const READER_MISSING = 'Claude ist nicht eingerichtet (ANTHROPIC_API_KEY fehlt) — Beleg nicht gelesen'
 

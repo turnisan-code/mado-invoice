@@ -11,7 +11,9 @@ export interface ListItem {
   path: string
   item: InboxPhoto | null         // null: only on this device so far
   takenAt: string | null
-  local: 'uploading' | 'reading' | 'failed' | null // what this device is doing with it; failed: the upload or the reading
+  // What this device is doing with it. stored: it is kept here until there is network or a session; failed:
+  // the upload or the reading
+  local: 'uploading' | 'reading' | 'stored' | 'failed' | null
   changed: boolean                // a change to a confirmed entry that is only on this device
 }
 // What the row says besides its state: OpenWhy as the match gives it, but `several` of two photos for

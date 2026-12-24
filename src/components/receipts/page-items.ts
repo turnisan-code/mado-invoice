@@ -13,6 +13,21 @@ export type Reading = ReturnType<ReadQueue['state']>
 
 export const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line
 
+/**
+ * What this phone has stored and brings up by itself, by its text's key. null: nothing, or it is not
+ * stored, or only the owner can settle it.
+ */
+export function stored(l: LocalPhoto): 'storedUp' | 'stored' | 'storedAuth' | null {
+  if (!l.safe) return null
+  const of = (s: unknown) => (s === 'offline' ? 'stored' : s === 'auth' ? 'storedAuth' : null)
+  if (l.upload !== 'ok') return l.upload === 'running' ? 'storedUp' : of(l.upload)
+  return !l.sending ? null : l.failed ? of(l.failed) : 'storedUp'
+}
+/** A change only „Passt“ sends, beside what goes by itself. */
+export const isKept = (l: LocalPhoto): boolean => !!l.unsent && l.unsent.entry !== l.sending?.entry
+/** An entry of the owner's that does not count, and won't by itself: „Änderung nicht übernommen“. */
+export const isChanged = (l: LocalPhoto): boolean => !!l.unsent && (isKept(l) || (!l.saving && !stored(l)))
+
 // The entry saved last: the list can have been asked for before it
 function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
   const at = entryOf(p)?.at
@@ -31,7 +46,19 @@ function withLocal(p: InboxPhoto, l: LocalPhoto | undefined, reading: Reading): 
   return newest({ ...read, path: p.path, added: p.added ?? read.added, data }, l)
 }
 
-/** `gone`: photos no longer there, with an entry only this device has. */
+/**
+ * The photo of an open form: as listed, unless the form knows more of it. The list can be older than another
+ * device's entry the owner just took, or come while what is kept beside the photo can't be read: a „Passt“
+ * would be taken for none, and a draft sent over it.
+ */
+export function inForm(listed: InboxPhoto | null, had: InboxPhoto | null): InboxPhoto | null {
+  if (!listed || !had) return listed ?? had
+  if (listed.load_failed) return had
+  const [now, before] = [entryOf(listed), entryOf(had)]
+  return before && (!now || Date.parse(before.at) > Date.parse(now.at)) ? { ...listed, data: had.data } : listed
+}
+
+/** `gone`: photos no longer there, or booked by now, with an entry only this device has. */
 export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPhoto[], reading: (path: string) => Reading, dropped: (path: string) => boolean): { list: ListItem[]; gone: LocalPhoto[] } {
   const mine = new Map(local.map(l => [l.path, l]))
   const row = (p: InboxPhoto): ListItem => {
@@ -41,16 +68,16 @@ export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPh
     const never = neverRead(item)
     return {
       path: p.path, item, takenAt: p.added,
-      local: r === 'waiting' || r === 'reading' ? 'reading' : never && r ? 'failed' : null,
-      changed: !!l?.unsent && !l.saving && !p.load_failed,
+      local: r === 'waiting' || r === 'reading' ? 'reading' : l && stored(l) ? 'stored' : never && r ? 'failed' : null,
+      changed: !!l && isChanged(l) && !p.load_failed,
     }
   }
   const list = server.filter(p => !dropped(p.path)).map(row)
   const listed = new Set(server.map(p => p.path))
   for (const l of local) {
-    if (l.gone || !l.takenAt || listed.has(l.path)) continue
+    if (l.gone || l.failed === 'booked' || !l.takenAt || listed.has(l.path)) continue
     if (l.upload === 'ok') list.push(row({ path: l.path, name: inboxName(l.path), added: l.takenAt, sha256: l.sha256, read: null, photo: null, unread: null, data: null, chips: [] }))
-    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : 'failed', changed: false })
+    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : stored(l) ? 'stored' : 'failed', changed: false })
   }
-  return { list, gone: local.filter(l => l.gone && !!l.unsent) }
+  return { list, gone: local.filter(l => (l.gone || l.failed === 'booked') && !!l.unsent) }
 }

@@ -3801,6 +3801,18 @@ export const en = {
   // „Belege“: card receipts photographed on the phone (components/receipts)
   receipts: {
     add: 'Add photo',
+    camera: 'Photograph receipt',
+    library: 'From Photos',
+    countCheck: '{count} to check',
+    countWaitingOne: '1 waiting',
+    countWaitingOther: '{count} waiting',
+    stored: 'Saved on this phone — waiting for network',
+    storedUp: 'Saved on this phone — uploading',
+    storedAuth: 'Saved on this phone — waiting for sign-in',
+    twice: 'This photo is already here',
+    lost: 'Last photo is missing — please take it again',
+    lostOne: 'Photo is missing — please add it again',
+    lostChoice: 'Last photo is missing — please choose it again',
     keep: 'Keep the receipt until it says “Saved ✓”',
     signIn: 'Sign in again',
     empty: 'No photos. Booked only with the bank statement.',
@@ -3812,6 +3824,7 @@ export const en = {
     loadFailed: 'Can’t be read right now — reload the page',
     discardAsk: 'Delete photo and data?',
     privacy: 'Claude (Anthropic) reads the photos. Booking sends photo, names and amounts to Bookamat.',
+    privacyPhone: 'Until uploaded, photo and entries are only on this device, also after signing out.',
     notSaved: {
       booked: 'Already booked — please change it in Bookamat',
       busy: 'Being booked right now — try again in a moment',

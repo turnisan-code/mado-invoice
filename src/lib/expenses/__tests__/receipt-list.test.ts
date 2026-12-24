@@ -42,6 +42,9 @@ describe('groupReceipts — „Zu prüfen“ or „Warten auf den Kontoauszug“
       { path: 'e', item: null, takenAt: null, local: 'uploading', changed: false },
     ]), { check: [], waiting: ['a missing', 'b missing', 'c ready', 'd attached', 'e uploading'] })
   })
+  test('a photo stored on the phone goes up by itself: it waits', () => {
+    assert.deepEqual(group([{ path: 'e', item: null, takenAt: null, local: 'stored', changed: false }]), { check: [], waiting: ['e uploading'] })
+  })
   test('an upload that failed needs a tap', () => {
     assert.deepEqual(group([{ path: 'e', item: null, takenAt: null, local: 'failed', changed: false }]).check, ['e uploading'])
   })

@@ -17,12 +17,13 @@ const BUCKET = 'receipts'
 
 // `loadText`: null for none kept yet — D24: or the storage failed it twice (logged; read again),
 // which `strict` throws (503): what cannot be read again must not pass as not there.
+// `remove`: a failure is only logged, or with `strict` thrown (503).
 // `stat`: whether the file is there, and since when. `list`: every file, the oldest first
 export type InboxStorage = {
   loadText: (path: string, opts?: { strict?: boolean }) => Promise<string | null>
   saveJson: (path: string, value: unknown) => Promise<void>
   saveFile: SaveFile
-  remove: (paths: string[]) => Promise<void>
+  remove: (paths: string[], opts?: { strict?: boolean }) => Promise<void>
   stat: (path: string) => Promise<{ added: string | null } | null>
   list: () => Promise<{ path: string; added: string | null }[]>
 }
@@ -40,8 +41,9 @@ export const bucketInbox = (supabase: SupabaseClient): InboxStorage => ({
     if (error) throw new Error(error.message)
   },
   saveFile: bucketStorage(supabase).upload,
-  remove: async paths => {
+  remove: async (paths, { strict = false } = {}) => {
     const { error } = await supabase.storage.from(BUCKET).remove(paths)
+    if (error && strict) throw new ReceiptError('receipt_load_failed', HAND_TEXT.notRemoved(error.message), 503)
     if (error) console.error('[drop] inbox file not removed:', error.message)
   },
   stat: async path => {

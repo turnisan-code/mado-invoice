@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import { dropReceipt, DROP_TEXT, type DropDeps, type DropRequest, type InboxStorage } from '../receipt-drop'
+import { bucketInbox, dropReceipt, DROP_TEXT, type DropDeps, type DropRequest, type InboxStorage } from '../receipt-drop'
 import { bucketFile, ReceiptError, type AccountGate } from '../receipts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredLine } from '../lines'
@@ -204,6 +204,13 @@ describe('dropReceipt — a PDF dropped on „Kontoauszug“ (D23)', () => {
     const s = setup()
     assert.deepEqual(await s.drop({ discard: true }, { expensesFrom: null }), { status: 'discarded' })
     assert.deepEqual([s.log.inboxRemoves, s.log.loads, s.log.reads, s.steps.length], [[[PATH, SIDE, DATA]], [], 0, 0])
+  })
+  test('„Verwerfen“ the storage failed: said, never „discarded“: the phone would forget it for good', async () => {
+    const s = setup()
+    const bucket = (error: { message: string } | null) => bucketInbox({ storage: { from: () => ({ remove: async () => ({ data: null, error }) }) } } as never)
+    const discard = (error: { message: string } | null) => dropReceipt({} as never, { path: PATH, discard: true }, { ...s.deps, inbox: bucket(error) }, { expensesFrom: null })
+    await assert.rejects(discard({ message: 'Bad Gateway' }), (err: unknown) => refusal('receipt_load_failed', 503)(err) && /^Nicht gelöscht .*Bad Gateway/.test((err as Error).message))
+    assert.deepEqual(await discard(null), { status: 'discarded' })
   })
   test('D23 review: a debit Mado never books (no business account): „not_bookable“, nothing attached; the owner’s „Zu …“ on it: 409 „not_attachable“', async () => {
     const gate: AccountGate = async () => 'Kein Geschäftskonto'
