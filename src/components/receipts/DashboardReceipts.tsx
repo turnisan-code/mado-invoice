@@ -15,7 +15,6 @@ import { ReceiptsLink } from './DashboardCamera'
 import { counts, onPhone } from './dashboard-line'
 import ReceiptSheet from './ReceiptSheet'
 import { matchReceipts, photos, type Inbox } from './requests'
-import { isLost } from './saves'
 import { useReceipts } from './useReceipts'
 
 const QUIET = 'text-sm text-neutral-600 dark:text-neutral-400'
@@ -71,12 +70,12 @@ export default function DashboardReceipts({ owner, came, onSignedOut }: Dashboar
   return (
     <>
       {signIn}
-      <p aria-live="polite" className={here ? `flex items-center gap-2 px-1 pt-1 ${going ? QUIET : here.say === 'failed' ? ERROR : WARN}` : 'sr-only'}>
+      <p aria-live="polite" className={here ? `flex items-center gap-2 px-1 pt-1 ${going ? QUIET : here.say === 'failed' || here.say === 'lostOne' ? ERROR : WARN}` : 'sr-only'}>
         {going && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
         {here && (here.say === 'failed' ? uploadError(photos.find(here.paths[0])) : here.say === 'uploading' ? t('receipts.state.uploading') : t(`receipts.${here.say}`))}
         {here && here.count > 1 && ` · ${here.count}`}
       </p>
-      {here?.say === 'failed' && !here.paths.every(p => isLost(photos.find(p))) && <Button type="button" variant="outline" className="h-11" onClick={() => here.paths.forEach(p => void photos.retry(p))}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
+      {here?.say === 'failed' && <Button type="button" variant="outline" className="h-11" onClick={() => here.paths.forEach(p => void photos.retry(p))}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>}
       <ReceiptsLink>{parts.length ? parts.flatMap((p, i) => (i ? [' · ', p] : [p])) : undefined}</ReceiptsLink>
       {form && <ReceiptSheet {...form} key={form.key} back={t('nav.dashboard')} />}
     </>

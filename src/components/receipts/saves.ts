@@ -359,7 +359,10 @@ export function createSaves(d: SavesDeps): Saves {
     turnedUp(p, r.photo)
     if (r.saved && (!p.saved || r.saved.at > p.saved.at)) p.saved = r.saved
     p.disk = r.photo
-    if (r.discarded) { p.dropped = true; p.marked = true; if (r.done) p.finished = true }
+    // Also when it no longer says so: refused, the tab it was asked in took it back. Sent from here all the
+    // same, the photo would go with the „Passt“ given since
+    p.dropped = p.marked = r.discarded || p.finished
+    if (r.discarded && r.done) p.finished = true
     if (r.photo === 'sent') p.upload = 'ok'
     else if (r.photo === 'lost') { if (!had) { p.upload = 'ok'; p.gone = true } }
     else if (!had) { p.made = r.photo === 'made'; p.upload = 'offline' }
@@ -372,7 +375,8 @@ export function createSaves(d: SavesDeps): Saves {
   let told = 0                   // when the server was last asked for its list here
   async function ready(p: Photo) {
     const since = clock()
-    if (p.file && p.disk === 'none' && !p.bytes) {
+    // „lost“: an entry was stored for it, and still no bytes
+    if (p.file && !p.bytes && (p.disk === 'none' || p.disk === 'lost')) {
       const data = await p.file.arrayBuffer().catch(() => null)
       // Not to be read, or empty (iOS 26.5 can do that): uploaded it would count as saved, and the next
       // empty one as the same photo
@@ -576,6 +580,7 @@ export function createSaves(d: SavesDeps): Saves {
     // Still waiting for its turn to go up: it needs none
     const i = waiting.findIndex(w => w.p === p)
     if (i >= 0) waiting.splice(i, 1)[0].end('offline')
+    const was = p.upload
     await p.uploading
     await p.turn
     const out = await d.discard(p.path).catch(said)
@@ -596,7 +601,8 @@ export function createSaves(d: SavesDeps): Saves {
     // Typed and not put away: its form was closed, so as if it had been. Over a „Passt“ it stays a change
     if (p.jot && p.way === 'send') void saves.save(p.path, p.jot.entry, { base: p.jot.base })
     else if (p.jot) saves.keep(p.path, p.jot.entry, p.jot.base)
-    // The photo or the entry that stepped aside for this goes on
+    // The photo or the entry that stepped aside for this goes on; one that arrived meanwhile is to be read
+    if (was !== 'ok' && p.upload === 'ok') d.uploaded(p.path)
     saves.wake()
     emit()
     return out

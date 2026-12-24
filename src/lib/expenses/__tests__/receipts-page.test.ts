@@ -216,6 +216,18 @@ describe('ReceiptsPage', () => {
   test('… and the list asked for before it is said to be there is the page’s own: a photo another device discarded is not shown beside the new one', () => {
     assert.match(hook, /relist\.current = load; return \(\) => \{ relist\.current = null \}/)
   })
+  test('a list that came is shown, though one asked for since is slow or fails; it never takes that one’s place', () => {
+    const load = hook.slice(hook.indexOf('const load = '), hook.indexOf('if (!out.reader'))
+    assert.match(load, /const mine = \+\+loads\.current\n/)
+    assert.match(load, /const out = await listInbox\(\)\s+if \(mine < newest\.current \|\| !alive\.current\) return\s+if \(isFailed\(out\)\) \{\s+if \(mine !== loads\.current\) return\n/)
+    assert.match(load, /newest\.current = mine\s+setFailed\(null\)\s+setData\(out\)/)
+  })
+  test('„Am Handy gesichert“ in place of an error or a „Gespeichert ✓“ still shown: neither red nor green', () => {
+    assert.match(hook, /const PLAIN = \{ id: 'receipts', type: undefined \}/)
+    assert.match(hook, /toast\(t\(`receipts\.\$\{\(l && stored\(l\)\) \?\? 'storedUp'\}`\), PLAIN\)/)
+    // Without a type, any toast under that name would do the same
+    assert.doesNotMatch(hook, /[^.]toast\((?:[^\n]*)\{ id: 'receipts' \}/)
+  })
   test('an open form never knows less of its photo than it did: a „Passt“ it once had is none a draft goes over', () => {
     assert.match(hook, /const item = inForm\(openRow\?\.item \?\? null, sheet\?\.item \?\? null\)\s+const saved = item \? entryOf\(item\) : null/)
   })
@@ -237,7 +249,9 @@ describe('ReceiptsPage', () => {
     assert.match(page, /\{error && !signedOut && !isLost\(l\) && <Button /)
     // The arrow is there instead: its form has „Verwerfen“
     assert.match(page, /\{\(!error \|\| isLost\(l\)\) && more\}/)
-    assert.match(read('DashboardReceipts.tsx'), /\{here\?\.say === 'failed' && !here\.paths\.every\(p => isLost\(photos\.find\(p\)\)\) && <Button /)
+    // On the dashboard it has a line of its own (dashboard-line.ts `lostOne`), the button is another's
+    assert.match(read('DashboardReceipts.tsx'), /\{here\?\.say === 'failed' && <Button /)
+    assert.match(read('DashboardReceipts.tsx'), /here\.say === 'failed' \|\| here\.say === 'lostOne' \? ERROR : WARN/)
   })
   test('one that can’t be read right now is not opened: an entry could be overwritten unseen', () => {
     const at = page.indexOf('if (r.item?.load_failed) return')

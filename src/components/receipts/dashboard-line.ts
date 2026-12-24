@@ -4,7 +4,7 @@ import type { MatchAnswer } from '@/lib/expenses/photo-match'
 import type { groupReceipts } from '@/lib/expenses/receipt-list'
 import { stored } from './page-items'
 import type { Inbox } from './requests'
-import type { LocalPhoto } from './saves'
+import { isLost, type LocalPhoto } from './saves'
 
 /** null: not known for sure, and then no number is said. */
 export function counts(data: Inbox | null, failed: boolean, match: MatchAnswer | null, groups: ReturnType<typeof groupReceipts>, gone: readonly LocalPhoto[]): { check: number; waiting: number } | null {
@@ -15,12 +15,12 @@ export function counts(data: Inbox | null, failed: boolean, match: MatchAnswer |
   return { check: groups.check.length + gone.length, waiting: groups.waiting.length }
 }
 
-export type OnPhone = { say: 'keep' | 'failed' | 'stored' | 'storedAuth' | 'storedUp' | 'uploading'; count: number; paths: string[] }
+export type OnPhone = { say: 'keep' | 'lostOne' | 'failed' | 'stored' | 'storedAuth' | 'storedUp' | 'uploading'; count: number; paths: string[] }
 
 /**
  * What is still on this phone, the most urgent first: a photo to be kept on paper as it is only in this
- * page, one the server refused, then what waits and what is on its way. null: nothing here goes up by
- * itself or failed to go up.
+ * page, one the server refused, as „Erneut versuchen“ settles it right here, one that is missing, then what
+ * waits and what is on its way. null: nothing here goes up by itself or failed to go up.
  */
 export function onPhone(local: readonly LocalPhoto[], signedOut: boolean): OnPhone | null {
   // An entry that won't go by itself is not on its way: „Belege“ says so, and it counts as one to check
@@ -29,8 +29,10 @@ export function onPhone(local: readonly LocalPhoto[], signedOut: boolean): OnPho
   const answer = (say: OnPhone['say'], of: readonly LocalPhoto[]): OnPhone => ({ say, count: of.length, paths: of.map(l => l.path) })
   const loose = here.filter(l => l.upload !== 'ok' && !l.safe)
   if (signedOut) return loose.length ? answer('keep', loose) : answer('storedAuth', here)
-  const refused = here.filter(l => typeof l.upload === 'object')
+  const refused = here.filter(l => typeof l.upload === 'object' && !isLost(l))
   if (refused.length) return answer('failed', refused)
+  const lost = here.filter(isLost)
+  if (lost.length) return answer('lostOne', lost)
   if (loose.some(l => l.upload !== 'running')) return answer('keep', loose)
   for (const say of ['storedAuth', 'stored'] as const) {
     const waits = here.filter(l => stored(l) === say)

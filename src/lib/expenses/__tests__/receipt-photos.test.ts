@@ -259,6 +259,18 @@ describe('a photo on the phone', () => {
     for (const p of ['P', 'Q']) { d.saves.add(p, new File([], 'IMG.jpg', { type: 'image/jpeg' }), T(1)); await some() }
     assert.deepEqual([d.log, d.saves.view().map(l => [l.path, l.upload, l.safe])], [[], [['P', { error: 'lost' }, false], ['Q', { error: 'lost' }, false]]])
   })
+  test('… nor on a further try, with an entry stored for it: „Passt“ twice, „Später“ and „Passt“, „Erneut versuchen“', async () => {
+    const say = (guest: string, confirmed: boolean) => (d: ReturnType<typeof phone>) => void d.saves.save('P', NOTE('', guest, confirmed).entry, { base: null })
+    const again = (d: ReturnType<typeof phone>) => void d.saves.retry('P')
+    const ways = [[say('Anna Muster', true), say('Anna Muster', true)], [say('Anna', false), say('Anna Muster', true)], [say('Anna Muster', true), again, again]]
+    for (const [i, way] of ways.entries()) {
+      const d = phone()
+      await d.saves.start('a')
+      d.saves.add('P', new File([], 'IMG.jpg', { type: 'image/jpeg' }), T(1)); await some()
+      for (const step of way) { step(d); await some() }
+      assert.deepEqual([d.log, isLost(d.saves.find('P')), d.saves.find('P')?.unsent?.entry.with], [[], true, 'Anna Muster'], `${i}`)
+    }
+  })
   test('one that can’t be read is as good as empty: no browser’s words for it', async () => {
     const d = phone()
     await d.saves.start('a')
@@ -347,6 +359,55 @@ describe('„Verwerfen“', () => {
       ends.shift()?.(); await some()
       assert.deepEqual(d.log, waits === 'the entry' ? ['prepare', 'upload P', 'send Anna'] : ['prepare', 'upload Q', 'prepare', 'upload P'])
     }
+  })
+  test('… and one that arrived meanwhile is read, as any other; not one that was there before, nor one that did not arrive', async () => {
+    for (const [when, how, reads] of [['meanwhile', 'ok', ['P']], ['before', 'ok', []], ['meanwhile', { error: 'y' }, []]] as const) {
+      const read: string[] = []
+      let end = () => {}
+      const d = phone(new Map(), { discard: async () => ({ error: 'x' }), upload: () => new Promise(done => { end = () => done(how) }), uploaded: p => { read.push(p) } })
+      await d.saves.start('a')
+      d.saves.add('P', file(1), T(1)); await some()
+      if (when === 'before') { end(); await some(); read.length = 0 }
+      const out = d.saves.drop('P'); await some()
+      end()
+      assert.deepEqual(await out, { error: 'x' }); await some()
+      assert.deepEqual(read, reads)
+    }
+  })
+  test('… and another tab that was at it too leaves the photo alone from then on: else it would go with the „Passt“ given since', async () => {
+    // A „Passt“ waits: of a record that is done, a tab opened later takes up nothing
+    const disk: Disk = new Map([['P', { record: rec({ photo: 'sent', send: NOTE('n', 'Anna', true) }), bytes: null }]])
+    const there = new Map<string, string | null>([['P', null]])
+    let refused = false
+    const ends: (() => void)[] = []
+    const tab = () => phone(disk, {
+      send: async r => { there.set(r.path, r.entry.with); return { at: T(5) } },
+      discard: async p => { if (refused) await new Promise<void>(done => ends.push(done)); if (refused) return { error: 'x' }; there.delete(p); return 'ok' },
+    })
+    const [one, two] = [tab(), tab()]
+    void one.saves.start('a'); void two.saves.start('a'); await some()
+    refused = true
+    const out = one.saves.drop('P'); await some()
+    two.saves.wake(); await some()
+    assert.equal(ends.length, 2)
+    for (const end of ends) end()
+    assert.deepEqual(await out, { error: 'x' }); await some()
+    refused = false
+    await one.saves.save('P', NOTE('', 'Anna Muster', true).entry, { base: T(5) }); await some()
+    two.saves.wake(); await some()
+    assert.deepEqual([[...there], two.saves.view().map(l => l.path)], [[['P', 'Anna Muster']], ['P']])
+  })
+  test('… but one that is gone stays so: discarded by another tab it is not asked for again, and what a tab still holds of it is left to that one', async () => {
+    const d = phone(new Map(), { upload: async () => 'offline' })
+    await d.saves.start('a')
+    for (const n of [1, 2]) { d.saves.add(`P${n}`, file(n), T(n)); await some() }
+    const done = rec({ key: 'P1', path: 'P1', photo: 'sent', discarded: true, done: T(5) })
+    d.disk.set('P1', { record: done, bytes: null })
+    assert.equal(await d.saves.drop('P2'), 'ok'); await some()
+    const theirs = rec({ key: 'P2', path: 'P2', photo: 'sent', send: NOTE('n', 'Anna', true) })
+    d.disk.set('P2', { record: theirs, bytes: null })
+    d.saves.wake(); await some()
+    assert.deepEqual([d.log.filter(l => l.startsWith('discard')), d.saves.view(), [...d.disk.values()].map(s => s.record)], [['discard P2'], [], [done, theirs]])
   })
   test('the store gave no answer to its mark: the photo does not come back, neither closed at once nor after a return', async () => {
     for (const silent of [1, 2]) {

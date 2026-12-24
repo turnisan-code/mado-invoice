@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { counts, onPhone } from '@/components/receipts/dashboard-line'
-import { UNREAD } from '@/components/receipts/saves'
+import { LOST, UNREAD } from '@/components/receipts/saves'
 
 type Groups = Parameters<typeof counts>[3]
 const row = (o: object = {}) => ({ path: 'p', item: { line: null, load_failed: false }, ...o }) as unknown as Groups['check'][number]
@@ -40,6 +40,11 @@ describe('what this phone still has', () => {
     assert.equal(say([local({ upload: 'running' }), local({ sending: {}, saving: true })]), 'storedUp 2')
   })
   test('refused by the server comes before what goes by itself', () => assert.deepEqual(onPhone([local({ upload: 'offline' }), local({ path: 'q', upload: { error: 'zu gross' } })], false), { say: 'failed', count: 1, paths: ['q'] }))
+  test('one that is missing is not sent again, one refused is not taken again: never in one number, and first what has a button here', () => {
+    const lost = local({ path: 'l', upload: LOST, safe: false }), refused = local({ path: 'r', upload: { error: 'zu gross' } })
+    for (const both of [[lost, refused], [refused, lost]]) assert.deepEqual(onPhone(both, false), { say: 'failed', count: 1, paths: ['r'] })
+    assert.deepEqual(onPhone([lost, local({ upload: 'offline' })], false), { say: 'lostOne', count: 1, paths: ['l'] })
+  })
   test('stored, but not to be read just now: the reason and „Erneut versuchen“, as on „Belege“', () => assert.equal(say([local({ upload: UNREAD })]), 'failed 1'))
   test('an entry the server refused, or that is only in this page without network, is not on its way: „Belege“ says so', () => {
     const sending = { entry: {}, base: null }
@@ -90,7 +95,7 @@ describe('the dashboard', () => {
   })
   test('back on the page the list is asked for again after a minute, at once if it was not had', () => {
     assert.match(part, /every: FRESH_MS/)
-    assert.match(hook, /if \(isFailed\(out\)\) \{\s+asked\.current = 0\n/)
+    assert.match(hook, /if \(isFailed\(out\)\) \{\s+if \(mine !== loads\.current\) return\s+asked\.current = 0\n/)
   })
   test('„Gespeichert ✓“ only for what the server has: not for one it refused or that another tab discarded', () => {
     assert.match(part, /const there = \(path: string\) => \{ const l = photos\.find\(path\); return !!l && l\.upload === 'ok' && !l\.sending \}/)

@@ -40,6 +40,8 @@ type Sheet = {
 const clock = () => Date.now()
 // Typed, and stored a moment after. „Passt“ waits so long for the server before the phone's word is enough
 const TYPED_MS = 500, PATIENCE_MS = 4_000
+// In place of one still shown, a toast without a type of its own would keep that one's red or green
+const PLAIN = { id: 'receipts', type: undefined }
 
 // Resolves once the photo can't be lost with this page: stored on this device, on the server, or discarded.
 // One that came with nothing in it never is any of these: true, once one taken after it is safe
@@ -79,7 +81,8 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   // Also when only the list was told so: the session on this device can look good still
   const signedOut = over || failed === 'auth'
-  const loads = useRef(0)
+  const loads = useRef(0)         // how many lists were asked for …
+  const newest = useRef(0)        // … and the last of them that is shown
   const asked = useRef(0)
   const alive = useRef(true)
   const openPath = useRef<string | null>(null)
@@ -103,14 +106,17 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const mine = ++loads.current
     asked.current = Date.now()
     const out = await listInbox()
-    if (mine !== loads.current || !alive.current) return
+    // Shown though a later one is still on its way: that can take its time, or fail. Never in its place
+    if (mine < newest.current || !alive.current) return
     if (isFailed(out)) {
+      if (mine !== loads.current) return
       // Not had: back on the page it is asked for at once
       asked.current = 0
       if (out === 'auth') setSignedOut(true)
       setFailed(out)
       return
     }
+    newest.current = mine
     setFailed(null)
     setData(out)
     if (!out.reader || !readAll) return
@@ -250,7 +256,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       const form = shown.current?.form
       if (openPath.current === path && (!form || sameEntry(toEntry(form, true), entry))) {
         close()
-        toast(t(`receipts.${(l && stored(l)) ?? 'storedUp'}`), { id: 'receipts' })
+        toast(t(`receipts.${(l && stored(l)) ?? 'storedUp'}`), PLAIN)
       }
       return
     }
