@@ -526,12 +526,15 @@ export function annotateDuplicates(
   // Bookmatic's booking route did)
   const moved = built.map(({ row, bookedDate }) => (bookedDate === row.date || bookedDate === row.payDate || !nearBankDate(row.date, bookedDate)
     ? null : { ...row, date: bookedDate, payDate: null, invoiceKey: null }))
-  const assigned = assignDuplicates(built.map(b => b.row), bookings)
-  const taken = new Set(assigned.flatMap(m => (m ? [m.id] : [])))
-  moved.forEach((row, k) => {
-    const m = row && !assigned[k] ? assignDuplicates([row], bookings, taken)[0] : null
-    if (m) { assigned[k] = m; taken.add(m.id) }
-  })
+  const assigned: (DuplicateMatch | null)[] = lines.map(() => null)
+  const taken = new Set<number>()
+  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(m.id) } }
+  // The lines with a „not this one“ come last: what the owner says of one takes no booking from another
+  for (const said of [false, true]) {
+    const ks = lines.flatMap((_, k) => (!!acks[k].size === said ? [k] : []))
+    assignDuplicates(ks.map(k => built[k].row), bookings, taken).forEach((m, i) => give(ks[i], m))
+    for (const k of ks) if (moved[k] && !assigned[k]) give(k, assignDuplicates([moved[k]], bookings, taken)[0])
+  }
   // Mado may have given two equal payments each other's booking: a line whose owner said „not this
   // one“ is free, and could be booked again, only when no booking may be its own, also none another
   // line has. That line keeps it, as before, until this one is skipped for it (lib/expenses/lines.ts)

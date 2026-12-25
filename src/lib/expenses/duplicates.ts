@@ -283,8 +283,6 @@ export function assignDuplicates(
     Number(!x.titleMatch) - Number(!y.titleMatch) ||
     x.gapPay - y.gapPay ||
     x.gapBank - y.gapBank ||
-    // Of two equal rows, the one the owner said to book („trotzdem buchen“) is asked again last
-    Number(!!rows[x.r].not?.size) - Number(!!rows[y.r].not?.size) ||
     x.r - y.r ||
     x.b.id - y.b.id)
   const out: (DuplicateMatch | null)[] = rows.map(() => null)
