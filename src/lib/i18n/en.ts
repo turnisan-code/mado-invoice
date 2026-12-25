@@ -2276,6 +2276,7 @@ export const en = {
       checkAi: 'Compare Claude’s accounts below with the receipt.',
       ownAccounts: 'or choose the accounts below yourself',
       dup: 'Bookamat has “{title}” on {date} (#{id})',
+      dupElsewhere: 'Bookamat has “{title}” on {date} (#{id}), but on “{bank}”',
       photoWaits: 'A photo under “Receipts” may belong to this debit. Assign it there — or tick the line here to book it without the photo.',
       attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
     },

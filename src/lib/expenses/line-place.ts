@@ -586,7 +586,7 @@ export type TodoItem =
   | { kind: 'pending' }
   | { kind: 'checkFailed'; error: string }
   // „Evtl. gebucht“, or the last booking found it: „Bookamat hat „{title}“ am {date} (#{id})“
-  | { kind: 'dup'; dup: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'certain'> }
+  | { kind: 'dup'; dup: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'certain' | 'bank' | 'elsewhere'> }
   | { kind: 'currency'; currency: string }
   | { kind: 'invalid' }
   | { kind: 'choice' }

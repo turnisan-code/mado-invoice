@@ -162,6 +162,8 @@ function setup(world: World) {
     const path = url.replace('https://www.bookamat.com/api/v1/at/2026/', '')
     log.push(`http ${method} ${path.split('?')[0]}`)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    // The window may reach into the next year: nothing booked there
+    if (method === 'GET' && url.includes('/at/2027/bookings/?date_from=')) return json({ results: [], next: null })
     for (const [prefix, list] of Object.entries(ACCOUNTS)) if (path.startsWith(prefix)) return json({ results: list, next: null })
     if (method === 'GET' && path.startsWith('bookings/?date_from=')) {
       if (world.window === 'fail') return new Response('{"detail":"Server error"}', { status: 500 })
@@ -278,6 +280,33 @@ test('the page\'s check and the booking\'s agree: each booking to one line; a bo
   // The twin Mado booked itself: its booking is not the other's
   db = setup({ lines: [{ ...twin('l-a'), status: 'booked' }, twin('l-b')], window: [booked], recorded: [{ year: 2026, booking_id: '7001', bank_line_id: 'l-a' }] })
   assert.equal((await book(db, ['l-b']))[0].status, 'booked')
+})
+
+test('a booking on another Zahlungsmittelkonto holds the line as a question, a document\'s too; on the statement\'s own it is certain, also under another year\'s id', async () => {
+  const on = (b: ReturnType<typeof booking>, id: number, name: string) => ({ ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id, name } })) })
+  const rent = booking(7001, 'Studio Miete 06/2026', '700.00')
+  const held = async (world: World) => { const [r] = await book(setup(world), [world.lines[0].id]); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain] : r.status === 'error' ? r.code : r.status }
+  assert.deepEqual(await held({ lines: [RENT], window: [on(rent, 43, 'Barzahlung')] }), [7001, false])
+  assert.deepEqual(await held({ lines: [RENT], window: [on(rent, 941, 'Geschäftskonto - Easybank')] }), [7001, true])
+  assert.equal(posted.length, 0)
+  assert.equal(await held({ lines: [{ ...RENT, review: { ack_duplicate_ids: [7001] } }], window: [on(rent, 43, 'Barzahlung')] }), 'booked')
+  // An invoice paid in cash, and a credit of its amount: perhaps the cash paid in, perhaps another payment
+  const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar', 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const invoice = booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')
+  const recorded = [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1' }]
+  posted = []
+  assert.deepEqual(await held({ lines: [credit], window: [on(invoice, 43, 'Barzahlung')], recorded }), [8001, false])
+  assert.equal(await held({ lines: [credit], window: [on(invoice, 41, 'Geschäftskonto - Easybank')], recorded }), 'mado_booking')
+  assert.equal(posted.length, 0)
+})
+
+test('a line of the next year is on its account though a booking of December reads only December\'s lists: it says what the page says', async () => {
+  const on = (id: number, name: string) => { const b = booking(id, 'Musterladen', '18.00', '2', '2026-12-30'); return { ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id: 41, name } })) } }
+  const shop = (id: string, day: string, valuta: string) => { const l = bankLine(id, 'Abbuchung Lastschrift|Musterladen Wien', -18); return { ...l, booked_on: day.split('.').reverse().join('-'), cells: [l.cells[0], l.cells[1], day, valuta, ...l.cells.slice(4)] } }
+  // January's was paid on 30 December: the booking on its account is its own, December's is asked about the cash one
+  const db = setup({ lines: [shop('l-dec', '31.12.2026', '31.12.2026'), shop('l-jan', '02.01.2027', '30.12.2026')], window: [on(7001, 'Barzahlung'), on(7002, 'Geschäftskonto - Easybank')] })
+  const [r] = await book(db, ['l-dec'])
+  assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain], [7001, false])
 })
 
 test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is booked, the other held as its duplicate', async () => {

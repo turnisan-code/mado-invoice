@@ -327,6 +327,11 @@ describe('9d: a batch takes only what the page ticks by itself and the booking t
     // The page shows them so
     assert.equal((await pageOf([RENT], { window: [certain] })).byId.get('l-rent')!.pill, 'duplicate')
     assert.equal((await pageOf([RENT], { window: [possible] })).byId.get('l-rent')!.pill, 'possible')
+    // … and so is the certain one, when it is on another Zahlungsmittelkonto
+    const cash = { ...certain, amounts: certain.amounts.map(a => ({ ...a, bankaccount: { id: 43, name: 'Barzahlung' } })) }
+    batch = await prepare({ lines: [RENT], window: [cash] }, ['l-rent']).run
+    assert.equal(codeOf(batch.lines[0]), 'possible_duplicate')
+    assert.equal((await pageOf([RENT], { window: [cash] })).byId.get('l-rent')!.pill, 'possible')
     // Set aside: prepared, the booking set aside shown as Bookamat has it, or by its id alone
     const acked = rentAs('l-acked', { review: { ack_duplicate_ids: [7001, 7099] } })
     const { db, run } = prepare({ lines: [acked], window: [certain] }, ['l-acked'])

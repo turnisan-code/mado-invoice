@@ -551,6 +551,11 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     const dup = { ...dupOf(900105, true) }
     const c3 = { ...ctx, lastResults: last(p, { id, status: 'duplicate', existing: dup }) }
     assert.deepEqual(needsOf(p, placeOf(p, c3), c3), [{ kind: 'dup', dup }])
+    // Found before: with the Zahlungsmittelkonto it is on, when that is another
+    const cash = { ...dupOf(900104, false), bank: 'Barzahlung', elsewhere: true as const }
+    const q = shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), { receipt_path: HAND_BELEG }), [CLOUD], {}, { duplicate_of: cash })
+    assert.deepEqual(needsOf(q, placeOf(q, ctx), ctx), [{ kind: 'dup', dup: cash }])
+    assert.equal(say(de, { key: 'expenses.todo.dupElsewhere', params: { title: cash.title, date: '08.12.2026', id: cash.id, bank: cash.bank } }), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf „Barzahlung“')
   })
 
   test('okayOf for each Erledigt sub-group', () => {

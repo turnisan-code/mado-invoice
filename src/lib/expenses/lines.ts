@@ -8,7 +8,7 @@ import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bo
 import { PAGED_ORDERING } from '@/lib/bookamat-search'
 import { vendorsOf } from './rules'
 import {
-  analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, withRuleFactNotes, withStoredAnswer,
+  analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, lineBankName, withRuleFactNotes, withStoredAnswer,
   type AnalysedLine, type StoredGmailFind,
 } from './analyse'
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses, withoutChoiceNote } from './rule-match'
@@ -271,7 +271,8 @@ export type DuplicateCheck = {
   // Each given line's row with the booking it most likely repeats (lib/expenses/analyse.ts)
   rows: Map<string, MatchedTransaction | MatchedIncomeTransaction>
   // The lines whose booking — as if the owner had said nothing about it — is one Mado recorded on
-  // a document: that document's money, never booked from the line
+  // a document: that document's money, never booked from the line. Not one on another
+  // Zahlungsmittelkonto (an invoice paid in cash): the owner is asked
   documentMatches: Map<string, DuplicateInfo>
   // The bookings each given line's owner said are not its payment („Trotzdem buchen“), as the
   // window read has them (one Bookamat no longer has, or outside the window, is not there): what
@@ -299,9 +300,14 @@ export async function checkDuplicates(
   ai: AiContext = NO_AI_CONTEXT,
 ): Promise<DuplicateCheck> {
   const rows = new Map<string, MatchedTransaction | MatchedIncomeTransaction>()
-  const toAnalysed = (l: StoredLine, b: LineRow): AnalysedLine => (b.kind === 'expense'
-    ? { kind: 'expense', row: b.row, override: b.row.override, ack: l.review?.ack_duplicate_ids }
-    : { kind: 'income', row: b.row, override: l.review?.override, ack: l.review?.ack_duplicate_ids })
+  const toAnalysed = (l: StoredLine, b: LineRow): AnalysedLine => {
+    // A booking reads its own lines' years only, the page every line's: a year beside names the account too
+    const year = Number(String(l.booked_on).slice(0, 4))
+    const said = { ack: l.review?.ack_duplicate_ids, bank: [year, year - 1, year + 1].map(y => lineBankName(b.row.transaction, accounts(y))).find(Boolean) }
+    return b.kind === 'expense'
+      ? { kind: 'expense', row: b.row, override: b.row.override, ...said }
+      : { kind: 'income', row: b.row, override: l.review?.override, ...said }
+  }
   const given = lines.map(l => ({ line: l as StoredLine, built: l.built }))
   const w0 = duplicateWindow(given.map(g => toAnalysed(g.line, g.built)))
   if (!w0) {
@@ -339,7 +345,7 @@ export async function checkDuplicates(
       if (!ids.has(a.line.id)) return
       rows.set(a.line.id, checked[k])
       const m = bare[k].duplicate_of
-      if (m && recorded.onDocuments.has(m.id)) documentMatches.set(a.line.id, m)
+      if (m && !m.elsewhere && recorded.onDocuments.has(m.id)) documentMatches.set(a.line.id, m)
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })

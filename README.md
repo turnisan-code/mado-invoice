@@ -690,7 +690,8 @@ with (`src/lib/expenses`, ported from Bookmatic's Job 1 with its tests): the pay
 Bookamat's account rules (linked Vorsteuerkonten, allowed rates, locked BA values, the UID a
 reverse charge needs), a booking Bookamat already has of the payment (held until the owner books
 it anyway; while the check cannot run nothing is booked), and that the line names no Mado
-invoice or credit note (that money belongs to the document). A booking is posted once: a claim
+invoice or credit note (that money belongs to the document). A booking found is only asked about,
+never taken for certain, when it is on another Zahlungsmittelkonto. A booking is posted once: a claim
 per line, a journal written before the post, a lost answer looked up in Bookamat before
 anything is posted again, the booking recorded on the line (`bookamat_bookings.bank_line_id`,
 unique). A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat

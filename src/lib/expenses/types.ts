@@ -252,6 +252,8 @@ export interface DuplicateInfo {
   // Only when true: a restaurant receipt's card debit with a tip on top, found by the
   // receipt book route's forward check („mit Trinkgeld?“, P2-3); never certain
   viaTip?: true
+  // Only when true: the booking is on another Zahlungsmittelkonto than the line's; never certain
+  elsewhere?: true
 }
 
 // One booking line within a multi-line expense (e.g. Speisen 10% / Getränke 20%

@@ -2277,6 +2277,7 @@ export const de = {
       checkAi: 'Claudes Konten unten mit dem Beleg vergleichen.',
       ownAccounts: 'oder Konten unten selbst wählen',
       dup: 'Bookamat hat „{title}“ am {date} (#{id})',
+      dupElsewhere: 'Bookamat hat „{title}“ am {date} (#{id}), aber auf „{bank}“',
       photoWaits: 'Unter „Belege“ wartet ein Foto, das zu dieser Abbuchung gehören kann. Dort zuordnen — oder hier ankreuzen und ohne das Foto buchen.',
       attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
     },

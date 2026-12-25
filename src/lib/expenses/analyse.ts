@@ -80,6 +80,9 @@ export function ownAccountNoteOf(tx: EasybankTransaction): string | null {
 // The statement's own Zahlungsmittelkonto (its IBAN is the line's column 0)
 export const lineBankAccountId = (tx: EasybankTransaction, lists: Pick<BookamatAccounts, 'bank_accounts'> | null | undefined): number =>
   statementBankAccountId(lists?.bank_accounts, tx.raw?.col0)
+// …and its name, which an account keeps from year to year; null when no account is the statement's
+export const lineBankName = (tx: EasybankTransaction, lists: Pick<BookamatAccounts, 'bank_accounts'> | null | undefined): string | null =>
+  lists?.bank_accounts.find(a => a.id === lineBankAccountId(tx, lists))?.name ?? null
 
 export function ownTransferExpenseRow(tx: EasybankTransaction, own: OwnTransfer, lists?: BookamatAccounts | null): MatchedTransaction {
   const suggestion = lists ? ownTransferExpenseSuggestion(own, lists, lineBankAccountId(tx, lists)) : null
@@ -467,9 +470,9 @@ export function analyseCredit(
 
 // ─── Bookings Bookamat already has ───────────────────────────────────────────
 
-export type AnalysedLine =
-  | { kind: 'expense'; row: MatchedTransaction; override?: Record<string, string> | null; ack?: readonly number[] }
-  | { kind: 'income'; row: MatchedIncomeTransaction; override?: Record<string, string> | null; ack?: readonly number[] }
+// `bank`: the name of the Zahlungsmittelkonto the line's money is on (lineBankName), when known
+export type AnalysedLine = { override?: Record<string, string> | null; ack?: readonly number[]; bank?: string | null }
+  & ({ kind: 'expense'; row: MatchedTransaction } | { kind: 'income'; row: MatchedIncomeTransaction })
 
 // The window of bookings to read for these lines (lib/expenses/duplicates.ts): around each
 // line's bank date and day of payment, and its Buchungsdatum as the owner set it
@@ -487,7 +490,7 @@ function paymentRows(l: AnalysedLine) {
   return { ...bankRows(tx, { kind: 'expense', bookedDate, title, titles }), titles, bookedDate }
 }
 
-const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}) })
+const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}), ...(m.elsewhere ? { elsewhere: m.elsewhere } : {}) })
 
 function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T, match: DuplicateMatch | null): T {
   if (!match) return row
@@ -506,7 +509,10 @@ export function annotateDuplicates(
   lines: readonly AnalysedLine[], bookings: BookingLite[] | null, failed?: string | null,
 ): (MatchedTransaction | MatchedIncomeTransaction)[] {
   if (!bookings) return lines.map(l => ({ ...l.row, duplicate_check_failed: failed || 'Bookamat nicht lesbar' }))
-  const built = lines.map(paymentRows)
+  const built = lines.map(l => {
+    const p = paymentRows(l)
+    return { ...p, row: { ...p.row, bank: l.bank } }
+  })
   const assigned = assignDuplicates(built.map(b => b.row), bookings)
   const taken = new Set(assigned.filter((m): m is DuplicateMatch => !!m).map(m => m.id))
   // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as

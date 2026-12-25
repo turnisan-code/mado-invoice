@@ -1672,7 +1672,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           const dupId = item.dup.id
           return (
             <>
-              <p className="break-words">{t('expenses.todo.dup', { title: item.dup.title, date: formatDate(item.dup.date, lang), id: dupId })}</p>
+              <p className="break-words">{t(item.dup.elsewhere ? 'expenses.todo.dupElsewhere' : 'expenses.todo.dup', { title: item.dup.title, date: formatDate(item.dup.date, lang), id: dupId, bank: item.dup.bank ?? '' })}</p>
               <div className="flex flex-wrap gap-2">
                 {canSkip && skipButton}
                 <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, dupId)}>{t('expenses.bookAnyway')}</Button>

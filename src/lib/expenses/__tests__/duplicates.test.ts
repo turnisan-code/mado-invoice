@@ -134,6 +134,20 @@ describe('the account a booking is on (P2-4)', () => {
     assert.equal(assignDuplicates([row], [on(EASY)])[0]?.certain, true)
     assert.equal(assignDuplicates([row], [on(CASH)])[0]?.certain, true)
   })
+  test('a row whose account is known (Mado): a booking on another one is only possible, and asked of the row it fits', () => {
+    const row = (title: string): PaymentRow => ({ date: '2026-10-01', amount: 23.7, income: false, title, direction: 'back', bank: EASY.name })
+    const on = (id: number, bank: { id: number; name: string }, title = 'Testcafé Nord') => toBookingLite({ id, title, date: '2026-10-01', amounts: lines(bank, bank) })
+    const said = (rows: PaymentRow[], ...bookings: BookingLite[]) => assignDuplicates(rows, bookings).map(m => m && [m.id, m.certain, m.elsewhere])
+    assert.deepEqual(said([row('Testcafé Nord')], on(1, CASH)), [[1, false, true]])
+    // The ids are new every year, the name stays
+    assert.deepEqual(said([row('Testcafé Nord')], on(1, { id: 909, name: ' firmenkonto  easybank' })), [[1, true, undefined]])
+    // Its own booking first, then the other
+    assert.deepEqual(said([row('Testcafé Nord')], on(1, CASH), on(2, EASY)), [[2, true, undefined]])
+    assert.deepEqual(said([row('Testcafé Nord'), row('Testcafé Nord')], on(1, CASH), on(2, EASY)), [[2, true, undefined], [1, false, true]])
+    assert.deepEqual(said([row('Testbar Süd'), row('Testcafé Nord')], on(1, CASH)), [null, [1, false, true]])
+    // … also one no rule names, before a later one of that title
+    assert.deepEqual(said([{ ...row(''), title: null }, { ...row('Testcafé Nord'), date: '2026-10-03' }], on(1, CASH)), [[1, false, true], null])
+  })
 })
 
 // „mit Trinkgeld?“ (P2-3): a restaurant receipt booked from the phone without its tip finds

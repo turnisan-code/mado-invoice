@@ -4,7 +4,7 @@ import './owner'
 // accounts, names, IBANs and amounts only; the owner is the test owner (Konrad Testmann).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { analyseCredit, analyseExpense, annotateDuplicates, duplicateWindow, OWN_BUSINESS_DEBIT_NOTE, OWN_TRANSFER_RULE_NOTE, PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
+import { analyseCredit, analyseExpense, annotateDuplicates, duplicateWindow, lineBankName, OWN_BUSINESS_DEBIT_NOTE, OWN_TRANSFER_RULE_NOTE, PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
 import { transactionOfCells } from '../csv-parser'
 import { payerRuleQuestionNote, textRuleQuestionNote, SVS_CREDIT_NOTE } from '../refunds'
 import type { BookamatAccounts, EasybankTransaction, Vendor } from '../types'
@@ -113,6 +113,21 @@ test('a booking Bookamat has of the payment: certain on its day with the rule\'s
   // The check could not run: said on every line
   const [failed] = annotateDuplicates([{ kind: 'expense', row: rent }], null, 'Bookamat antwortet nicht')
   assert.equal(failed.duplicate_check_failed, 'Bookamat antwortet nicht')
+})
+
+test('a booking on another Zahlungsmittelkonto never puts the line away: it is asked about', () => {
+  const rent = analyseExpense(rentDebit, RULES, LISTS)
+  const booked = (bank?: string): BookingLite => ({ id: 7001, title: rent.title, date: '2026-06-15', total: 700, income: false, zeroTax: 0, ...(bank ? { bank } : {}) })
+  const own = lineBankName(rentDebit, LISTS)
+  assert.equal(own, 'Geschäftskonto - Easybank')
+  assert.equal(lineBankName(rentDebit, null), null)
+  const said = (bank: string | null, b: BookingLite) => {
+    const [r] = annotateDuplicates([{ kind: 'expense', row: rent, bank }], [b])
+    return [r.status, r.duplicate_of?.certain, r.duplicate_of?.elsewhere]
+  }
+  assert.deepEqual(said(own, booked('Barzahlung')), ['ready', false, true])
+  // On its own account, or where either is not known: as ever
+  for (const [bank, b] of [[own, booked('geschäftskonto - EASYBANK')], [own, booked()], [null, booked('Barzahlung')]] as const) assert.deepEqual(said(bank, b), ['duplicate', true, undefined])
 })
 
 test('two equal debits, one booking: said not to be the first\'s, it is asked of the second; said not to be either\'s, both are free', () => {
