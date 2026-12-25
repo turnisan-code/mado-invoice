@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLineReceiptSearch, BankLineReview, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
 import { PAGED_ORDERING } from '@/lib/bookamat-search'
+import { isImportedPayment } from '@/lib/services/payments'
 import { vendorsOf } from './rules'
 import {
   analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, askedAbout, duplicateWindow, lineBankName, withRuleFactNotes, withStoredAnswer,
@@ -261,7 +262,7 @@ export async function readRecorded(supabase: SupabaseClient, years: readonly num
     const { data, error } = await supabase.from('payments').select('id, import_ref').in('id', paymentIds.slice(i, i + 200))
     if (error) throw new BookamatError('database', error.message)
     for (const p of (data ?? []) as { id: string; import_ref: string | null }[]) {
-      if (p.import_ref) ofImportedPayment.add(byPayment.get(p.id)!)
+      if (isImportedPayment(p)) ofImportedPayment.add(byPayment.get(p.id)!)
     }
   }
   return { onDocuments, onLines, ofImportedPayment }

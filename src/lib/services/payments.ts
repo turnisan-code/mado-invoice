@@ -31,6 +31,8 @@ export type DocumentPayment = NewPayment & { document_id: string }
 // so a retry finds it; it is no bank transaction (the fee part carries ':fee').
 export const mcpPaymentRef = (invoiceId: string, key: string) => `mcp:${invoiceId}:${key}`
 export const isMcpPaymentRef = (ref: string | null | undefined) => !!ref?.startsWith('mcp:')
+// Recorded by the statement import: its import_ref is a statement line's, not Claude's key
+export const isImportedPayment = (p: { import_ref?: string | null }) => !!p.import_ref && !isMcpPaymentRef(p.import_ref)
 
 // More than is open: the open balance is the payment, the rest dunning fees and interest
 // ('fee', not turnover) when `excess` says so, otherwise all of it is a payment (an overpayment).

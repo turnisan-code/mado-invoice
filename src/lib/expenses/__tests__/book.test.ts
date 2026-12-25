@@ -15,6 +15,7 @@ import {
 } from '../book'
 import { bucketReceipt } from '../receipt-load'
 import { OUT_OF_TIME_CODES } from '../statement-page'
+import { mcpPaymentRef } from '@/lib/services/payments'
 import { BookamatError } from '@/lib/bookamat'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { MAX_BOOK } from '../limits'
@@ -426,9 +427,9 @@ test('a booking of a payment the statement import recorded is that line\'s money
     payments: [{ id: 'p1', import_ref: importRef }],
   })
   assert.equal((await book(setup(world('key-l-z')), ['l-b']))[0].status, 'booked')
-  // A payment recorded by hand: its booking may be this line's money, so the line is held
+  // A payment recorded by hand or by Claude, with its key: its booking may be this line's money, so the line is held
   posted = []
-  assert.ok(isError((await book(setup(world(null)), ['l-b']))[0], 'mado_booking'))
+  for (const ref of [null, mcpPaymentRef('d1', 'zahlung-0001')]) assert.ok(isError((await book(setup(world(ref)), ['l-b']))[0], 'mado_booking'), String(ref))
   assert.equal(posted.length, 0)
 })
 

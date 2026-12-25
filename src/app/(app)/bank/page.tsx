@@ -8,6 +8,7 @@ import StatementPage from '@/components/bank/StatementPage'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
 import { GMAIL_READONLY_SCOPE } from '@/lib/google/reauth'
 import { pdfReaderConfigured } from '@/lib/expenses/reader-config'
+import { isImportedPayment } from '@/lib/services/payments'
 import type { OpenInvoice } from '@/lib/bank/match'
 
 const INVOICE_COLS = 'id, number, date, due_date, tax_treatment, discount_type, discount_value, skonto_percent, skonto_days, reminder_level, reminder_log(level), clients(name, company), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value), payments(date, amount, kind, import_ref)'
@@ -57,7 +58,7 @@ export default async function StatementRoute() {
       skontoDays: d.skonto_days ?? null,
       taxTreatment: d.tax_treatment ?? null,
       payments: (d.payments ?? []).filter((p: { kind: string }) => p.kind === 'payment')
-        .map((p: { date: string; amount: number; import_ref: string | null }) => ({ date: p.date, amount: Number(p.amount), imported: !!p.import_ref })),
+        .map((p: { date: string; amount: number; import_ref: string | null }) => ({ date: p.date, amount: Number(p.amount), imported: isImportedPayment(p) })),
       // From the reminder history: reminder_level goes back to 0 when the due date is extended
       // (20261107_dunning.sql), the reminders that went out stay in reminder_log.
       reminderLevel: Math.max(d.reminder_level ?? 0, ...(d.reminder_log ?? []).map((r: { level: number | null }) => r.level ?? 0)),
