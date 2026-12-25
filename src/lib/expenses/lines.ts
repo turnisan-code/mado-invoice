@@ -361,8 +361,8 @@ export async function checkDuplicates(
       // booking: a document's own, or one the owner skipped, unless a certain one is left beside that
       const found = checked[k].duplicate_of
       const skippedOnes = !!found && !left[k].duplicate_of?.certain && (found.certain || theirs.has(found.id))
-      rows.set(a.line.id, found && (skippedOnes || documents.has(found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       const m = ofDocument[k]
+      rows.set(a.line.id, found && (skippedOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
