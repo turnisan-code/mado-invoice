@@ -18,8 +18,9 @@ export interface ListItem {
 }
 // What the row says besides its state: OpenWhy as the match gives it, but `several` of two photos for
 // one debit is `double`, and `none` or `several` with one line that may be it is `no_stamp` („Diese
-// Abbuchung?“): „Mehrere …“ is said only of more than one
-export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | Exclude<OpenWhy, 'none'> | null
+// Abbuchung?“): „Mehrere …“ is said only of more than one. `booked` where the bank names another
+// merchant is `maybe_booked`, a question: its own debit may still come
+export type RowHint = 'load_failed' | 'changed' | 'double' | 'no_debit' | 'maybe_booked' | Exclude<OpenWhy, 'none'> | null
 export interface ListRow extends ListItem {
   state: PhotoState
   hint: RowHint
@@ -51,10 +52,12 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
       : none ? (state !== 'unread' && noDebitYet((item && entryOf(item)?.date) ?? item?.read?.date ?? null, newest) ? 'no_debit' : null)
       : o.why === 'none' ? 'no_stamp'
       : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
+      // (lines to choose beside it: photo-match.ts maybeAnothers)
+      : o.why === 'booked' && match?.near[l.path] ? 'maybe_booked'
       : o.why
     const near = busy || !o ? [] : match?.near[l.path] ?? []
     // A line that can't take it is named only where the row says why: under another hint it is none to choose
-    const unsaid = !!o && hint !== o.why && (CANT_TAKE as readonly OpenWhy[]).includes(o.why)
+    const unsaid = !!o && hint !== o.why && hint !== 'maybe_booked' && (CANT_TAKE as readonly OpenWhy[]).includes(o.why)
     return { ...l, state, hint, ...(busy || unsaid || !o?.lineIds.length ? { lineIds: near, near: [] } : { lineIds: o.lineIds, near }) }
   }
   const check = (r: ListRow) => r.hint != null || r.state === 'unread' || (r.local === 'failed' && !r.item)

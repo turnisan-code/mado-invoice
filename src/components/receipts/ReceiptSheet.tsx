@@ -50,7 +50,7 @@ export interface ReceiptSheetProps {
 }
 
 // Its debit is there, but takes no photo as it is: named, with the way there
-const FULL: readonly RowHint[] = CANT_TAKE
+const FULL: readonly RowHint[] = [...CANT_TAKE, 'maybe_booked']
 const NONE: readonly string[] = []
 const NO_LINES: MatchAnswer['lines'] = {}
 const WARN = 'text-sm text-amber-700 dark:text-amber-400'

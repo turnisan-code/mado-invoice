@@ -3848,6 +3848,7 @@ export const de = {
       cash: 'Bar bezahlt?',
       removed: 'Von der Zeile entfernt',
       booked: 'Schon gebucht',
+      maybe_booked: 'Schon gebucht?',
       has_beleg: 'Diese Abbuchung hat schon einen Beleg',
       skipped: 'Diese Zeile ist übersprungen',
     },

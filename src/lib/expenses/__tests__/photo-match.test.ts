@@ -90,6 +90,9 @@ describe('a card receipt and its debit', () => {
     assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { state: 'booked' })]), ['a several: l1'])
     assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { state: 'has_receipt', beleg: true })]), ['a several: l1'])
     assert.deepEqual(said([photo('a', bill)], [fuel({ state: 'booked' }), debit('l2', 44)]), ['a several: l2'])
+    // Both booked: its own is named too, never only the other shop's; a skipped one is not booked
+    for (const state of ['booked', 'pending'] as const) assert.deepEqual(said([photo('a', bill)], [fuel({ state: 'booked' }), debit('l2', 44, { state })]), ['a booked: l1,l2'], state)
+    assert.deepEqual(said([photo('a', bill)], [fuel({ state: 'booked' }), debit('l2', 44, { state: 'skipped' })]), ['a booked: l1'])
     // Alone, or with the restaurant's of another day, it is attached: many merchants have another name at the bank
     assert.deepEqual(said([photo('a', bill)], [fuel()]), ['a→l1 card'])
     assert.deepEqual(said([photo('a', bill)], [fuel(), debit('l2', 44, { stamp: '20.11. 13:05' })]), ['a→l1 card'])

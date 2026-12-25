@@ -566,8 +566,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
       list. Where several debits match, or none for sure, „Zeile wählen“ offers them, with the day
       and time the card was used. Where its debit already has a Beleg, is skipped or booked, it says
-      so and names the line; if the bank names another merchant there, it may be another shop's, so
-      „Zeile wählen“ stays.
+      so and names the line; if the bank names another merchant there, it may be another shop's:
+      „Schon gebucht?“ is then a question, and „Zeile wählen“ stays.
     - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone

@@ -182,6 +182,10 @@ describe('the match', () => {
       return (await match(s)).near
     }
     assert.deepEqual([await near('TAXI MUSTER\\\\WIEN'), await near('TAXI HUBER\\\\WIEN')], [{ [P]: [L2] }, {}])
+    // None free: still said that it may be another's (receipt-list.ts `maybe_booked`)
+    const only = world([debit(L1, 44, '19.11. 17:40', { status: 'booked' }, 'BEISPIELSHOP\\\\WIEN\\1110')])
+    only.photo()
+    assert.deepEqual((await match(only)).near, { [P]: [] })
   })
   test('two debits of one payee and amount are told apart by the card’s day and time', async () => {
     const s = world([debit(L1, 44, '19.11. 13:10'), debit(L2, 44, '20.11. 00:40')])

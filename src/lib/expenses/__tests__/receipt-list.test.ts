@@ -55,6 +55,9 @@ describe('groupReceipts — „Zu prüfen“ or „Warten auf den Kontoauszug“
     // The line named may be another shop's: those to choose stand apart from it
     const beside = groupReceipts([li(read('a', entered()))], answer([{ path: 'a', why: 'has_beleg', lineIds: ['l1'] }], { near: { a: ['l3'] } }), '2026-12-05', true).check[0]
     assert.deepEqual([beside.hint, beside.lineIds, beside.near], ['has_beleg', ['l1'], ['l3']])
+    // … and „Schon gebucht“ is asked then, not said, also with none to choose: its own debit may still come
+    const booked = (near: Record<string, string[]>) => groupReceipts([li(read('a', entered()))], answer([{ path: 'a', why: 'booked', lineIds: ['l1'] }], { near }), '2026-12-05', true).check.map(r => [r.hint, r.lineIds, r.near])
+    assert.deepEqual([booked({}), booked({ a: [] }), booked({ a: ['l3'] })], [[['booked', ['l1'], []]], [['maybe_booked', ['l1'], []]], [['maybe_booked', ['l1'], ['l3']]]])
     // A change not sent yet hides why: the line that can't take it is not offered then
     for (const [near, offered] of [[{ a: ['l3'] }, ['l3']], [{}, []]] as const) {
       const unsent = groupReceipts([li(read('a', entered()), { changed: true })], answer([{ path: 'a', why: 'has_beleg', lineIds: ['l1'] }], { near: near as Record<string, string[]> }), '2026-12-05', true).check[0]
