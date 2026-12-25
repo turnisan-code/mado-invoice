@@ -1,7 +1,7 @@
 // Statement lines on the server (PR 9a): a stored line read back as the engine's transaction and
 // row, the bookings Bookamat has around the lines, and the one duplicate check the page shows and
-// the booking applies — the same assignment of bookings to lines (each booking to one line), over
-// every open line of the store, never a booking Mado recorded on another line.
+// the booking applies — the same assignment of bookings to lines, over every open line near them and
+// those the owner skipped, never a booking Mado recorded on another line.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLineReceiptSearch, BankLineReview, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
@@ -289,9 +289,9 @@ export type DuplicateCheck = {
 const dayBefore = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
 const dayAfter = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 
-// The duplicate check of `lines` (open, with their rows built): over these and every other open
-// line of the store whose window meets theirs, in one fixed order, so the page and the booking
-// give each booking to the same line. Bookings recorded on other lines are none of theirs.
+// The duplicate check of `lines` (open, with their rows built): over these and every other open or
+// skipped line of the store whose window meets theirs, in one fixed order, so the page and the
+// booking give each booking to the same line. Bookings recorded on other lines are none of theirs.
 export async function checkDuplicates(
   supabase: SupabaseClient,
   creds: BookamatCredentials,
@@ -318,7 +318,7 @@ export async function checkDuplicates(
     return { rows, documentMatches: new Map(), acknowledged: new Map(), bookings: [], failed: null, failedCode: null }
   }
   try {
-    // The other open lines whose own window meets this one (5 days of card lag, the month back
+    // The other lines whose own window meets this one (5 days of card lag, the month back
     // of a day of payment)
     const near = async (status: BankLine['status']) => {
       const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('status', status)

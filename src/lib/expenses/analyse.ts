@@ -547,7 +547,7 @@ export function annotateDuplicates(
     // „Trotzdem buchen“ said of one booking, another is only asked about: the line is not put away for it
     const match = assigned[k] && { ...assigned[k], certain: assigned[k].certain && !acked.size }
     if (l.kind === 'income') return annotate(l.row, match)
-    const tied = tiedRuleBookings(built[k].row, built[k].titles, bookings).filter(b => !acked.has(b.id))
+    const tied = tiedRuleBookings(built[k].row, built[k].titles, bookings)
     const own = ownRuleOverride(l.row, { match, tied })
     if (own) return annotate(l.row, own)
     const other = match?.certain ? otherRuleBooking(l.row, match) : null

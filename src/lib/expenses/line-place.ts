@@ -38,7 +38,7 @@ export function say(t: (key: Key, vars?: Record<string, string | number>) => str
   return t(x.key, vars)
 }
 
-// A booking found, in the words of `key`, and why Mado only asks about it where its title and day do not show it
+// A booking found, in the words of `key`, and why Mado only asks: it is on another account, or a line was skipped already
 export function foundText(key: 'expenses.todo.dup' | 'expenses.duplicateCertain' | 'expenses.duplicatePossible', d: DuplicateInfo, day: (iso: string) => string): Text {
   const why = d.elsewhere && d.skipped ? 'both' : d.elsewhere ? 'elsewhere' : d.skipped ? 'skipped' : null
   return { key, params: { title: d.title, date: day(d.date), id: d.id, why: why ? { key: `expenses.dupWhy.${why}`, params: { bank: d.bank ?? '' } } : '' } }

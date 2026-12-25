@@ -26,7 +26,7 @@ import { vendorsOf } from './rules'
 import { lineBankAccountId } from './analyse'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from './booking-payload'
 import { blockingProblems, problemText, validatePayload, type BookingProblem } from './booking-validation'
-import { toBookingLite, type BookingLike, type DuplicateMatch } from './duplicates'
+import { toBookingLite, type BookingLike } from './duplicates'
 import { bookingDateOf, payDay } from './booking-dates'
 import { adaptBookingPayload, safeAttachmentName } from './adapt-payload'
 import { attachmentName } from './attachment'
@@ -119,7 +119,7 @@ export const NO_REVENUE_ACCOUNT_TEXT = LINE_TEXT.noRevenueAccount
 export type LineResult =
   | { id: string; status: 'booked'; bookingId: string; year: number; date: string; title: string; corrections: string[]; receiptError: string | null; recovered?: true; problems?: BookingProblem[] }
   | { id: string; status: 'duplicate'; existing: DuplicateInfo }
-  | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
+  | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateInfo | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
   // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable;
   // D24: receipt_load_failed, the storage's own words), or Bookamat's own words for a refusal not

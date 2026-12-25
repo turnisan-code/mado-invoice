@@ -124,7 +124,8 @@ function setup(world: World) {
     if (op.table === 'bank_lines' && op.action === 'select') {
       const status = op.filters.find(f => f[0] === 'eq' && f[1] === 'status')?.[2]
       if (status && status === world.unread) return { error: { message: 'timeout' } }
-      if (status) return { data: world.lines.filter(l => l.status === status) }
+      const day = (f: string) => op.filters.find(x => x[0] === f && x[1] === 'booked_on')?.[2] as string | undefined
+      if (status) return { data: world.lines.filter(l => l.status === status && l.booked_on >= (day('gte') ?? '') && l.booked_on <= (day('lte') ?? '9')) }
       // One line by its id, as it is now
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) {
         const line = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])
@@ -407,6 +408,14 @@ test('two equal credits, one booking of a document: „Trotzdem buchen“ on the
   assert.deepEqual(await shown(credit('l-a'), credit('l-b')), [[true, true], [false, null]])
 })
 
+test('a booking Mado made of another line is not the skipped one\'s: the one booked by hand may be, so it is asked about', async () => {
+  const twin = (id: string, o: Partial<BankLine> = {}) => bankLine(id, RENT_TEXT, -700, o)
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00'), booking(7002, 'Studio Miete 06/2026', '700.00')]
+  const recorded = [{ year: 2026, booking_id: '7001', bank_line_id: 'l-old', document_id: null }]
+  const [r] = await book(setup({ lines: [twin('l-a', { status: 'skipped' }), twin('l-b')], window, recorded }), ['l-b'])
+  assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped], [7002, false, true])
+})
+
 test('money Mado booked for a document is that document\'s, whatever the owner said', async () => {
   const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar', 840,
     { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ack_duplicate_ids: [8001] } })
@@ -666,6 +675,12 @@ test('a conflict naming a booking that was there before books nothing on it: the
   db = setup({ lines: [RENT], window: [booking(7005, 'Anderes', '12.00')], posts: [{ conflict: { id: 7005 } }] })
   assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
   assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
+  // … one set aside that the window no longer has (its date was changed in Bookamat)
+  db = setup({ lines: [aside], window: [], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  // … and one Mado recorded on another line
+  db = setup({ lines: [RENT], window, recorded: [{ year: 2026, booking_id: '7001', bank_line_id: 'l-old', document_id: null }], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
   db = setup({ lines: [aside], window, posts: [{ conflict: { id: 9101 } }] })
   const [own] = await book(db, ['l-rent'])
   assert.ok(own.status === 'booked' && own.bookingId === '9101')

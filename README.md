@@ -691,14 +691,17 @@ Bookamat's account rules (linked Vorsteuerkonten, allowed rates, locked BA value
 reverse charge needs), a booking Bookamat already has of the payment (held until the owner books
 it anyway; while the check cannot run nothing is booked), and that the line names no Mado
 invoice or credit note (that money belongs to the document). A booking found is only asked
-about, never taken for certain, when it is neither of the bank date nor of the day of payment,
-when it has another title than the line would get, when it is on another Zahlungsmittelkonto,
-when the owner has said of another one that it is not this payment, or when it may be another
-line's: one they skipped, or the credit a Mado document was paid with. After „Trotzdem buchen“ a
-line is asked about the next booking it may be, also one another line is put away for, and is
-free only when there is none. A booking is posted once: a claim per line, a journal written
-before the post, a lost answer looked up in Bookamat before anything is posted again (never a
-booking Mado saw there before the post), the booking recorded on the line
+about, never taken for certain, when it is of neither the bank date, the day of payment nor the
+Buchungsdatum the owner set, when it has another title than the debit gets from its Buchungsregel
+or the owner, when it is on another Zahlungsmittelkonto, when the owner has said of another one
+that it is not this payment, or when it may be another line's: one they skipped, or the credit a
+Mado document was paid with. After „Trotzdem buchen“ a line is asked about the next booking it may
+be, also one another line is put away for, and is free only when there is none; no other line loses
+its booking by it. After an „Überspringen“ an equal line of the days before may come back with a
+question about its own booking, and after its „Überspringen“ the one before it: one of them may be
+the payment nobody booked. A booking is posted once: a claim per line, a journal written before the
+post, a lost answer looked up in Bookamat before anything is posted again (never a booking Mado saw
+there before the post, nor one recorded elsewhere since), the booking recorded on the line
 (`bookamat_bookings.bank_line_id`,
 unique). A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
 and „Buchung vergessen…“ is chosen; while an attempt's outcome is open the line is held

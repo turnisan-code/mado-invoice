@@ -52,7 +52,7 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
       : none ? (state !== 'unread' && noDebitYet((item && entryOf(item)?.date) ?? item?.read?.date ?? null, newest) ? 'no_debit' : null)
       : o.why === 'none' ? 'no_stamp'
       : o.why === 'several' && o.lineIds.length === 1 ? ((meant.get(o.lineIds[0]) ?? 0) > 1 ? 'double' : 'no_stamp')
-      // (lines to choose beside it: photo-match.ts maybeAnothers)
+      // (`near`: the lines to choose beside it, perhaps none: receipt-inbox.ts)
       : o.why === 'booked' && match?.near[l.path] ? 'maybe_booked'
       : o.why
     const near = busy || !o ? [] : match?.near[l.path] ?? []

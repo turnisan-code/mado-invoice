@@ -141,7 +141,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
         </div>
       )}
 
-      {/* (2) Already in Bookamat: not booked, „Trotzdem buchen“ as before */}
+      {/* (2) Found in Bookamat, for certain or perhaps: not booked, „Trotzdem buchen“ as before */}
       {dups.length > 0 && (
         <div className="space-y-1">
           <p className={PART_CLS}>{t('expenses.result.dupTitle')}</p>

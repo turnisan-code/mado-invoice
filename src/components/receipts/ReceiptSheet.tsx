@@ -49,7 +49,7 @@ export interface ReceiptSheetProps {
   onPick?: (lineId: string) => void
 }
 
-// Its debit is there, but takes no photo as it is: named, with the way there
+// Its debit is there, or perhaps another shop's, but takes no photo as it is: named, with the way there
 const FULL: readonly RowHint[] = [...CANT_TAKE, 'maybe_booked']
 const NONE: readonly string[] = []
 const NO_LINES: MatchAnswer['lines'] = {}
