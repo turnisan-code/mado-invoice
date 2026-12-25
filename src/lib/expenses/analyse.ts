@@ -499,6 +499,13 @@ function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: 
     : { ...row, duplicate_of: asInfo(match) }
 }
 
+// A line „Bereits gebucht“, as one only asked about its booking
+export function askedAbout<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T): T {
+  if (!row.duplicate_of?.certain) return row
+  const { own_status, ...rest } = row
+  return { ...rest, duplicate_of: { ...row.duplicate_of, certain: false }, status: own_status ?? row.status } as T
+}
+
 // Each line with the booking it most likely repeats (Bookmatic lib/matcher.ts
 // processExpenseTransaction): certain → „Bereits gebucht“, else „möglicherweise bereits
 // gebucht“; either is held until the owner books it anyway. A booking is given to one line

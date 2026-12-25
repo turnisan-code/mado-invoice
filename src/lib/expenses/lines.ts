@@ -8,7 +8,7 @@ import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bo
 import { PAGED_ORDERING } from '@/lib/bookamat-search'
 import { vendorsOf } from './rules'
 import {
-  analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, duplicateWindow, lineBankName, withRuleFactNotes, withStoredAnswer,
+  analyseCredit, analyseExpense, annotateDuplicates, applyRulePick, askedAbout, duplicateWindow, lineBankName, withRuleFactNotes, withStoredAnswer,
   type AnalysedLine, type StoredGmailFind,
 } from './analyse'
 import { addressesOnReceipt, recheckRuleChoice, ruleChoiceAddresses, withoutChoiceNote } from './rule-match'
@@ -317,11 +317,15 @@ export async function checkDuplicates(
   try {
     // The other open lines whose own window meets this one (5 days of card lag, the month back
     // of a day of payment)
-    const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('status', 'open')
-      .gte('booked_on', dayBefore(w0.from, 40)).lte('booked_on', dayAfter(w0.until, 40)).order('booked_on').order('id').limit(3000)
-    if (error) throw new BookamatError('database', error.message)
+    const near = async (status: BankLine['status']) => {
+      const { data, error } = await supabase.from('bank_lines').select(LINE_COLUMNS).eq('status', status)
+        .gte('booked_on', dayBefore(w0.from, 40)).lte('booked_on', dayAfter(w0.until, 40)).order('booked_on').order('id').limit(3000)
+      if (error) throw new BookamatError('database', error.message)
+      return (data ?? []) as StoredLine[]
+    }
+    const [openLines, skippedLines] = await Promise.all([near('open'), near('skipped')])
     const ids = new Set(given.map(g => g.line.id))
-    const others = ((data ?? []) as StoredLine[]).filter(l => !ids.has(l.id)).flatMap(l => {
+    const withRows = (lines: readonly StoredLine[]) => lines.filter(l => !ids.has(l.id)).flatMap(l => {
       try {
         // Their titles need no accounts: a rule's comes from its template, an AI row's from
         // Claude's answer (lib/expenses/analyse.ts withStoredAnswer), lists or not
@@ -329,7 +333,7 @@ export async function checkDuplicates(
         return [{ line: l, built: lineRow(l, vendorsOf(rules, lists), lists, ai) }]
       } catch { return [] }
     })
-    const all = [...given, ...others].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))
+    const all = [...given, ...withRows(openLines)].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))
     const analysed = all.map(a => toAnalysed(a.line, a.built))
     const w = duplicateWindow(analysed)!
     const [bookings, recorded] = await Promise.all([readBookingsInWindow(creds, w, deadline), readRecorded(supabase, yearsOf(w))])
@@ -338,14 +342,24 @@ export async function checkDuplicates(
     const checked = annotateDuplicates(analysed, index)
     // The same assignment without what the owner said: a document's booking stays its own
     const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
+    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && recorded.onDocuments.has(m.id) ? m : null))
+    // „Bereits gebucht“ puts a line away unseen. It is only asked where another line stands for the
+    // booking: the document's own, which stays its line's even when the owner said it is not, and a line
+    // the owner skipped, perhaps because it is booked (`sure`: certain with those counted too, and first)
+    const documentsOwn = new Set(ofDocument.flatMap((m, k) => (m && checked[k].duplicate_of?.id !== m.id ? [m.id] : [])))
+    const skipped = withRows(skippedLines)
+    const both = [...skipped, ...all]
+    const sure = new Set((skipped.length ? annotateDuplicates(both.map(a => toAnalysed(a.line, a.built)), index) : checked)
+      .flatMap((r, k) => (r.duplicate_of?.certain ? [both[k].line.id] : [])))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
     const byId = new Map(bookings.map(b => [b.id, b]))
     all.forEach((a, k) => {
       if (!ids.has(a.line.id)) return
-      rows.set(a.line.id, checked[k])
-      const m = bare[k].duplicate_of
-      if (m && !m.elsewhere && recorded.onDocuments.has(m.id)) documentMatches.set(a.line.id, m)
+      const found = checked[k].duplicate_of
+      rows.set(a.line.id, found && (documentsOwn.has(found.id) || !sure.has(a.line.id)) ? askedAbout(checked[k]) : checked[k])
+      const m = ofDocument[k]
+      if (m) documentMatches.set(a.line.id, m)
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })

@@ -118,7 +118,8 @@ function setup(world: World) {
   const db = fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}${op.action === 'update' ? ` ${Object.keys(op.values as object).join(',')}` : ''}`)
     if (op.table === 'bank_lines' && op.action === 'select') {
-      if (hasFilter(op, 'eq', 'status', 'open')) return { data: world.lines.filter(l => l.status === 'open') }
+      const status = op.filters.find(f => f[0] === 'eq' && f[1] === 'status')?.[2]
+      if (status) return { data: world.lines.filter(l => l.status === status) }
       // One line by its id, as it is now
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) {
         const line = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])
@@ -314,6 +315,34 @@ test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is 
   const db = setup({ lines: [twin('l-a', [7001]), twin('l-b')], window: [booking(7001, 'Studio Miete 06/2026', '700.00')] })
   assert.deepEqual((await book(db, ['l-a', 'l-b'])).map(r => r.status), ['booked', 'duplicate'])
   assert.equal(posted.length, 1)
+})
+
+test('a line skipped as booked already leaves its booking a question for its twin, never „bereits gebucht“', async () => {
+  const twin = (id: string, o: Partial<BankLine> = {}) => bankLine(id, RENT_TEXT, -700, o)
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00')]
+  const held = async (lines: BankLine[]) => { const [r] = await book(setup({ lines, window }), ['l-b']); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain] : r.status }
+  assert.deepEqual(await held([twin('l-a'), twin('l-b')]), 'booked')
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7001, false])
+  assert.deepEqual(await held([twin('l-c', { status: 'skipped' }), twin('l-b')]), [7001, false])
+  // Skipped, but not for that booking: certain as without it
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped', review: { ack_duplicate_ids: [7001] } }), twin('l-b')]), [7001, true])
+  assert.deepEqual(await held([bankLine('l-a', RENT_TEXT, -650, { status: 'skipped' }), twin('l-b')]), [7001, true])
+  // Both are booked: one is the skipped line's, the other this one's
+  window.push(booking(7002, 'Studio Miete 06/2026', '700.00'))
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7001, true])
+})
+
+test('two equal credits, one booking of a document: „Trotzdem buchen“ on the line it holds never puts the other away for it', async () => {
+  const text = 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar'
+  const credit = (id: string, ack?: number[]) => bankLine(id, text, 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ...(ack ? { ack_duplicate_ids: ack } : {}) } })
+  const db = setup({
+    lines: [credit('l-a', [8001]), credit('l-b')], window: [booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')],
+    recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1' }],
+  })
+  const [a, b] = await book(db, ['l-a', 'l-b'])
+  assert.ok(isError(a, 'mado_booking'))
+  assert.deepEqual(b.status === 'duplicate' && [b.existing.id, b.existing.certain], [8001, false])
+  assert.equal(posted.length, 0)
 })
 
 test('money Mado booked for a document is that document\'s, whatever the owner said', async () => {
