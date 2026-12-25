@@ -149,7 +149,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
             {dups.map(r => (
               <li key={r.id}>
                 {line(r.id)}
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="break-words text-xs text-amber-700 dark:text-amber-400">
                   {say(t, foundText(r.existing.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', r.existing, iso => formatDate(iso, lang)))}{' '}
                   {present(r.id) && (
                     <button type="button" className="underline underline-offset-2 disabled:opacity-50" disabled={busy || lineBusy(r.id)} onClick={() => onBookAnyway(r.id, r.existing.id)}>{t('expenses.bookAnyway')}</button>

@@ -235,6 +235,21 @@ describe('placeOf: one case per §3.1 row', () => {
     assert.equal(placeOf(p, { ...ctx, lastResults: last(line, bookedResult) }).kind, 'ready')
   })
 
+  test('row 5: a booking found by the last „N buchen“ is said as the check since then knows it', () => {
+    const at = (p: PlaceLine, seen: string | null, id = 900104) => {
+      const refused: LineResult = { id: p.v.line.id, status: 'duplicate', existing: { ...dupOf(id, false), skipped: true } }
+      const c = { ...ctx, lastResults: last(p, refused, seen) }, pl = placeOf(p, c)
+      return [pl.kind, needsOf(p, pl, c).flatMap(i => (i.kind === 'dup' ? [i.dup.id, !!i.dup.skipped] : []))]
+    }
+    // not read again yet: as the booking said it
+    assert.deepEqual(at(F.possible(), null), ['failedBooking', [900104, true]])
+    // read again, and the skipped line is open again: the same booking, no line skipped for it
+    assert.deepEqual(at(F.possible(), NOW), ['failedBooking', [900104, false]])
+    // read again, and it is asked about another booking, or no booking may be its own any more: its own place
+    assert.deepEqual(at(F.possible(), NOW, 900199), ['possible', [900104, false]])
+    assert.deepEqual(at(F.ready(), NOW), ['ready', []])
+  })
+
   test('row 5: receipt_unavailable, receipt_load_failed, duplicate, problems and other reasons, short', () => {
     const r = (x: LineResult) => rowReason(x as Extract<LineResult, { status: 'error' | 'duplicate' }>, 'expense', 2026)
     assert.deepEqual(r(err('a', 'receipt_no_time', LINE_TEXT.receiptNoTime)), { key: 'expenses.hint.reason.noTime' })
@@ -562,10 +577,10 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     const found = (d: DuplicateInfo, t = de) => say(t, foundText('expenses.todo.dup', d, day))
     assert.equal(found(dupOf(900104, false)), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104)')
     assert.equal(found(cash), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf dem Konto „Barzahlung“')
-    assert.equal(found(skipped), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber du hast schon eine andere Zeile mit diesem Betrag übersprungen')
-    assert.equal(found({ ...cash, ...skipped }), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf dem Konto „Barzahlung“, und du hast schon eine andere Zeile mit diesem Betrag übersprungen')
-    assert.equal(found(skipped, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104), but you already skipped another line of this amount')
-    assert.equal(say(de, placeOf(shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER')), [CLOUD], {}, { duplicate_of: skipped }), ctx).chip.title!), 'Möglicherweise bereits gebucht: „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber du hast schon eine andere Zeile mit diesem Betrag übersprungen')
+    assert.equal(found(skipped), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104) — für diese Zeile oder für eine ähnliche, die du übersprungen hast?')
+    assert.equal(found({ ...cash, ...skipped }), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf dem Konto „Barzahlung“ — für diese Zeile oder für eine ähnliche, die du übersprungen hast?')
+    assert.equal(found(skipped, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104) — for this line, or for a similar one you skipped?')
+    assert.equal(say(de, placeOf(shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER')), [CLOUD], {}, { duplicate_of: skipped }), ctx).chip.title!), 'Möglicherweise bereits gebucht: „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104) — für diese Zeile oder für eine ähnliche, die du übersprungen hast?')
   })
 
   test('okayOf for each Erledigt sub-group', () => {

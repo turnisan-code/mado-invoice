@@ -2103,8 +2103,8 @@ export const de = {
     // After such a booking: why Mado asks instead of putting the line away (lib/expenses/line-place.ts foundText)
     dupWhy: {
       elsewhere: ', aber auf dem Konto „{bank}“',
-      skipped: ', aber du hast schon eine andere Zeile mit diesem Betrag übersprungen',
-      both: ', aber auf dem Konto „{bank}“, und du hast schon eine andere Zeile mit diesem Betrag übersprungen',
+      skipped: ' — für diese Zeile oder für eine ähnliche, die du übersprungen hast?',
+      both: ', aber auf dem Konto „{bank}“ — für diese Zeile oder für eine ähnliche, die du übersprungen hast?',
     },
     pendingHint: 'Ein Buchungsversuch ist offen — in Bookamat nachsehen: erneut buchen erfasst die Buchung, falls es sie gibt.',
     noDebits: 'Keine Abbuchungen.',

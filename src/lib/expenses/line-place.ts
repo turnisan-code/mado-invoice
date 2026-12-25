@@ -204,6 +204,11 @@ export function lastResultOf(p: Pick<PlaceLine, 'v' | 'pendingLine' | 'typed'>, 
   if (!last || p.v.line.status !== 'open' || p.pendingLine) return null
   if (last.seen !== null && (last.seen !== p.v.line.updated_at || (last.review != null && last.review !== reviewKey(p.typed)))) return null
   const r = last.result
+  // The check since then knows more: another line opened again, booked or skipped moves the booking on
+  if (r.status === 'duplicate' && last.seen !== null) {
+    const now = p.v.row.duplicate_of
+    return now?.id === r.existing.id ? { ...r, existing: now } : null
+  }
   return r.status === 'error' || r.status === 'duplicate' ? r : null
 }
 
