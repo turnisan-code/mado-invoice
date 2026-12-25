@@ -345,8 +345,13 @@ export async function checkDuplicates(
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)
     // A line the owner skipped may be booked: one of these is then its booking, and an open line put away
-    // for it would be booked by nobody. `left`: what the open lines have beside those
-    const theirs = new Set(annotateDuplicates(skipped, index).flatMap(r => (r.duplicate_of ? [r.duplicate_of.id] : [])))
+    // for it would be booked by nobody. Those told „not this one“ have fewer left to choose from: they go
+    // first, so that two skipped lines seldom count one booking. `left`: what the open lines have beside those
+    const theirs = new Set<number>()
+    for (const told of [true, false]) {
+      const free = index.filter(b => !theirs.has(b.id))
+      for (const r of annotateDuplicates(skipped.filter(l => !!l.ack?.length === told), free)) if (r.duplicate_of) theirs.add(r.duplicate_of.id)
+    }
     const left = theirs.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id))) : checked
     // The same assignment without what the owner said: a document's booking stays its own line's
     const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)

@@ -387,6 +387,13 @@ test('a line said not to be one booking, then skipped as another: a line of that
   // Its own is the one the other line is put away for: asked, never booked a second time
   assert.deepEqual(await held({ review: { ack_duplicate_ids: [7002] } }), [[7001, true], [7001, false]])
   assert.deepEqual(await held({ review: { ack_duplicate_ids: [7002] }, status: 'skipped' }), [[7001, false, 'skipped']])
+  // Two of them skipped stand for both bookings, whichever of the two the owner said it of: the third is asked
+  window.splice(0, 2, booking(7001, 'Anders', '18.00'), booking(7002, 'Anders', '18.00'))
+  for (const told of ['l-a', 'l-d']) {
+    const skipped = (id: string, day: string) => shop(id, day, { status: 'skipped', ...(id === told ? { review: { ack_duplicate_ids: [7002] } } : {}) })
+    const [r] = await book(setup({ lines: [shop('l-b', '15'), skipped('l-a', '16'), skipped('l-d', '17')], window }), ['l-b'])
+    assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped], [7001, false, true], told)
+  }
   assert.equal(posted.length, 0)
 })
 
