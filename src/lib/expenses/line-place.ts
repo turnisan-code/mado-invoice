@@ -147,10 +147,10 @@ export type Place = {
 }
 
 // The last booking's result for a line on this visit; `seen`: the line's updated_at once the
-// page had read the lines again after it (null until then), `review`: the line's review then
-// (reviewKey) — an edit since makes it none, made elsewhere (updated_at) or here (its review, e.g.
-// „Trotzdem buchen“), saved or not
-export type LastResult = { result: LineResult; seen: string | null; review?: string | null }
+// page had read the lines again after it (null until then; `unread`: they could not be read),
+// `review`: the line's review then (reviewKey) — an edit since makes it none, made elsewhere
+// (updated_at) or here (its review, e.g. „Trotzdem buchen“), saved or not
+export type LastResult = { result: LineResult; seen: string | null; review?: string | null; unread?: boolean }
 
 // A review as LastResult keeps it (the review the owner typed, saved or not; its keys in one order)
 export const reviewKey = (review: unknown): string => JSON.stringify(canonical(review ?? {}))
@@ -204,8 +204,8 @@ export function lastResultOf(p: Pick<PlaceLine, 'v' | 'pendingLine' | 'typed'>, 
   if (!last || p.v.line.status !== 'open' || p.pendingLine) return null
   if (last.seen !== null && (last.seen !== p.v.line.updated_at || (last.review != null && last.review !== reviewKey(p.typed)))) return null
   const r = last.result
-  // The check since then knows more: another line opened again, booked or skipped moves the booking on
-  if (r.status === 'duplicate' && last.seen !== null) {
+  // A check since then knows more: another line opened again, booked or skipped moves the booking on
+  if (r.status === 'duplicate' && last.seen !== null && !last.unread && !p.v.row.duplicate_check_failed) {
     const now = p.v.row.duplicate_of
     return now?.id === r.existing.id ? { ...r, existing: now } : null
   }

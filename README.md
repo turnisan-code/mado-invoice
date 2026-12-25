@@ -772,7 +772,8 @@ is blocked before it is sent.
   lines not booked by reason (each opens its row; „Die n wieder ankreuzen“ for those out of time),
   the ones to look up in Bookamat, the duplicates with „Trotzdem buchen“, the lines left out, each
   correction once with its lines, and the bookings folded. ✕ hides it; a line not booked keeps its
-  „Nicht gebucht: …“ until it is edited or booked again.
+  „Nicht gebucht: …“ until it is edited or booked again, or until Mado no longer finds for it the
+  booking it was refused for.
 - **The file card, „Belege ablegen“ and „Wie funktioniert das?“:** with a statement the file card
   is one line (name, format and number of lines, „Datenschutz“, ✕). Before a file is chosen, one
   sentence under the drop zone says what is read where; „Datenschutz“ opens the full privacy text,
