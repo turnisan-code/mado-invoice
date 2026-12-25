@@ -510,7 +510,8 @@ export function askedAbout<T extends MatchedTransaction | MatchedIncomeTransacti
 // processExpenseTransaction): certain → „Bereits gebucht“, else „möglicherweise bereits
 // gebucht“; either is held until the owner books it anyway. A booking is given to one line
 // only; the bookings the owner said are not a line's payment (`ack`) are never its, and go to
-// the next line they may be.
+// the next line they may be. A line that set one aside, and that none is left for, is asked
+// about the one another line has.
 // `bookings` null: the check could not run — every line says so and none is booked.
 export function annotateDuplicates(
   lines: readonly AnalysedLine[], bookings: BookingLite[] | null, failed?: string | null,
@@ -527,20 +528,16 @@ export function annotateDuplicates(
     ? null : { ...row, date: bookedDate, payDate: null, invoiceKey: null }))
   const assigned = assignDuplicates(built.map(b => b.row), bookings)
   const taken = new Set(assigned.flatMap(m => (m ? [m.id] : [])))
-  const free = () => bookings.filter(b => !taken.has(b.id))
-  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(m.id) } }
-  moved.forEach((row, k) => { if (row && !assigned[k]) give(k, assignDuplicates([row], free())[0]) })
-  // Two payments of one amount, both booked, and Mado crossed them: a line whose owner said „not this
-  // one“ may be the booking another line holds, and that line a free one. They change places, or the
-  // first would be booked again
-  const mayBe = (k: number, among: BookingLite[]) => assignDuplicates([built[k].row], among)[0] ?? (moved[k] && assignDuplicates([moved[k]], among)[0])
+  moved.forEach((row, k) => {
+    const m = row && !assigned[k] ? assignDuplicates([row], bookings, taken)[0] : null
+    if (m) { assigned[k] = m; taken.add(m.id) }
+  })
+  // Mado may have given two equal payments each other's booking: a line whose owner said „not this
+  // one“ is free, and could be booked again, only when no booking may be its own, also none another
+  // line has. That line keeps it, as before, until this one is skipped for it (lib/expenses/lines.ts)
   lines.forEach((_, k) => {
     if (assigned[k] || !acks[k].size) return
-    for (const [j, held] of assigned.entries()) {
-      const its = held && mayBe(k, bookings.filter(b => b.id === held.id))
-      const other = its && mayBe(j, free())
-      if (other) { give(j, other); return give(k, its) }
-    }
+    assigned[k] = assignDuplicates([built[k].row], bookings)[0] ?? (moved[k] && assignDuplicates([moved[k]], bookings)[0])
   })
   return lines.map((l, k) => {
     const acked = acks[k]

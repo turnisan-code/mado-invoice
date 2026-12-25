@@ -337,29 +337,29 @@ export async function checkDuplicates(
     })
     const all = [...given, ...withRows(openLines)].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))
     const analysed = all.map(a => toAnalysed(a.line, a.built))
-    const w = duplicateWindow(analysed)!
+    const skipped = withRows(skippedLines).map(a => toAnalysed(a.line, a.built))
+    const w = duplicateWindow([...analysed, ...skipped])!
     const [bookings, recorded] = await Promise.all([readBookingsInWindow(creds, w, deadline), readRecorded(supabase, yearsOf(w))])
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)
-    // The same assignment without what the owner said: a document's booking stays its own
+    // A line the owner skipped may be booked: one of these is then its booking, and an open line put away
+    // for it would be booked by nobody. `left`: what the open lines have beside those
+    const theirs = new Set(annotateDuplicates(skipped, index).flatMap(r => (r.duplicate_of ? [r.duplicate_of.id] : [])))
+    const left = theirs.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id))) : checked
+    // The same assignment without what the owner said: a document's booking stays its own line's
     const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
     const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && recorded.onDocuments.has(m.id) ? m : null))
-    // „Bereits gebucht“ puts a line away unseen. It is only asked where another line stands for the
-    // booking: the document's own, which stays its line's even when the owner said it is not, and a line
-    // the owner skipped, perhaps because it is booked (`sure`: certain with those counted too, and first)
-    const documentsOwn = new Set(ofDocument.flatMap((m, k) => (m && checked[k].duplicate_of?.id !== m.id ? [m.id] : [])))
-    const skipped = withRows(skippedLines)
-    const both = [...skipped, ...all]
-    const sure = new Set((skipped.length ? annotateDuplicates(both.map(a => toAnalysed(a.line, a.built)), index) : checked)
-      .flatMap((r, k) => (r.duplicate_of?.certain ? [both[k].line.id] : [])))
+    const documents = new Set(ofDocument.flatMap(m => (m ? [m.id] : [])))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
     const byId = new Map(bookings.map(b => [b.id, b]))
     all.forEach((a, k) => {
       if (!ids.has(a.line.id)) return
+      // „Bereits gebucht“ puts a line away unseen. It is only asked where another line may stand for the
+      // booking: a document's own, or one the owner skipped, unless a certain one is left beside that
       const found = checked[k].duplicate_of
-      rows.set(a.line.id, found && (documentsOwn.has(found.id) || !sure.has(a.line.id)) ? askedAbout(checked[k]) : checked[k])
+      rows.set(a.line.id, (found && documents.has(found.id)) || !left[k].duplicate_of?.certain ? askedAbout(checked[k]) : checked[k])
       const m = ofDocument[k]
       if (m) documentMatches.set(a.line.id, m)
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])

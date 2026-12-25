@@ -141,9 +141,9 @@ test('two equal debits, one booking: said not to be the first\'s, it is asked of
   assert.deepEqual(said(twins([7001], [7001]), [booked(7001)]), [['ready', null], ['ready', null]])
   // Two bookings, one said not to be the first's: it is the second's, and the first is asked about the other
   assert.deepEqual(said(twins([7001]), [booked(7001), booked(7002)]), [['ready', 7002], ['duplicate', 7001]])
-  // Three debits, two bookings: the freed one is the third's
-  assert.deepEqual(said([...twins([7001]), ...twins().slice(1)], [booked(7001), booked(7002)]), [['ready', null], ['duplicate', 7001], ['duplicate', 7002]])
-  // Each given the one it is not: they change places, both only asked
+  // Three debits, two bookings: the other two have them, but 7002 may still be the first's
+  assert.deepEqual(said([...twins([7001]), ...twins().slice(1)], [booked(7001), booked(7002)]), [['ready', 7002], ['duplicate', 7001], ['duplicate', 7002]])
+  // Each said not to be the one it was given: it is the other's, both only asked
   assert.deepEqual(said(twins([7001], [7002]), [booked(7001), booked(7002)]), [['ready', 7002], ['ready', 7001]])
 })
 
@@ -168,19 +168,35 @@ test('„Trotzdem buchen“ and a Buchungsdatum the owner moved: the booking on 
   const ids = (rows: ReturnType<typeof annotateDuplicates>) => rows.map(r => [r.duplicate_of?.id ?? null, r.duplicate_of?.certain ?? null])
   // The one on the bank date is another payment's; its own stands on the day the owner moved it to
   assert.deepEqual(ids(annotateDuplicates([{ kind: 'expense', row: rent, override: { date: '2026-06-08' }, ack: [7201] }], [booked(7201, '2026-06-15'), booked(7202, '2026-06-08')])), [[7202, false]])
+  // Two moved to that day, one booking: one line's only
+  const onDay = { kind: 'expense' as const, row: rent, override: { date: '2026-06-08' } }
+  assert.deepEqual(ids(annotateDuplicates([onDay, onDay], [booked(7202, '2026-06-08')])), [[7202, true], [null, null]])
   // Said not to be the first's: it is asked of the debit a week later whose Buchungsdatum is that day
   const later = analyseExpense(line('Abbuchung Dauerauftrag BG/900002046|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete Juni', '-700,00', '22.06.2026'), RULES, LISTS)
   assert.deepEqual(ids(annotateDuplicates([{ kind: 'expense', row: rent, ack: [7201] }, { kind: 'expense', row: later, override: { date: '2026-06-15' } }], [booked(7201, '2026-06-15')])), [[null, null], [7201, true]])
 })
 
-test('two equal debits two days apart, both booked two days before: „Trotzdem buchen“ on the second gives each its own', () => {
+test('two equal debits two days apart, both booked two days before: „Trotzdem buchen“ on the second asks it about its own, which the first has', () => {
   const debit = (date: string, ack?: number[]) => ({ kind: 'expense' as const, row: analyseExpense(line('Abbuchung Lastschrift|Musterladen Wien', '-18,00', date), RULES, LISTS), ack })
   const booked = (id: number, date: string): BookingLite => ({ id, title: 'Musterladen', date, total: 18, income: false, zeroTax: 0 })
   const bookings = [booked(7401, '2026-06-13'), booked(7402, '2026-06-15')]
   const ids = (...lines: ReturnType<typeof debit>[]) => annotateDuplicates(lines, bookings).map(r => r.duplicate_of?.id ?? null)
   assert.deepEqual(ids(debit('15.06.2026'), debit('17.06.2026')), [7402, 7401])
   // Free, the second would be booked again
-  assert.deepEqual(ids(debit('15.06.2026'), debit('17.06.2026', [7401])), [7401, 7402])
+  assert.deepEqual(ids(debit('15.06.2026'), debit('17.06.2026', [7401])), [7402, 7402])
+})
+
+test('„Trotzdem buchen“ leaves no line free that may be the booking another line has, and changes nothing about that other line', () => {
+  const bank = 'Geschäftskonto - Easybank'
+  const shop = (name: string, date: string, ack?: number[]) => ({ kind: 'expense' as const, row: analyseExpense(line(`Abbuchung Lastschrift|${name}`, '-18,00', date), RULES, LISTS), bank, ack })
+  const booked = (id: number, title: string, date: string, on = bank): BookingLite => ({ id, title, date, total: 18, income: false, zeroTax: 0, bank: on })
+  const said = (lines: ReturnType<typeof shop>[], bookings: BookingLite[]) => annotateDuplicates(lines, bookings).map(r => [r.duplicate_of?.id ?? null, r.duplicate_of?.certain ?? null])
+  // 7501 is neither's, said of both: 7502 is one's, and the owner says whose
+  assert.deepEqual(said([shop('Musterladen Wien', '15.06.2026', [7501]), shop('Beispielmarkt Graz', '15.06.2026', [7501])], [booked(7501, 'Anders', '2026-06-14'), booked(7502, 'Beispielmarkt', '2026-06-14')]), [[7502, false], [7502, false]])
+  // Asked about a cash purchase first: its own, of the day before, is with the line of that day, which stays put away
+  const cash = booked(7504, 'Anders', '2026-06-16', 'Barzahlung')
+  assert.deepEqual(said([shop('Musterladen Wien', '15.06.2026'), shop('Beispielmarkt Graz', '16.06.2026', [7504])], [booked(7503, 'Beispielmarkt', '2026-06-15'), cash]), [[7503, true], [7503, false]])
+  assert.deepEqual(said([shop('Musterladen Wien', '16.06.2026', [7504]), shop('Beispielmarkt Graz', '16.06.2026')], [booked(7503, 'Beispielmarkt', '2026-06-16'), cash]), [[7503, false], [7503, true]])
 })
 
 test('two shops, one amount and day, both booked, crossed: „Trotzdem buchen“ on one asks it about its own booking', () => {
@@ -192,7 +208,7 @@ test('two shops, one amount and day, both booked, crossed: „Trotzdem buchen“
   assert.deepEqual(annotateDuplicates([{ ...a, ack: [7301] }, b], bookings).map(r => [r.duplicate_of?.id, r.duplicate_of?.certain]), [[7302, false], [7301, true]])
 })
 
-test('whatever was set aside: no booking on two lines, none on a line that set it aside, and none asked of nobody that a line without one may be', () => {
+test('whatever was set aside: a second line has a booking only when it set one aside and none is left for it; none on a line that set it aside; a line has none only when none is left, one that set some aside only when none at all may be its', () => {
   let s = 7
   const rnd = (n: number) => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor((s / 2147483648) * n) }
   const rows = ['14.06.2026', '15.06.2026', '17.06.2026'].flatMap(d => ['Dauerauftrag BG/900002045|BKAUATWWXXX AT000000000000000002 Testvermieter Max|Miete', 'Lastschrift|MUSTER TELEKOM Rechnung', 'Lastschrift|Musterladen Wien']
@@ -205,12 +221,13 @@ test('whatever was set aside: no booking on two lines, none on a line that set i
     }))
     const said = JSON.stringify({ lines: lines.map(l => [l.row.transaction.counterparty, l.row.transaction.date, l.override, l.ack]), bookings })
     const got = annotateDuplicates(lines, bookings).map(r => r.duplicate_of?.id ?? null)
-    const held = got.filter(id => id !== null)
-    assert.equal(new Set(held).size, held.length, said)
+    // Alone, the line would be asked about these
+    const may = lines.map(l => bookings.filter(b => annotateDuplicates([l], [b])[0].duplicate_of).map(b => b.id))
+    const left = (k: number) => may[k].some(id => !got.includes(id))
+    for (const b of bookings) assert.ok(lines.filter((l, k) => got[k] === b.id && !(l.ack.length && !left(k))).length <= 1, said)
     lines.forEach((l, k) => {
       assert.ok(got[k] === null || !l.ack.includes(got[k]!), said)
-      // Alone, the line would be asked about it
-      if (got[k] === null) for (const b of bookings) if (!held.includes(b.id)) assert.equal(annotateDuplicates([l], [b])[0].duplicate_of ?? null, null, said)
+      if (got[k] === null) assert.ok(l.ack.length ? !may[k].length : !left(k), said)
     })
   }
 })
