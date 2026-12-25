@@ -68,7 +68,7 @@ type World = {
   // What Bookamat answers a search by title and date with
   titled?: unknown[]
   // What each post answers, in order: 'ok', 'timeout', '502', or a 400's body
-  posts?: ('ok' | 'timeout' | '502' | object)[]
+  posts?: ('ok' | 'timeout' | '502' | { conflict: object } | object)[]
   invoicePaid?: string[]
   claimTaken?: boolean
   // The line as it is when read again by its id (its receipt changed meanwhile)
@@ -180,6 +180,7 @@ function setup(world: World) {
       const next = posts.shift() ?? 'ok'
       if (next === 'timeout') throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })
       if (next === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
+      if (typeof next === 'object' && 'conflict' in next) return json(next.conflict, 409)
       if (next !== 'ok') return json(next, 400)
       posted.push(JSON.parse(String(init?.body)))
       return json({ id: 9000 + posted.length }, 201)
@@ -556,6 +557,55 @@ test('a lost answer keeps the journal — a 502 too; the next attempt records wh
   assert.equal(posted.length, 0)
 })
 
+test('a booking that was there before the post is never taken as the lost attempt\'s: one set aside with „Trotzdem buchen“, or an equal debit\'s', async () => {
+  const old = booking(7001, 'Studio Miete 06/2026', '700.00')
+  const aside = { ...RENT, review: { ack_duplicate_ids: [7001] } }
+  // The journal keeps them: the ones the owner set aside, and those of this title and day the check saw
+  let db = setup({ lines: [aside], window: [old], posts: ['timeout'] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7001])
+  const twin = (id: string) => bankLine(id, RENT_TEXT, -700)
+  db = setup({ lines: [twin('l-a'), twin('l-b')], window: [old, booking(7002, 'Studio Miete 06/2026', '6.00'), booking(7003, 'Anderes', '12.00')], posts: ['timeout'] })
+  assert.ok(isError((await book(db, ['l-b']))[0], 'unconfirmed'))
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7001, 7002])
+  // By the day it is posted on, also one the owner set
+  db = setup({ lines: [{ ...twin('l-a'), review: { override: { date: '2026-06-13' } } }], window: [booking(7002, 'Studio Miete 06/2026', '6.00'), booking(7004, 'Studio Miete 06/2026', '6.00', '2', '2026-06-13')], posts: ['timeout'] })
+  await book(db, ['l-a'])
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7004])
+  // Whatever the line's review says by now: a tab from before the attempt may save it meanwhile
+  for (const review of [aside.review, {}, { ack_duplicate_ids: [7001, 9101] }]) {
+    const next = async (pending: BankLinePending, titled: unknown[]) => {
+      posted = []
+      return (await book(setup({ lines: [{ ...RENT, review, bookamat_pending: pending }], pending, titled }), ['l-rent']))[0]
+    }
+    const both = await next(pendingOf({ before: [7001] }), [old, booking(9101, 'Studio Miete 06/2026', '700.00')])
+    assert.ok(both.status === 'booked' && both.recovered && both.bookingId === '9101')
+    assert.equal(posted.length, 0)
+    // Only the old one: open for two minutes, then never arrived
+    assert.ok(isError(await next(pendingOf({ before: [7001], at: new Date().toISOString() }), [old]), 'unconfirmed'))
+    assert.equal(posted.length, 0)
+    const again = await next(pendingOf({ before: [7001] }), [old])
+    assert.ok(again.status === 'booked' && !again.recovered && again.bookingId === '9001')
+    assert.equal(posted.length, 1)
+  }
+})
+
+test('a conflict naming a booking that was there before books nothing on it: the attempt stays open; one naming a new booking is the line\'s', async () => {
+  const aside = { ...RENT, review: { ack_duplicate_ids: [7001] } }
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00')]
+  let db = setup({ lines: [aside], window, posts: [{ conflict: { id: 7001, detail: 'Gibt es schon' } }] })
+  const [open] = await book(db, ['l-rent'])
+  assert.ok(isError(open, 'unconfirmed') && open.status === 'error' && open.error.includes('Gibt es schon'))
+  assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
+  assert.equal((journalWrites(db).at(-1) as BankLinePending).booking_id, null)
+  // … one of another title too: the owner said it is not this payment
+  db = setup({ lines: [aside], window: [booking(7001, 'Anderes', '700.00')], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  db = setup({ lines: [aside], window, posts: [{ conflict: { id: 9101 } }] })
+  const [own] = await book(db, ['l-rent'])
+  assert.ok(own.status === 'booked' && own.bookingId === '9101')
+})
+
 test('nothing is claimed or posted in a run\'s last seconds; a line sent twice is booked once', async () => {
   let db = setup({ lines: [RENT] })
   const [late] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 2000 })
@@ -675,6 +725,11 @@ test('an open attempt is discarded under the line\'s claim: never within two min
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /erneut buchen erfasst sie/)
   db = setup({ lines: [], pending, titled: [] })
   assert.deepEqual(await discardLinePending(db.client, SETTINGS, 'l-rent'), { discarded: true })
+  // Only the one that was there before the post: no booking of this attempt, so it can go
+  db = setup({ lines: [], pending: pendingOf({ before: [9101] }), titled: [booking(9101, pending.title, '700.00')] })
+  assert.deepEqual(await discardLinePending(db.client, SETTINGS, 'l-rent'), { discarded: true })
+  db = setup({ lines: [], pending: pendingOf({ before: [9101] }), titled: [booking(9101, pending.title, '700.00'), booking(9102, pending.title, '700.00')] })
+  await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /#9102 dieser Zeile — erneut buchen erfasst sie/)
   // Two bookings Mado cannot tell apart: only the owner can, after looking in Bookamat
   db = setup({ lines: [], pending, titled: [booking(9101, pending.title, '700.00'), booking(9102, pending.title, '700.00')] })
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /nicht eindeutig zu finden/)

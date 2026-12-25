@@ -278,6 +278,8 @@ export type DuplicateCheck = {
   // window read has them (one Bookamat no longer has, or outside the window, is not there): what
   // Claude's batch shows on its card (9d)
   acknowledged: Map<string, BookingLite[]>
+  // Every booking the window read has: what Bookamat had before a line of this run is posted
+  bookings: BookingLite[]
   failed: string | null
   // The failure's code (a BookamatError's: 'busy', 'rate_limited' …), null when none or unknown
   failedCode: string | null
@@ -312,7 +314,7 @@ export async function checkDuplicates(
   const w0 = duplicateWindow(given.map(g => toAnalysed(g.line, g.built)))
   if (!w0) {
     for (const g of given) rows.set(g.line.id, g.built.row)
-    return { rows, documentMatches: new Map(), acknowledged: new Map(), failed: null, failedCode: null }
+    return { rows, documentMatches: new Map(), acknowledged: new Map(), bookings: [], failed: null, failedCode: null }
   }
   try {
     // The other open lines whose own window meets this one (5 days of card lag, the month back
@@ -363,11 +365,11 @@ export async function checkDuplicates(
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })
-    return { rows, documentMatches, acknowledged, failed: null, failedCode: null }
+    return { rows, documentMatches, acknowledged, bookings, failed: null, failedCode: null }
   } catch (err) {
     const failed = err instanceof Error ? err.message : String(err)
     for (const g of given) rows.set(g.line.id, { ...g.built.row, duplicate_check_failed: failed })
-    return { rows, documentMatches: new Map(), acknowledged: new Map(), failed, failedCode: err instanceof BookamatError ? err.code : null }
+    return { rows, documentMatches: new Map(), acknowledged: new Map(), bookings: [], failed, failedCode: err instanceof BookamatError ? err.code : null }
   }
 }
 

@@ -695,7 +695,7 @@ never taken for certain, when it is on another Zahlungsmittelkonto, when the own
 another one that it is not this payment, or when a line they skipped or a document of Mado's may be
 the one it belongs to. A booking is posted once: a claim
 per line, a journal written before the post, a lost answer looked up in Bookamat before
-anything is posted again, the booking recorded on the line (`bookamat_bookings.bank_line_id`,
+anything is posted again (never a booking that was there before the post), the booking recorded on the line (`bookamat_bookings.bank_line_id`,
 unique). A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
 and „Buchung vergessen…“ is chosen; while an attempt's outcome is open the line is held
 (MI051, „Offenen Versuch verwerfen“ once Bookamat has no booking of it). A booking Bookamat

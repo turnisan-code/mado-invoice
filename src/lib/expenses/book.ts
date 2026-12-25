@@ -158,9 +158,10 @@ type ListAnswer = { results?: unknown; next?: unknown } | unknown[] | null
 
 // A booking an earlier attempt of this line may have created although its answer never
 // arrived: the year's live booking with exactly the journal's title and date, its amount and its
-// direction, that Mado has recorded nowhere. Two such bookings: only the owner can tell.
+// direction, that Mado has recorded nowhere and that was not there before the post (`before`: it is
+// another payment's). Two such bookings: only the owner can tell.
 export async function findLineBooking(
-  supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BankLinePending, 'year' | 'title' | 'date' | 'amount' | 'kind'>, deadline?: number,
+  supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BankLinePending, 'year' | 'title' | 'date' | 'amount' | 'kind' | 'before'>, deadline?: number,
 ): Promise<string | null> {
   const q = (v: string) => encodeURIComponent(v).replace(/\./g, '%2E')
   const data = await bookamatFetch<ListAnswer>(creds, entry.year, `bookings/?title=${q(entry.title)}&date=${q(entry.date)}&format=json`, { deadline })
@@ -173,7 +174,7 @@ export async function findLineBooking(
   const fits = items.filter(i => String(i.status ?? '1') !== '3' && Array.isArray(i.amounts)).filter(i => {
     const lite = toBookingLite({ ...i, id: Number(i.id) })
     return Math.abs(lite.total - Math.abs(entry.amount)) <= 0.005 && lite.income === (entry.kind === 'bank_income')
-  }).map(i => validId(i.id)).filter((id): id is string => !!id)
+  }).map(i => validId(i.id)).filter((id): id is string => !!id && !entry.before?.includes(Number(id)))
   if (!fits.length) return null
   const { data: taken, error: takenErr } = await supabase.from('bookamat_bookings').select('booking_id').eq('year', entry.year).in('booking_id', fits)
   if (takenErr) throw new BookamatError('database', takenErr.message)
@@ -525,8 +526,13 @@ export async function bookLines(
       // The journal keeps what is posted (a split may be a cent or two off the bank's amount):
       // a lost answer is looked up by that
       const total = Math.round(payload.amounts.reduce((s, a) => s + (Number(a.amount) || 0), 0) * 100) / 100
+      // …and not taken for a booking that was there before: one the owner set aside, or an equal debit's
+      const before = [...new Set([
+        ...(line.review?.ack_duplicate_ids ?? []),
+        ...load.dup.bookings.filter(b => b.title === payload.title && b.date === payload.date).map(b => b.id),
+      ])]
       const journal: BankLinePending = {
-        year: prep.year, kind: prep.kind, booking_id: null, amount: prep.kind === 'expense' ? -total : total, date: payload.date, title: payload.title, at: new Date().toISOString(),
+        year: prep.year, kind: prep.kind, booking_id: null, amount: prep.kind === 'expense' ? -total : total, date: payload.date, title: payload.title, at: new Date().toISOString(), before,
       }
       if (opts.deadline && opts.deadline - Date.now() < minPost) return noTime()
       if (!await saveJournal(journal)) throw new BookamatError('in_progress', `${LINE_TEXT.inProgress} — nichts gesendet`, 409)
@@ -546,8 +552,9 @@ export async function bookLines(
           if (!bookingId) throw new BookamatError('unconfirmed', 'Bookamat hat die Buchung angenommen, aber keine Nummer genannt', 0)
         } catch (err) {
           if (err instanceof BookamatError && err.status === 409) {
-            bookingId = conflictBookingId(err.body)
-            if (bookingId) break
+            // One that was there before the post is another payment's: whether this one was made is open
+            const named = conflictBookingId(err.body)
+            if (named && !before.includes(Number(named))) { bookingId = named; break }
           }
           // No answer, Bookamat failing, or an answer without the booking: it may exist. The
           // journal stays; the next attempt looks it up first.
