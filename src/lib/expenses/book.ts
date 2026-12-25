@@ -45,7 +45,7 @@ import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
 import { vendorHintsInEffect } from './vendor-hints'
 import { MAX_BOOK } from './limits'
 import { makeT } from '@/lib/i18n'
-import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
+import type { BookamatAccounts, BookingPayload, DuplicateInfo, EasybankTransaction } from './types'
 
 export { lineKind, lineRow, lineTransaction } from './lines'
 
@@ -118,7 +118,7 @@ export const NO_REVENUE_ACCOUNT_TEXT = LINE_TEXT.noRevenueAccount
 
 export type LineResult =
   | { id: string; status: 'booked'; bookingId: string; year: number; date: string; title: string; corrections: string[]; receiptError: string | null; recovered?: true; problems?: BookingProblem[] }
-  | { id: string; status: 'duplicate'; existing: DuplicateMatch }
+  | { id: string; status: 'duplicate'; existing: DuplicateInfo }
   | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
   // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable;
@@ -320,7 +320,7 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   const docBooking = dup.documentMatches.get(line.id)
   if (docBooking) return { result: error(line.id, LINE_TEXT.madoBooking(docBooking.title, docBooking.id), 'mado_booking') }
   const match = checked.duplicate_of ?? null
-  if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
+  if (match) return { result: { id: line.id, status: 'duplicate', existing: match } }
   if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
   // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
   // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),

@@ -254,6 +254,8 @@ export interface DuplicateInfo {
   viaTip?: true
   // Only when true: the booking is on another Zahlungsmittelkonto than the line's; never certain
   elsewhere?: true
+  // Only when true: it may be the booking of a line of this amount the owner skipped; never certain
+  skipped?: true
 }
 
 // One booking line within a multi-line expense (e.g. Speisen 10% / Getränke 20%

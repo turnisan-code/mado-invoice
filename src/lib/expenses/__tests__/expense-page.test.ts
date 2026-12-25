@@ -178,6 +178,10 @@ describe('the open row (redesign 3/5)', () => {
 
   test('„Zu tun“ lists what needsOf says is missing', () => {
     assert.match(page, /const todo = needsOf\(p, pl, placeCtx\)/)
+    // a booking found is said with why Mado asks: in the row, in „Hinweise“ and in the Ergebnis
+    assert.match(page, /say\(t, foundText\('expenses\.todo\.dup', item\.dup, placeCtx\.day\)\)/)
+    assert.match(page, /say\(t, foundText\(dup\.certain \? 'expenses\.duplicateCertain' : 'expenses\.duplicatePossible', dup, placeCtx\.day\)\)/)
+    assert.match(read('BookResult.tsx'), /say\(t, foundText\(r\.existing\.certain \? 'expenses\.duplicateCertain' : 'expenses\.duplicatePossible', r\.existing, /)
     // the field labels muted, never the value in a Select or Input under them
     assert.doesNotMatch(page, /<label className="block text-xs text-neutral-500 dark:text-neutral-400/)
     assert.match(page, /<span className=\{`flex flex-wrap items-center gap-1\.5 font-medium \$\{LABEL_CLS\}`\}>/)

@@ -499,11 +499,11 @@ function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: 
     : { ...row, duplicate_of: asInfo(match) }
 }
 
-// A line „Bereits gebucht“, as one only asked about its booking
-export function askedAbout<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T): T {
-  if (!row.duplicate_of?.certain) return row
+// The line only asked about its booking. `skipped`: it may be the booking of a line the owner skipped
+export function askedAbout<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T, skipped = false): T {
+  if (!row.duplicate_of) return row
   const { own_status, ...rest } = row
-  return { ...rest, duplicate_of: { ...row.duplicate_of, certain: false }, status: own_status ?? row.status } as T
+  return { ...rest, duplicate_of: { ...row.duplicate_of, certain: false, ...(skipped ? { skipped } : {}) }, status: own_status ?? row.status } as T
 }
 
 // Each line with the booking it most likely repeats (Bookmatic lib/matcher.ts

@@ -14,7 +14,7 @@ import { aiInputsHash, lineAiInputs, AI_UNREADABLE_NOTE, HAND_RECEIPT_AI_NOTE } 
 import { RECEIPT_NO_TEXT_NOTE } from '../receipt-match'
 import { LINE_TEXT, type LineResult } from '../book'
 import {
-  bookedRange, booksHere, currencyGate, doneGroupOf, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, nextInGroup, okayOf, placeOf, problemField,
+  bookedRange, booksHere, currencyGate, doneGroupOf, foundText, groupCorrections, groupFailures, holdPlaces, lineCurrency, needsOf, nextInGroup, okayOf, placeOf, problemField,
   resultHead, reviewKey, rowReason, samePins, say, shortProblem, sortPlaces, summaryOf, UNSETTLED_CODES, warnNotes,
   type Pin, type Place, type PlaceCtx, type PlaceLine, type ProblemCode, type Text, type TodoItem,
 } from '../line-place'
@@ -241,6 +241,8 @@ describe('placeOf: one case per §3.1 row', () => {
     assert.deepEqual(r(err('a', 'receipt_unavailable', LINE_TEXT.receiptUnavailable('nicht gefunden'), { reason: 'nicht gefunden' })), { key: 'expenses.hint.reason.receipt' })
     assert.deepEqual(r(err('a', 'receipt_load_failed', LINE_TEXT.receiptLoadFailed('Zeitüberschreitung'), { reason: 'Zeitüberschreitung' })), { key: 'expenses.hint.reason.receiptLoad' })
     assert.deepEqual(r({ id: 'a', status: 'duplicate', existing: { ...dupOf(900105, true) } }), { key: 'expenses.hint.reason.duplicate', params: { id: 900105 } })
+    // Only possible, as its chip and „Zu tun“ say: never „schon in Bookamat“
+    assert.equal(say(de, r({ id: 'a', status: 'duplicate', existing: { ...dupOf(900105, false) } })), 'evtl. schon in Bookamat #900105 — überspringen oder trotzdem buchen')
     const problems: BookingProblem[] = [
       { message: 'Rechnungsdatum fehlt — x', blocking: false, code: 'invoice_date_missing' },
       { message: '„IG Erwerb von Leistungen“ braucht die UID des Lieferanten — UID eintragen', blocking: true, code: 'vatin_missing' },
@@ -555,7 +557,15 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     const cash = { ...dupOf(900104, false), bank: 'Barzahlung', elsewhere: true as const }
     const q = shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER'), { receipt_path: HAND_BELEG }), [CLOUD], {}, { duplicate_of: cash })
     assert.deepEqual(needsOf(q, placeOf(q, ctx), ctx), [{ kind: 'dup', dup: cash }])
-    assert.equal(say(de, { key: 'expenses.todo.dupElsewhere', params: { title: cash.title, date: '08.12.2026', id: cash.id, bank: cash.bank } }), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf „Barzahlung“')
+    // Why Mado asks is said with the booking, wherever it is named, and only where the booking does not show it
+    const skipped = { ...dupOf(900104, false), skipped: true as const }
+    const found = (d: DuplicateInfo, t = de) => say(t, foundText('expenses.todo.dup', d, day))
+    assert.equal(found(dupOf(900104, false)), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104)')
+    assert.equal(found(cash), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf dem Konto „Barzahlung“')
+    assert.equal(found(skipped), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber du hast schon eine andere Zeile mit diesem Betrag übersprungen')
+    assert.equal(found({ ...cash, ...skipped }), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber auf dem Konto „Barzahlung“, und du hast schon eine andere Zeile mit diesem Betrag übersprungen')
+    assert.equal(found(skipped, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104), but you already skipped another line of this amount')
+    assert.equal(say(de, placeOf(shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER')), [CLOUD], {}, { duplicate_of: skipped }), ctx).chip.title!), 'Möglicherweise bereits gebucht: „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), aber du hast schon eine andere Zeile mit diesem Betrag übersprungen')
   })
 
   test('okayOf for each Erledigt sub-group', () => {
@@ -754,7 +764,7 @@ describe('invariants', () => {
       texts.push(['failure', g.reason])
     }
     for (const code of ['receipt_unavailable', 'receipt_load_failed', 'timeout']) texts.push(['reason', rowReason(err('a', code), 'expense', 2026)])
-    texts.push(['reason', rowReason({ id: 'a', status: 'duplicate', existing: { ...dupOf(900105, true) } }, 'expense', 2026)])
+    for (const certain of [true, false]) texts.push(['reason', rowReason({ id: 'a', status: 'duplicate', existing: { ...dupOf(900105, certain) } }, 'expense', 2026)])
     const codes: ProblemCode[] = ['vatin_missing', 'cost_account_missing', 'tax_account_missing', 'account_gone', 'rate', 'ba', 'ba_tax', 'split_sum', 'year', 'invoice_date_missing']
     for (const code of codes) texts.push(['problem', shortProblem({ message: 'x', blocking: true, code }, 'expense', 2026)], ['problem', shortProblem({ message: 'x', blocking: true, code, line: 2 }, 'expense', 2026)])
     const seen = new Set<string>()

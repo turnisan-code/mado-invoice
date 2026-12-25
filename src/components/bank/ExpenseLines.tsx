@@ -78,7 +78,7 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
   type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
@@ -1672,7 +1672,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           const dupId = item.dup.id
           return (
             <>
-              <p className="break-words">{t(item.dup.elsewhere ? 'expenses.todo.dupElsewhere' : 'expenses.todo.dup', { title: item.dup.title, date: formatDate(item.dup.date, lang), id: dupId, bank: item.dup.bank ?? '' })}</p>
+              <p className="break-words">{say(t, foundText('expenses.todo.dup', item.dup, placeCtx.day))}</p>
               <div className="flex flex-wrap gap-2">
                 {canSkip && skipButton}
                 <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, dupId)}>{t('expenses.bookAnyway')}</Button>
@@ -2228,7 +2228,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       out.push({ text: key ? t(key) : row.ai_error, tone: 'error' })
     }
     if (row.duplicate_check_failed && !has('checkFailed')) out.push({ text: t('expenses.checkFailed', { error: row.duplicate_check_failed }), tone: 'error' })
-    if (dup && !dupInTodo) out.push({ text: t(dup.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', { title: dup.title, date: formatDate(dup.date, lang), id: dup.id }), tone: dup.certain ? 'info' : 'warn' })
+    if (dup && !dupInTodo) out.push({ text: say(t, foundText(dup.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', dup, placeCtx.day)), tone: dup.certain ? 'info' : 'warn' })
     if (p.pendingLine && !has('pending')) out.push({ text: t('expenses.pendingHint'), tone: 'warn' })
     if (p.invalid && v.line.status === 'open' && !has('invalid')) out.push({ text: t('expenses.invalid'), tone: 'error' })
     if (v.line.status === 'open' && !v.gate && !v.madoDocument) {

@@ -359,7 +359,8 @@ export async function checkDuplicates(
       // „Bereits gebucht“ puts a line away unseen. It is only asked where another line may stand for the
       // booking: a document's own, or one the owner skipped, unless a certain one is left beside that
       const found = checked[k].duplicate_of
-      rows.set(a.line.id, (found && documents.has(found.id)) || !left[k].duplicate_of?.certain ? askedAbout(checked[k]) : checked[k])
+      const skippedOnes = !!found && !left[k].duplicate_of?.certain && (found.certain || theirs.has(found.id))
+      rows.set(a.line.id, found && (skippedOnes || documents.has(found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       const m = ofDocument[k]
       if (m) documentMatches.set(a.line.id, m)
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])

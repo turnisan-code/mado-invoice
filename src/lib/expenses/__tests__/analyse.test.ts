@@ -4,7 +4,7 @@ import './owner'
 // accounts, names, IBANs and amounts only; the owner is the test owner (Konrad Testmann).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { analyseCredit, analyseExpense, annotateDuplicates, duplicateWindow, lineBankName, OWN_BUSINESS_DEBIT_NOTE, OWN_TRANSFER_RULE_NOTE, PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
+import { analyseCredit, analyseExpense, annotateDuplicates, askedAbout, duplicateWindow, lineBankName, OWN_BUSINESS_DEBIT_NOTE, OWN_TRANSFER_RULE_NOTE, PRIVATE_DEPOSIT_RULE_NOTE } from '../analyse'
 import { transactionOfCells } from '../csv-parser'
 import { payerRuleQuestionNote, textRuleQuestionNote, SVS_CREDIT_NOTE } from '../refunds'
 import type { BookamatAccounts, EasybankTransaction, Vendor } from '../types'
@@ -107,6 +107,10 @@ test('a booking Bookamat has of the payment: certain on its day with the rule\'s
   assert.deepEqual(duplicateWindow([{ kind: 'expense', row: rent }]), { from: '2026-06-10', until: '2026-06-15' })
   const [held] = annotateDuplicates([{ kind: 'expense', row: rent }], [booked])
   assert.deepEqual([held.status, held.own_status, held.duplicate_of?.id, held.duplicate_of?.certain], ['duplicate', 'ready', 7001, true])
+  // Only asked about after all, the row is what it was: „Trotzdem buchen“ makes it „Bereit“ at once
+  assert.deepEqual(askedAbout(held), { ...rent, duplicate_of: { ...held.duplicate_of, certain: false } })
+  assert.deepEqual(askedAbout(held, true).duplicate_of, { ...held.duplicate_of, certain: false, skipped: true })
+  assert.equal(askedAbout(rent, true), rent)
   // Said not to be this payment („trotzdem buchen“): not its duplicate any more
   const [acked] = annotateDuplicates([{ kind: 'expense', row: rent, ack: [7001] }], [booked])
   assert.deepEqual([acked.status, acked.duplicate_of ?? null], ['ready', null])
