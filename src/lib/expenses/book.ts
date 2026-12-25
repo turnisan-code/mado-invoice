@@ -410,7 +410,9 @@ export async function bookLines(
       results.push(error(line.id, errorText(err), err instanceof BookamatError ? err.code : undefined))
     }
   }
-  return results
+  // Asked about a booking this run has just recorded on another line (the check was read before): looked at anew
+  const recorded = new Set(results.flatMap(r => (r.status === 'booked' ? [Number(r.bookingId)] : [])))
+  return results.map(r => (r.status === 'duplicate' && recorded.has(r.existing.id) ? error(r.id, LINE_TEXT.changed, 'changed') : r))
 
   async function bookLine(line: StoredLine, entry: BookEntry): Promise<LineResult> {
     // A booked or skipped line is said as the dry run says it; a dry run books nothing
@@ -460,6 +462,8 @@ export async function bookLines(
         const { data: same, error: sameErr } = await supabase.from('bookamat_bookings').select('bank_line_id').eq('year', pending.year).eq('booking_id', bookingId)
         if (sameErr) throw new BookamatError('database', sameErr.message)
         if (!(same ?? []).some((r: { bank_line_id: string | null }) => r.bank_line_id === line.id)) {
+          // …and the attempt is not held to it: booked again, another is looked for, or it is discarded
+          await saveJournal({ ...pending, booking_id: null, before: [...(pending.before ?? []), Number(bookingId)] })
           throw new BookamatError('db_write', LINE_TEXT.recordedElsewhere(bookingId))
         }
       }

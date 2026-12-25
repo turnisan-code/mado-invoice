@@ -141,7 +141,10 @@ function setup(world: World) {
     if (op.table === 'payments') return { data: (world.invoicePaid ?? []).map(import_ref => ({ import_ref })) }
     if (op.table === 'bank_lines' && op.action === 'update' && op.returning) {
       const values = op.values as Record<string, unknown>
-      if (values.bookamat_claim) return { data: world.claimTaken ? [] : [{ bookamat_pending: world.pending ?? null }] }
+      if (values.bookamat_claim) {
+        const own = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])?.bookamat_pending
+        return { data: world.claimTaken ? [] : [{ bookamat_pending: world.pending ?? own ?? null }] }
+      }
       if (values.status === 'open') return { data: world.reopened === false ? [] : [{ id: 'x' }] }
       return { data: [{ id: 'x' }] }
     }
@@ -158,6 +161,11 @@ function setup(world: World) {
       }
       if (op.columns === 'booking_id') return { data: recorded.map(r => ({ booking_id: r.booking_id })) }
       return { data: recorded }
+    }
+    // One number, one line or document (the ledger's unique index)
+    if (op.table === 'bookamat_bookings' && op.action === 'insert') {
+      const taken = (world.recorded ?? []).some(r => r.booking_id === (op.values as { booking_id: string }).booking_id)
+      return { error: taken ? { code: '23505', message: 'duplicate key' } : null }
     }
     return { error: null }
   })
@@ -661,6 +669,36 @@ test('a conflict naming a booking that was there before books nothing on it: the
   db = setup({ lines: [aside], window, posts: [{ conflict: { id: 9101 } }] })
   const [own] = await book(db, ['l-rent'])
   assert.ok(own.status === 'booked' && own.bookingId === '9101')
+})
+
+test('a booking recorded on another line holds no attempt to it: said once, then the line is booked anew or the attempt discarded', async () => {
+  const recorded = [{ year: 2026, booking_id: '9103', bank_line_id: 'l-other' }]
+  const kept = (db: ReturnType<typeof setup>) => { const j = journalWrites(db).at(-1) as BankLinePending; return [j.booking_id, j.before] }
+  // Bookamat accepted it, Mado could not record it, and an equal line's lost answer took it meanwhile
+  let db = setup({ lines: [RENT], pending: pendingOf({ booking_id: '9103', before: [7001] }), recorded })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'db_write'))
+  assert.deepEqual(kept(db), [null, [7001, 9103]])
+  // A conflict names the booking made for an equal line since the check was read
+  db = setup({ lines: [RENT], recorded, posts: [{ conflict: { id: 9103 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'db_write'))
+  assert.deepEqual(kept(db), [null, [9103]])
+  // … so the next attempt posts, and it can be discarded
+  db = setup({ lines: [RENT], pending: pendingOf({ before: [9103] }), recorded, titled: [booking(9103, 'Studio Miete 06/2026', '700.00')] })
+  assert.equal((await book(db, ['l-rent']))[0].status, 'booked')
+  assert.equal(posted.length, 1)
+})
+
+test('a line asked about the booking this run has just recorded on another is not told so: looked at anew', async () => {
+  const its = booking(9101, 'Studio Miete 06/2026', '700.00')
+  const lost = bankLine('l-a', RENT_TEXT, -700, { bookamat_pending: pendingOf() })
+  const other = bankLine('l-b', RENT_TEXT, -700, { review: { ack_duplicate_ids: [7001] } })
+  for (const ids of [['l-a', 'l-b'], ['l-b', 'l-a']]) {
+    const results = await book(setup({ lines: [lost, other], window: [its], titled: [its] }), ids)
+    const [a, b] = ['l-a', 'l-b'].map(id => results.find(r => r.id === id)!)
+    assert.ok(a.status === 'booked' && a.bookingId === '9101' && a.recovered)
+    assert.ok(isError(b, 'changed'), JSON.stringify(b))
+    assert.equal(posted.length, 0)
+  }
 })
 
 test('nothing is claimed or posted in a run\'s last seconds; a line sent twice is booked once', async () => {
