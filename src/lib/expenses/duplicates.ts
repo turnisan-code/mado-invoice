@@ -169,6 +169,8 @@ export type PaymentRow = {
   // Mado: the name of the Zahlungsmittelkonto this money is on, when known. A booking on another
   // one (a purchase paid in cash) is never certainly this payment
   bank?: string | null
+  // Mado: the bookings the owner said are not this payment („trotzdem buchen“)
+  not?: ReadonlySet<number>
   // 'forward' expense rows only: a restaurant receipt (the book route: its Steuerkonto is
   // Bewirtung), whose card debit may carry a tip the receipt is booked without (P2-3)
   restaurant?: boolean
@@ -266,7 +268,7 @@ export function assignDuplicates(
   const pairs: ({ r: number; b: BookingLite } & NonNullable<ReturnType<typeof candidate>>)[] = []
   rows.forEach((row, r) => {
     for (const b of bookings) {
-      if (excludeIds.has(b.id)) continue
+      if (excludeIds.has(b.id) || row.not?.has(b.id)) continue
       const c = candidate(row, b)
       if (c) pairs.push({ r, b, ...c })
     }
@@ -280,6 +282,8 @@ export function assignDuplicates(
     Number(!x.titleMatch) - Number(!y.titleMatch) ||
     x.gapPay - y.gapPay ||
     x.gapBank - y.gapBank ||
+    // Of two equal rows, the one the owner said to book („trotzdem buchen“) is asked again last
+    Number(!!rows[x.r].not?.size) - Number(!!rows[y.r].not?.size) ||
     x.r - y.r ||
     x.b.id - y.b.id)
   const out: (DuplicateMatch | null)[] = rows.map(() => null)

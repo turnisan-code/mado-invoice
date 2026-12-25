@@ -509,44 +509,36 @@ export function annotateDuplicates(
   lines: readonly AnalysedLine[], bookings: BookingLite[] | null, failed?: string | null,
 ): (MatchedTransaction | MatchedIncomeTransaction)[] {
   if (!bookings) return lines.map(l => ({ ...l.row, duplicate_check_failed: failed || 'Bookamat nicht lesbar' }))
-  const built = lines.map(l => {
-    const p = paymentRows(l)
-    return { ...p, row: { ...p.row, bank: l.bank } }
-  })
-  const assigned = assignDuplicates(built.map(b => b.row), bookings)
-  const taken = new Set(assigned.filter((m): m is DuplicateMatch => !!m).map(m => m.id))
-  // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as
-  // Bookmatic's booking route did), with the bookings no other line took
-  built.forEach((b, k) => {
-    if (assigned[k] || b.bookedDate === b.row.date || b.bookedDate === b.row.payDate || !nearBankDate(b.row.date, b.bookedDate)) return
-    const m = assignDuplicates([{ ...b.row, date: b.bookedDate, payDate: null, invoiceKey: null }], bookings, new Set([...taken, ...(lines[k].ack ?? [])]))[0]
-    if (m) { assigned[k] = m; taken.add(m.id) }
-  })
   const acks = lines.map(l => new Set(l.ack ?? []))
-  // A line whose booking the owner said is not its payment is asked again, without the bookings said
-  // not to be its and those other lines took. The booking is free again: it may be the next line's,
-  // or of two equal debits both would be booked beside it
-  const freed: number[] = []
-  assigned.forEach((m, k) => {
-    if (!m || !acks[k].has(m.id)) return
-    freed.push(m.id)
-    taken.delete(m.id)
-    const again = assignDuplicates([built[k].row], bookings, new Set([...acks[k], ...taken]))[0] ?? null
-    if (again) taken.add(again.id)
-    assigned[k] = again
+  const built = lines.map((l, k) => {
+    const p = paymentRows(l)
+    return { ...p, row: { ...p.row, bank: l.bank, not: acks[k] } }
   })
-  for (const id of freed) {
-    if (taken.has(id)) continue
-    const without = lines.flatMap((_, k) => (assigned[k] || acks[k].has(id) ? [] : [k]))
-    const got = assignDuplicates(without.map(k => built[k].row), bookings.filter(b => b.id === id))
-    const at = got.findIndex(Boolean)
-    if (at < 0) continue
-    assigned[without[at]] = got[at]
-    taken.add(id)
-  }
+  // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as
+  // Bookmatic's booking route did)
+  const moved = built.map(({ row, bookedDate }) => (bookedDate === row.date || bookedDate === row.payDate || !nearBankDate(row.date, bookedDate)
+    ? null : { ...row, date: bookedDate, payDate: null, invoiceKey: null }))
+  const assigned = assignDuplicates(built.map(b => b.row), bookings)
+  const taken = new Set(assigned.flatMap(m => (m ? [m.id] : [])))
+  const free = () => bookings.filter(b => !taken.has(b.id))
+  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(m.id) } }
+  moved.forEach((row, k) => { if (row && !assigned[k]) give(k, assignDuplicates([row], free())[0]) })
+  // Two payments of one amount, both booked, and Mado crossed them: a line whose owner said „not this
+  // one“ may be the booking another line holds, and that line a free one. They change places, or the
+  // first would be booked again
+  const mayBe = (k: number, among: BookingLite[]) => assignDuplicates([built[k].row], among)[0] ?? (moved[k] && assignDuplicates([moved[k]], among)[0])
+  lines.forEach((_, k) => {
+    if (assigned[k] || !acks[k].size) return
+    for (const [j, held] of assigned.entries()) {
+      const its = held && mayBe(k, bookings.filter(b => b.id === held.id))
+      const other = its && mayBe(j, free())
+      if (other) { give(j, other); return give(k, its) }
+    }
+  })
   return lines.map((l, k) => {
     const acked = acks[k]
-    const match = assigned[k]
+    // „Trotzdem buchen“ said of one booking, another is only asked about: the line is not put away for it
+    const match = assigned[k] && { ...assigned[k], certain: assigned[k].certain && !acked.size }
     if (l.kind === 'income') return annotate(l.row, match)
     const tied = tiedRuleBookings(built[k].row, built[k].titles, bookings).filter(b => !acked.has(b.id))
     const own = ownRuleOverride(l.row, { match, tied })
