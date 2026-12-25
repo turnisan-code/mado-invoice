@@ -554,7 +554,8 @@ export async function bookLines(
           if (err instanceof BookamatError && err.status === 409) {
             // One that was there before the post is another payment's: whether this one was made is open
             const named = conflictBookingId(err.body)
-            if (named && !before.includes(Number(named))) { bookingId = named; break }
+            const there = [...before, ...load.dup.bookings.map(b => b.id)]
+            if (named && !there.includes(Number(named))) { bookingId = named; break }
           }
           // No answer, Bookamat failing, or an answer without the booking: it may exist. The
           // journal stays; the next attempt looks it up first.

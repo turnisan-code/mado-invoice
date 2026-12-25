@@ -10,9 +10,10 @@
 // - Each existing booking stands for one purchase: it is matched to at most one row.
 // - A date window: a card payment posts 0–5 days after the purchase, so a receipt
 //   booked from the phone on the receipt date sits up to 5 days before the debit.
-//   Same day = „bereits gebucht“ (certain); an earlier day = „möglicherweise
-//   bereits gebucht“ (possible). Either is shown with the booking it matched, and
-//   the owner can book anyway.
+//   Same day = „bereits gebucht“ (certain), unless its title is another than the row's
+//   or it is on another Zahlungsmittelkonto; an earlier day = „möglicherweise bereits
+//   gebucht“ (possible). Either is shown with the booking it matched, and the owner can
+//   book anyway.
 // - A restaurant receipt booked from the phone also finds its card debit with a tip on
 //   top (3 cents to 25 % more, „mit Trinkgeld?“, P2-3): forward only, never certain.
 // - The day of payment (lib/booking-dates.ts payDay): a CSV row's card date or
@@ -258,8 +259,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
 // For each row, the existing booking it most likely repeats, or null. Each booking
 // is used for one row only: same day and same title first, then same day, then the
 // nearest date — so of two 40,52 € Magenta debits on one day, only one is „bereits
-// gebucht“ when only one booking exists. Rows already acknowledged by the owner
-// pass their acknowledged ids in `excludeIds`.
+// gebucht“ when only one booking exists. The bookings the owner said are not a row's
+// payment are in its `not`; those in `excludeIds` are out for every row.
 export function assignDuplicates(
   rows: PaymentRow[],
   bookings: BookingLite[],

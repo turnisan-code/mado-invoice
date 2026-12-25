@@ -65,6 +65,8 @@ type World = {
   lines: BankLine[]
   // Bookamat's bookings in the window, 'fail' (a 500), or 'garbage' (an answer that is no list)
   window?: unknown[] | 'fail' | 'garbage'
+  // The lines of this status cannot be read
+  unread?: BankLine['status']
   // What Bookamat answers a search by title and date with
   titled?: unknown[]
   // What each post answers, in order: 'ok', 'timeout', '502', or a 400's body
@@ -119,6 +121,7 @@ function setup(world: World) {
     log.push(`db ${op.table} ${op.action}${op.action === 'update' ? ` ${Object.keys(op.values as object).join(',')}` : ''}`)
     if (op.table === 'bank_lines' && op.action === 'select') {
       const status = op.filters.find(f => f[0] === 'eq' && f[1] === 'status')?.[2]
+      if (status && status === world.unread) return { error: { message: 'timeout' } }
       if (status) return { data: world.lines.filter(l => l.status === status) }
       // One line by its id, as it is now
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) {
@@ -266,6 +269,9 @@ test('a booking Bookamat has of the payment holds the line; a check that cannot 
     assert.ok(failed.status === 'error' && failed.error.startsWith(CHECK_FAILED), window)
     assert.equal(posted.length, 0)
   }
+  // Without the lines beside it, the skipped ones too, nobody knows whose a booking is
+  for (const unread of ['open', 'skipped'] as const) assert.ok(isError((await book(setup({ lines: [RENT], window: [], unread }), ['l-rent']))[0], 'duplicate_check_failed'), unread)
+  assert.equal(posted.length, 0)
   // A booking without its lines cannot be compared: the check fails rather than book
   db = setup({ lines: [RENT], window: [{ id: 7002, title: 'x', date: '2026-06-15' }] })
   assert.ok(isError((await book(db, ['l-rent']))[0], 'duplicate_check_failed'))
@@ -641,6 +647,10 @@ test('a conflict naming a booking that was there before books nothing on it: the
   // … one of another title too: the owner said it is not this payment
   db = setup({ lines: [aside], window: [booking(7001, 'Anderes', '700.00')], posts: [{ conflict: { id: 7001 } }] })
   assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  // … and one of another amount, that nobody asked about
+  db = setup({ lines: [RENT], window: [booking(7005, 'Anderes', '12.00')], posts: [{ conflict: { id: 7005 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
   db = setup({ lines: [aside], window, posts: [{ conflict: { id: 9101 } }] })
   const [own] = await book(db, ['l-rent'])
   assert.ok(own.status === 'booked' && own.bookingId === '9101')

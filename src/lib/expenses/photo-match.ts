@@ -171,7 +171,7 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
         pairs.push({ path: f.p.path, lineId: d.id, on })
         taken.add(d.id)
       } else if (either.every(x => x.state !== 'free')) {
-        // Booked too, the one the bank names the merchant at is named as well, never only the other shop's
+        // Booked too, the one the bank names the merchant at (`own`) is named as well; a skipped one is not booked
         open.set(f.p.path, { why: 'booked', lineIds: nearest(f, either.filter(x => x.state !== 'skipped')) })
       } else open.set(f.p.path, { why: 'several', lineIds: nearest(f, either.filter(x => x.state === 'free')) })
     }
