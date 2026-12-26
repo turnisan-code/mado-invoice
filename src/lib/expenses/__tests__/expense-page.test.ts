@@ -21,6 +21,14 @@ describe('the Ausgaben list (redesign 2/5)', () => {
   const page = read('ExpenseLines.tsx')
   const statement = read('StatementPage.tsx')
 
+  test('„Einnahmen“: only a payment the statement import recorded counts as imported, one Claude recorded as one by hand', () => {
+    assert.match(readFileSync(join(BANK, '..', '..', 'app', '(app)', 'bank', 'page.tsx'), 'utf8'), /imported: isImportedPayment\(p\)/)
+  })
+
+  test('a re-read of the lines that failed is said to the editor', () => {
+    assert.match(statement, /for \(const resolve of done\) resolve\(!\('error' in r\)\)/)
+  })
+
   test('every line is placed by placeOf with the last booking\'s results', () => {
     assert.match(page, /placeOf\(p, placeCtx\)/)
     assert.match(page, /lastResults, pageHints: hints/)
@@ -76,14 +84,14 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(page, /if \(results\?\.reloaded && !results\.seen\)/)
     const book = page.slice(page.indexOf('async function book('), page.indexOf('async function forgetBooking('))
     assert.match(book, /setResults\(\{ items, labels, reloaded: false, seen: null, closed: false \}\)/)
-    assert.match(book, /await onChanged\(\)\n\s+setResults\(r => r && \{ \.\.\.r, reloaded: true \}\)/)
+    assert.match(book, /const read = await onChanged\(\)\n\s+setResults\(r => r && \{ \.\.\.r, reloaded: true, unread: !read \}\)/)
   })
 
   test('the result keeps each line\'s review as read again: an edit here since drops it', () => {
     // without it last.review is null and lastResultOf keeps a result the owner has edited past
     // („Trotzdem buchen“ would stay „Nicht gebucht“; line-place.test.ts tests lastResultOf itself)
     assert.match(page, /if \(results\?\.reloaded && !results\.seen\) \{\n\s+setResults\(\{ \.\.\.results, seen: Object\.fromEntries\(lines\.map\(l => \[l\.line\.id, l\.line\.updated_at\]\)\), reviewed: Object\.fromEntries\(lines\.map\(l => \[l\.line\.id, reviewKey\(reviewOf\(l\)\)\]\)\) \}\)/)
-    assert.match(page, /seen: results\.seen\?\.\[r\.id\] \?\? null, review: results\.reviewed\?\.\[r\.id\] \?\? null \}\]\)\) : null, \[results\]\)/)
+    assert.match(page, /seen: results\.seen\?\.\[r\.id\] \?\? null, review: results\.reviewed\?\.\[r\.id\] \?\? null, unread: results\.unread \}\]\)\) : null, \[results\]\)/)
   })
 
   test('skip-all: one save, one PATCH per line, one reload', () => {
@@ -178,6 +186,10 @@ describe('the open row (redesign 3/5)', () => {
 
   test('„Zu tun“ lists what needsOf says is missing', () => {
     assert.match(page, /const todo = needsOf\(p, pl, placeCtx\)/)
+    // a booking found is said with why Mado asks: in the row, in „Hinweise“ and in the Ergebnis
+    assert.match(page, /say\(t, foundText\('expenses\.todo\.dup', item\.dup, placeCtx\.day\)\)/)
+    assert.match(page, /say\(t, foundText\(dup\.certain \? 'expenses\.duplicateCertain' : 'expenses\.duplicatePossible', dup, placeCtx\.day\)\)/)
+    assert.match(read('BookResult.tsx'), /say\(t, foundText\(r\.existing\.certain \? 'expenses\.duplicateCertain' : 'expenses\.duplicatePossible', r\.existing, /)
     // the field labels muted, never the value in a Select or Input under them
     assert.doesNotMatch(page, /<label className="block text-xs text-neutral-500 dark:text-neutral-400/)
     assert.match(page, /<span className=\{`flex flex-wrap items-center gap-1\.5 font-medium \$\{LABEL_CLS\}`\}>/)

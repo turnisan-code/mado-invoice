@@ -170,8 +170,10 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
       if (ds.length === 1 && d.state === 'free' && wanted.get(d.id) === 1 && !contested.has(d.id) && !unclear(d) && !own.length && !otherMerchantAbroad(d.tx, f.seller)) {
         pairs.push({ path: f.p.path, lineId: d.id, on })
         taken.add(d.id)
-      } else if (either.every(x => x.state !== 'free')) open.set(f.p.path, { why: 'booked', lineIds: nearest(f, ds) })
-      else open.set(f.p.path, { why: 'several', lineIds: nearest(f, either.filter(x => x.state === 'free')) })
+      } else if (either.every(x => x.state !== 'free')) {
+        // Booked too, the one the bank names the merchant at (`own`) is named as well; a skipped one is not booked
+        open.set(f.p.path, { why: 'booked', lineIds: nearest(f, either.filter(x => x.state !== 'skipped')) })
+      } else open.set(f.p.path, { why: 'several', lineIds: nearest(f, either.filter(x => x.state === 'free')) })
     }
     // A debit that is exactly a photo's, attached or not, is no other's with a tip
     for (const id of [...wanted.keys(), ...meant]) contested.add(id)

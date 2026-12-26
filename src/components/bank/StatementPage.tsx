@@ -62,8 +62,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
   const key = `${epoch}:${reloads}`
   const [loaded, setLoaded] = useState<{ epoch: number; view: StatementView | null } | null>(null)
   const [answered, setAnswered] = useState<{ key: string; error: string | null } | null>(null)
-  const waiters = useRef<(() => void)[]>([])
-  const reload = useCallback(() => new Promise<void>(resolve => {
+  const waiters = useRef<((read: boolean) => void)[]>([])
+  const reload = useCallback(() => new Promise<boolean>(resolve => {
     waiters.current.push(resolve)
     setReloads(r => r + 1)
   }), [])
@@ -98,7 +98,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
       }
       const done = waiters.current
       waiters.current = []
-      for (const resolve of done) resolve()
+      for (const resolve of done) resolve(!('error' in r))
     })
     return () => { active = false }
   }, [key, epoch, statement, bookamatConfigured, t])

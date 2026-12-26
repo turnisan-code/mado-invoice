@@ -14,7 +14,9 @@ import {
   type LineResult, type LineSettings, type LoadReceipt,
 } from '../book'
 import { bucketReceipt } from '../receipt-load'
+import { analyseStored } from '../statement'
 import { OUT_OF_TIME_CODES } from '../statement-page'
+import { mcpPaymentRef } from '@/lib/services/payments'
 import { BookamatError } from '@/lib/bookamat'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { MAX_BOOK } from '../limits'
@@ -65,10 +67,12 @@ type World = {
   lines: BankLine[]
   // Bookamat's bookings in the window, 'fail' (a 500), or 'garbage' (an answer that is no list)
   window?: unknown[] | 'fail' | 'garbage'
+  // The lines of this status cannot be read
+  unread?: BankLine['status']
   // What Bookamat answers a search by title and date with
   titled?: unknown[]
   // What each post answers, in order: 'ok', 'timeout', '502', or a 400's body
-  posts?: ('ok' | 'timeout' | '502' | object)[]
+  posts?: ('ok' | 'timeout' | '502' | { conflict: object } | object)[]
   invoicePaid?: string[]
   claimTaken?: boolean
   // The line as it is when read again by its id (its receipt changed meanwhile)
@@ -118,7 +122,10 @@ function setup(world: World) {
   const db = fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}${op.action === 'update' ? ` ${Object.keys(op.values as object).join(',')}` : ''}`)
     if (op.table === 'bank_lines' && op.action === 'select') {
-      if (hasFilter(op, 'eq', 'status', 'open')) return { data: world.lines.filter(l => l.status === 'open') }
+      const status = op.filters.find(f => f[0] === 'eq' && f[1] === 'status')?.[2]
+      if (status && status === world.unread) return { error: { message: 'timeout' } }
+      const day = (f: string) => op.filters.find(x => x[0] === f && x[1] === 'booked_on')?.[2] as string | undefined
+      if (status) return { data: world.lines.filter(l => l.status === status && l.booked_on >= (day('gte') ?? '') && l.booked_on <= (day('lte') ?? '9')) }
       // One line by its id, as it is now
       if (op.single === 'maybe' && hasFilter(op, 'eq', 'id')) {
         const line = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])
@@ -135,7 +142,10 @@ function setup(world: World) {
     if (op.table === 'payments') return { data: (world.invoicePaid ?? []).map(import_ref => ({ import_ref })) }
     if (op.table === 'bank_lines' && op.action === 'update' && op.returning) {
       const values = op.values as Record<string, unknown>
-      if (values.bookamat_claim) return { data: world.claimTaken ? [] : [{ bookamat_pending: world.pending ?? null }] }
+      if (values.bookamat_claim) {
+        const own = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])?.bookamat_pending
+        return { data: world.claimTaken ? [] : [{ bookamat_pending: world.pending ?? own ?? null }] }
+      }
       if (values.status === 'open') return { data: world.reopened === false ? [] : [{ id: 'x' }] }
       return { data: [{ id: 'x' }] }
     }
@@ -153,6 +163,11 @@ function setup(world: World) {
       if (op.columns === 'booking_id') return { data: recorded.map(r => ({ booking_id: r.booking_id })) }
       return { data: recorded }
     }
+    // One number, one line or document (the ledger's unique index)
+    if (op.table === 'bookamat_bookings' && op.action === 'insert') {
+      const taken = (world.recorded ?? []).some(r => r.booking_id === (op.values as { booking_id: string }).booking_id)
+      return { error: taken ? { code: '23505', message: 'duplicate key' } : null }
+    }
     return { error: null }
   })
   const posts = [...(world.posts ?? ['ok'])]
@@ -162,11 +177,14 @@ function setup(world: World) {
     const path = url.replace('https://www.bookamat.com/api/v1/at/2026/', '')
     log.push(`http ${method} ${path.split('?')[0]}`)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    // The window may reach into the next year: nothing booked there
+    if (method === 'GET' && url.includes('/at/2027/bookings/?date_from=')) return json({ results: [], next: null })
     for (const [prefix, list] of Object.entries(ACCOUNTS)) if (path.startsWith(prefix)) return json({ results: list, next: null })
     if (method === 'GET' && path.startsWith('bookings/?date_from=')) {
       if (world.window === 'fail') return new Response('{"detail":"Server error"}', { status: 500 })
       if (world.window === 'garbage') return new Response('<html>Wartung</html>', { status: 200 })
-      return json({ results: world.window ?? [], next: null })
+      const q = new URL(url).searchParams, day = (b: unknown) => String((b as { date?: string }).date)
+      return json({ results: (world.window ?? []).filter(b => day(b) >= q.get('date_from')! && day(b) <= q.get('date_until')!), next: null })
     }
     if (method === 'GET' && path.startsWith('bookings/?title=')) return json({ count: (world.titled ?? []).length, next: null, results: world.titled ?? [] })
     if (method === 'GET' && /^bookings\/\d+\/\?/.test(path)) {
@@ -177,6 +195,7 @@ function setup(world: World) {
       const next = posts.shift() ?? 'ok'
       if (next === 'timeout') throw Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })
       if (next === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
+      if (typeof next === 'object' && 'conflict' in next) return json(next.conflict, 409)
       if (next !== 'ok') return json(next, 400)
       posted.push(JSON.parse(String(init?.body)))
       return json({ id: 9000 + posted.length }, 201)
@@ -261,6 +280,9 @@ test('a booking Bookamat has of the payment holds the line; a check that cannot 
     assert.ok(failed.status === 'error' && failed.error.startsWith(CHECK_FAILED), window)
     assert.equal(posted.length, 0)
   }
+  // Without the lines beside it, the skipped ones too, nobody knows whose a booking is
+  for (const unread of ['open', 'skipped'] as const) assert.ok(isError((await book(setup({ lines: [RENT], window: [], unread }), ['l-rent']))[0], 'duplicate_check_failed'), unread)
+  assert.equal(posted.length, 0)
   // A booking without its lines cannot be compared: the check fails rather than book
   db = setup({ lines: [RENT], window: [{ id: 7002, title: 'x', date: '2026-06-15' }] })
   assert.ok(isError((await book(db, ['l-rent']))[0], 'duplicate_check_failed'))
@@ -280,11 +302,125 @@ test('the page\'s check and the booking\'s agree: each booking to one line; a bo
   assert.equal((await book(db, ['l-b']))[0].status, 'booked')
 })
 
+test('a booking on another Zahlungsmittelkonto holds the line as a question, a document\'s too; on the statement\'s own it is certain, also under another year\'s id', async () => {
+  const on = (b: ReturnType<typeof booking>, id: number, name: string) => ({ ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id, name } })) })
+  const rent = booking(7001, 'Studio Miete 06/2026', '700.00')
+  // The account goes with the answer, only where it is another: the page names it
+  const held = async (world: World) => { const [r] = await book(setup(world), [world.lines[0].id]); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain, ...(r.existing.elsewhere ? [r.existing.bank] : [])] : r.status === 'error' ? r.code : r.status }
+  assert.deepEqual(await held({ lines: [RENT], window: [on(rent, 43, 'Barzahlung')] }), [7001, false, 'Barzahlung'])
+  assert.deepEqual(await held({ lines: [RENT], window: [on(rent, 941, 'Geschäftskonto - Easybank')] }), [7001, true])
+  assert.equal(posted.length, 0)
+  assert.equal(await held({ lines: [{ ...RENT, review: { ack_duplicate_ids: [7001] } }], window: [on(rent, 43, 'Barzahlung')] }), 'booked')
+  // An invoice paid in cash, and a credit of its amount: perhaps the cash paid in, perhaps another payment
+  const credit = bankLine('l-in', 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar', 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const invoice = booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')
+  const recorded = [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1' }]
+  posted = []
+  assert.deepEqual(await held({ lines: [credit], window: [on(invoice, 43, 'Barzahlung')], recorded }), [8001, false, 'Barzahlung'])
+  assert.equal(await held({ lines: [credit], window: [on(invoice, 41, 'Geschäftskonto - Easybank')], recorded }), 'mado_booking')
+  assert.equal(posted.length, 0)
+})
+
+test('a line of the next year is on its account though a booking of December reads only December\'s lists: it says what the page says', async () => {
+  const on = (id: number, name: string) => { const b = booking(id, 'Musterladen', '18.00', '2', '2026-12-30'); return { ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id: 41, name } })) } }
+  const shop = (id: string, day: string, valuta: string) => { const l = bankLine(id, 'Abbuchung Lastschrift|Musterladen Wien', -18); return { ...l, booked_on: day.split('.').reverse().join('-'), cells: [l.cells[0], l.cells[1], day, valuta, ...l.cells.slice(4)] } }
+  // January's was paid on 30 December: the booking on its account is its own, December's is asked about the cash one
+  const db = setup({ lines: [shop('l-dec', '31.12.2026', '31.12.2026'), shop('l-jan', '02.01.2027', '30.12.2026')], window: [on(7001, 'Barzahlung'), on(7002, 'Geschäftskonto - Easybank')] })
+  const [r] = await book(db, ['l-dec'])
+  assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain], [7001, false])
+})
+
 test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is booked, the other held as its duplicate', async () => {
   const twin = (id: string, ack?: number[]) => bankLine(id, RENT_TEXT, -700, ack ? { review: { ack_duplicate_ids: ack } } : {})
   const db = setup({ lines: [twin('l-a', [7001]), twin('l-b')], window: [booking(7001, 'Studio Miete 06/2026', '700.00')] })
   assert.deepEqual((await book(db, ['l-a', 'l-b'])).map(r => r.status), ['booked', 'duplicate'])
   assert.equal(posted.length, 1)
+})
+
+test('a line skipped as booked already leaves its booking a question for its twin, never „bereits gebucht“', async () => {
+  const twin = (id: string, o: Partial<BankLine> = {}) => bankLine(id, RENT_TEXT, -700, o)
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00')]
+  const held = async (lines: BankLine[]) => { const [r] = await book(setup({ lines, window }), ['l-b']); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain, ...(r.existing.skipped ? ['skipped'] : [])] : r.status }
+  assert.deepEqual(await held([twin('l-a'), twin('l-b')]), 'booked')
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7001, false, 'skipped'])
+  assert.deepEqual(await held([twin('l-c', { status: 'skipped' }), twin('l-b')]), [7001, false, 'skipped'])
+  // Skipped, but not for that booking: certain as without it
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped', review: { ack_duplicate_ids: [7001] } }), twin('l-b')]), [7001, true])
+  assert.deepEqual(await held([bankLine('l-a', RENT_TEXT, -650, { status: 'skipped' }), twin('l-b')]), [7001, true])
+  // Debited a day later for a booking of this one's day: perhaps the skipped line's all the same
+  const on = (day: string): Partial<BankLine> => ({ status: 'skipped', booked_on: `2026-06-${day}`, value_on: `2026-06-${day}`, cells: [OWN, RENT_TEXT, `${day}.06.2026`, `${day}.06.2026`, '-700,00', 'EUR'] })
+  assert.deepEqual(await held([twin('l-a', on('16')), twin('l-b')]), [7001, false, 'skipped'])
+  // Skipped for it after „Trotzdem buchen“ of an earlier one, which another line was skipped for
+  window.push(booking(7000, 'Studio Miete 06/2026', '700.00', '2', '2026-06-12'))
+  assert.deepEqual(await held([twin('l-0', on('12')), twin('l-a', { status: 'skipped', review: { ack_duplicate_ids: [7000] } }), twin('l-b')]), [7001, false, 'skipped'])
+  window.pop()
+  // One with its own booking on a later day than any open line's stands for that one
+  window.push(booking(7003, 'Studio Miete 06/2026', '700.00', '2', '2026-06-18'))
+  assert.deepEqual(await held([twin('l-a', on('18')), twin('l-b')]), [7001, true])
+  window.pop()
+  // The one left beside it is only possible: asked all the same, for the nearer one, and told why
+  window.push(booking(7004, 'Studio Miete 06/2026', '700.00', '2', '2026-06-13'))
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7001, false, 'skipped'])
+  // Asked about one that is not a skipped line's: nothing to tell
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b', { review: { ack_duplicate_ids: [7001] } })]), [7004, false])
+  window.pop()
+  // Both are booked: one is the skipped line's, the other this one's
+  window.push(booking(7002, 'Studio Miete 06/2026', '700.00'))
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7001, true])
+  // Of three, two are: the third is asked
+  const three = [twin('l-0', { status: 'skipped' }), twin('l-a'), twin('l-b')]
+  assert.deepEqual(await held(three), [7002, false, 'skipped'])
+  assert.deepEqual((await book(setup({ lines: three, window }), ['l-a'])).map(r => r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped]), [[7001, true, undefined]])
+  // Only possible for either: the reason is said all the same
+  window.splice(0, 2, booking(7005, 'Studio Miete 06/2026', '700.00', '2', '2026-06-12'))
+  assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7005, false, 'skipped'])
+})
+
+test('a line said not to be one booking, then skipped as another: a line of that amount is asked about it, never „bereits gebucht“', async () => {
+  const shop = (id: string, day: string, o: Partial<BankLine> = {}) => { const l = bankLine(id, 'Abbuchung Lastschrift|Musterladen Wien', -18, o); return { ...l, booked_on: `2026-06-${day}`, cells: [...l.cells.slice(0, 2), `${day}.06.2026`, `${day}.06.2026`, ...l.cells.slice(4)] } }
+  const window = [booking(7001, 'Musterladen', '18.00'), booking(7002, 'Anders', '18.00', '2', '2026-06-14')]
+  const held = async (a: Partial<BankLine>) => {
+    const got = await book(setup({ lines: [shop('l-b', '15'), shop('l-a', '16', a)], window }), a.status ? ['l-b'] : ['l-b', 'l-a'])
+    return got.map(r => (r.status === 'duplicate' ? [r.existing.id, r.existing.certain, ...(r.existing.skipped ? ['skipped'] : [])] : r.status))
+  }
+  assert.deepEqual(await held({}), [[7001, true], [7002, false]])
+  // Its own is the one the other line is put away for: asked, never booked a second time
+  assert.deepEqual(await held({ review: { ack_duplicate_ids: [7002] } }), [[7001, true], [7001, false]])
+  assert.deepEqual(await held({ review: { ack_duplicate_ids: [7002] }, status: 'skipped' }), [[7001, false, 'skipped']])
+  // Two of them skipped stand for both bookings, whichever of the two the owner said it of: the third is asked
+  window.splice(0, 2, booking(7001, 'Anders', '18.00'), booking(7002, 'Anders', '18.00'))
+  for (const told of ['l-a', 'l-d']) {
+    const skipped = (id: string, day: string) => shop(id, day, { status: 'skipped', ...(id === told ? { review: { ack_duplicate_ids: [7002] } } : {}) })
+    const [r] = await book(setup({ lines: [shop('l-b', '15'), skipped('l-a', '16'), skipped('l-d', '17')], window }), ['l-b'])
+    assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped], [7001, false, true], told)
+  }
+  assert.equal(posted.length, 0)
+})
+
+test('two equal credits, one booking of a document: „Trotzdem buchen“ on the line it holds never puts the other away for it', async () => {
+  const text = 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar'
+  const credit = (id: string, ack?: number[]) => bankLine(id, text, 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ...(ack ? { ack_duplicate_ids: ack } : {}) } })
+  const world = (...lines: BankLine[]): World => ({
+    lines, window: [booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')],
+    recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1' }],
+  })
+  const [a, b] = await book(setup(world(credit('l-a', [8001]), credit('l-b'))), ['l-a', 'l-b'])
+  assert.ok(isError(a, 'mado_booking'))
+  // Asked without a reason: no line of this amount was skipped
+  assert.deepEqual(b.status === 'duplicate' && [b.existing.id, b.existing.certain, b.existing.skipped], [8001, false, undefined])
+  assert.equal(posted.length, 0)
+  // On the document's own line it is certain, alone and beside its equal
+  const shown = async (...lines: BankLine[]) => (await analyseStored(setup(world(...lines)).client, SETTINGS, lines)).lines.map(v => [!!v.madoDocument, v.row.duplicate_of?.certain ?? null])
+  assert.deepEqual(await shown(credit('l-a')), [[true, true]])
+  assert.deepEqual(await shown(credit('l-a'), credit('l-b')), [[true, true], [false, null]])
+})
+
+test('a booking Mado made of another line is not the skipped one\'s: the one booked by hand may be, so it is asked about', async () => {
+  const twin = (id: string, o: Partial<BankLine> = {}) => bankLine(id, RENT_TEXT, -700, o)
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00'), booking(7002, 'Studio Miete 06/2026', '700.00')]
+  const recorded = [{ year: 2026, booking_id: '7001', bank_line_id: 'l-old', document_id: null }]
+  const [r] = await book(setup({ lines: [twin('l-a', { status: 'skipped' }), twin('l-b')], window, recorded }), ['l-b'])
+  assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped], [7002, false, true])
 })
 
 test('money Mado booked for a document is that document\'s, whatever the owner said', async () => {
@@ -321,9 +457,9 @@ test('a booking of a payment the statement import recorded is that line\'s money
     payments: [{ id: 'p1', import_ref: importRef }],
   })
   assert.equal((await book(setup(world('key-l-z')), ['l-b']))[0].status, 'booked')
-  // A payment recorded by hand: its booking may be this line's money, so the line is held
+  // A payment recorded by hand or by Claude, with its key: its booking may be this line's money, so the line is held
   posted = []
-  assert.ok(isError((await book(setup(world(null)), ['l-b']))[0], 'mado_booking'))
+  for (const ref of [null, mcpPaymentRef('d1', 'zahlung-0001')]) assert.ok(isError((await book(setup(world(ref)), ['l-b']))[0], 'mado_booking'), String(ref))
   assert.equal(posted.length, 0)
 })
 
@@ -498,6 +634,95 @@ test('a lost answer keeps the journal — a 502 too; the next attempt records wh
   assert.equal(posted.length, 0)
 })
 
+test('a booking that was there before the post is never taken as the lost attempt\'s: one set aside with „Trotzdem buchen“, or an equal debit\'s', async () => {
+  const old = booking(7001, 'Studio Miete 06/2026', '700.00')
+  const aside = { ...RENT, review: { ack_duplicate_ids: [7001] } }
+  // The journal keeps them: the ones the owner set aside, and those of this title and day the check saw
+  let db = setup({ lines: [aside], window: [old], posts: ['timeout'] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7001])
+  const twin = (id: string) => bankLine(id, RENT_TEXT, -700)
+  db = setup({ lines: [twin('l-a'), twin('l-b')], window: [old, booking(7002, 'Studio Miete 06/2026', '6.00'), booking(7003, 'Anderes', '12.00')], posts: ['timeout'] })
+  assert.ok(isError((await book(db, ['l-b']))[0], 'unconfirmed'))
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7001, 7002])
+  // By the day it is posted on, also one the owner set
+  db = setup({ lines: [{ ...twin('l-a'), review: { override: { date: '2026-06-13' } } }], window: [booking(7002, 'Studio Miete 06/2026', '6.00'), booking(7004, 'Studio Miete 06/2026', '6.00', '2', '2026-06-13')], posts: ['timeout'] })
+  await book(db, ['l-a'])
+  assert.deepEqual((journalWrites(db).at(-1) as BankLinePending).before, [7004])
+  // Whatever the line's review says by now: a tab from before the attempt may save it meanwhile
+  for (const review of [aside.review, {}, { ack_duplicate_ids: [7001, 9101] }]) {
+    const next = async (pending: BankLinePending, titled: unknown[]) => {
+      posted = []
+      return (await book(setup({ lines: [{ ...RENT, review, bookamat_pending: pending }], pending, titled }), ['l-rent']))[0]
+    }
+    const both = await next(pendingOf({ before: [7001] }), [old, booking(9101, 'Studio Miete 06/2026', '700.00')])
+    assert.ok(both.status === 'booked' && both.recovered && both.bookingId === '9101')
+    assert.equal(posted.length, 0)
+    // Only the old one: open for two minutes, then never arrived
+    assert.ok(isError(await next(pendingOf({ before: [7001], at: new Date().toISOString() }), [old]), 'unconfirmed'))
+    assert.equal(posted.length, 0)
+    const again = await next(pendingOf({ before: [7001] }), [old])
+    assert.ok(again.status === 'booked' && !again.recovered && again.bookingId === '9001')
+    assert.equal(posted.length, 1)
+  }
+})
+
+test('a conflict naming a booking that was there before books nothing on it: the attempt stays open; one naming a new booking is the line\'s', async () => {
+  const aside = { ...RENT, review: { ack_duplicate_ids: [7001] } }
+  const window = [booking(7001, 'Studio Miete 06/2026', '700.00')]
+  let db = setup({ lines: [aside], window, posts: [{ conflict: { id: 7001, detail: 'Gibt es schon' } }] })
+  const [open] = await book(db, ['l-rent'])
+  assert.ok(isError(open, 'unconfirmed') && open.status === 'error' && open.error.includes('Gibt es schon'))
+  assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
+  assert.equal((journalWrites(db).at(-1) as BankLinePending).booking_id, null)
+  // … one of another title too: the owner said it is not this payment
+  db = setup({ lines: [aside], window: [booking(7001, 'Anderes', '700.00')], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  // … and one of another amount, that nobody asked about
+  db = setup({ lines: [RENT], window: [booking(7005, 'Anderes', '12.00')], posts: [{ conflict: { id: 7005 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  assert.ok(!db.ops.some(o => o.table === 'bookamat_bookings' && o.action === 'insert'))
+  // … one set aside that the window no longer has (its date was changed in Bookamat)
+  db = setup({ lines: [aside], window: [], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  // … and one Mado recorded on another line
+  db = setup({ lines: [RENT], window, recorded: [{ year: 2026, booking_id: '7001', bank_line_id: 'l-old', document_id: null }], posts: [{ conflict: { id: 7001 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'unconfirmed'))
+  db = setup({ lines: [aside], window, posts: [{ conflict: { id: 9101 } }] })
+  const [own] = await book(db, ['l-rent'])
+  assert.ok(own.status === 'booked' && own.bookingId === '9101')
+})
+
+test('a booking recorded on another line holds no attempt to it: said once, then the line is booked anew or the attempt discarded', async () => {
+  const recorded = [{ year: 2026, booking_id: '9103', bank_line_id: 'l-other' }]
+  const kept = (db: ReturnType<typeof setup>) => { const j = journalWrites(db).at(-1) as BankLinePending; return [j.booking_id, j.before] }
+  // Bookamat accepted it, Mado could not record it, and an equal line's lost answer took it meanwhile
+  let db = setup({ lines: [RENT], pending: pendingOf({ booking_id: '9103', before: [7001] }), recorded })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'db_write'))
+  assert.deepEqual(kept(db), [null, [7001, 9103]])
+  // A conflict names the booking made for an equal line since the check was read
+  db = setup({ lines: [RENT], recorded, posts: [{ conflict: { id: 9103 } }] })
+  assert.ok(isError((await book(db, ['l-rent']))[0], 'db_write'))
+  assert.deepEqual(kept(db), [null, [9103]])
+  // … so the next attempt posts, and it can be discarded
+  db = setup({ lines: [RENT], pending: pendingOf({ before: [9103] }), recorded, titled: [booking(9103, 'Studio Miete 06/2026', '700.00')] })
+  assert.equal((await book(db, ['l-rent']))[0].status, 'booked')
+  assert.equal(posted.length, 1)
+})
+
+test('a line asked about the booking this run has just recorded on another is not told so: looked at anew', async () => {
+  const its = booking(9101, 'Studio Miete 06/2026', '700.00')
+  const lost = bankLine('l-a', RENT_TEXT, -700, { bookamat_pending: pendingOf() })
+  const other = bankLine('l-b', RENT_TEXT, -700, { review: { ack_duplicate_ids: [7001] } })
+  for (const ids of [['l-a', 'l-b'], ['l-b', 'l-a']]) {
+    const results = await book(setup({ lines: [lost, other], window: [its], titled: [its] }), ids)
+    const [a, b] = ['l-a', 'l-b'].map(id => results.find(r => r.id === id)!)
+    assert.ok(a.status === 'booked' && a.bookingId === '9101' && a.recovered)
+    assert.ok(isError(b, 'changed'), JSON.stringify(b))
+    assert.equal(posted.length, 0)
+  }
+})
+
 test('nothing is claimed or posted in a run\'s last seconds; a line sent twice is booked once', async () => {
   let db = setup({ lines: [RENT] })
   const [late] = await book(db, ['l-rent'], SETTINGS, { deadline: Date.now() + 2000 })
@@ -617,6 +842,11 @@ test('an open attempt is discarded under the line\'s claim: never within two min
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /erneut buchen erfasst sie/)
   db = setup({ lines: [], pending, titled: [] })
   assert.deepEqual(await discardLinePending(db.client, SETTINGS, 'l-rent'), { discarded: true })
+  // Only the one that was there before the post: no booking of this attempt, so it can go
+  db = setup({ lines: [], pending: pendingOf({ before: [9101] }), titled: [booking(9101, pending.title, '700.00')] })
+  assert.deepEqual(await discardLinePending(db.client, SETTINGS, 'l-rent'), { discarded: true })
+  db = setup({ lines: [], pending: pendingOf({ before: [9101] }), titled: [booking(9101, pending.title, '700.00'), booking(9102, pending.title, '700.00')] })
+  await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /#9102 dieser Zeile — erneut buchen erfasst sie/)
   // Two bookings Mado cannot tell apart: only the owner can, after looking in Bookamat
   db = setup({ lines: [], pending, titled: [booking(9101, pending.title, '700.00'), booking(9102, pending.title, '700.00')] })
   await assert.rejects(discardLinePending(db.client, SETTINGS, 'l-rent'), /nicht eindeutig zu finden/)

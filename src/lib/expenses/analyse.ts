@@ -80,6 +80,9 @@ export function ownAccountNoteOf(tx: EasybankTransaction): string | null {
 // The statement's own Zahlungsmittelkonto (its IBAN is the line's column 0)
 export const lineBankAccountId = (tx: EasybankTransaction, lists: Pick<BookamatAccounts, 'bank_accounts'> | null | undefined): number =>
   statementBankAccountId(lists?.bank_accounts, tx.raw?.col0)
+// …and its name, which an account keeps from year to year; null when no account is the statement's
+export const lineBankName = (tx: EasybankTransaction, lists: Pick<BookamatAccounts, 'bank_accounts'> | null | undefined): string | null =>
+  lists?.bank_accounts.find(a => a.id === lineBankAccountId(tx, lists))?.name ?? null
 
 export function ownTransferExpenseRow(tx: EasybankTransaction, own: OwnTransfer, lists?: BookamatAccounts | null): MatchedTransaction {
   const suggestion = lists ? ownTransferExpenseSuggestion(own, lists, lineBankAccountId(tx, lists)) : null
@@ -467,9 +470,9 @@ export function analyseCredit(
 
 // ─── Bookings Bookamat already has ───────────────────────────────────────────
 
-export type AnalysedLine =
-  | { kind: 'expense'; row: MatchedTransaction; override?: Record<string, string> | null; ack?: readonly number[] }
-  | { kind: 'income'; row: MatchedIncomeTransaction; override?: Record<string, string> | null; ack?: readonly number[] }
+// `bank`: the name of the Zahlungsmittelkonto the line's money is on (lineBankName), when known
+export type AnalysedLine = { override?: Record<string, string> | null; ack?: readonly number[]; bank?: string | null }
+  & ({ kind: 'expense'; row: MatchedTransaction } | { kind: 'income'; row: MatchedIncomeTransaction })
 
 // The window of bookings to read for these lines (lib/expenses/duplicates.ts): around each
 // line's bank date and day of payment, and its Buchungsdatum as the owner set it
@@ -487,7 +490,7 @@ function paymentRows(l: AnalysedLine) {
   return { ...bankRows(tx, { kind: 'expense', bookedDate, title, titles }), titles, bookedDate }
 }
 
-const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}) })
+const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}), ...(m.elsewhere ? { elsewhere: m.elsewhere } : {}) })
 
 function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T, match: DuplicateMatch | null): T {
   if (!match) return row
@@ -496,53 +499,55 @@ function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: 
     : { ...row, duplicate_of: asInfo(match) }
 }
 
+// The line only asked about its booking. `skipped`: it may be the booking of a line the owner skipped
+export function askedAbout<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T, skipped = false): T {
+  if (!row.duplicate_of) return row
+  const { own_status, ...rest } = row
+  return { ...rest, duplicate_of: { ...row.duplicate_of, certain: false, ...(skipped ? { skipped } : {}) }, status: own_status ?? row.status } as T
+}
+
 // Each line with the booking it most likely repeats (Bookmatic lib/matcher.ts
 // processExpenseTransaction): certain → „Bereits gebucht“, else „möglicherweise bereits
 // gebucht“; either is held until the owner books it anyway. A booking is given to one line
 // only; the bookings the owner said are not a line's payment (`ack`) are never its, and go to
-// the next line they may be.
+// the next line they may be. A line that set one aside, and that none is left for, is asked
+// about the one another line has.
 // `bookings` null: the check could not run — every line says so and none is booked.
 export function annotateDuplicates(
   lines: readonly AnalysedLine[], bookings: BookingLite[] | null, failed?: string | null,
 ): (MatchedTransaction | MatchedIncomeTransaction)[] {
   if (!bookings) return lines.map(l => ({ ...l.row, duplicate_check_failed: failed || 'Bookamat nicht lesbar' }))
-  const built = lines.map(paymentRows)
-  const assigned = assignDuplicates(built.map(b => b.row), bookings)
-  const taken = new Set(assigned.filter((m): m is DuplicateMatch => !!m).map(m => m.id))
-  // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as
-  // Bookmatic's booking route did), with the bookings no other line took
-  built.forEach((b, k) => {
-    if (assigned[k] || b.bookedDate === b.row.date || b.bookedDate === b.row.payDate || !nearBankDate(b.row.date, b.bookedDate)) return
-    const m = assignDuplicates([{ ...b.row, date: b.bookedDate, payDate: null, invoiceKey: null }], bookings, new Set([...taken, ...(lines[k].ack ?? [])]))[0]
-    if (m) { assigned[k] = m; taken.add(m.id) }
-  })
   const acks = lines.map(l => new Set(l.ack ?? []))
-  // A line whose booking the owner said is not its payment is asked again, without the bookings said
-  // not to be its and those other lines took. The booking is free again: it may be the next line's,
-  // or of two equal debits both would be booked beside it
-  const freed: number[] = []
-  assigned.forEach((m, k) => {
-    if (!m || !acks[k].has(m.id)) return
-    freed.push(m.id)
-    taken.delete(m.id)
-    const again = assignDuplicates([built[k].row], bookings, new Set([...acks[k], ...taken]))[0] ?? null
-    if (again) taken.add(again.id)
-    assigned[k] = again
+  const built = lines.map((l, k) => {
+    const p = paymentRows(l)
+    return { ...p, row: { ...p.row, bank: l.bank, not: acks[k] } }
   })
-  for (const id of freed) {
-    if (taken.has(id)) continue
-    const without = lines.flatMap((_, k) => (assigned[k] || acks[k].has(id) ? [] : [k]))
-    const got = assignDuplicates(without.map(k => built[k].row), bookings.filter(b => b.id === id))
-    const at = got.findIndex(Boolean)
-    if (at < 0) continue
-    assigned[without[at]] = got[at]
-    taken.add(id)
+  // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as
+  // Bookmatic's booking route did)
+  const moved = built.map(({ row, bookedDate }) => (bookedDate === row.date || bookedDate === row.payDate || !nearBankDate(row.date, bookedDate)
+    ? null : { ...row, date: bookedDate, payDate: null, invoiceKey: null }))
+  const assigned: (DuplicateMatch | null)[] = lines.map(() => null)
+  const taken = new Set<number>()
+  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(m.id) } }
+  // The lines with a „not this one“ come last: what the owner says of one takes no booking from another
+  for (const said of [false, true]) {
+    const ks = lines.flatMap((_, k) => (!!acks[k].size === said ? [k] : []))
+    assignDuplicates(ks.map(k => built[k].row), bookings, taken).forEach((m, i) => give(ks[i], m))
+    for (const k of ks) if (moved[k] && !assigned[k]) give(k, assignDuplicates([moved[k]], bookings, taken)[0])
   }
+  // Mado may have given two equal payments each other's booking: a line whose owner said „not this
+  // one“ is free, and could be booked again, only when no booking may be its own, also none another
+  // line has. That line keeps it, as before, until this one is skipped for it (lib/expenses/lines.ts)
+  lines.forEach((_, k) => {
+    if (assigned[k] || !acks[k].size) return
+    assigned[k] = assignDuplicates([built[k].row], bookings)[0] ?? (moved[k] && assignDuplicates([moved[k]], bookings)[0])
+  })
   return lines.map((l, k) => {
     const acked = acks[k]
-    const match = assigned[k]
+    // „Trotzdem buchen“ said of one booking, another is only asked about: the line is not put away for it
+    const match = assigned[k] && { ...assigned[k], certain: assigned[k].certain && !acked.size }
     if (l.kind === 'income') return annotate(l.row, match)
-    const tied = tiedRuleBookings(built[k].row, built[k].titles, bookings).filter(b => !acked.has(b.id))
+    const tied = tiedRuleBookings(built[k].row, built[k].titles, bookings)
     const own = ownRuleOverride(l.row, { match, tied })
     if (own) return annotate(l.row, own)
     const other = match?.certain ? otherRuleBooking(l.row, match) : null

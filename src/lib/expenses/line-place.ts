@@ -38,6 +38,12 @@ export function say(t: (key: Key, vars?: Record<string, string | number>) => str
   return t(x.key, vars)
 }
 
+// A booking found, in the words of `key`, and why Mado only asks: it is on another account, or a line was skipped already
+export function foundText(key: 'expenses.todo.dup' | 'expenses.duplicateCertain' | 'expenses.duplicatePossible', d: DuplicateInfo, day: (iso: string) => string): Text {
+  const why = d.elsewhere && d.skipped ? 'both' : d.elsewhere ? 'elsewhere' : d.skipped ? 'skipped' : null
+  return { key, params: { title: d.title, date: day(d.date), id: d.id, why: why ? { key: `expenses.dupWhy.${why}`, params: { bank: d.bank ?? '' } } : '' } }
+}
+
 // A server text's own head: up to its first „ — “ (its advice after it is the open row's)
 export const head = (text: string): string => text.split(' — ')[0].trim()
 
@@ -141,10 +147,10 @@ export type Place = {
 }
 
 // The last booking's result for a line on this visit; `seen`: the line's updated_at once the
-// page had read the lines again after it (null until then), `review`: the line's review then
-// (reviewKey) — an edit since makes it none, made elsewhere (updated_at) or here (its review, e.g.
-// „Trotzdem buchen“), saved or not
-export type LastResult = { result: LineResult; seen: string | null; review?: string | null }
+// page had read the lines again after it (null until then; `unread`: they could not be read),
+// `review`: the line's review then (reviewKey) — an edit since makes it none, made elsewhere
+// (updated_at) or here (its review, e.g. „Trotzdem buchen“), saved or not
+export type LastResult = { result: LineResult; seen: string | null; review?: string | null; unread?: boolean }
 
 // A review as LastResult keeps it (the review the owner typed, saved or not; its keys in one order)
 export const reviewKey = (review: unknown): string => JSON.stringify(canonical(review ?? {}))
@@ -198,12 +204,17 @@ export function lastResultOf(p: Pick<PlaceLine, 'v' | 'pendingLine' | 'typed'>, 
   if (!last || p.v.line.status !== 'open' || p.pendingLine) return null
   if (last.seen !== null && (last.seen !== p.v.line.updated_at || (last.review != null && last.review !== reviewKey(p.typed)))) return null
   const r = last.result
+  // A check since then knows more: another line opened again, booked or skipped moves the booking on
+  if (r.status === 'duplicate' && last.seen !== null && !last.unread && !p.v.row.duplicate_check_failed) {
+    const now = p.v.row.duplicate_of
+    return now?.id === r.existing.id ? { ...r, existing: now } : null
+  }
   return r.status === 'error' || r.status === 'duplicate' ? r : null
 }
 
 // §7.3: why the last booking did not book the line, short, for its hint
 export function rowReason(r: Extract<LineResult, { status: 'error' | 'duplicate' }>, kind: LineView['kind'], year: number): Text {
-  if (r.status === 'duplicate') return { key: 'expenses.hint.reason.duplicate', params: { id: r.existing.id } }
+  if (r.status === 'duplicate') return { key: r.existing.certain ? 'expenses.hint.reason.duplicate' : 'expenses.hint.reason.possible', params: { id: r.existing.id } }
   if (r.code && OUT_OF_TIME_CODES.has(r.code)) return { key: 'expenses.hint.reason.noTime' }
   if (r.code === 'receipt_unavailable') return { key: 'expenses.hint.reason.receipt' }
   if (r.code === 'receipt_load_failed') return { key: 'expenses.hint.reason.receiptLoad' }
@@ -257,8 +268,7 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   }
   const pillChip: Chip = { text: { key: PILL_KEY[pill] }, tone: pill }
   const bookedAs: Text = v.booking ? { key: 'expenses.pill.bookedAs', params: { id: v.booking.booking_id } } : { key: 'expenses.pill.booked' }
-  const dupTitle = (d: DuplicateInfo): Text =>
-    ({ key: d.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', params: { title: d.title, date: ctx.day(d.date), id: d.id } })
+  const dupTitle = (d: DuplicateInfo): Text => foundText(d.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', d, ctx.day)
 
   // 1–3
   if (attachLaterDue(v)) return at('needs', 'attachLater', { text: bookedAs, tone: 'booked' }, [warn('expenses.hint.attachLater')])
@@ -586,7 +596,7 @@ export type TodoItem =
   | { kind: 'pending' }
   | { kind: 'checkFailed'; error: string }
   // „Evtl. gebucht“, or the last booking found it: „Bookamat hat „{title}“ am {date} (#{id})“
-  | { kind: 'dup'; dup: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'certain'> }
+  | { kind: 'dup'; dup: DuplicateInfo }
   | { kind: 'currency'; currency: string }
   | { kind: 'invalid' }
   | { kind: 'choice' }

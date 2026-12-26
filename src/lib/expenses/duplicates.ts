@@ -10,9 +10,10 @@
 // - Each existing booking stands for one purchase: it is matched to at most one row.
 // - A date window: a card payment posts 0–5 days after the purchase, so a receipt
 //   booked from the phone on the receipt date sits up to 5 days before the debit.
-//   Same day = „bereits gebucht“ (certain); an earlier day = „möglicherweise
-//   bereits gebucht“ (possible). Either is shown with the booking it matched, and
-//   the owner can book anyway.
+//   Same day = „bereits gebucht“ (certain), unless its title is another than the row's
+//   or it is on another Zahlungsmittelkonto; an earlier day = „möglicherweise bereits
+//   gebucht“ (possible). Either is shown with the booking it matched, and the owner can
+//   book anyway.
 // - A restaurant receipt booked from the phone also finds its card debit with a tip on
 //   top (3 cents to 25 % more, „mit Trinkgeld?“, P2-3): forward only, never certain.
 // - The day of payment (lib/booking-dates.ts payDay): a CSV row's card date or
@@ -45,8 +46,9 @@ export type BookingLite = { id: number; title: string; date: string; total: numb
 // What a row matched: shown on the row („<title> am <date>“), and its id is what
 // the owner acknowledges with „trotzdem buchen“. `bank` only when known (the receipt's
 // duplicate prompt says where the match is booked, P2-4). `viaTip` only when true: a
-// restaurant receipt's card debit with a tip on top (P2-3, forward rows only).
-export type DuplicateMatch = { id: number; title: string; date: string; total: number; certain: boolean; bank?: string; viaTip?: true }
+// restaurant receipt's card debit with a tip on top (P2-3, forward rows only). `elsewhere`
+// only when true: it is on another Zahlungsmittelkonto than the row's money (Mado).
+export type DuplicateMatch = { id: number; title: string; date: string; total: number; certain: boolean; bank?: string; viaTip?: true; elsewhere?: true }
 
 // This app's own income title, one booking per bank credit ("RN_202605943 - Beispiel
 // GmbH", earlier "RN_202604937 Testinger"). It covers that one payment, so a second
@@ -165,6 +167,11 @@ export type PaymentRow = {
   // one on the bank date: a receipt booked from the phone, or this app's booking of a
   // card payment of 30.12. posted on 04.01.
   payDate?: string | null
+  // Mado: the name of the Zahlungsmittelkonto this money is on, when known. A booking on another
+  // one (a purchase paid in cash) is never certainly this payment
+  bank?: string | null
+  // Mado: the bookings the owner said are not this payment („trotzdem buchen“)
+  not?: ReadonlySet<number>
   // 'forward' expense rows only: a restaurant receipt (the book route: its Steuerkonto is
   // Bewirtung), whose card debit may carry a tip the receipt is booked without (P2-3)
   restaurant?: boolean
@@ -204,7 +211,7 @@ export function backWindowFrom(row: Pick<PaymentRow, 'date' | 'payDate' | 'incom
 // `gapPay`: days between the booking and the day of payment (the bank date without one);
 // `gapBank`: days to the bank date. Ranked in that order, so each of two rows of the same
 // amount gets the booking on its own day of payment.
-function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; gapPay: number; gapBank: number; titleMatch: boolean; viaTip: boolean } | null {
+function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: boolean; elsewhere: boolean; gapPay: number; gapBank: number; titleMatch: boolean; viaTip: boolean } | null {
   if (b.income !== row.income) return null
   const amountOk = sameAmount(b.total, Math.abs(row.amount)) ||
     (row.netAmount != null && sameAmount(b.total, Math.abs(row.netAmount)))
@@ -240,31 +247,37 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; gapPay:
   // the same title: „Internet Studio“ and „Internet Home Office“ share a day and an
   // amount, and one booked must not make the other look booked. A row whose rules tie
   // knows their titles: a booking of one of them is its own, another title is not.
-  // Anything else in the window is „möglicherweise bereits gebucht“.
+  // Anything else in the window is „möglicherweise bereits gebucht“, and so is one on another
+  // Zahlungsmittelkonto (by name: the ids are new every year): as a certain one it would put
+  // away a payment nobody booked.
   const known = !!row.title || !!row.titles?.length
-  return { certain: !viaFee && !viaTip && onPaymentDay && (titleMatch || !known), gapPay, gapBank, titleMatch, viaTip }
+  const elsewhere = !!row.bank && !!b.bank && normTitle(b.bank) !== normTitle(row.bank)
+  const fits = !viaFee && !viaTip && onPaymentDay && (titleMatch || !known)
+  return { certain: fits && !elsewhere, fits, elsewhere, gapPay, gapBank, titleMatch, viaTip }
 }
 
 // For each row, the existing booking it most likely repeats, or null. Each booking
 // is used for one row only: same day and same title first, then same day, then the
 // nearest date — so of two 40,52 € Magenta debits on one day, only one is „bereits
-// gebucht“ when only one booking exists. Rows already acknowledged by the owner
-// pass their acknowledged ids in `excludeIds`.
+// gebucht“ when only one booking exists. The bookings the owner said are not a row's
+// payment are in its `not`; those in `excludeIds` are out for every row.
 export function assignDuplicates(
   rows: PaymentRow[],
   bookings: BookingLite[],
   excludeIds: ReadonlySet<number> = new Set(),
 ): (DuplicateMatch | null)[] {
-  const pairs: { r: number; b: BookingLite; certain: boolean; gapPay: number; gapBank: number; titleMatch: boolean; viaTip: boolean }[] = []
+  const pairs: ({ r: number; b: BookingLite } & NonNullable<ReturnType<typeof candidate>>)[] = []
   rows.forEach((row, r) => {
     for (const b of bookings) {
-      if (excludeIds.has(b.id)) continue
+      if (excludeIds.has(b.id) || row.not?.has(b.id)) continue
       const c = candidate(row, b)
       if (c) pairs.push({ r, b, ...c })
     }
   })
   pairs.sort((x, y) =>
     Number(!x.certain) - Number(!y.certain) ||
+    // Then one that only its Zahlungsmittelkonto keeps from being certain: asked of the row it fits
+    Number(!x.fits) - Number(!y.fits) ||
     // The same amount before a tip on top (only a forward restaurant row has either)
     Number(x.viaTip) - Number(y.viaTip) ||
     Number(!x.titleMatch) - Number(!y.titleMatch) ||
@@ -280,6 +293,7 @@ export function assignDuplicates(
       id: p.b.id, title: p.b.title, date: p.b.date, total: p.b.total, certain: p.certain,
       ...(p.b.bank ? { bank: p.b.bank } : {}),
       ...(p.viaTip ? { viaTip: true as const } : {}),
+      ...(p.elsewhere ? { elsewhere: true as const } : {}),
     }
     used.add(p.b.id)
   }

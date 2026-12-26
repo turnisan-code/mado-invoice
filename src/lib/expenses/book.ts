@@ -26,7 +26,7 @@ import { vendorsOf } from './rules'
 import { lineBankAccountId } from './analyse'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from './booking-payload'
 import { blockingProblems, problemText, validatePayload, type BookingProblem } from './booking-validation'
-import { toBookingLite, type BookingLike, type DuplicateMatch } from './duplicates'
+import { toBookingLite, type BookingLike } from './duplicates'
 import { bookingDateOf, payDay } from './booking-dates'
 import { adaptBookingPayload, safeAttachmentName } from './adapt-payload'
 import { attachmentName } from './attachment'
@@ -45,7 +45,7 @@ import { belegRequired, BELEG_REQUIRED_TEXT, type AiContext } from './ai-answer'
 import { vendorHintsInEffect } from './vendor-hints'
 import { MAX_BOOK } from './limits'
 import { makeT } from '@/lib/i18n'
-import type { BookamatAccounts, BookingPayload, EasybankTransaction } from './types'
+import type { BookamatAccounts, BookingPayload, DuplicateInfo, EasybankTransaction } from './types'
 
 export { lineKind, lineRow, lineTransaction } from './lines'
 
@@ -118,8 +118,8 @@ export const NO_REVENUE_ACCOUNT_TEXT = LINE_TEXT.noRevenueAccount
 
 export type LineResult =
   | { id: string; status: 'booked'; bookingId: string; year: number; date: string; title: string; corrections: string[]; receiptError: string | null; recovered?: true; problems?: BookingProblem[] }
-  | { id: string; status: 'duplicate'; existing: DuplicateMatch }
-  | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateMatch | { error: string } | null }
+  | { id: string; status: 'duplicate'; existing: DuplicateInfo }
+  | { id: string; status: 'dry_run'; payload: BookingPayload; problems: BookingProblem[]; wouldDuplicate: DuplicateInfo | { error: string } | null }
   | { id: string; status: 'skipped'; reason: string }
   // `reason`: why, in plain words, where the page words the error itself (receipt_unavailable;
   // D24: receipt_load_failed, the storage's own words), or Bookamat's own words for a refusal not
@@ -158,9 +158,10 @@ type ListAnswer = { results?: unknown; next?: unknown } | unknown[] | null
 
 // A booking an earlier attempt of this line may have created although its answer never
 // arrived: the year's live booking with exactly the journal's title and date, its amount and its
-// direction, that Mado has recorded nowhere. Two such bookings: only the owner can tell.
+// direction, that Mado has recorded nowhere and that was not there before the post (`before`: it is
+// another payment's). Two such bookings: only the owner can tell.
 export async function findLineBooking(
-  supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BankLinePending, 'year' | 'title' | 'date' | 'amount' | 'kind'>, deadline?: number,
+  supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BankLinePending, 'year' | 'title' | 'date' | 'amount' | 'kind' | 'before'>, deadline?: number,
 ): Promise<string | null> {
   const q = (v: string) => encodeURIComponent(v).replace(/\./g, '%2E')
   const data = await bookamatFetch<ListAnswer>(creds, entry.year, `bookings/?title=${q(entry.title)}&date=${q(entry.date)}&format=json`, { deadline })
@@ -173,7 +174,7 @@ export async function findLineBooking(
   const fits = items.filter(i => String(i.status ?? '1') !== '3' && Array.isArray(i.amounts)).filter(i => {
     const lite = toBookingLite({ ...i, id: Number(i.id) })
     return Math.abs(lite.total - Math.abs(entry.amount)) <= 0.005 && lite.income === (entry.kind === 'bank_income')
-  }).map(i => validId(i.id)).filter((id): id is string => !!id)
+  }).map(i => validId(i.id)).filter((id): id is string => !!id && !entry.before?.includes(Number(id)))
   if (!fits.length) return null
   const { data: taken, error: takenErr } = await supabase.from('bookamat_bookings').select('booking_id').eq('year', entry.year).in('booking_id', fits)
   if (takenErr) throw new BookamatError('database', takenErr.message)
@@ -319,7 +320,7 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   const docBooking = dup.documentMatches.get(line.id)
   if (docBooking) return { result: error(line.id, LINE_TEXT.madoBooking(docBooking.title, docBooking.id), 'mado_booking') }
   const match = checked.duplicate_of ?? null
-  if (match) return { result: { id: line.id, status: 'duplicate', existing: { id: match.id, title: match.title, date: match.date, total: match.total, certain: match.certain } } }
+  if (match) return { result: { id: line.id, status: 'duplicate', existing: match } }
   if (blockingProblems(problems).length) return { result: error(line.id, notBooked(problems), 'problems', problems) }
   // D15 (1), checked here whatever the page showed: a debit no Buchungsregel and no fixed rule
   // books, on a business Steuerkonto as it is booked (the owner's fields, each split line's),
@@ -409,7 +410,9 @@ export async function bookLines(
       results.push(error(line.id, errorText(err), err instanceof BookamatError ? err.code : undefined))
     }
   }
-  return results
+  // Asked about a booking this run has just recorded on another line (the check was read before): looked at anew
+  const recorded = new Set(results.flatMap(r => (r.status === 'booked' ? [Number(r.bookingId)] : [])))
+  return results.map(r => (r.status === 'duplicate' && recorded.has(r.existing.id) ? error(r.id, LINE_TEXT.changed, 'changed') : r))
 
   async function bookLine(line: StoredLine, entry: BookEntry): Promise<LineResult> {
     // A booked or skipped line is said as the dry run says it; a dry run books nothing
@@ -459,6 +462,8 @@ export async function bookLines(
         const { data: same, error: sameErr } = await supabase.from('bookamat_bookings').select('bank_line_id').eq('year', pending.year).eq('booking_id', bookingId)
         if (sameErr) throw new BookamatError('database', sameErr.message)
         if (!(same ?? []).some((r: { bank_line_id: string | null }) => r.bank_line_id === line.id)) {
+          // …and the attempt is not held to it: booked again, another is looked for, or it is discarded
+          await saveJournal({ ...pending, booking_id: null, before: [...(pending.before ?? []), Number(bookingId)] })
           throw new BookamatError('db_write', LINE_TEXT.recordedElsewhere(bookingId))
         }
       }
@@ -525,8 +530,13 @@ export async function bookLines(
       // The journal keeps what is posted (a split may be a cent or two off the bank's amount):
       // a lost answer is looked up by that
       const total = Math.round(payload.amounts.reduce((s, a) => s + (Number(a.amount) || 0), 0) * 100) / 100
+      // …and not taken for a booking that was there before: one the owner set aside, or an equal debit's
+      const before = [...new Set([
+        ...(line.review?.ack_duplicate_ids ?? []),
+        ...load.dup.bookings.filter(b => b.title === payload.title && b.date === payload.date).map(b => b.id),
+      ])]
       const journal: BankLinePending = {
-        year: prep.year, kind: prep.kind, booking_id: null, amount: prep.kind === 'expense' ? -total : total, date: payload.date, title: payload.title, at: new Date().toISOString(),
+        year: prep.year, kind: prep.kind, booking_id: null, amount: prep.kind === 'expense' ? -total : total, date: payload.date, title: payload.title, at: new Date().toISOString(), before,
       }
       if (opts.deadline && opts.deadline - Date.now() < minPost) return noTime()
       if (!await saveJournal(journal)) throw new BookamatError('in_progress', `${LINE_TEXT.inProgress} — nichts gesendet`, 409)
@@ -546,8 +556,10 @@ export async function bookLines(
           if (!bookingId) throw new BookamatError('unconfirmed', 'Bookamat hat die Buchung angenommen, aber keine Nummer genannt', 0)
         } catch (err) {
           if (err instanceof BookamatError && err.status === 409) {
-            bookingId = conflictBookingId(err.body)
-            if (bookingId) break
+            // One that was there before the post is another payment's: whether this one was made is open
+            const named = conflictBookingId(err.body)
+            const there = [...before, ...load.dup.bookings.map(b => b.id)]
+            if (named && !there.includes(Number(named))) { bookingId = named; break }
           }
           // No answer, Bookamat failing, or an answer without the booking: it may exist. The
           // journal stays; the next attempt looks it up first.

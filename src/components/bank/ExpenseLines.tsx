@@ -78,7 +78,7 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
   type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
@@ -91,8 +91,8 @@ interface Props {
   owner: ExpenseOwner
   // A note per line key the page knows (a credit the „Einnahmen“ tab suggests for an invoice)
   hints?: Record<string, string>
-  // Reads the lines again; resolves once they are there
-  onChanged: () => Promise<void>
+  // Reads the lines again; resolves once they are there — false: they could not be read
+  onChanged: () => Promise<boolean>
   // A Beleg removed from a line lies in the inbox of „Belege ablegen“ again: the page counts it
   // (`inboxChanges`), since a credit's Beleg goes there too and only the debits' list shows it. null:
   // the phone's photos went from there to their lines
@@ -383,7 +383,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // updated_at as read then — a line edited since no longer stands as „Nicht gebucht“ (line-place.ts);
   // `closed`: its card hidden (✕, or the next booking running), the rows keep their place
   const [results, setResults] = useState<{
-    items: LineResult[]; labels: Record<string, ResultLabel>; reloaded: boolean; seen: Record<string, string> | null; reviewed?: Record<string, string>; closed: boolean
+    items: LineResult[]; labels: Record<string, ResultLabel>; reloaded: boolean; unread?: boolean; seen: Record<string, string> | null; reviewed?: Record<string, string>; closed: boolean
   } | null>(null)
   // D24: how many lines „N buchen“ sends again by itself right now (a request had no time for them)
   const [continuing, setContinuing] = useState<number | null>(null)
@@ -726,8 +726,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // The card mounts with its words: a screen reader hears the outcome here
     if (items.length) setAnnouncement(resultHead(items).parts.map(x => say(t, x)).join(' · '))
     setSelection({})
-    await onChanged()
-    setResults(r => r && { ...r, reloaded: true })
+    const read = await onChanged()
+    setResults(r => r && { ...r, reloaded: true, unread: !read })
     setBusy(false)
     setBooking(false)
     // The card in view, its head focused (the bar and its button are gone when nothing is ticked)
@@ -867,7 +867,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // ─── Where each line stands (redesign 2/5, lib/expenses/line-place.ts) ─────
 
   // Each line's group, chip and hint, with the last booking's result for the lines it did not book
-  const lastResults = useMemo(() => results ? new Map(results.items.map(r => [r.id, { result: r, seen: results.seen?.[r.id] ?? null, review: results.reviewed?.[r.id] ?? null }])) : null, [results])
+  const lastResults = useMemo(() => results ? new Map(results.items.map(r => [r.id, { result: r, seen: results.seen?.[r.id] ?? null, review: results.reviewed?.[r.id] ?? null, unread: results.unread }])) : null, [results])
   const placeCtx = useMemo<PlaceCtx>(() => ({ switchFrom: switchDate, claudeReady, lastResults, pageHints: hints, day: (iso: string) => formatDate(iso, lang) }), [switchDate, claudeReady, lastResults, hints, lang])
   const places = useMemo(() => prepared.map(p => placeOf(p, placeCtx)), [prepared, placeCtx])
   const byId = useMemo(() => new Map(prepared.map(p => [p.v.line.id, p])), [prepared])
@@ -1672,7 +1672,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           const dupId = item.dup.id
           return (
             <>
-              <p className="break-words">{t('expenses.todo.dup', { title: item.dup.title, date: formatDate(item.dup.date, lang), id: dupId })}</p>
+              <p className="break-words">{say(t, foundText('expenses.todo.dup', item.dup, placeCtx.day))}</p>
               <div className="flex flex-wrap gap-2">
                 {canSkip && skipButton}
                 <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, dupId)}>{t('expenses.bookAnyway')}</Button>
@@ -2228,7 +2228,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       out.push({ text: key ? t(key) : row.ai_error, tone: 'error' })
     }
     if (row.duplicate_check_failed && !has('checkFailed')) out.push({ text: t('expenses.checkFailed', { error: row.duplicate_check_failed }), tone: 'error' })
-    if (dup && !dupInTodo) out.push({ text: t(dup.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', { title: dup.title, date: formatDate(dup.date, lang), id: dup.id }), tone: dup.certain ? 'info' : 'warn' })
+    if (dup && !dupInTodo) out.push({ text: say(t, foundText(dup.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', dup, placeCtx.day)), tone: dup.certain ? 'info' : 'warn' })
     if (p.pendingLine && !has('pending')) out.push({ text: t('expenses.pendingHint'), tone: 'warn' })
     if (p.invalid && v.line.status === 'open' && !has('invalid')) out.push({ text: t('expenses.invalid'), tone: 'error' })
     if (v.line.status === 'open' && !v.gate && !v.madoDocument) {

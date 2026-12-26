@@ -15,7 +15,7 @@ import { n } from '@/lib/i18n'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import type { LineResult } from '@/lib/expenses/book'
 import type { LineView } from '@/lib/expenses/statement'
-import { bookedRange, groupCorrections, groupFailures, resultHead, say, unsettled, type ResultLabel } from '@/lib/expenses/line-place'
+import { bookedRange, foundText, groupCorrections, groupFailures, resultHead, say, unsettled, type ResultLabel } from '@/lib/expenses/line-place'
 
 type ErrorResult = Extract<LineResult, { status: 'error' }>
 
@@ -141,7 +141,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
         </div>
       )}
 
-      {/* (2) Already in Bookamat: not booked, „Trotzdem buchen“ as before */}
+      {/* (2) Found in Bookamat, for certain or perhaps: not booked, „Trotzdem buchen“ as before */}
       {dups.length > 0 && (
         <div className="space-y-1">
           <p className={PART_CLS}>{t('expenses.result.dupTitle')}</p>
@@ -149,8 +149,8 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
             {dups.map(r => (
               <li key={r.id}>
                 {line(r.id)}
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  {t(r.existing.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', { title: r.existing.title, date: formatDate(r.existing.date, lang), id: r.existing.id })}{' '}
+                <p className="break-words text-xs text-amber-700 dark:text-amber-400">
+                  {say(t, foundText(r.existing.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', r.existing, iso => formatDate(iso, lang)))}{' '}
                   {present(r.id) && (
                     <button type="button" className="underline underline-offset-2 disabled:opacity-50" disabled={busy || lineBusy(r.id)} onClick={() => onBookAnyway(r.id, r.existing.id)}>{t('expenses.bookAnyway')}</button>
                   )}

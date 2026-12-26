@@ -7,7 +7,7 @@ import './owner'
 // the page and the batch. Made-up accounts, names, IBANs, amounts and credentials only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fakeSupabase, hasFilter, selected, type Op } from '@/lib/__tests__/fake-supabase'
+import { fakeSupabase, selected, type Op } from '@/lib/__tests__/fake-supabase'
 import { resetGate } from '@/lib/bookamat-gate'
 import { bookLines, EntryError, LINE_TEXT, type LineSettings } from '../book'
 import { cutIbans, lineHold, pageHold, prepareBatch, purposeOf, readBatchState, type BatchLine } from '../batch'
@@ -139,7 +139,8 @@ function setup(world: World) {
       // Only the columns selected: the batch's stamp is what the code reads (updated_at)
       const ids = inFilter(op, 'id')
       if (ids) return { data: selected(op, world.lines.filter(l => ids.includes(l.id))) }
-      if (hasFilter(op, 'eq', 'status', 'open')) return { data: selected(op, world.lines.filter(l => l.status === 'open')) }
+      const status = op.filters.find(f => f[0] === 'eq' && f[1] === 'status')?.[2]
+      if (status) return { data: selected(op, world.lines.filter(l => l.status === status)) }
       return { data: selected(op, world.lines) }
     }
     if (op.table === 'booking_rules') return { data: selected(op, RULES) }
@@ -327,6 +328,16 @@ describe('9d: a batch takes only what the page ticks by itself and the booking t
     // The page shows them so
     assert.equal((await pageOf([RENT], { window: [certain] })).byId.get('l-rent')!.pill, 'duplicate')
     assert.equal((await pageOf([RENT], { window: [possible] })).byId.get('l-rent')!.pill, 'possible')
+    // … and so is the certain one, when it is on another Zahlungsmittelkonto
+    const cash = { ...certain, amounts: certain.amounts.map(a => ({ ...a, bankaccount: { id: 43, name: 'Barzahlung' } })) }
+    batch = await prepare({ lines: [RENT], window: [cash] }, ['l-rent']).run
+    assert.equal(codeOf(batch.lines[0]), 'possible_duplicate')
+    assert.equal((await pageOf([RENT], { window: [cash] })).byId.get('l-rent')!.pill, 'possible')
+    // … or a line just like it was skipped, perhaps because it is booked
+    const twin = rentAs('l-twin', { status: 'skipped' })
+    batch = await prepare({ lines: [RENT, twin], window: [certain] }, ['l-rent']).run
+    assert.equal(codeOf(batch.lines[0]), 'possible_duplicate')
+    assert.equal((await pageOf([RENT, twin], { window: [certain] })).byId.get('l-rent')!.pill, 'possible')
     // Set aside: prepared, the booking set aside shown as Bookamat has it, or by its id alone
     const acked = rentAs('l-acked', { review: { ack_duplicate_ids: [7001, 7099] } })
     const { db, run } = prepare({ lines: [acked], window: [certain] }, ['l-acked'])

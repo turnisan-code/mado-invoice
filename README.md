@@ -566,8 +566,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       statement has the debit, opening „Belege“ or „Kontoauszug“ attaches the photo and it leaves the
       list. Where several debits match, or none for sure, „Zeile wählen“ offers them, with the day
       and time the card was used. Where its debit already has a Beleg, is skipped or booked, it says
-      so and names the line; if the bank names another merchant there, it may be another shop's, so
-      „Zeile wählen“ stays.
+      so and names the line; if the bank names another merchant there, it may be another shop's:
+      „Schon gebucht?“ is then a question, and „Zeile wählen“ stays.
     - A change to a receipt you confirmed counts only with „Passt“; until then it says „Änderung
       nicht übernommen“. If another device changed it too, you choose which one counts.
     - Signed out or offline, nothing is dropped: photos and what you entered are stored on the phone
@@ -690,10 +690,20 @@ with (`src/lib/expenses`, ported from Bookmatic's Job 1 with its tests): the pay
 Bookamat's account rules (linked Vorsteuerkonten, allowed rates, locked BA values, the UID a
 reverse charge needs), a booking Bookamat already has of the payment (held until the owner books
 it anyway; while the check cannot run nothing is booked), and that the line names no Mado
-invoice or credit note (that money belongs to the document). A booking is posted once: a claim
-per line, a journal written before the post, a lost answer looked up in Bookamat before
-anything is posted again, the booking recorded on the line (`bookamat_bookings.bank_line_id`,
-unique). A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
+invoice or credit note (that money belongs to the document). A booking found is only asked
+about, never taken for certain, when it is of neither the bank date, the day of payment nor the
+Buchungsdatum the owner set, when it has another title than the debit gets from its Buchungsregel
+or the owner, when it is on another Zahlungsmittelkonto, when the owner has said of another one
+that it is not this payment, or when it may be another line's: the credit a Mado document was paid
+with, or one they skipped (unless another certain booking is left for this line). After „Trotzdem
+buchen“ a line is asked about the next booking it may be, also one another line is put away for, and
+is free only when there is none; no other line loses its booking by it. After an „Überspringen“ an
+equal line of the days before may come back with a question about its own booking, and after its
+„Überspringen“ the one before it: one of them may be the payment nobody booked. A booking is posted
+once: a claim per line, a journal written before the post, a lost answer looked up in Bookamat
+before anything is posted again (never a booking Mado saw there before the post, nor one recorded
+elsewhere since), the booking recorded on the line (`bookamat_bookings.bank_line_id`, unique).
+A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
 and „Buchung vergessen…“ is chosen; while an attempt's outcome is open the line is held
 (MI051, „Offenen Versuch verwerfen“ once Bookamat has no booking of it). A booking Bookamat
 refuses for a cause it names (a blocked BA value on the line it names — by its position, or since
@@ -762,7 +772,8 @@ is blocked before it is sent.
   lines not booked by reason (each opens its row; „Die n wieder ankreuzen“ for those out of time),
   the ones to look up in Bookamat, the duplicates with „Trotzdem buchen“, the lines left out, each
   correction once with its lines, and the bookings folded. ✕ hides it; a line not booked keeps its
-  „Nicht gebucht: …“ until it is edited or booked again.
+  „Nicht gebucht: …“ until it is edited or booked again, or until Mado no longer finds for it the
+  booking it was refused for.
 - **The file card, „Belege ablegen“ and „Wie funktioniert das?“:** with a statement the file card
   is one line (name, format and number of lines, „Datenschutz“, ✕). Before a file is chosen, one
   sentence under the drop zone says what is read where; „Datenschutz“ opens the full privacy text,

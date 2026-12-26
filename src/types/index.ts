@@ -422,6 +422,9 @@ export interface BankLinePending {
   date: string
   title: string
   at: string
+  // Bookings Bookamat had before the post that look like it (same title and date), and those the
+  // owner said are not this payment („trotzdem buchen“): never the one this attempt made
+  before?: number[]
 }
 
 export interface BankLine {

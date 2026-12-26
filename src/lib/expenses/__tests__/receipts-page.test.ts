@@ -268,7 +268,7 @@ describe('ReceiptSheet', () => {
     assert.match(sheet, /onDiscard=\{\(\) => setAsking\(true\)\}/)
   })
   test('its debit has a Beleg, is skipped or booked: the line is named with the way there, and to choose is only what may be meant instead', () => {
-    assert.match(sheet, /const FULL: readonly RowHint\[\] = CANT_TAKE/)
+    assert.match(sheet, /const FULL: readonly RowHint\[\] = \[\.\.\.CANT_TAKE, 'maybe_booked'\]/)
     assert.deepEqual(CANT_TAKE, ['booked', 'has_beleg', 'skipped'])
     assert.match(sheet, /const full = FULL\.includes\(hint\) \? known\(lineIds\) : null\n\s+const choices = known\(full \? near : lineIds\)/)
     assert.match(sheet, /\{full\?\.map\(id => <p [^>]*>\{lines\[id\]\.label\}<\/p>\)\}\s+\{full && <Link href="\/bank"/)
