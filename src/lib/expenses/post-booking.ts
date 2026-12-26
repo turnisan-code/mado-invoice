@@ -23,9 +23,9 @@ export const CLAIM_TTL_MS = 3 * 60_000
 // A post whose answer was lost is only taken as never arrived when Bookamat still has no such
 // booking this long after it was sent (as Mado's own sync, src/lib/bookamat.ts)
 export const UNCONFIRMED_MS = 2 * 60_000
-// Below this much time left in a run nothing is claimed or posted any more, and no Beleg attached.
-// A booking that needs its Beleg (`beleg`) is posted only with time left for both: MIN_POST_MS +
-// MIN_ATTACH_MS.
+// Below this much time left in a run nothing is posted any more, and no Beleg attached; that nothing
+// is claimed either is the caller's check (book.ts bookLine). A booking that needs its Beleg
+// (`beleg`) is posted only with time left for both: MIN_POST_MS + MIN_ATTACH_MS.
 export const MIN_POST_MS = 8_000
 export const MIN_ATTACH_MS = 10_000
 // As Bookmatic: the first post and up to four corrections
@@ -92,7 +92,8 @@ export type BookableRow = {
 type RowRef = Omit<BookableRow, 'receipt'>
 
 // A row claimed by this run. `at`: the claim's own value, so no journal is written and no claim
-// released once another run took the row over. `pending`: the attempt that was open when claimed.
+// released once another run took the row over (a booking that was made is marked all the same:
+// markBooked). `pending`: the attempt that was open when claimed.
 type Claimed = { supabase: SupabaseClient; row: RowRef; at: string; pending: BankLinePending | null }
 // `deadline`: the end of the time the run has for Bookamat. `free`: settleAttempt found nothing open
 // (any more), so one booking may be posted.

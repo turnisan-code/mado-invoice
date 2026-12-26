@@ -69,6 +69,25 @@ test('posted only once an earlier attempt is settled, and one booking per claim'
   assert.ok(released(ops.at(-1)))
 })
 
+test('not posted over an attempt still open, nor again under the claim of a post whose answer was lost', async () => {
+  const { client } = rows({ ...PENDING, at: new Date().toISOString() })
+  await underClaim(client, CREDS, ROW, {}, async claim => {
+    const settled = await settleAttempt(claim)
+    assert.ok(settled?.status === 'error' && settled.code === 'unconfirmed')
+    await assert.rejects(postBooking(claim, PREP, HOW), /settleAttempt/)
+  })
+  assert.deepEqual(sent, ['GET'])
+
+  sent = []
+  globalThis.fetch = (async () => { sent.push('POST'); throw new TypeError('fetch failed') }) as typeof fetch
+  await underClaim(rows().client, CREDS, ROW, {}, async claim => {
+    assert.equal(await settleAttempt(claim), null)
+    await assert.rejects(postBooking(claim, PREP, HOW), { code: 'unconfirmed' })
+    await assert.rejects(postBooking(claim, PREP, HOW), /settleAttempt/)
+  })
+  assert.deepEqual(sent, ['POST'])
+})
+
 test('settling alone posts nothing: an attempt Bookamat never got is cleared, the claim released', async () => {
   const { client, ops } = rows(PENDING)
   assert.equal(await underClaim(client, CREDS, ROW, {}, settleAttempt), null)

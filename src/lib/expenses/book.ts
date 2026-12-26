@@ -97,10 +97,9 @@ const LINE_ROW: Omit<BookableRow, 'id' | 'receipt'> = {
   },
 }
 
-// Kept for the tests and the page
+// Kept for the tests
 export const CHECK_FAILED = LINE_TEXT.checkFailed
 export const INVOICE_PAYMENT_TEXT = LINE_TEXT.invoicePayment
-export const NO_REVENUE_ACCOUNT_TEXT = LINE_TEXT.noRevenueAccount
 
 export type LineResult =
   | { id: string; status: 'booked'; bookingId: string; year: number; date: string; title: string; corrections: string[]; receiptError: string | null; recovered?: true; problems?: BookingProblem[] }
@@ -392,7 +391,7 @@ export async function bookLines(
     })
     if (result !== 'busy') return result
 
-    // Not claimed: its receipt is another one by now, or an attempt runs
+    // Not claimed: its receipt is another one by now, an attempt runs, or it is no longer open
     const { data: now } = await supabase.from('bank_lines').select('receipt_path, receipt_gmail, receipt_search').eq('id', line.id).maybeSingle()
     const r = now as Pick<BankLine, 'receipt_path' | 'receipt_gmail' | 'receipt_search'> | null
     const changed = !!r && (r.receipt_path !== line.receipt_path || !!r.receipt_gmail !== !!line.receipt_gmail || (r.receipt_search?.at ?? null) !== (line.receipt_search?.at ?? null))
