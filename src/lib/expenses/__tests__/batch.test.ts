@@ -399,7 +399,7 @@ describe('9d: a batch takes only what the page ticks by itself and the booking t
     assert.deepEqual(preview('l-tel').source, { kind: 'rule', id: TEL_B, name: 'Telefon Studio', pick: 'owner' })
     assert.equal(preview('l-tel').title.startsWith('Telefon Studio'), true)
     assert.deepEqual(preview('l-none').beleg, { state: 'owner_none' })
-    // As Bookamat is sent it (lib/expenses/book.ts corrects the alias before the first post)
+    // As Bookamat is sent it (lib/expenses/post-booking.ts corrects the alias before the first post)
     assert.equal(preview('l-country').country, 'GB')
   })
 

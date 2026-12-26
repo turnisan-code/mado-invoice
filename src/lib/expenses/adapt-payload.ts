@@ -1,10 +1,10 @@
 // Ported from Bookmatic lib/bookamat.ts (475072f): the self-heal of a booking Bookamat
 // refused with a 400, and the attachment name it keeps. Pure: Mado's client
-// (lib/expenses/book.ts) retries with the corrected payload and reports every note.
+// (lib/expenses/post-booking.ts) retries with the corrected payload and reports every note.
 // A country Bookamat refuses is no longer changed or dropped: the owner's decision of 8 Dec
 // 2026 (as for Bookmatic on 2 Dec), since Bookamat wants the country to match the VAT
 // accounts (30 Nov 2026). The refusal names the country (bookamatFetch) and nothing is booked;
-// the alias step before the post (UK → GB, book.ts) stays.
+// the alias step before the post (UK → GB, post-booking.ts) stays.
 import type { BookingPayload } from '@/lib/expenses/types'
 
 // A line's index as Bookamat names it since 30 Nov 2026: a whole number from 0, as written
