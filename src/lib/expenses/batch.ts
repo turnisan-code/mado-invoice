@@ -301,7 +301,7 @@ function previewOf(load: BookingLoad, line: LoadedLine, tx: EasybankTransaction,
   })
   return {
     date: String(line.booked_on), payee: tx.counterparty, amount: Number(line.amount), purpose: purposeOf(tx),
-    // As it is posted: the title trimmed, the country's alias resolved (lib/expenses/book.ts)
+    // As it is posted: the title trimmed, the country's alias resolved (lib/expenses/post-booking.ts)
     title: payload.title.trim(), bookingDate: payload.date, invoiceDate: payload.date_invoice ?? null, deliveryDate: payload.date_delivery ?? null,
     description: payload.description,
     amounts: amountsOf(payload, lists),

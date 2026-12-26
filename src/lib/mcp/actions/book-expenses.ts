@@ -173,7 +173,7 @@ export type LineOutcome =
   // A booking Bookamat has or may have that the line does not record (UNSETTLED_CODES)
   | { id: string; status: 'unsettled'; code: string; reason: string }
 
-// What the booking says after it sent the post (lib/expenses/book.ts bookLine): booked in Bookamat
+// What the booking says after it sent the post (lib/expenses/post-booking.ts): booked in Bookamat
 // but not recorded in Mado ('db_write': the line not marked, the booking not noted, or noted at
 // something else), or sent without Bookamat's answer ('unconfirmed'). Not „nicht gebucht“: the
 // line stays open with its attempt on „Kontoauszug“, where booking it again looks in Bookamat
