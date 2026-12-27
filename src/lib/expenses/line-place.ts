@@ -109,7 +109,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'fifteen' | 'ready' | 'photoWaits' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'rereads' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'fifteen' | 'ready' | 'photoWaits' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -670,8 +670,9 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
       && !(row as MatchedTransaction).gmail_candidates?.length
     out.push({ kind: 'receipt', box, tickWithout: !box && p.bookable && !receiptAttached(v), amazon, unsure: openUnsure(p).receipt, gmail, none })
   }
-  // A line Mado does not book (another currency, an attempt before the switch-over) asks for no field
-  for (const pr of booksHere(p) ? blockingProblems(p.problems) : []) {
+  // A line Mado does not book (another currency, an attempt before the switch-over) asks for no field, nor
+  // does one being read again for another year: its row says so
+  for (const pr of booksHere(p) && !p.rereads ? blockingProblems(p.problems) : []) {
     if (pill === 'unknown' && pr.code && ACCOUNTS_MISSING.has(pr.code)) continue
     out.push({ kind: 'problem', problem: pr, short: shortProblem(pr, v.kind, p.year), field: pr.line != null ? 'split' : problemField(pr.code, v.kind) })
   }

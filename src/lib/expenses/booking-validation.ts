@@ -364,11 +364,12 @@ export function validatePayload(
     if (rc) add(`Rechnungsdatum fehlt — bookamat verlangt es für ${q(rc.name)}; sonst wird das Buchungsdatum eingesetzt`, false, undefined, 'invoice_date_missing')
   }
   // One almost a year from the payment has its year mistyped or misread. After it: refused, no bill is paid
-  // so long before it is written. Before it: said only, it may have been paid that late
+  // so long before it is written; nor is one of the year 26 (typed with two digits). Before it: said only,
+  // it may have been paid that late
   const paid = opts.pay?.bankDate || p.date
   if (isoDate.test(p.date_invoice || '') && isoDate.test(paid || '')) {
     const days = (Date.parse(p.date_invoice!) - Date.parse(paid)) / 86_400_000
-    if (Math.abs(days) > 300) add(`Rechnungsdatum ${deDate(p.date_invoice!)} liegt weit weg von der Zahlung am ${deDate(paid)} — Jahr prüfen`, days > 0, undefined, 'invoice_year')
+    if (Math.abs(days) > 300) add(`Rechnungsdatum ${deDate(p.date_invoice!)} liegt weit weg von der Zahlung am ${deDate(paid)} — Jahr prüfen`, days > 0 || p.date_invoice! < '2000', undefined, 'invoice_year')
   }
 
   // A split must add up to what left the account

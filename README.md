@@ -762,19 +762,26 @@ is blocked before it is sent.
   healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
   change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
 - **A payment of 1.–15. January is asked for its year:** a regular payment made within 15 days of New
-  Year counts for income tax in the year it belongs to (§ 19 EStG). A debit paid then is not ticked by
-  itself when its invoice is one of December, or when a Buchungsregel books it without Austrian
+  Year counts for income tax in the year it belongs to (§ 19 EStG). A debit paid then is not ticked
+  by itself when its invoice is one of December, or when a Buchungsregel books it without Austrian
   Vorsteuer and its invoice has no date or one of January up to the payment (billed afterwards, as
   Google does): the line says „Noch für 2026?“, and „Zu tun“ offers „Auf 31.12.2026 setzen“ and „Beim
   04.01.2027 lassen“. Either sets the Buchungsdatum, which ends the question (cleared, it is asked
-  again); on 31.12. the line is read again with that year's accounts. With Austrian Vorsteuer a
-  December invoice is asked about too, but the line is never moved: the Vorsteuer stays in the month
-  of payment. A batch of Claude's leaves such a line to the owner. Not asked about: a private payment,
-  a restaurant's bill, a receipt prepared on the phone, a credit. Such a bill may be in Bookamat
-  already, booked by hand on 31.12.: a booking of that day and amount is asked about („Möglicherweise
-  gebucht“), however late the bank posted the payment, and never taken for certain. A Buchungsdatum
-  almost a year from the bank's day has its year mistyped: the line is held („Jahr im Buchungsdatum
-  prüfen“). So it is for a Rechnungsdatum that long after the payment; one that long before it is only
+  again, and a tick given meanwhile is gone). Until then „Passt — ankreuzen“ is off and „Trotzdem
+  buchen“ doesn't tick the line; only its own box does. With Austrian Vorsteuer a December invoice is
+  asked about too, but the line is never moved: the Vorsteuer stays in the month of payment. A batch
+  of Claude's leaves such a line to the owner. Not asked about: a private payment, a restaurant's
+  bill, a receipt prepared on the phone, a credit. Such a bill may be in Bookamat already, booked by
+  hand on 31.12.: a booking of that day and amount is asked about („Möglicherweise gebucht“), however
+  late the bank posted the payment, and never taken for certain. Where two debits have that amount,
+  one set to 31.12. is asked about it even where the booking is the other's.
+- **A Buchungsdatum of another year:** the line is read again with that year's accounts. Until it is,
+  it keeps its own, says „Konten von Bookamat 2026 werden geladen …“ and can't be booked; the page
+  reads once for all that are set meanwhile. Where that fails, or the date can't be saved, the date
+  goes back, and with it the question; the line's tick is gone, and it isn't ticked by itself again
+  until a date is set. A Buchungsdatum almost a year from the bank's day has its year mistyped: the
+  line is held („Jahr im Buchungsdatum prüfen“), also where Bookamat has no such year. So it is for a
+  Rechnungsdatum that long after the payment, or typed as the year 26; one a year before it is only
   noted.
 - **The month in a title is the month it is booked in:** a rule's title, Claude's and a
   Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a

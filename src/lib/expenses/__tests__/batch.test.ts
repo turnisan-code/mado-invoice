@@ -497,9 +497,12 @@ describe('9d: the page and the batch read the same rules (lib/expenses/line-stat
             year => (accountsErrors as Record<number, string>)[year] ? t('expenses.accountsMissing', { year, error: (accountsErrors as Record<number, string>)[year] }) : t('expenses.yearLoading', { year }))
           // New since (Job 2): none of these lines has a photo, so there is nothing to split and
           // nothing prepared on the phone — the review is the one stored; what waits for one is the page's.
-          // None was paid in the first days of a January: nothing to ask about the year before
+          // None was paid in the first days of a January: nothing to ask about the year before. One set to
+          // another year waits to be read again
           const before = pageBefore9d(v, typed, accounts, accountsErrors, t)
-          assert.deepEqual(now, { ...before, photoSplit: null, photoWaits: false, stored: now.review, prepared: null, fifteen: null, ready: before.pill === 'ready' }, `${v.line.id} ${JSON.stringify(typed)}`)
+          assert.deepEqual(now, {
+            ...before, photoSplit: null, photoWaits: false, stored: now.review, prepared: null, fifteen: null, ready: before.pill === 'ready', rereads: before.year !== v.year,
+          }, `${v.line.id} ${JSON.stringify(typed)}`)
           compared++
         }
       }
@@ -589,14 +592,15 @@ function pageBefore9d(v: LineView, typed: BankLineReview, accounts: Record<numbe
   const tx = row.transaction
   const engineKind = v.kind === 'expense' ? 'expense' : 'income'
   const ov = (review.override ?? {}) as Record<string, string>
-  // The year of the Buchungsdatum as the owner set it: its own accounts
+  // The year of the Buchungsdatum as the owner set it. Unlike before 9d the line keeps the accounts it was
+  // read with, also where the page has the other year's: its own accounts aren't among those
   const year = Number(bookingDateOf(tx, ov, engineKind).slice(0, 4)) || v.year
-  const lists = accounts[year] ?? null
+  const lists = accounts[v.year] ?? null
   const ctx = { ...payloadContext(lists), csvBankId: statementBankAccountId(lists?.bank_accounts, tx.raw?.col0) }
   const payload = v.kind === 'expense'
     ? buildExpenseBookingPayload(row as MatchedTransaction, ov, ctx)
     : buildIncomeBookingPayload(row as MatchedIncomeTransaction, ov, ctx)
-  const problems: BookingProblem[] = lists
+  const problems: BookingProblem[] = lists && year === v.year
     ? validatePayload(payload, engineKind, lists, { ...(v.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, engineKind) })
     : [{ message: accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year }), blocking: true }]
   const acked = new Set(review.ack_duplicate_ids ?? [])

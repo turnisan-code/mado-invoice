@@ -1888,6 +1888,7 @@ export const en = {
     attached: 'Receipt attached',
     rebook: 'Book again (Mado checks Bookamat first)',
     yearLoading: 'Loading Bookamat {year} accounts …',
+    dateNotSet: 'Booking date not changed: the line could not be reloaded. Please try again.',
     discardForceTitle: 'Discard the attempt anyway?',
     discardForceText: 'Mado cannot tell for sure from Bookamat whether this attempt arrived. Only discard it after checking Bookamat has no booking of this line.',
     discardForce: 'Discard (checked in Bookamat)',

@@ -1887,6 +1887,7 @@ export const de = {
     attached: 'Beleg angehängt',
     rebook: 'Erneut buchen (Mado sieht zuerst in Bookamat nach)',
     yearLoading: 'Konten von Bookamat {year} werden geladen …',
+    dateNotSet: 'Buchungsdatum nicht geändert: Die Zeile ließ sich nicht neu laden. Bitte noch einmal versuchen.',
     discardForceTitle: 'Versuch trotzdem verwerfen?',
     discardForceText: 'Mado kann in Bookamat nicht eindeutig erkennen, ob dieser Versuch angekommen ist. Nur verwerfen, wenn du in Bookamat nachgesehen hast und dort keine Buchung dieser Zeile ist.',
     discardForce: 'Verwerfen (in Bookamat geprüft)',

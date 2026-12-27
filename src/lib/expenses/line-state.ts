@@ -18,11 +18,11 @@ import { pickRule, isOpenRuleChoice, ownerSetRuleFields } from './rule-match'
 import { bookingDateOf, fifteenDay, payDay } from './booking-dates'
 import { statementBankAccountId } from './bank-account'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from './booking-payload'
-import { blockingProblems, validatePayload, type BookingProblem } from './booking-validation'
+import { blockingProblems, bookingYearProblem, validatePayload, type BookingProblem } from './booking-validation'
 import { resolveExpenseDefaults } from './row-defaults'
 import { isPrivateAccountName } from './ai-answer'
 import { aiAskable, aiSuggestionOf, receiptAttached, receiptNet } from './ai-page'
-import { lineSplit } from './photo-split'
+import { lineSplit, reviewWithField } from './photo-split'
 import { isMealAccount, withReceiptData } from './receipt-data'
 import { handReadOf } from './receipt-state'
 
@@ -34,7 +34,7 @@ export type LinePill = 'ready' | 'receipt' | 'choice' | 'review' | 'unknown' | '
 // What the page reads of a line (lib/expenses/statement.ts LineView); a batch builds the same from
 // what its booking loaded (lib/expenses/batch.ts)
 export type PageLineInput = Pick<LineView, 'kind' | 'year' | 'row' | 'madoDocument' | 'gate' | 'accountGate' | 'invoicePayment' | 'receiptDropped'> & {
-  line: Pick<LineView['line'], 'status' | 'bookamat_pending' | 'receipt_path'> & Partial<Pick<LineView['line'], 'receipt_search' | 'receipt_gmail'>>
+  line: Pick<LineView['line'], 'status' | 'bookamat_pending' | 'receipt_path'> & Partial<Pick<LineView['line'], 'receipt_search' | 'receipt_gmail' | 'review'>>
 }
 
 // The line as the owner set it: the rule picked, the fields, the split lines
@@ -53,7 +53,8 @@ export function rowWithReview(v: Pick<PageLineInput, 'kind' | 'row'>, review: Ba
  * would refuse is `invalid` and keeps the line from being booked), what they prepared on the phone
  * for its photo laid under it (`review`, never saved; `prepared`: receipt-data.ts), the year of its
  * Buchungsdatum and that year's lists (`listsOf`; none: `listsMissing` says why, and nothing is
- * booked), the payload and its problems, a booking Bookamat has of it that the owner did not set
+ * booked), whether it waits to be read again for another year (`rereads`), the payload and its
+ * problems, a booking Bookamat has of it that the owner did not set
  * aside, a refund, an open rule choice, Claude's suggestion and its „Unsicher“ parts, whether Claude
  * can be asked, and D15 (1) as the owner set the line now; what a photo of its Beleg asks (`photoSplit`, Job 2: „So
  * buchen“, or why not); whether it may still belong to the year before (`fifteen`, the 15-day question).
@@ -74,9 +75,11 @@ export function lineOnPage<V extends PageLineInput>(
   const own = rowWithReview(v, stored)
   const tx = own.transaction
   const engineKind = v.kind === 'expense' ? 'expense' : 'income'
-  // The year of the Buchungsdatum as the owner set it: its own accounts
+  // The year of the Buchungsdatum as the owner set it. Set to another year than the line was read with (`v.year`),
+  // it is read again with that year's accounts: until then it shows its own, and nothing of it can be booked
   const year = Number(bookingDateOf(tx, stored.override, engineKind).slice(0, 4)) || v.year
-  const lists = listsOf(year)
+  const moved = year !== v.year
+  const lists = listsOf(v.year)
   // What the phone fills in, as the server laid it over the row (lines.ts lineRow): all below is of
   // that review, so the page, the batch and the booking build one payload
   const { review, prepared } = v.kind === 'expense'
@@ -87,9 +90,15 @@ export function lineOnPage<V extends PageLineInput>(
   const payload = v.kind === 'expense'
     ? buildExpenseBookingPayload(row as MatchedTransaction, ov, ctx)
     : buildIncomeBookingPayload(row as MatchedIncomeTransaction, ov, ctx)
-  const problems: BookingProblem[] = lists
-    ? validatePayload(payload, engineKind, lists, { ...(v.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, engineKind) })
-    : [{ message: listsMissing(year), blocking: true }]
+  // A mistyped year has no accounts either: it is one to correct, not one to read or to create in Bookamat
+  const wrongYear = lists && !moved ? null : mistyped(payload.date, payDay(tx, engineKind))
+  // An edit that can't be saved is said on its own: the line is read again once it can. One read with this very
+  // date would only be read for ever
+  const rereads = moved && !wrongYear && !invalid && dateOf(stored) !== dateOf(v.line.review)
+  const problems: BookingProblem[] = wrongYear ? [wrongYear]
+    : moved && invalid ? []
+    : moved || !lists ? [{ message: listsMissing(year), blocking: true }]
+    : validatePayload(payload, engineKind, lists, { ...(v.kind === 'expense' ? { expectedTotal: tx.amount } : {}), year, pay: payDay(tx, engineKind) })
   const acked = new Set(stored.ack_duplicate_ids ?? [])
   const dup = row.duplicate_of && !acked.has(row.duplicate_of.id) ? row.duplicate_of : null
   const refund = v.kind === 'bank_income' ? (row as MatchedIncomeTransaction).refund ?? null : null
@@ -132,17 +141,18 @@ export function lineOnPage<V extends PageLineInput>(
     && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required
       && split?.kind !== 'offer'))
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
-  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, fifteen, ready, photoWaits: false, ticked: pill === 'ready' && bookable }
+  return { v, typed, stored, review, prepared, row, year, rereads, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, fifteen, ready, photoWaits: false, ticked: pill === 'ready' && bookable }
 }
 
+const dateOf = (review: BankLineReview | null | undefined): string => review?.override?.date ?? ''
+
 /**
- * Whether the line has to be analysed again, with another year's rules and accounts, for the Buchungsdatum the
- * owner gave it (empty: the field cleared): it is booked in another year then than shown, or than it was read
- * for last. Not for the 2 or 202 of a year half typed.
+ * The line couldn't be read again for the Buchungsdatum it was set to (`stored`): its review now (`latest`) with the
+ * one it was read with last (`read`), and so with the 15-day question again. Null where another was set since, or
+ * it was read with this one after all.
  */
-export function otherYear(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'year'>, value: string | null): boolean {
-  const year = Number(bookingDateOf(p.row.transaction, { date: value ?? '' }, p.v.kind === 'expense' ? 'expense' : 'income').slice(0, 4))
-  return year > 2000 && (year !== p.year || year !== p.v.year)
+export function dateBack(latest: BankLineReview | null, stored: BankLineReview, read: BankLineReview | null | undefined): BankLineReview | null {
+  return latest && dateOf(latest) === dateOf(stored) && dateOf(read) !== dateOf(stored) ? reviewWithField(latest, 'date', dateOf(read) || null) : null
 }
 
 /** StatementView.accountsErrors of a year that isn't in Bookamat yet; else what failed, in its words. */
@@ -150,6 +160,11 @@ export const YEAR_MISSING = 'year_missing'
 /** Why nothing of `year` can be booked now (lineOnPage `listsMissing`). */
 export const accountsErrorText = (t: TFn, year: number | string, error: string): string =>
   error === YEAR_MISSING ? t('expenses.yearMissing', { year }) : t('expenses.accountsMissing', { year, error })
+
+const mistyped = (date: string, pay: ReturnType<typeof payDay>): BookingProblem | null => {
+  const problem = bookingYearProblem(date, { pay })
+  return problem && { ...problem, code: 'year' }
+}
 
 // Whether the year of a debit counts: any of its amounts on a Steuerkonto neither private nor a meal's
 const asksForYear = (payload: Pick<BookingPayload, 'amounts'>, nameOf: ((id: number) => string | undefined) | undefined): boolean =>

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { lineRow, lineTransaction } from '../lines'
 import { bookingDateOf } from '../booking-dates'
 import { vendorsOf } from '../rules'
-import { accountsErrorText, heldForPhoto, lineOnPage, otherYear, YEAR_MISSING } from '../line-state'
+import { accountsErrorText, dateBack, heldForPhoto, lineOnPage, YEAR_MISSING } from '../line-state'
 import { needsOf, placeOf, say, warnNotes, type PlaceCtx } from '../line-place'
 import { pageHold } from '../batch'
 import { analyseCredit, annotateDuplicates, duplicateWindow } from '../analyse'
@@ -275,21 +275,95 @@ describe('the question’s two buttons', () => {
     assert.match(page, /function answerYear\(p: Prepared, date: string\) \{\s+if \(lineBusy\(p\.v\.line\.id\)\) return\s+setOverride\(p, 'date', date\)\s+requestAnimationFrame\(\(\) => editorBox\.current\?\.focus/)
     assert.match(page, /case 'fifteen': \{\s+const \{ moveTo \} = item\s/)
   })
-  // `p`: shown with the edit, `read` as the server last read it
-  const edited = (value: string | null, read: string | null) => {
-    const line = debit('WOLKE MUSTER', '08.01.2027')
-    const p = shown(answered(line, value))
-    return { ...p, v: { ...p.v, year: shown(answered(line, read)).year } }
-  }
-  test('the line is read again for each change of its year: set to 31.12., cleared, and set to January after that', () => {
-    const DEC = '2026-12-31', JAN = '2027-01-08'
-    for (const [name, from, read, to, again] of [
-      ['moved', null, null, DEC, true], ['cleared: January’s again', DEC, DEC, '', true], ['a day picked while the line still has December’s accounts', '', DEC, JAN, true],
-      ['another day of the year it was read for', null, null, '2027-01-11', false], ['another of December', DEC, DEC, '2026-12-30', false],
-      ['taken back before it was read again', DEC, null, JAN, true], ['a year half typed', DEC, DEC, '0202-12-31', false], ['typed to its end', '0202-12-31', DEC, DEC, true],
-    ] as const) assert.equal(otherYear(edited(from, read), to), again, name)
+  test('until then no other button ticks the line: „Passt“ is off, „Trotzdem buchen“ and „So buchen“ leave the tick to the answer', () => {
     const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
-    assert.match(page, /if \(key === 'date' && otherYear\(p, value\)\) \{\s+void autosave\.flush\(\[p\.v\.line\.id\]\)\.then\(left => \(left\.length \? undefined : onChanged\(\)\)\)/)
+    assert.match(page, /const primary = !done && v\.line\.status === 'open' && \(\s+!p\.bookable \|\| \(p\.fifteen && !isChecked\(p\)\) \? \(\s+<span title=\{t\('expenses\.looksRightFirst'\)\}/)
+    assert.match(page, /if \(!lineOnPage\(v, review, year => accounts\[year\] \?\? null, String\)\.fifteen\) tickLines\(true, \[v\]\)/)
+    assert.match(page, /saveAndTick\(v, \{ \.\.\.review, ack_duplicate_ids: /)
+    assert.match(page, /saveAndTick\(p\.v, \{ \.\.\.p\.typed, lines: p\.photoSplit\.lines, /)
+    // Beside those only „Passt“ itself, „wieder ankreuzen“ of what was ticked, and the row's own box
+    assert.deepEqual(page.match(/tickLines\((?!on\b|e\.target).*/g)?.map(x => x.slice(0, 28)), ['tickLines(true, [v])', 'tickLines(true, [p.v])', 'tickLines(true, lines.filter'])
+    // A booking of the same day and title, said to be another payment: only then the year is asked, and the line stays unticked for it
+    const line = debit('WOLKE MUSTER', '05.01.2027'), found = { row: { duplicate_of: { id: 7, title: 'Wolke', date: '2027-01-05', total: 12.5, certain: true }, status: 'duplicate', own_status: 'ready' } as never }
+    const not7 = { ...line, review: { ack_duplicate_ids: [7] } }
+    assert.deepEqual([shown(line, found), shown(not7, found)].map(p => [p.pill, !!p.fifteen, p.ticked]), [['duplicate', false, false], ['review', true, false]])
+  })
+  // `line` with what the owner made of it on the page, not read again yet; `lists`: the years the page has the accounts of
+  const edit = (line: BankLine, review: BankLineReview, has = [2026, 2027]) => lineOnPage(shown(line).v, review, y => (has.includes(y) ? LISTS[y] : null), y => `Konten ${y} fehlen`)
+  test('the line waits to be read again for each change of its year: set to 31.12., cleared, and set to January after that', () => {
+    const DEC = '2026-12-31', JAN = '2027-01-08', line = debit('WOLKE MUSTER', '08.01.2027')
+    for (const [name, read, to, again] of [
+      ['moved', null, DEC, true], ['cleared: January’s again', DEC, '', true], ['a day picked while the line has December’s accounts', DEC, JAN, true],
+      ['another day of the year it was read for', null, '2027-01-11', false], ['another of December', DEC, '2026-12-30', false],
+      ['taken back before it was read again', null, JAN, false], ['a year half typed', DEC, '0202-12-31', false], ['the same date', DEC, DEC, false],
+    ] as const) assert.equal(edit(answered(line, read), reviewWithField({ override: { title: 'Neu' } }, 'date', to)).rereads, again, name)
+    // Set while another field holds something the server refuses: read again once that is put right. Until then only that is said
+    const refused = edit(line, { override: { cost_account_id: 'x', date: DEC } })
+    assert.deepEqual([refused.invalid, refused.rereads, needsOf(refused, placeOf(refused, ctx), ctx).map(x => x.kind)], [true, false, ['invalid']])
+    // Never for the date it was read with, whatever year the server has it in: it would be read for ever, ten requests to Bookamat each time
+    const p = shown(answered(line, DEC)), other = lineOnPage({ ...p.v, year: 2027 }, p.typed, y => LISTS[y], String)
+    assert.deepEqual([other.rereads, other.bookable], [false, false])
+  })
+  test('until it is read again it shows what it had, says only that it waits, and can’t be booked — whether or not the page has 2026’s accounts already', () => {
+    for (const has of [[2026, 2027], [2027]]) {
+      const line = debit('WOLKE MUSTER', '08.01.2027'), was = shown(line), p = edit(line, { override: { date: '2026-12-31' } }, has)
+      assert.deepEqual([p.rereads, p.year, p.lists?.year, p.bookable, p.ticked, p.fifteen], [true, 2026, 2027, false, false, null], String(has))
+      assert.deepEqual([p.payload.amounts, p.payload.date], [was.payload.amounts, '2026-12-31'])
+      // Nothing to do about the account ids of 2027; the row says „Konten von Bookamat 2026 werden geladen …“ in place of its hint
+      assert.deepEqual([p.problems, needsOf(p, placeOf(p, ctx), ctx)], [[{ message: 'Konten 2026 fehlen', blocking: true }], []])
+    }
+    // Not a line read for the year it is in, nor one with a mistyped year: that is said, and is to be put right
+    assert.equal(shown(answered(debit('WOLKE MUSTER', '08.01.2027'), '2026-12-31')).rereads, false)
+    for (const date of ['0026-12-31', '2028-12-31', '2027-12-31']) {
+      const p = edit(debit('WOLKE MUSTER', '08.01.2027'), { override: { date } })
+      assert.deepEqual([p.rereads, p.bookable, needsOf(p, placeOf(p, ctx), ctx).map(x => (x.kind === 'problem' ? x.problem.code : x.kind))], [false, false, ['year']], date)
+    }
+  })
+  test('not saved, or not read again: the date is again the one the line was read with, and with it the question — unless another was set since', () => {
+    const DEC = '2026-12-31', set = (date?: string, title?: string): BankLineReview => ({ override: { ...(title ? { title } : {}), ...(date ? { date } : {}) } })
+    assert.deepEqual(dateBack(set(DEC), set(DEC), {}), set())
+    assert.deepEqual(dateBack(set(DEC, 'Neu'), set(DEC), null), set(undefined, 'Neu'))
+    // Cleared, or moved back to January: the date it had
+    assert.deepEqual(dateBack({}, {}, set(DEC)), set(DEC))
+    assert.deepEqual(dateBack(set('2027-01-08'), set('2027-01-08'), set(DEC)), set(DEC))
+    // Read with it after all, by the reading before: nothing goes back
+    assert.equal(dateBack(set(DEC, 'Neu'), set(DEC), set(DEC)), null)
+    // Another set meanwhile stands; nothing is done once the list is gone
+    assert.equal(dateBack(set('2026-12-30'), set(DEC), {}), null)
+    assert.equal(dateBack(null, set(DEC), {}), null)
+    const line = debit('WOLKE MUSTER', '08.01.2027')
+    assert.equal(asked(edit(line, dateBack(set(DEC), set(DEC), line.review)!)).length, 1)
+  })
+  test('the page does it so: whatever waits is read, one reading for all that are answered meanwhile, a calm line in the row, the accounts out of reach', () => {
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    // A line waits only while something reads it: looked at whenever a line or its date changed, and each time one is done
+    assert.match(page, /for \(const p of prepared\) \{\s+if \(!p\.rereads \|\| inYear\.current\.has\(p\.v\.line\.id\)\) continue\s+inYear\.current\.add\(p\.v\.line\.id\)\s+void readInYear\(p\.v\.line\.id, p\.stored\)\s+\}\s+\}, \[prepared, yearsRead, readInYear\]\)/)
+    assert.match(page, /\n {4}inYear\.current\.delete\(id\)\s+setYearsRead\(x => x \+ 1\)\s+\}, \[/)
+    assert.match(page, /const readAgain = useMemo\(\(\) => oneByOne\(onChanged\), \[onChanged\]\)/)
+    // Back to the date the line has on the page by then, not the one it had when it was set
+    assert.match(page, /useEffect\(\(\) => \{ linesNow\.current = lines \}, \[lines\]\)/)
+    assert.match(page, /const saved = await saveNow\(id\)\s+const v = saved && await readAgain\(\) \? undefined : linesNow\.current\.find\(x => x\.line\.id === id\)\s+const back = v && dateBack\(latestOf\(id\), stored, v\.line\.review\)\s+if \(back\) \{\s+setReview\(id, back\)\s+/)
+    // Gone back, it is not ticked: a tick of the owner's goes, and the page gives none until a date is set again
+    assert.match(page, /setReview\(id, back\)\s+setSelection\(s => \(s\[id\]\?\.on \? without\(s, \[id\]\) : s\)\)\s+setWentBack\(s => \(\{ \.\.\.s, \[id\]: true \}\)\)\s+if \(saved\) toast\.error\(t\('expenses\.dateNotSet'\)\)/)
+    assert.match(page, /\n {4}if \(key === 'date'\) setWentBack\(s => without\(s, \[p\.v\.line\.id\]\)\)\n/)
+    // Nor by a tick given before the question was there again
+    assert.equal(page.match(/tickOf\(selection\[p\.v\.line\.id\], p\.v\.ai\?\.at, photoKey\(p\.v\.line\), !!p\.fifteen\)/g)?.length, 2)
+    assert.match(page, /asked: prepared\.some\(p => p\.v\.line\.id === v\.line\.id && !!p\.fifteen\) \}/)
+    // Whether the date was saved, not whether nothing was typed since: that would take it back
+    assert.match(page, /const saveNow = useCallback\(\(id: string\): Promise<boolean> => \{\s+clearTimeout\(timers\.current\[id\]\)\s+delete timers\.current\[id\]\s+return run\(id\)\s+\}, \[run\]\)/)
+    assert.match(page, /const latestOf = useCallback\(\(id: string\): BankLineReview \| null => \(gone\.current \? null : typed\.current\[id\] \?\? null\), \[\]\)/)
+    // … with what is refused in another field, which stays on the page
+    assert.match(page, /latest\.current\[id\] = typed\.current\[id\] = review\n/)
+    assert.match(page, /const hold = useCallback\(\(id: string, review: BankLineReview\) => \{\s+typed\.current\[id\] = review\s+invalid\.current\.add\(id\)/)
+    assert.match(page, /if \(stored\) queueSave\(id, stored\)\s+else holdSave\(id, review\)/)
+    assert.match(page, /live=\{[^\n]* : p\.rereads \? t\('expenses\.yearLoading', \{ year: p\.year \}\) : null\}/)
+    assert.match(page, /if \(v\.line\.status === 'open' && !v\.gate && !v\.madoDocument && !p\.rereads\) \{\s+for \(const pr of problems\)/)
+    // The Steuer-, Vorsteuer-, Ertrags- and USt-Konto, their rates, the rate of a split line, and „So buchen“: its
+    // lines have the Vorsteuerkonten of the year before
+    assert.match(page, /const accountsLocked = locked \|\| p\.rereads/)
+    assert.equal(page.match(/\baccountsLocked\b/g)?.length, 9)
+    assert.match(page, /disabled=\{accountsLocked\} [^\n]*onClick=\{\(\) => bookAsRead\(p\)\}/)
+    assert.equal(page.match(/(?:accountSelect|rateSelect)\(.*\blocked\b/g), null)
   })
 })
 
@@ -303,10 +377,18 @@ describe('a date whose year is mistyped', () => {
       assert.deepEqual(of(date), [false, false, 'needs', [`Buchungsdatum ${day(date)} liegt weit weg vom Bankdatum 15.01.2027`]], date)
     }
   })
+  test('a year there are no accounts of, as 26 or 2028 for 2026: the same — none to wait for, nor a year to create in Bookamat', () => {
+    for (const date of ['0026-12-31', '2028-12-31']) assert.deepEqual(of(date), [false, false, 'needs', [`Buchungsdatum ${day(date)} liegt weit weg vom Bankdatum 15.01.2027`]], date)
+    const p = shown(answered(debit('WOLKE MUSTER', '15.01.2027'), '2028-12-31'))
+    assert.deepEqual([p.problems.map(x => x.code), hintsOf(p)], [['year'], ['Jahr im Buchungsdatum prüfen']])
+    // Nor in the notice above the list
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /Object\.entries\(accountsErrors\)\.filter\(\(\[year\]\) => prepared\.some\(p => String\(p\.year\) === year && p\.problems\[0\]\?\.code !== 'year'\)\)\.map\(/)
+  })
   test('what the 15-day rule moves is booked, and so is a day the owner chose months away', () => {
     for (const date of ['2026-12-31', '2027-06-30', '2026-11-30']) assert.deepEqual(of(date), [true, true, 'ready', []], date)
   })
-  test('the Rechnungsdatum: 31.12. typed with the year left at 2027 holds the line; one of a year ago is only noted; the Buchungsdatum’s mistake is said once', () => {
+  test('the Rechnungsdatum: 31.12. typed with the year left at 2027, or as 26, holds the line; one of a year ago is only noted; the Buchungsdatum’s mistake is said once', () => {
     const typed = (invoice: string, date?: string) => {
       const line = debit('WOLKE MUSTER', '07.01.2027'), review = reviewWithField(line.review ?? {}, 'date_invoice', invoice)
       const p = shown({ ...line, review: date ? reviewWithField(review, 'date', date) : review })
@@ -314,6 +396,12 @@ describe('a date whose year is mistyped', () => {
     }
     assert.deepEqual(typed('2027-12-31'), [false, ['Jahr im Rechnungsdatum prüfen'], ['invoice_year'], []])
     assert.deepEqual(typed('2026-01-04'), [true, [], ['invoice_year'], ['Rechnungsdatum 04.01.2026 liegt weit weg von der Zahlung am 07.01.2027 — Jahr prüfen']])
+    // Typed „31.12.26“ the browser takes the year 26: held, and the year of the payment is asked once that is put right
+    const claudes = (invoice: string) => {
+      const line = withAnswer(debit('KLANGWERK MUSTER', '07.01.2027'), 2027), p = shown({ ...line, review: reviewWithField({}, 'date_invoice', invoice) })
+      return [p.bookable, p.problems.map(x => x.code), asked(p).length]
+    }
+    assert.deepEqual([claudes('0026-12-31'), claudes('2026-12-31')], [[false, ['invoice_year'], 0], [true, [], 1]])
     assert.deepEqual(typed('2026-12-31', '2027-12-31'), [false, ['Jahr im Buchungsdatum prüfen'], ['year'], []])
   })
 })
@@ -585,7 +673,7 @@ describe('2027 not created in Bookamat yet, elsewhere', () => {
   test('„Kontoauszug“: in the notice above the lines, and on each', () => {
     const page = read('bank/ExpenseLines.tsx')
     assert.match(page, /accountsErrors\[year\] \? accountsErrorText\(t, year, accountsErrors\[year\]\) : t\('expenses\.yearLoading'/)
-    assert.match(page, /Object\.entries\(accountsErrors\)\.map\(\(\[year, error\]\) => \([\s\S]{0,200}\{accountsErrorText\(t, year, error\)\}<\/p>/)
+    assert.match(page, /Object\.entries\(accountsErrors\)\.filter\(.*\)\.map\(\(\[year, error\]\) => \([\s\S]{0,200}\{accountsErrorText\(t, year, error\)\}<\/p>/)
     assert.doesNotMatch(page, /expenses\.accountsMissing/)
   })
   test('„Buchungsregeln“: by its code, not „bitte noch einmal versuchen“', () => {

@@ -13,9 +13,9 @@ import { parseReview } from './review'
 
 /**
  * A tick the owner gave a line, or took from it, with the Claude answer (LineView.ai.at; null: none)
- * and the Beleg by hand (photoKey) it was given under.
+ * and the Beleg by hand (photoKey) it was given under, and whether the line asked „Noch für 2026?“ then.
  */
-export type Tick = { on: boolean; ai: string | null; photo: string | null }
+export type Tick = { on: boolean; ai: string | null; photo: string | null; asked?: boolean }
 
 /**
  * Which Beleg by hand the line has, and what the owner entered for it on the phone and when (Job 2):
@@ -30,11 +30,12 @@ export const photoKey = (line: Parameters<typeof handReadOf>[0]): string | null 
  * The owner's tick on a line as it counts now: only under the Claude answer it was given under —
  * an answer that came since (or one that went) makes it none, and the line is ticked as the page
  * ticks a line by itself. Another Beleg (`photo`) ends a tick too, but not an untick: a line the
- * owner took out is not ticked again by a photo from the phone. undefined: no tick of the owner's
- * counts.
+ * owner took out is not ticked again by a photo from the phone. Nor does a tick answer a question
+ * the line didn't ask then (`asked`: „Noch für 2026?“ again, its Buchungsdatum cleared or gone
+ * back). undefined: no tick of the owner's counts.
  */
-export function tickOf(tick: Tick | undefined, aiAt: string | null | undefined, photo: string | null): boolean | undefined {
-  if (!tick || tick.ai !== (aiAt ?? null) || (tick.on && tick.photo !== photo)) return undefined
+export function tickOf(tick: Tick | undefined, aiAt: string | null | undefined, photo: string | null, asked = false): boolean | undefined {
+  if (!tick || tick.ai !== (aiAt ?? null) || (tick.on && (tick.photo !== photo || (asked && !tick.asked)))) return undefined
   return tick.on
 }
 
