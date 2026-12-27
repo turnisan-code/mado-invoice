@@ -1,6 +1,6 @@
 import './owner'
 // Both halves together, in memory (cash-db.ts): the phone's real form, outbox, tap and list against the
-// server's real routes. The same cases as zz-joined.test.ts has against a real Postgres.
+// server's real routes.
 import { before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { NextRequest } from 'next/server'

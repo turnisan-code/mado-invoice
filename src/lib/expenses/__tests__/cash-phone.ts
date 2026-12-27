@@ -1,6 +1,6 @@
-// Both halves together: the phone's real form, outbox, tap and list against the server's real routes, with a
-// real Postgres, a bucket in memory and a made-up Bookamat. Only a day other than today goes past the routes,
-// which have no other clock.
+// Both halves together: the phone's real form, outbox, tap and list against the server's real routes, with the
+// tables (cash-db.ts) and the bucket in memory and a made-up Bookamat. Only a day other than today goes past
+// the routes, which have no other clock.
 import assert from 'node:assert/strict'
 import { cashView, createCash, isAnswer, type CashEnd } from '@/components/receipts/cash'
 import { pageItems } from '@/components/receipts/page-items'

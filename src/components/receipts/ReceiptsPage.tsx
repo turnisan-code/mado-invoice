@@ -2,7 +2,7 @@
 
 // „Belege“ (Job 2): card receipts photographed on the phone. A photo is uploaded and read, the owner
 // says who was there and taps „Passt“, and once the statement has the debit the photo goes to it by
-// itself. The photos stand in two lists (lib/expenses/receipt-list.ts); one opens as its form
+// itself. The photos stand in three lists (lib/expenses/receipt-list.ts); one opens as its form
 // (ReceiptSheet.tsx). The list, the session and the form are useReceipts.tsx, which the phone's
 // dashboard shares.
 //

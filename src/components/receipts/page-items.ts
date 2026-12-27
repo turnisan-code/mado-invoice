@@ -1,6 +1,6 @@
 // What „Belege“ lists (Job 2): the server's photos with what this device knows better — a photo on its
 // way up, a reading that just came, an entry just saved or not saved yet —, and what it still holds of
-// a photo that is no longer there. The two lists they stand in are lib/expenses/receipt-list.ts.
+// a photo that is no longer there. The lists they stand in are lib/expenses/receipt-list.ts.
 //
 // Pure.
 import { inboxName } from '@/lib/expenses/drop-match'

@@ -3,7 +3,7 @@ import type { InboxPhoto } from './receipt-data'
 
 /**
  * `at`: the entry the owner sees; another one stored meanwhile is not booked. `anyway`: the questions
- * answered so far, by their key. `is`: „Ja, das ist dieser Beleg“, the booking that is there already.
+ * answered so far, by their key. `is`: the booking in Bookamat the owner tapped as this receipt's.
  */
 export interface CashRequest { path: string; at: string; anyway: string[]; is?: string }
 

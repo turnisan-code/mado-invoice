@@ -451,7 +451,7 @@ export async function attachGmailCandidate(
 
 // ─── D23: a Beleg uploaded by hand, read ─────────────────────────────────────
 
-// The line that holds a claim key, or null
+// What holds a claim key: a line, or a receipt paid in cash (`bank_line_id` null); null: nothing does
 export async function claimHolder(supabase: SupabaseClient, key: string): Promise<{ bank_line_id: string | null; label: string } | null> {
   const { data, error } = await supabase.from('receipt_claims').select('key, bank_line_id, label').in('key', [key]).limit(1)
   if (error) throw new BookamatError('database', error.message)

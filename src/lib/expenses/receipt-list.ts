@@ -1,7 +1,8 @@
-// The page „Belege“ (Job 2): its card receipts in two lists, „Zu prüfen“ (only the owner can go on: a
-// photo Mado can't read, no debit found for it, several, one it may not take by itself) and „Warten auf
-// den Kontoauszug“ (all else, also one whose details are still missing: „Später“ must not nag). The
-// dashboard counts them the same way.
+// The page „Belege“ (Job 2): its receipts in three lists, „Zu prüfen“ (only the owner can go on: a photo
+// Mado can't read, no debit found for it, several, one it may not take by itself, one paid in cash until
+// it is booked with its photo), „Warten auf den Kontoauszug“ (every other card receipt, also one whose
+// details are still missing: „Später“ must not nag) and „Bar gebucht“. The dashboard counts the first two
+// the same way.
 //
 // Pure and client-safe.
 import { CANT_TAKE, type MatchAnswer, type OpenWhy } from './photo-match'

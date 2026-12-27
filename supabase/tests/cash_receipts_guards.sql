@@ -107,6 +107,8 @@ select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::
 select cash_test_ok('not without the second factor', (select count(*) = 0 from cash_receipts));
 select cash_test_raises('… nor written', $$insert into cash_receipts (sha256, path, paid_on, total, data) values (repeat('e', 64), 'inbox/eeeeeeeeeeeeeeee-foto-karte.jpg', '2026-12-01', 5, '{}')$$, '42501');
 reset role;
+-- Not every project grants a new table by itself: with the right to read, the policy alone decides
+grant select on cash_receipts to anon;
 set local role anon;
 select cash_test_ok('nor by others', (select count(*) = 0 from cash_receipts));
 

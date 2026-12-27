@@ -24,7 +24,7 @@ const own = (w: World, name: string) => ({ ...w.settings, bookamat_username: `${
 const DO: Record<string, (o: On, as: string) => Promise<unknown>> = {
   list: ({ w }, as) => inboxForPage(w.db.client, w.deps as never, { switchFrom: '2025-01-01', reader: true, creds: { username: `${as}${Math.random()}`, apiKey: 'y', country: 'at' } }),
   book: ({ w, path }, as) => bookCash(w.db.client, own(w, as), { path, at: entryOf(w, path)?.at ?? '2026-12-26T10:00:00.000Z', anyway: [] }, w.deps, { now: () => TODAY }),
-  // „Ja, das ist dieser Beleg“, and „Keine davon“, of the one made by hand
+  // The one made by hand: tapped as this receipt's, and „Keine davon“
   'that one': ({ w, path }, as) => bookCash(w.db.client, own(w, as), { path, at: entryOf(w, path)?.at ?? '2026-12-26T10:00:00.000Z', anyway: [], is: '7001' }, w.deps, { now: () => TODAY }),
   'none of them': ({ w, path }, as) => bookCash(w.db.client, own(w, as), { path, at: entryOf(w, path)?.at ?? '2026-12-26T10:00:00.000Z', anyway: ['in_bookamat:7001'] }, w.deps, { now: () => TODAY }),
   look: ({ w, path }, as) => actOnCash(w.db.client, own(w, as), 'look', path, w.deps, w.loadReceipt),

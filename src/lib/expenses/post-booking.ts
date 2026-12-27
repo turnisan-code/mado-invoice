@@ -6,8 +6,9 @@
 // loaded and with time left to attach it; any other Beleg is attached after the post, as time allows.
 //
 // What is booked is described by data (BookableRow), so there is one set of queries. The module that
-// books it (lib/expenses/book.ts: statement lines) puts the steps together: underClaim, settleAttempt,
-// its own checks, postBooking. Whether it may be booked, and as what, is that module's to check.
+// books it (book.ts: statement lines; cash-book.ts: receipts paid in cash) puts the steps together:
+// underClaim, settleAttempt, its own checks, postBooking. Whether it may be booked, and as what, is that
+// module's to check.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLinePending } from '@/types'
 import { BookamatError, bookamatFetch, conflictBookingId, validId, type BookamatCredentials } from '@/lib/bookamat'

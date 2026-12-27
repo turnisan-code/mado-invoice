@@ -3805,7 +3805,7 @@ export const de = {
       },
     },
   },
-  // „Belege“: card receipts photographed on the phone (components/receipts)
+  // „Belege“: receipts photographed on the phone, paid by card or in cash (components/receipts)
   receipts: {
     add: 'Foto hinzufügen',
     camera: 'Beleg fotografieren',
