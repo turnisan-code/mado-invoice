@@ -356,15 +356,15 @@ directly):
   (`GET /api/bank-lines/[id]/receipt`): a link of the bucket's, signed for ten minutes, since a Beleg
   can be larger than the 4.5 MB a Vercel function may answer.
 
-Expenses are booked from an easybank statement only: its lines are stored in Mado (`bank_lines`,
-one row per line, keyed by the line as the bank wrote it), so a line not booked today is still
-there tomorrow without the file, and what the owner sets on a line is saved as it changes. Only
-the owner books: from this page, or by approving in Mado a batch Claude prepared (9d). Claude may
-prepare batches of up to 25 lines the page ticks by itself („Bereit“: never a KI-Vorschlag, never
-a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“); the owner checks each batch in Mado and
-approves it with a current authenticator code, or rejects it, and Mado books it with this page's
-own code (`bookLines`), each line only as approved and without correcting a booking Bookamat
-refuses (`src/lib/expenses/batch.ts`). In
+Apart from receipts paid in cash („Bar“, below), expenses are booked from an easybank statement
+only: its lines are stored in Mado (`bank_lines`, one row per line, keyed by the line as the bank
+wrote it), so a line not booked today is still there tomorrow without the file, and what the owner
+sets on a line is saved as it changes. Only the owner books them: from this page, or by approving in
+Mado a batch Claude prepared (9d). Claude may prepare batches of up to 25 lines the page ticks by
+itself („Bereit“: never a KI-Vorschlag, never a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“);
+the owner checks each batch in Mado and approves it with a current authenticator code, or rejects
+it, and Mado books it with this page's own code (`bookLines`), each line only as approved and
+without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In
 the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
 its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
 stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
@@ -584,13 +584,13 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - „Verwerfen“ asks first, since it deletes the photo and what you entered.
   - **„Bar“ books a receipt you paid in cash right from the phone.**
     - „Wie bezahlt?“ stands at the top of the form: „Karte“ until you tap „Bar“. What the receipt itself
-      says is only a hint („Am Beleg steht „bar“ — bar bezahlt?“).
+      says is only a hint („Am Beleg steht eine Barzahlung — bar bezahlt?“).
     - „44,00 € bar buchen“ books what the form shows, with the photo, under the day and the title shown: on
       the Kassa of the settings, or on „Barzahlung“ where none is set. A meal is Besprechungskosten, as by
-      card. The button is grey until Mado has read the photo, and while something is missing: the
+      card. The button is grey while Mado still reads the photo, and while something is missing: the
       Steuerkonto, „Mit wem?“ or a title of your own, the shop, in another currency the euros.
     - One tap is one booking, and nothing is booked later by itself. Without network, or when it takes too
-      long to get there, it says so, keeps everything and waits for another tap.
+      long to get there, it says so and whether everything is kept, and waits for another tap.
     - Mado asks first where something speaks against it: the receipt names a card, a debit of the
       statement fits, another receipt of that day with the same total or bill is booked as cash or may be,
       the receipt is of another year, the tip is more than a fifth of the bill (from 5 € on: „Bezahlt“ may
@@ -598,8 +598,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       the photo and books nothing), or what would hold a statement line too, like a photo it couldn't read
       or something for the Anlagenverzeichnis. An answer counts for that entry only. A bill from abroad is
       booked without Vorsteuer, and asked about only if you enter a rate.
-    - „Unklar, ob gebucht“: no answer came. Don't book it again or by hand; „In Bookamat nachsehen“ tells.
-      If Bookamat doesn't have it, that is certain after two minutes, and the receipt is free again.
+    - „Unklar, ob gebucht“: no answer came. Don't book it again or by hand; „In Bookamat nachsehen“ tells,
+      or „Erneut versuchen“ where Mado itself didn't answer. If Bookamat doesn't have it, that is certain
+      after two to three minutes, and the receipt is free again.
     - If Bookamat refuses a receipt for something the phone can't change, book it there by hand under the
       same date and amount, tap again and choose that booking.
     - „Bar gebucht“ lists the last 60 days; what has no photo in Bookamat yet stays under „Zu prüfen“

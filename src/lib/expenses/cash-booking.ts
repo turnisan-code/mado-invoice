@@ -13,7 +13,7 @@ import { eur } from './money'
 import { entryProblems, receiptFigures, withReceiptData } from './receipt-data'
 import { receiptChecks } from './receipt-checks'
 
-export type CashBooking = { payload: BookingPayload; year: number; total: number; notes: string[] } | { refused: string }
+type CashBooking = { payload: BookingPayload; year: number; total: number; notes: string[] } | { refused: string }
 
 // From here on a tip is asked about: „Bezahlt“ may be the banknote handed over. A debit would contradict it,
 // in cash nothing does

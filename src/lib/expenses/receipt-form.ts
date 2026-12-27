@@ -1,5 +1,5 @@
-// The form for a card receipt photographed on the phone (Job 2): what stands in it before the reading,
-// once it came and after each change, whether „Passt“ may be tapped, and the entry that is saved. What
+// The form for a receipt photographed on the phone (Job 2): what stands in it before the reading, once it
+// came and after each change, whether „Passt“ or „bar buchen“ may be tapped, and the entry that is saved. What
 // the owner entered is never changed by a reading; what they did not see is never confirmed as seen.
 //
 // Pure and client-safe: components/receipts/ReceiptForm.tsx shows it, the page keeps and sends it. The
@@ -341,7 +341,7 @@ export interface FormView {
   title: ReturnType<typeof receiptTitle> | null
   problems: (ReturnType<typeof entryProblems>[number] | 'future')[]
   settled: boolean                // the amounts have been on screen long enough for a tap
-  canConfirm: boolean             // „Passt“; „bar buchen“ only once the reading is there, as it books what is shown
+  canConfirm: boolean             // „Passt“; „bar buchen“ not while Mado still reads, as it books what is shown
   who: boolean                    // „Mit wem?“
   tips: boolean                   // „Trinkgeld“ and „Bezahlt“
   rate: 'ask' | 'change' | null   // „Welcher Satz?“: due, only under „Ändern“, or none to choose

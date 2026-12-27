@@ -1,4 +1,4 @@
-// What the phone keeps of a card receipt until the server has it: the photo's bytes and what the owner
+// What the phone keeps of a receipt until the server has it: the photo's bytes and what the owner
 // entered. One record per photo, under the path it was taken with. The state around it is
 // components/receipts/saves.ts.
 //

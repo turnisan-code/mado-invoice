@@ -4,14 +4,12 @@
 //
 // Pure.
 import { inboxName } from '@/lib/expenses/drop-match'
-import { entryOf, type InboxPhoto } from '@/lib/expenses/receipt-data'
+import { entryOf, neverRead, type InboxPhoto } from '@/lib/expenses/receipt-data'
 import type { ReadQueue } from '@/lib/expenses/receipt-queue'
 import type { ListItem } from '@/lib/expenses/receipt-list'
 import type { LocalPhoto } from './saves'
 
 export type Reading = ReturnType<ReadQueue['state']>
-
-export const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line
 
 /**
  * What this phone has stored and brings up by itself, by its text's key. null: nothing, or it is not

@@ -8,7 +8,7 @@ import { readInboxPhoto } from '@/lib/expenses/receipt-inbox'
 
 export const maxDuration = 60
 
-// One card receipt from the phone ({ path }) read by Claude, once (lib/expenses/receipt-inbox.ts
+// One receipt from the phone ({ path }) read by Claude, once (lib/expenses/receipt-inbox.ts
 // readInboxPhoto); the photo as GET /api/receipts lists it. No switch-over date is needed.
 export async function POST(req: NextRequest) {
   const auth = await requireUser()

@@ -6,7 +6,7 @@
 //
 // Pure and client-safe: the page passes its requests, the tests stand-ins.
 import type { MatchAnswer, OpenWhy } from './photo-match'
-import type { InboxPhoto } from './receipt-data'
+import { neverRead, type InboxPhoto } from './receipt-data'
 
 // 'waiting': nothing said yet — most visits find no photo; 'reading': photos are there
 export type PhoneRunStep = 'waiting' | 'reading' | 'attaching' | 'done'
@@ -51,8 +51,6 @@ const passedOver = (err: unknown): boolean => err instanceof PhoneRequestError &
 // A photo left to the owner may be this line's: not one paid in cash or taken off it, nor where the
 // debit can't take one
 const MAY_BE_ITS: ReadonlySet<OpenWhy> = new Set<OpenWhy>(['several', 'no_stamp', 'none'])
-// One booked as paid in cash, or that may be, is no debit's: it takes no reading, and no match
-const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line && !p.cash
 
 async function runOnce(io: PhoneRunIo, before: PhoneRunResult): Promise<PhoneRunResult> {
   const out: PhoneRunResult = { ...before, attached: [...before.attached] }

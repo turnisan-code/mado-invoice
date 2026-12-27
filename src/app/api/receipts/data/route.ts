@@ -13,10 +13,10 @@ const SHA256 = /^[0-9a-f]{64}$/
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/
 const timeOrNull = (v: unknown): v is string | null => v === null || (typeof v === 'string' && ISO_TIME.test(v) && !Number.isNaN(Date.parse(v)))
 
-// What the owner entered for a card receipt on the phone ({ path, sha256?, base_at, entry }), saved
-// where the photo is: in the inbox, or on the statement line that has it by now (`line_id`;
-// lib/expenses/receipt-entry.ts). `base_at`: the entry it was based on; another one there by now is
-// answered as `current` (409). „Passt“ on amounts that were on screen needs them complete.
+// What the owner entered for a receipt on the phone ({ path, sha256?, base_at, entry }), saved where the
+// photo is: in the inbox, or on the statement line that has it by now (`line_id`; lib/expenses/receipt-entry.ts).
+// One booked as paid in cash, or that may be, takes no other. `base_at`: the entry it was based on; another
+// one there by now is answered as `current` (409). „Passt“ on amounts that were on screen needs them complete.
 export async function POST(req: NextRequest) {
   const auth = await requireUser()
   if (!auth.ok) return auth.response

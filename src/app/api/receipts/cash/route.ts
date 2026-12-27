@@ -21,8 +21,8 @@ const bookingOf = (b: Record<string, unknown>, path: string): CashRequest | null
 
 // A receipt paid in cash: booked in Bookamat with one tap on the phone ({ do: 'book', path, at, anyway }), or
 // what became of that („look“, „photo“, „forget“; lib/expenses/cash-book.ts). Every end that is certain is a
-// 200, with the receipt as „Belege“ lists it now; after any other the phone asks the list. Only production
-// books.
+// 200, with the receipt as „Belege“ lists it now; after any other but „signed out“ the phone asks the list.
+// Only production books.
 export async function POST(req: NextRequest) {
   const auth = await requireUser()
   if (!auth.ok) return auth.response

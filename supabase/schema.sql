@@ -92,7 +92,7 @@ create table settings (
   bookamat_api_key            text,
   bookamat_country            text default 'at',
   bookamat_bank_account_id    integer,
-  -- Bookamat cash account (Kassa) for payments received in cash.
+  -- Bookamat cash account (Kassa) for payments received in cash and for receipts paid in cash.
   bookamat_cash_account_id    integer,
   bookamat_cost_account_id    integer,
   -- Purchase-tax accounts: domestic 0 % lines, EU reverse charge (IG Leistungen), non-EU (Drittland).
@@ -559,7 +559,7 @@ create table bookamat_bookings (
   booked_on       date,
   pdf_attached_at timestamptz,
   -- The payment (or refund) it books; null for a booking from before bookings per payment
-  -- (20261116), which covers its year's money, and for a statement line's.
+  -- (20261116), which covers its year's money, and for a statement line's or a cash receipt's.
   payment_id      uuid references payments(id),
   created_at      timestamptz not null default now(),
   cash_receipt_id uuid references cash_receipts(id),

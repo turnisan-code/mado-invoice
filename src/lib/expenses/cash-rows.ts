@@ -24,7 +24,7 @@ export type CashRow = {
 }
 export const CASH_COLUMNS = 'id, sha256, path, paid_on, total, status, read, data, bookamat_claim, bookamat_pending, created_at, bookamat_bookings(booking_id, year, amount, booked_on, pdf_attached_at)'
 
-// As its booking is called in Bookamat
+// As Mado names its booking; one made by hand and chosen here has another title there
 export function cashTitle(r: Pick<CashRow, 'data' | 'paid_on'>): string {
   const e = entryOfCash(r)
   return e?.title.trim() || receiptTitle({ meal: isMealAccount(e?.account), merchant: e?.merchant ?? '', with: e?.with ?? '', date: r.paid_on }).title || 'Barbeleg'
@@ -49,7 +49,7 @@ export async function cashOfAll(supabase: SupabaseClient, by: 'sha256' | 'path' 
   return error ? [] : ((data ?? []) as unknown as CashRow[])
 }
 
-// 'left': a request that ended before it sent anything; nothing holds the photo
+// 'left': a request that ended before it sent anything; the next list or tap clears it away
 export function cashStateOf(r: Pick<CashRow, 'status' | 'bookamat_pending' | 'bookamat_claim' | 'created_at'>, now: number): 'booked' | 'running' | 'unclear' | 'left' {
   if (r.status === 'booked') return 'booked'
   const young = (at: string | null) => !!at && Date.parse(at) > now - CLAIM_TTL_MS

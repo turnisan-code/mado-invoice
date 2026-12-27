@@ -22,7 +22,7 @@ import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
 import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { cashHit, cashSide } from './cash-match'
-import { bookingOf, cashPaidIn, cashStateOf, cashTitle, entryOfCash, type CashRow } from './cash-rows'
+import { bookingOf, cashPaidIn, cashStateOf, cashTitle, type CashRow } from './cash-rows'
 import { bookingGone, CLAIM_TTL_MS } from './post-booking'
 import { ownTransfer } from './own-transfer'
 import { cardSettlement } from './card-settlement'
@@ -299,15 +299,13 @@ export type DuplicateCheck = {
 const dayBefore = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
 const dayAfter = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 
-// How far before the earliest day a debit looks back to a receipt paid in cash can be its own: a week
-// without a card day (the window looks five days back), or the day before one
+// How far before the first day of the window a debit's cash receipt can lie: up to a week before the debit
+// where the bank names no card day (the window looks five days back), else the day before the card day
 const CASH_DAYS = 3
-
-const sideOfRow = (c: CashRow) => cashSide({ ...c, entry: entryOfCash(c), read: c.read?.read ?? null, photo: c.read?.photo ?? null })
 
 // A debit beside the receipts the owner paid in cash and booked from the phone: „Bar“ may have been the
 // wrong tap. Only asked, also of the booking the check found by itself; not once the owner said „not
-// this one“ (`ack`). One being booked, or whose booking nobody can tell yet, lets no debit it may be
+// this one“ (`ack`). One being booked, or whose outcome nobody knows yet, lets no debit it may be
 // through: this check may have missed it by a moment. `bank`: the line's own account; a booking the owner
 // moved there in Bookamat, as the question says, is paid in cash no more and asked about like any other
 function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>, bank: string | null | undefined, bookings: readonly BookingLite[], theirs: ReadonlySet<number>): MatchedTransaction {
@@ -318,7 +316,7 @@ function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonl
   const tx = row.transaction
   if (!cash.length || ownTransfer(tx) || cardSettlement(tx) || isNonBookable(tx)) return row
   const hits = cash.filter(c => (idOf(c) || ['running', 'unclear'].includes(cashStateOf(c, Date.now()))) && !ack.includes(idOf(c))
-    && cashHit(sideOfRow(c), tx))
+    && cashHit(cashSide(c), tx))
     .sort((a, b) => (a.paid_on < b.paid_on ? 1 : -1))
   const open = hits.find(c => !idOf(c))
   if (open) return { ...row, duplicate_check_failed: `Barbeleg vom ${deDate(open.paid_on)} über ${eur(Number(open.total))} unklar: unter „Belege“ nachsehen` }
@@ -387,7 +385,7 @@ export async function checkDuplicates(
     // None whose booking the owner deleted in Bookamat. One that wasn't read may only have another day by now:
     // Bookamat is asked for its number, where a debit may be it. No answer: it counts as there. One of the
     // last minutes may have been booked after that
-    const mayBe = (c: CashRow) => given.some(g => g.built.kind === 'expense' && cashHit(sideOfRow(c), (g.built.row as MatchedTransaction).transaction))
+    const mayBe = (c: CashRow) => given.some(g => g.built.kind === 'expense' && cashHit(cashSide(c), (g.built.row as MatchedTransaction).transaction))
     const gone = await Promise.all(paid.map(async c => {
       const b = bookingOf(c)
       if (!b || bookings.some(x => x.id === Number(b.booking_id)) || Date.parse(c.created_at) > Date.now() - CLAIM_TTL_MS || !mayBe(c)) return false

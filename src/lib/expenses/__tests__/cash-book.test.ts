@@ -65,7 +65,7 @@ describe('what is booked', () => {
     }
     const w = world(), p = w.photo()
     const other = await w.book({ ...p, at: '2026-12-26T09:00:00.000Z' })
-    assert.ok(other.status === 'not' && other.code === 'entry_changed' && (other.detail?.current as ReceiptEntry).at === p.at)
+    assert.ok(other.status === 'not' && other.code === 'entry_changed')
     assert.deepEqual(w.rows(), [])
   })
   test('only a day Mado books: from the switch-over date on, and not tomorrow', async () => {

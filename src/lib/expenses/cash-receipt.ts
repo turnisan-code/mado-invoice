@@ -21,7 +21,7 @@ export type CashAsk = { key: string } & (
 /**
  * Every end the server knows for certain comes as one of these, with HTTP 200; no answer at all is the
  * phone's to look up. `item`: the receipt as the list would show it now, so that the page needs no other
- * request to be right; null once it is not there any more.
+ * request to be right; null once it is not there any more, or could not be read.
  */
 export type CashAnswer = { item: InboxPhoto | null } & (
   | { status: 'booked'; notes: string[] }

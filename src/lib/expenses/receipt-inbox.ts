@@ -1,29 +1,27 @@
-// „Belege“ (Job 2): the card receipts photographed on the phone that wait in the inbox for their debit
-// (isCardPhoto; every other file there is „Belege ablegen“'s) — listed with what was read of them and
-// what the owner entered, read, and matched against the statement's debits. Nothing here writes to a
-// line, and Bookamat is not asked: attached they are by the drop route, one by one (receipt-drop.ts
-// `card`).
+// „Belege“ (Job 2): the receipts photographed on the phone that wait in the inbox for their debit, or to be
+// booked as paid in cash (isCardPhoto; every other file there is „Belege ablegen“'s) — listed with what was
+// read of them and what the owner entered, read, and matched against the statement's debits; and those paid
+// in cash that are booked or being booked (cash-rows.ts). Nothing here writes to a line, and Bookamat is not
+// asked: attached they are by the drop route, one by one (receipt-drop.ts `card`), booked by cash-book.ts.
 //
 // Server only: the routes pass the bucket and the reader (deps); tests pass stand-ins. The words that
 // say how a receipt was paid stay on the server (inboxForPage), as they do of a line's Beleg.
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BookingRule, ReceiptEntry } from '@/types'
-import { BookamatError } from '@/lib/bookamat'
+import { BookamatError, type BookamatCredentials } from '@/lib/bookamat'
 import { viennaDate, cardDay, cardMoment, realIso } from './booking-dates'
 import { inboxName, isCardPhoto, withSidecars } from './drop-match'
 import { keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
 import { matchPhotos, maybeAnothers, paidBy, type MatchAnswer } from './photo-match'
-import { entryOf, noDebitYet, receiptFigures, type AccountChip, type InboxPhoto } from './receipt-data'
+import { entryOf, noDebitYet, receiptFigures, type AccountChip, type CashState, type InboxPhoto } from './receipt-data'
 import { cardDebits, dropCandidates, type DropDeps } from './receipt-drop'
 import { shaKey } from './receipt-match'
 import { photoNotTried } from './receipt-state'
 import { claimHolder, readHandFile, ReceiptError } from './receipts'
 import { bookingOf, cashListed, cashOfAll, cashStateOf, cashTitle, cashWith, type CashRow } from './cash-rows'
 import { sweepCash } from './cash-book'
-import type { CashState } from './receipt-data'
 import { UNCONFIRMED_MS } from './post-booking'
-import type { BookamatCredentials } from '@/lib/bookamat'
 import { ENTRY_TEXT } from './receipt-entry'
 import { generateTitle, suggestReceiptRules } from './rule-match'
 import { normName } from './rule-accounts'

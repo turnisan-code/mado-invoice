@@ -3,23 +3,24 @@
 // debit once one is (lines.ts) — and always asked: never put away, never booked over it.
 //
 // Pure and client-safe.
-import type { PhotoRead, ReceiptEntry } from '@/types'
 import type { EasybankTransaction } from './types'
 import { cardDay, cardForeignAmount, payDay } from './booking-dates'
 import { cents } from './money'
 import { isMealAccount } from './receipt-data'
-import type { ReceiptRead } from './receipt-match'
+import type { CashRow } from './cash-rows'
 
 type Foreign = { amount: number; currency: string } | null
-export type CashSide = { paidOn: string; total: number; bill: number | null; tips: boolean; foreign: Foreign }
+type CashSide = { paidOn: string; total: number; bill: number | null; tips: boolean; foreign: Foreign }
 
 const near = (a: number, b: number) => Math.abs(cents(a) - cents(b)) <= 2
 const dayNo = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000
 
-export function cashSide(r: { paid_on: string; total: number; entry: ReceiptEntry | null; read: ReceiptRead | null; photo: PhotoRead | null }): CashSide {
+export function cashSide(r: Pick<CashRow, 'paid_on' | 'total' | 'read' | 'data'>): CashSide {
+  const { read, photo } = r.read ?? {}
+  const entry = r.data?.entry
   return {
-    paidOn: r.paid_on, total: Number(r.total), bill: r.entry?.bill ?? null, tips: !!r.photo?.is_restaurant || isMealAccount(r.entry?.account),
-    foreign: r.read?.foreign_total != null && r.read.currency ? { amount: r.read.foreign_total, currency: r.read.currency.trim().toUpperCase() } : null,
+    paidOn: r.paid_on, total: Number(r.total), bill: entry?.bill ?? null, tips: !!photo?.is_restaurant || isMealAccount(entry?.account),
+    foreign: read?.foreign_total != null && read.currency ? { amount: read.foreign_total, currency: read.currency.trim().toUpperCase() } : null,
   }
 }
 

@@ -258,6 +258,12 @@ describe('the other questions and ends', () => {
     const end = await d.tap(path, d.form(path, anna))
     assert.deepEqual([end.status, w.bookings[0]?.amounts[0].bankaccount.name, w.mem.t.settings[0].bookamat_cash_account_id], ['booked', 'Barzahlung', null])
   })
+  test('… or one Bookamat doesn’t have: said without the name of another, and nothing booked', async () => {
+    const w = world({ settings: { bookamat_cash_account_id: 99 } }), d = phone(w), { path } = fresh(w)
+    await d.list()
+    const end = await d.tap(path, d.form(path, anna))
+    assert.deepEqual([reads(end), w.bookings.length], ['Die gewählte Kassa fehlt in Bookamat 2026 — in den Einstellungen neu wählen', 0])
+  })
   const byHand = (w: World, id: number, amount: string) => w.bookings.push({ id, title: 'Musterwirt', date: '2026-12-20', files: 0, amounts: [{ group: '2', amount, tax_percent: '10.00', bankaccount: { id: 44, name: 'Barzahlung' } }] })
   test('booked by hand before: „this one“ records it and books nothing', async () => {
     const w = world(), d = phone(w), { path } = fresh(w)
@@ -279,7 +285,8 @@ describe('the other questions and ends', () => {
     w.bookings[0].amounts[0].amount = '4.00'
     const end = await d.tap(path, d.form(path), { is: '7001' })
     assert.deepEqual([end.status === 'booked', w.bookings.length], [false, 1], JSON.stringify(end))
-    console.log('    said:', reads(end))
+    // The booking is still there, and Mado doesn't ask about 4 € again: the next tap would book beside it
+    assert.equal(reads(end), 'Diese Buchung steht so nicht mehr in Bookamat — dort nachsehen, dann nochmals tippen')
   })
   test('… or „Keine davon“: booked', async () => {
     const w = world(), d = phone(w), { path } = fresh(w)

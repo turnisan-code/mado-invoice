@@ -1,6 +1,6 @@
 'use client'
 
-// The card receipts on the phone's dashboard, the part that is there at once: the two buttons and the
+// The receipts on the phone's dashboard, the part that is there at once: the two buttons and the
 // link to „Belege“. The rest (DashboardReceipts.tsx: form, upload, numbers) is loaded once the page
 // stands, and only where these are shown: a desktop never asks for it.
 //

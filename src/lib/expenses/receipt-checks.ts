@@ -48,7 +48,7 @@ export function receiptChecks(a: {
     const car = carVerdict(s, lists, facts, false)
     // A rental the owner named, booked without Vorsteuer already: the note would only repeat it
     if (car?.note && !(rental && !car.wrong)) notes.push(car.note)
-    const asset = byRule ? null : assetVerdict(s, lists, facts)
+    const asset = byRule ? null : assetVerdict(s, lists, facts, false)
     if (asset?.note) notes.push(asset.note)
   }
   if (row.vendor) notes.push(...ruleFactNotes(row.vendor, lists, facts))

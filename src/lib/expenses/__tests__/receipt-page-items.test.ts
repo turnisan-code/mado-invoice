@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { inForm, isChanged, isKept, pageItems, stored } from '@/components/receipts/page-items'
 import type { LocalPhoto, NotSaved } from '@/components/receipts/saves'
-import type { InboxPhoto } from '../receipt-data'
+import { neverRead, type InboxPhoto } from '../receipt-data'
 import type { EntryBody } from '../receipt-form'
 
 const entry = (guest: string, confirmed: boolean): EntryBody => ({
@@ -69,6 +69,13 @@ describe('a photo or an entry stored on the phone', () => {
   test('beside it a change that only „Passt“ sends: both are said', () => {
     assert.deepEqual(said({ unsent: CHANGE, sending: PASST, failed: 'offline' }), ['stored', 'stored', true])
     assert.deepEqual(said({ unsent: CHANGE }), [null, null, true])
+  })
+})
+
+describe('a photo never read', () => {
+  test('is read on the next visit; one booked as paid in cash, or perhaps so, no more', () => {
+    const p = (cash?: InboxPhoto['cash']): InboxPhoto => ({ path: 'inbox/a', name: 'foto-karte.jpg', added: null, sha256: null, read: null, photo: null, unread: null, data: null, chips: [], ...(cash ? { cash } : {}) })
+    assert.deepEqual([p(), p({ state: 'booked' }), p({ state: 'running' }), p({ state: 'unclear' })].map(neverRead), [true, false, false, false])
   })
 })
 

@@ -531,7 +531,7 @@ export interface PhotoRead {
   vat_lines: { label: string; vat_percent: number; amount_gross: number }[]
   vat_unread: boolean            // a line's rate or amount was not readable: `vat_lines` lacks it
 }
-// What the owner entered for a card receipt on the phone (Job 2), before its debit is on the
+// What the owner entered for a receipt on the phone (Job 2), before its debit is on the
 // statement (lib/expenses/receipt-data.ts). Amounts in `currency`. null: not entered — the reading
 // counts then, unless the amounts were seen
 export interface ReceiptEntry {

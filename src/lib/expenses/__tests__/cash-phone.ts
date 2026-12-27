@@ -92,9 +92,9 @@ export function phone(w: World, o: { now?: number; name?: string; about?: () => 
       return server
     },
     item: (path: string) => pageItems(server, saves.view(), () => null, saves.dropped).list.find(i => i.path === path)?.item ?? null,
-    /** The page's sections: which this receipt is in, and what its row says. */
     /** Where /api/receipts/photo sends the picture's request. */
     photo: async (path: string) => { const res = await photoRoute(new NextRequest(`http://mado.test/api/receipts/photo?path=${encodeURIComponent(path)}`)); return res.status === 303 ? res.headers.get('location') : res.status },
+    /** The page's sections: which this receipt is in, and what its row says. */
     row(path: string) {
       const g = groupReceipts(pageItems(server, saves.view(), () => null, saves.dropped).list, null, null, true)
       for (const s of ['check', 'waiting', 'booked'] as const) { const r = g[s].find(x => x.path === path); if (r) return `${s} ${r.cash}` }

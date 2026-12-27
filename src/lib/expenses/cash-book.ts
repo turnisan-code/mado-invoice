@@ -1,12 +1,12 @@
 // A receipt paid in cash, booked in Bookamat with one tap on the phone („Belege“). Until then it is a
 // photo in the inbox like any other, with what was read of it and what the owner entered beside it. The
 // row in cash_receipts is made when the booking begins, since the claim and the journal need a place that
-// is written in one step, and goes again when nothing was booked: a row is a booking, one on its way,
-// or one nobody can tell yet. Its photo is copied to cash/<id>.jpg before anything is sent, so that a
-// booking never stands without it, and leaves the inbox only once the booking is recorded.
+// is written in one step, and goes again when nothing was booked: a row is a booking, one on its way, or
+// one whose outcome nobody knows yet. Its photo is copied to cash/<id>.jpg before anything is sent, so
+// that a booking never stands without it, and leaves the inbox only once the booking is recorded.
 //
 // How a request ended is read from the row, not from what was thrown: with a journal left it is
-// „unclear“, and only a look in Bookamat settles it.
+// „unclear“, and a look in Bookamat settles it, or the next list where the booking's number is known.
 //
 // Server only: the route passes the bucket (deps); tests pass stand-ins.
 import { createHash, randomUUID } from 'node:crypto'
@@ -18,10 +18,10 @@ import { deDate, viennaDate } from './booking-dates'
 import type { LineSettings } from './book'
 import { cashBooking } from './cash-booking'
 import type { BookamatAccounts } from './types'
-import { cashHit, cashSide, sameBill, type CashSide } from './cash-match'
+import { cashHit, cashSide, sameBill } from './cash-match'
 import type { CashAsk, CashRequest } from './cash-receipt'
-import { bookingOf, cashPaidIn, cashPhoto, cashStateOf, cashTitle, cashWith, CASH_COLUMNS, entryOfCash, noCashTable, type CashRow } from './cash-rows'
-import { CARD_LAG_DAYS, assignDuplicates } from './duplicates'
+import { bookingOf, cashPaidIn, cashPhoto, cashStateOf, cashTitle, cashWith, CASH_COLUMNS, noCashTable, type CashRow } from './cash-rows'
+import { addDays, CARD_LAG_DAYS, assignDuplicates } from './duplicates'
 import { withSidecars } from './drop-match'
 import { keptData, sidecarOf, type InboxStorage, type Sidecar } from './inbox-files'
 import { readBookingsInWindow, readRecorded } from './lines'
@@ -30,7 +30,7 @@ import { setExpenseOwner, expenseOwnerOf } from './owner'
 import { paidBy } from './photo-match'
 import {
   adoptBooking, attachLater, errorText, forgetBooking, postBooking, refuseOutsideProduction, settleAttempt, underClaim,
-  type BookableRow, type Booked, type NotBooked, type RowText,
+  type BookableRow, type Booked, type LoadReceipt, type NotBooked, type RowText,
 } from './post-booking'
 import { accountByTitle } from './rules'
 import { cardDebits, dropCandidates } from './receipt-drop'
@@ -38,7 +38,6 @@ import { entryProblems, receiptFigures } from './receipt-data'
 import { ENTRY_TEXT, EntryChanged } from './receipt-entry'
 import { shaKey } from './receipt-match'
 import { claimHolder, HAND_TEXT, ReceiptError, type HandReadDeps } from './receipts'
-import type { LoadReceipt } from './post-booking'
 
 export type CashDeps = Pick<HandReadDeps, 'load'> & { inbox: InboxStorage }
 export type CashEnd =
@@ -47,7 +46,7 @@ export type CashEnd =
 
 const KASSA = 'Barzahlung'
 const LOOK = '„In Bookamat nachsehen“ holt es nach'
-export const CASH_TEXT = {
+const CASH_TEXT = {
   inProgress: 'Dieser Beleg wird gerade gebucht',
   recordedElsewhere: id => `Buchung #${id} ist in Mado schon bei etwas anderem vermerkt — in Bookamat prüfen`,
   notRecorded: (id, why) => `In Bookamat gebucht (#${id}), hier aber nicht vermerkt (${why}) — ${LOOK}`,
@@ -70,8 +69,9 @@ const TEXT = {
   notSwitched: 'Zuerst unter Buchungsregeln das Umstellungsdatum setzen',
   beforeSwitch: (from: string) => `Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
   future: 'Das Datum liegt in der Zukunft',
-  noKassa: (name: string, year: number | string) => `Kein Konto „${name}“ in Bookamat ${year} — in den Einstellungen die Kassa wählen`,
-  isGone: 'Diese Buchung steht nicht mehr in Bookamat — nochmals tippen',
+  noKassa: (name: string | null | undefined, year: number | string) => (name
+    ? `Kein Konto „${name}“ in Bookamat ${year} — in den Einstellungen die Kassa wählen` : `Die gewählte Kassa fehlt in Bookamat ${year} — in den Einstellungen neu wählen`),
+  isGone: 'Diese Buchung steht so nicht mehr in Bookamat — dort nachsehen, dann nochmals tippen',
   ambiguous: 'In Bookamat ist nicht eindeutig, ob das gebucht ist. Dort nachsehen: Gibt es die Buchung doppelt, eine löschen — dann hier nochmals nachsehen',
 } as const
 
@@ -86,8 +86,6 @@ class CashRefusal extends Error {
   }
 }
 const refuse = (code: CashRefusal['code'], text: string) => new CashRefusal(code, text)
-const dayAfter = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
-const sideOf = (r: CashRow): CashSide => cashSide({ ...r, entry: entryOfCash(r), read: r.read?.read ?? null, photo: r.read?.photo ?? null })
 const labelOf = (r: CashRow) => `${cashTitle(r)} · ${eur(Number(r.total))}`
 
 // ─── The photo and its row ────────────────────────────────────────────────────
@@ -168,7 +166,7 @@ async function removeRow(supabase: SupabaseClient, id: string): Promise<void> {
 // ─── Settled, without a new booking ───────────────────────────────────────────
 
 /** What became of a row's booking: recorded if Bookamat has it; nothing sent, or it never arrived: the photo is free again. */
-export async function settleCash(supabase: SupabaseClient, creds: BookamatCredentials, row: CashRow, deps: CashDeps, deadline?: number): Promise<Booked | NotBooked | 'free' | 'busy'> {
+async function settleCash(supabase: SupabaseClient, creds: BookamatCredentials, row: CashRow, deps: CashDeps, deadline?: number): Promise<Booked | NotBooked | 'free' | 'busy'> {
   // Forgotten, and the row not opened again
   if (row.status === 'booked' && !bookingOf(row)) await forgetBooking(supabase, creds, bookableOf(row))
   const out = await underClaim(supabase, creds, bookableOf(row), { deadline }, async claim => {
@@ -200,14 +198,14 @@ const keyOf = (kind: string, found: readonly string[]) => found.map(x => `${kind
 const saidOf = (anyway: readonly string[]) => new Set(anyway.flatMap(k => k.split('\n')))
 
 async function askedHere(supabase: SupabaseClient, row: CashRow, said: ReadonlySet<string>, now: number): Promise<CashAsk | null> {
-  const side = sideOf(row)
+  const side = cashSide(row)
   const year = Number(row.paid_on.slice(0, 4))
   if (paidBy(row.read?.photo) === 'card' && !said.has('card_words')) return { kind: 'card_words', key: 'card_words' }
   if (year !== Number(viennaDate(new Date(now)).slice(0, 4)) && !said.has(`year:${year}`)) return { kind: 'year', key: `year:${year}`, year }
-  const debits = cardDebits(await dropCandidates(supabase, row.paid_on, now, dayAfter(row.paid_on, 32))).filter(d => cashHit(side, d.tx) && !said.has(`card_debit:${d.id}`))
+  const debits = cardDebits(await dropCandidates(supabase, row.paid_on, now, addDays(row.paid_on, 32))).filter(d => cashHit(side, d.tx) && !said.has(`card_debit:${d.id}`))
   if (debits.length) return { kind: 'card_debit', key: keyOf('card_debit', debits.map(d => d.id)), lines: debits.map(d => ({ id: d.id, label: d.label })) }
   // By its photo: a row is a new one with every tap. Two tapped at once ask about each other
-  const twin = (await cashPaidIn(supabase, row.paid_on, row.paid_on)).find(r => r.id !== row.id && cashStateOf(r, now) !== 'left' && sameBill(sideOf(r), side) && !said.has(`same_receipt:${r.sha256}`))
+  const twin = (await cashPaidIn(supabase, row.paid_on, row.paid_on)).find(r => r.id !== row.id && cashStateOf(r, now) !== 'left' && sameBill(cashSide(r), side) && !said.has(`same_receipt:${r.sha256}`))
   return twin ? { kind: 'same_receipt', key: `same_receipt:${twin.sha256}`, path: twin.path, label: labelOf(twin) } : null
 }
 
@@ -219,7 +217,7 @@ async function kassaIn(creds: BookamatCredentials, settings: LineSettings, lists
   if (here) return here
   const name = set == null ? KASSA : own ? (await readBankAccounts(creds, own, deadline)).find(b => b.id === set)?.name : null
   const { id } = accountByTitle(lists.bank_accounts, name)
-  if (!name || !id) throw refuse('no_kassa', TEXT.noKassa(name ?? KASSA, String(lists.year)))
+  if (!name || !id) throw refuse('no_kassa', TEXT.noKassa(name, String(lists.year)))
   return { id, name }
 }
 
@@ -264,8 +262,8 @@ export async function bookCash(supabase: SupabaseClient, settings: LineSettings,
     const notes = prep.notes.filter(n => !said.has(`notes:${n}`))
     if (notes.length) return { status: 'ask', ask: { kind: 'notes', key: keyOf('notes', notes), texts: notes } }
 
-    const side = sideOf(row)
-    const w = { from: entry.date, until: dayAfter(entry.date, CARD_LAG_DAYS) }
+    const side = cashSide(row)
+    const w = { from: entry.date, until: addDays(entry.date, CARD_LAG_DAYS) }
     const window = await readBookingsInWindow(creds, w, deadline)
     const recorded = await readRecorded(supabase, [year, year + 1])
     const like = window.filter(b => !recorded.onLines.has(b.id) && !recorded.onDocuments.has(b.id) && !recorded.onCash.has(b.id) && assignDuplicates([{
@@ -312,8 +310,7 @@ const not = (code: string, error: string, detail?: Record<string, unknown>): Not
 function refusal(err: unknown): Not {
   // Bookamat's own fault, answered with a page or a line of English (`body`): it is down, and refused nothing
   if (err instanceof BookamatError) return not(err.code === 'bookamat' && err.status >= 500 && err.body !== undefined ? 'network' : err.code, err.message, err.detail)
-  if (err instanceof EntryChanged) return { status: 'not', code: err.code, error: err.message, detail: { current: err.current } }
-  if (err instanceof ReceiptError || err instanceof CashRefusal) return { status: 'not', code: err.code, error: err.message }
+  if (err instanceof EntryChanged || err instanceof ReceiptError || err instanceof CashRefusal) return { status: 'not', code: err.code, error: err.message }
   console.error('[cash]', err)
   return { status: 'not', code: 'server_error', error: errorText(err) }
 }

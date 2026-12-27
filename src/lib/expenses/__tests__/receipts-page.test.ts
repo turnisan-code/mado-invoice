@@ -39,7 +39,7 @@ describe('ReceiptForm', () => {
     assert.match(code, /\{view\.rate && \(view\.rate === 'ask' \|\| state\.pick != null \|\| \(fields && rates\.length <= 1\)\) && \(/)
     assert.doesNotMatch(code, /setAsked/)
   })
-  test('„Trinkgeld“ and „Bezahlt“ in cash: with the other fields for every bill, as no debit shows a taxi’s tip later', () => {
+  test('„Trinkgeld“ and „Bezahlt“ in cash: with the other fields for every bill in euros, as no debit shows a taxi’s tip later', () => {
     assert.match(code, /const tips = view\.tips \|\| \(kind === 'cash' && fields && !foreign\)/)
     for (const f of ['tip', 'paid']) assert.ok(code.includes(`{tips && amount('${f}'`), f)
   })

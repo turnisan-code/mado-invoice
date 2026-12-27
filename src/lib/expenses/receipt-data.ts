@@ -63,6 +63,9 @@ export interface CashState {
 export const entryOf = (p: Pick<InboxPhoto, 'data' | 'sha256'>): ReceiptEntry | null =>
   p.data?.entry && (!p.sha256 || p.data.sha256 === p.sha256) ? p.data.entry : null
 
+// Still to be read. One on a line, or booked as paid in cash or perhaps so, takes no reading any more
+export const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line && !p.cash
+
 // Where a photo stands; `local`: what only this device knows of it (null: a photo not on the server yet)
 export function photoState(p: InboxPhoto | null, local?: 'uploading' | 'reading'): PhotoState {
   if (local === 'uploading' || !p) return local ?? 'uploading'
@@ -294,8 +297,8 @@ function linesOf(v: RateValues, charged: number | null, debit: number, hold: Hol
  * The line's review with what the owner prepared on the phone for its photo laid under what they set
  * at the line (`stored`), field by field: their edit, the phone, then the row's own (a Buchungsregel,
  * Claude). `prepared`: whose photo it is, and all that keeps the line from being ticked; null without
- * a confirmed entry of exactly this photo. A draft gives its title and guest only, once „So buchen“
- * took the photo's lines.
+ * a confirmed entry of exactly this photo, or a draft that says „Bar“. Any other draft gives its title and
+ * guest only, once „So buchen“ took the photo's lines.
  *
  * The phone's Steuerkonto, „Vorsteuer Inland“ and „Keine Vorsteuer“ are found by their exact titles
  * among the year's `lists`, each once, or the line says so. A rule the owner picked at the line keeps

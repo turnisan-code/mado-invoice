@@ -325,6 +325,11 @@ describe('assetVerdict — P0-5 b: asset accounts', () => {
     const r = applyVerdict(asset(), v)
     assert.equal(r.cost_account_id, GWG.id)
     assert.equal(r.certainty, 'niedrig')
+    // Nothing switches it (a receipt from the phone): the note asks for that account, and says of none that it is there
+    assert.deepEqual(assetVerdict(asset(), lists, { amount: 381.9 }, false), {
+      kind: 'asset', wrong: true,
+      note: '⚠ „Betriebs- und Geschäftsausstattung“ ist ein Anlagenkonto (bookamat setzt dort nichts sofort ab) — Anschaffungskosten 318,25 €, bis 1.000 € sofort absetzbar: „Geringwertige WG (Betriebsausgabe)“ wählen. Verbrauchsmaterial oder Abo? Dann ein anderes Steuerkonto.',
+    })
   })
   test('the limit: 1.200,00 € gross at 20 % (1.000,00 €) is GWG; 1.200,01 € is an Anlage (A4, account kept, not wrong)', () => {
     assert.equal(assetVerdict(asset(), lists, { amount: 1200 })?.note, A1('Betriebs- und Geschäftsausstattung', '1.000,00 €'))
@@ -657,6 +662,9 @@ describe('carVerdict — decisions H2: the owner’s own car runs on Kilometerge
       note: `${KR1} Steuerkonto „Betriebs- und Geschäftsausstattung“ → „Reisekosten (Fahrtkosten)“.`,
       patch: { cost_account_id: REISE.id, purchasetax_account_id: KEINE_VST.id, tax_percent: 0 },
     })
+    // Nothing switches it (a receipt from the phone): asked for
+    assert.equal(carVerdict(s({ cost_account_id: BGA.id, title: 'Europcar', category: 'Hardware' }), lists, at('EUROPCAR WIEN'), false)?.note,
+      `${KR1} Steuerkonto „Reisekosten (Fahrtkosten)“ wählen.`)
     const odd = { id: 9003, name: 'Mobilität', purchasetaxaccounts: link(VST_INLAND) }
     assert.equal(carVerdict(s({ cost_account_id: odd.id }), withCost(odd), at('SHARE NOW'))?.patch?.cost_account_id, REISE.id)
     // No Steuerkonto, or an id bookamat lacks: only where it goes is named (IMPORT-3)

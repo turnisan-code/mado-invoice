@@ -6,7 +6,7 @@
 //
 // Pure and client-safe.
 import { CANT_TAKE, type MatchAnswer, type OpenWhy } from './photo-match'
-import { type CashState, entryOf, noDebitYet, photoState, type InboxPhoto, type PhotoState } from './receipt-data'
+import { type CashState, entryOf, neverRead, noDebitYet, photoState, type InboxPhoto, type PhotoState } from './receipt-data'
 
 export interface ListItem {
   path: string
@@ -47,7 +47,7 @@ export function groupReceipts(list: readonly ListItem[], match: MatchAnswer | nu
 
   const row = (l: ListItem): ListRow => {
     const { item, local } = l
-    const never = !!item && !item.read && !item.photo && !item.unread && !item.load_failed
+    const never = !!item && neverRead(item)
     const state = photoState(item, local === 'uploading' ? 'uploading' : local === 'reading' || (never && reader && local !== 'failed') ? 'reading' : undefined)
     const cash: CashPlace | null = item?.cash ? placeOf(item.cash) : l.cash ? 'open' : null
     // What was said of it as a card receipt no longer counts

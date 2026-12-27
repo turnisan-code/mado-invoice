@@ -40,8 +40,8 @@ const shop = (o: Partial<ReceiptEntry> = {}) => lunch({ merchant: 'Musterpapier'
 const shopPhoto = (p: Partial<PhotoRead> = {}, o: Partial<BankLineHandRead> = {}) => lunchPhoto({ merchant: 'Musterpapier', is_restaurant: false, bill: 60, vat_lines: [{ label: '', vat_percent: 20, amount_gross: 60 }], ...p }, o)
 const read = lunchPhoto().read!
 
-const said = (e: ReceiptEntry, photo: BankLineHandRead, kassa = 44): string[] => {
-  const r = cashBooking(e, photo, LISTS, kassa)
+const said = (e: ReceiptEntry, photo: BankLineHandRead, kassa = 44, lists = LISTS): string[] => {
+  const r = cashBooking(e, photo, lists, kassa)
   if ('refused' in r) return [`not booked: ${r.refused}`]
   const p = r.payload
   assert.deepEqual([p.date, p.date_invoice, p.date_delivery ?? null, r.year], ['2026-12-03', '2026-12-03', null, 2026])
@@ -65,7 +65,9 @@ const CASES: [name: string, entry: ReceiptEntry, photo: BankLineHandRead, booked
   ['… or with a title of the owner’s own instead', lunch({ with: '', title: 'Kaffee mit Anna' }), lunchPhoto(), ['Kaffee mit Anna · AT · 44', ...MEAL]],
   ['… with a quarter as tip, as if „Bezahlt“ were the banknote handed over: asked', lunch({ tip: 10, paid: 50 }), lunchPhoto(),
     ['Besprechungskosten - Anna Muster – Dezember 2026 · AT · 50', ...MEAL.slice(0, 2), '11/23 10.00 at 0.00, BA 50.00/100.00', 'asked: 10,00 € Trinkgeld bei 40,00 € Rechnung? „Bezahlt“ heißt: Rückgeld schon abgezogen']],
-  ['… with a fifth, or a coffee rounded up: not', lunch({ tip: 8, paid: 48 }), lunchPhoto(), ['Besprechungskosten - Anna Muster – Dezember 2026 · AT · 48', ...MEAL.slice(0, 2), '11/23 8.00 at 0.00, BA 50.00/100.00']],
+  ['… with a fifth: not', lunch({ tip: 8, paid: 48 }), lunchPhoto(), ['Besprechungskosten - Anna Muster – Dezember 2026 · AT · 48', ...MEAL.slice(0, 2), '11/23 8.00 at 0.00, BA 50.00/100.00']],
+  ['… nor for a coffee rounded up', lunch({ bill: 3.2, tip: 0.8, paid: 4, rates: all(20, 3.2) }), lunchPhoto({ bill: 3.2, vat_lines: [{ label: '', vat_percent: 20, amount_gross: 3.2 }] }),
+    ['Besprechungskosten - Anna Muster – Dezember 2026 · AT · 4', '11/21 3.20 at 20.00, BA 50.00/100.00', '11/23 0.80 at 0.00, BA 50.00/100.00']],
   ['a shop', shop(), shopPhoto(), [PAPER, FULL]],
   ['… at two rates', shop({ bill: 30, rates: [...all(20, 20), ...all(10, 10)] }), shopPhoto({ bill: 30 }), ['Musterpapier – Dezember 2026 · AT · 30', '14/21 20.00 at 20.00, BA 100.00/100.00', '14/21 10.00 at 10.00, BA 100.00/100.00']],
   ['… without a rate', shop({ rates: null }), shopPhoto(), MISSING],
@@ -93,6 +95,16 @@ test('something for the Anlagenverzeichnis: asked, with what is wrong about it',
   const [head, line, ask] = said(shop({ bill: 1200, rates: all(20, 1200), account: 'Betriebs- und Geschäftsausstattung' }), shopPhoto({ bill: 1200 }))
   assert.deepEqual([head, line], ['Musterpapier – Dezember 2026 · AT · 1200', '18/21 1200.00 at 20.00, BA 0.00/100.00'])
   assert.match(ask, /^asked: ⚠ „Betriebs- und Geschäftsausstattung“ ist ein Anlagenkonto/)
+})
+test('a Steuerkonto the statement’s checks would change: the note asks for the other one, and it is booked on the one chosen', () => {
+  const lists = { ...LISTS, cost_accounts: [...LISTS.cost_accounts, cost(19, 'Geringwertige WG (Betriebsausgabe)'), cost(20, 'Kilometergelder', { purchasetaxaccounts: [KEINE] })] } as BookamatAccounts
+  assert.deepEqual(said(shop({ bill: 240, rates: all(20, 240), account: 'Betriebs- und Geschäftsausstattung' }), shopPhoto({ bill: 240 }), 44, lists), [
+    'Musterpapier – Dezember 2026 · AT · 240', '18/21 240.00 at 20.00, BA 0.00/100.00',
+    'asked: ⚠ „Betriebs- und Geschäftsausstattung“ ist ein Anlagenkonto (bookamat setzt dort nichts sofort ab) — Anschaffungskosten 200,00 €, bis 1.000 € sofort absetzbar: „Geringwertige WG (Betriebsausgabe)“ wählen. Verbrauchsmaterial oder Abo? Dann ein anderes Steuerkonto.',
+  ])
+  const [, line, ask] = said(shop({ rental: true, rates: null, account: 'Kilometergelder' }), shopPhoto({ car_cost: 'rental' }), 44, lists)
+  assert.match(line, /^20\/23 60\.00 at 0\.00/)
+  assert.match(ask, / Steuerkonto „Reisekosten \(Fahrtkosten\)“ wählen\.$/)
 })
 test('an account for the cash Bookamat doesn’t have: not booked', () => {
   assert.deepEqual([said(shop(), shopPhoto(), 99), said(shop(), shopPhoto(), 0)], [['not booked: Zahlungsmittelkonto #99 gibt es in 2026 nicht — neu wählen'], ['not booked: Zahlungsmittelkonto fehlt']])

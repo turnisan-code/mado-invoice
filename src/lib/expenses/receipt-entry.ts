@@ -1,4 +1,4 @@
-// What the owner enters for a card receipt on the phone (Job 2, „Belege“), saved with its photo: beside
+// What the owner enters for a receipt on the phone (Job 2, „Belege“), saved with its photo: beside
 // it in the inbox (`<path>.data.json`), and on the statement line once one has the photo
 // (receipt_search.hand.data). The photo can move while the entry is on its way — attached to its
 // line, taken off it again, also from another device —, and the storage has no lock. So nothing is

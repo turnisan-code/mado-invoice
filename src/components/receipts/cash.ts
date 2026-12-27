@@ -60,7 +60,8 @@ export function createCash(d: CashDeps) {
       path: name, at: saved.at, anyway: before?.at === saved.at ? before.keys : [],
       ...(tap.is ? { is: tap.is } : {}),
     })
-    // Used up, unless Mado asks on: a booking deleted in Bookamat and forgotten here is asked about anew
+    // Used up, unless Mado asks on or says it is not booked: a booking deleted in Bookamat and forgotten here
+    // is asked about anew
     if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(name)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }

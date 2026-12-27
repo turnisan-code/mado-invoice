@@ -1,4 +1,4 @@
-// What the phone's dashboard says of the card receipts, in one line each: how many need the owner and how
+// What the phone's dashboard says of the receipts, in one line each: how many need the owner and how
 // many wait for the statement, as „Belege“ lists them, and what this phone still has to bring up. Pure.
 import type { MatchAnswer } from '@/lib/expenses/photo-match'
 import type { groupReceipts } from '@/lib/expenses/receipt-list'

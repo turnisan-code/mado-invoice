@@ -244,6 +244,7 @@ describe('nothing books by itself', () => {
   })
   test('while another request books one, the list is asked for again after every answer, also when it did not come', () => {
     const hook = read('useReceipts.tsx')
+    assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\)/)
     assert.match(hook, /if \(!elsewhere \|\| signedOut\) return\s+const timer = setTimeout\(\(\) => void load\(\), RUNNING_MS\)\s+return \(\) => clearTimeout\(timer\)\s+\}, \[elsewhere, signedOut, drawn, load\]\)/)
     // Counted where it failed as well as where it came
     assert.equal(hook.split('const load = useCallback')[1].split('}, [readAll, draw])')[0].split('draw()').length - 1, 2)
@@ -260,5 +261,36 @@ describe('nothing books by itself', () => {
     assert.match(hook, /if \(!is\) till\.agree\(now\)/)
     assert.match(hook, /said\(end\.item\?\.cash \? reason : t\(end\.code === 'bookamat' \? 'receipts\.cash\.notThere' : 'receipts\.cash\.not', \{ reason \}\)\)/)
     assert.equal(hook.split("'receipts.cash.not'").length, 2)
+  })
+  test('no answer came: list and form say so, with the form opened again too, until a list asked for after it is there', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(read('ReceiptsPage.tsx'), /r\.cash === 'open' && till\.lost\(r\.path\) \? 'unclear' : r\.cash/)
+    assert.match(read('ReceiptSheet.tsx'), /view\.is === 'no_answer' \? 'unclear' : /)
+    assert.match(hook, /cash: cashView\(till\.running\(now\), item, till\.lost\(now\) \? \{ \.\.\.note, lost: true \} : note, /)
+    assert.equal(hook.match(/const known = till\.asking\(\)\s+const \w+ = await listInbox\(\)/g)?.length, 2)
+    assert.match(hook, /setData\(out\)\s+known\(\)/)
+    assert.match(hook, /if \(!isFailed\(list\)\) known\(\)/)
+    // Whole: the page has none yet where its first one failed, and the form came back without a word
+    assert.match(hook, /setFailed\(null\)\s+setData\(list\)/)
+  })
+  test('not booked: said with the form closed too, „gesichert“ only where it is, and no more once the other device has booked it', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(hook, /photos\.find\(path\)\?\.safe \? 'receipts\.cash\.notNet' : 'receipts\.cash\.notKept'/)
+    assert.match(hook, /else if \(here\(\)\) ended\(path, entry, end\.saved\)\s+else \{\s+said\(t\(end\.saved === 'booked' \|\| end\.saved === 'busy' \? `receipts\.notSaved\.\$\{end\.saved\}` : 'receipts\.cash\.state\.open'\)\)/)
+    assert.match(hook, /said: note\?\.free && item\?\.cash \? null : /)
+    assert.match(hook, /setNote\(\{ said: text, free \}\)/)
+  })
+  test('each button does what it says: „Ja, mit Karte“, „Derselbe“ and „Zurück“ book nothing, and a booking tapped goes with its number', () => {
+    const view = read('ReceiptCash.tsx')
+    assert.match(view, /yes\(t\('receipts\.cash\.yes\.card'\), onCard\)\}\{no\(t\('receipts\.cash\.no\.card'\), \(\) => onAnswer\(\)\)\}/)
+    assert.match(view, /yes\(t\('receipts\.cash\.yes\.same'\), onDiscard\)\}\{no\(t\('receipts\.cash\.no\.same'\), \(\) => onAnswer\(\)\)\}/)
+    assert.match(view, /onClick=\{\(\) => onAnswer\(b\.id\)\}>\{b\.label\}/)
+    assert.match(read('useReceipts.tsx'), /onAnswer: answer, onCard: paidByCard, onBack: \(\) => setNote\(null\),/)
+  })
+  test('„Ja, mit Karte“ takes „Bar“ away before it saves, „Meine nehmen“ sends nothing, and what Bookamat changed is shown', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(hook, /const form = payBy\(sheet\.form, false\)[^}]+\}\)\s+void save\(toEntry\(form, true\), form\.baseAt\)/)
+    assert.match(hook, /if \(mine && conflict\.mine\.cash\) return setSheet\(/)
+    assert.match(hook, /if \(end\.item\?\.cash\?\.photo === false \|\| end\.notes\.length\) setNote\(\{ notes: end\.notes \}\)\s+else close\(\)/)
   })
 })

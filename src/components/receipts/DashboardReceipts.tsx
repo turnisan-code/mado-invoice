@@ -1,6 +1,6 @@
 'use client'
 
-// The card receipts on the phone's dashboard, loaded by DashboardCamera.tsx: a photo just taken opens as
+// The receipts on the phone's dashboard, loaded by DashboardCamera.tsx: a photo just taken opens as
 // its form right here, what this phone still has goes up, and one line says how many receipts need the
 // owner. Nothing is attached here: „Belege“ and „Kontoauszug“ do that. The match is asked for only to
 // count as „Belege“ would.

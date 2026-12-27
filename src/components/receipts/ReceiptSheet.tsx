@@ -1,9 +1,9 @@
 'use client'
 
-// One receipt under „Belege“ (Job 2), over the whole screen of a phone: its form, what the match says
-// of it („Zeile wählen“), the photo, and the two questions it can ask — „Verwerfen“, and which of two
-// entries counts when another device changed it. A Dialog of its own and no route: without network
-// another route would be an error page. What happens is the page's (useReceipts.tsx).
+// One receipt under „Belege“ (Job 2), over the whole screen of a phone: its form, or what became of „Bar“
+// (ReceiptCash.tsx), what the match says of it („Zeile wählen“), the photo, and two questions of its own —
+// „Verwerfen“, and which of two entries counts when another device changed it. A Dialog of its own and no
+// route: without network another route would be an error page. What happens is the page's (useReceipts.tsx).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { ChevronLeft, ImageIcon, Loader2, RotateCcw } from 'lucide-react'

@@ -104,6 +104,10 @@ describe('„44,00 € bar buchen“', () => {
     const again = startForm(taxi(stored(putAway(s, null).send!)), T)
     for (const at of [s, again]) assert.deepEqual([view(at, taxi()).tips, chargedIn(at), chargedIn(edit(at, 'tip', 2))], [true, 18.4, 20.4])
   })
+  test('… and one over a quarter, which is only offered, shows where to take it', () => {
+    const taxi = item({ merchant: 'Taxi Muster', is_restaurant: false, bill: 18.4, tip: 6, vat_lines: [line(10, 18.4)] })
+    assert.deepEqual([bar(taxi).tipOffer, view(bar(taxi), taxi).tips], [6, true])
+  })
   test('nobody asks later: a guest or a title of its own, a Steuerkonto, a merchant', () => {
     assert.deepEqual(view(bar(item()), item()).problems, ['with'])
     assert.equal(view(edit(bar(item()), 'title', 'Arbeitsessen Projekt Muster'), item()).canConfirm, true)
