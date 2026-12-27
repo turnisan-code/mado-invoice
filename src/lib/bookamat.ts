@@ -180,15 +180,12 @@ export async function bookamatFetch<T = unknown>(
 export type BookamatAccount = { id: number; title: string }
 export type BookamatAccounts = { bankAccounts: BookamatAccount[]; costAccounts: BookamatAccount[]; vatAccounts: BookamatAccount[] }
 
-function toAccounts(data: unknown): BookamatAccount[] {
-  let arr: unknown[] = []
-  if (Array.isArray(data)) arr = data
-  else if (data && typeof data === 'object') {
-    const d = data as Record<string, unknown>
-    const list = d.results ?? d.objects ?? d.data ?? Object.values(d).find(Array.isArray)
-    if (Array.isArray(list)) arr = list
-  }
-  return arr.flatMap(item => {
+// Null for an answer that holds no list (a page of HTML with status 200): that isn't „no accounts“
+function toAccounts(data: unknown): BookamatAccount[] | null {
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
+  const list: unknown = Array.isArray(data) ? data : d.results ?? d.objects ?? d.data ?? Object.values(d).find(Array.isArray)
+  if (!Array.isArray(list)) return null
+  return list.flatMap((item: unknown) => {
     if (!item || typeof item !== 'object') return []
     const o = item as Record<string, unknown>
     const id = Number(o.id ?? o.pk ?? 0)
@@ -203,7 +200,9 @@ async function fetchList(creds: BookamatCredentials, year: number, path: string,
   let next: string | null = path
   for (let page = 0; next && page < 20; page++) {
     const data: unknown = await bookamatFetch(creds, year, next, { deadline })
-    out.push(...toAccounts(data))
+    const accounts = toAccounts(data)
+    if (!accounts) throw new BookamatError('bookamat', `Bookamat ${year} hat keine Liste von Konten geliefert`)
+    out.push(...accounts)
     const link = data && typeof data === 'object' && !Array.isArray(data) ? (data as { next?: unknown }).next : null
     // Only a page of the same list is followed (Bookamat may hand it out as http://).
     const url = typeof link === 'string' ? link.replace(/^http:\/\//, 'https://') : ''

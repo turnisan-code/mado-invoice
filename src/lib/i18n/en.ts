@@ -3383,6 +3383,7 @@ export const en = {
         keyPlaceholder: 'From Mein Account → API',
         removeSavedKey: 'Remove saved key',
         loadAccounts: 'Load accounts',
+        notInYear: 'Not found in {year} — please choose again',
         bankAccount: 'Bank account (receives payments)',
         cashAccount: 'Cash account (Kassa)',
         cashAccountHint: 'Payments recorded as cash and receipts you paid in cash are booked here instead of the bank account. None chosen: cash receipts go to “Barzahlung”, and payments recorded as cash are not sent.',

@@ -6,6 +6,7 @@ import {
 } from '@/lib/bookamat'
 import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import { bookamatWritesAllowed } from '@/lib/deployment'
+import { isBookamatConfigured } from '@/lib/public-settings'
 import { today } from '@/lib/utils/document'
 
 // Settings → Bookamat → Test connection: the stored credentials reach Bookamat and every
@@ -37,6 +38,12 @@ export async function POST() {
   const year = settings.bookamat_accounts_year ?? now
   try {
     const accounts = await fetchBookamatAccounts(credentialsOf(settings), year, deadline)
+    // The key is right, but without a bank and an income account no invoice is booked
+    if (!isBookamatConfigured(settings)) {
+      const payload = { error: 'Bookamat is not fully configured', code: 'not_configured' as const }
+      await recordBookamatError(supabase, settings.id, null, bookamatErrorMessage(t, payload))
+      return NextResponse.json(payload, { status: 400 })
+    }
     const checks: [string, number | null, AccountKind][] = [
       ['bank', settings.bookamat_bank_account_id, 'bankAccounts'],
       ['cash', settings.bookamat_cash_account_id, 'bankAccounts'],

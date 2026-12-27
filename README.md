@@ -869,10 +869,12 @@ with its Retry-After and any rate-limit headers).
 Each year's books have their own accounts with their own ids. Settings keep the chosen ids with the
 year they are of (`bookamat_accounts_year`), and a booking of another year goes to the accounts of the
 same title there, so nothing has to be chosen again in January. Loaded again in a new year („Konten
-laden“), each picker holds the account of the same title in that year, and is empty where there is
-none; while the old year's lists can't be read nothing is loaded, and what is chosen stays. „Verbindung
-testen“ looks for each account in the year it is of and, once that is over, in this one: it names the
-year all were found in, or what is missing.
+laden“), each picker holds the account of the same title in that year; where there is none it is empty
+and says so („In 2027 nicht gefunden …“). While the old year's lists can't be read nothing is loaded,
+and what is chosen stays. „Verbindung testen“ looks for each account in the year it is of and, once
+that is over, in this one: it names the year all were found in, or what is missing — also a bank or an
+income account that isn't chosen, because without them no invoice is booked and the statement page lists
+nothing to book.
 
 Create the new year in Bookamat before its first booking. Until then nothing dated in it is booked: the
 statement page and Claude's list say „Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug

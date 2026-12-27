@@ -396,6 +396,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     bankAccounts: { id: number; title: string }[]
     costAccounts: { id: number; title: string }[]
     vatAccounts:  { id: number; title: string }[]
+    // Chosen before, and not in these lists: their places in bookamatIds
+    lost: number[]
   } | null>(null)
   const [loadingAccounts, setLoadingAccounts] = useState(false)
   const [savingBookamat, setSavingBookamat] = useState(false)
@@ -410,6 +412,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     settings?.google_last_error ? { message: settings.google_last_error, code: null, at: settings.google_last_error_at } : null)
   const [testing, setTesting] = useState<'google' | 'bookamat' | null>(null)
   const [confirmBookamatDisconnect, setConfirmBookamatDisconnect] = useState(false)
+  const bookamatIds = [bookamatBankId, bookamatCashId, bookamatCostId, bookamatVat0, bookamatVatRc, bookamatVatNonEu, bookamatVat10, bookamatVat13, bookamatVat20]
   const bookamatIdSetters = [setBookamatBankId, setBookamatCashId, setBookamatCostId, setBookamatVat0, setBookamatVatRc, setBookamatVatNonEu, setBookamatVat10, setBookamatVat13, setBookamatVat20]
   // What is saved, so Cancel in edit mode can go back to it.
   const [savedBookamat, setSavedBookamat] = useState<{ username: string; country: string; accountsYear: number | null; ids: (number | '')[] }>({
@@ -847,14 +850,20 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setLoadingAccounts(false)
     if (!res) { toast.error(t('messages.network')); return }
     if (!res.ok || !data) { toast.error(bookamatProblem(data, t('settings.integrations.bookamat.loadFailed'))); return }
-    setBookamatAccounts(data)
-    setBookamatAccountsYear(typeof data.year === 'number' ? data.year : null)
     // Chosen in another year: those of the same name in this one
-    bookamatIdSetters.forEach((set, i) => {
+    const inYear = (id: number | '', i: number) => {
       const kind = i < 2 ? 'bankAccounts' : i === 2 ? 'costAccounts' : 'vatAccounts'
-      set(id => accountIn(id, data[kind], data.same?.[kind]))
-    })
+      return accountIn(id, data[kind], data.same?.[kind])
+    }
+    setBookamatAccounts({ ...data, lost: bookamatIds.flatMap((id, i) => (id !== '' && inYear(id, i) === '' ? [i] : [])) })
+    setBookamatAccountsYear(typeof data.year === 'number' ? data.year : null)
+    bookamatIdSetters.forEach((set, i) => set(id => inYear(id, i)))
   }
+
+  // Under a picker that „Konten laden“ emptied, until an account is chosen there
+  const lostAccount = (i: number) => bookamatAccounts?.lost.includes(i) && bookamatIds[i] === '' && (
+    <p className="text-xs text-amber-700 dark:text-amber-400">{t('settings.integrations.bookamat.notInYear', { year: bookamatAccountsYear ?? '' })}</p>
+  )
 
   async function saveBookamat() {
     // A preview uses production's database: its Bookamat settings are not changed from there.
@@ -882,7 +891,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       username: bookamatUsername,
       country: bookamatCountry,
       accountsYear: bookamatAccountsYear,
-      ids: [bookamatBankId, bookamatCashId, bookamatCostId, bookamatVat0, bookamatVatRc, bookamatVatNonEu, bookamatVat10, bookamatVat13, bookamatVat20],
+      ids: bookamatIds,
     })
     if (bookamatApiKey) setBookamatKeySaved(true)
     setBookamatApiKey('')
@@ -2149,6 +2158,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.bankAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
                       </Select>
+                      {lostAccount(0)}
                     </div>
                     <div className="space-y-1.5">
                       <label className={lbl} htmlFor={`${uid}-bookamatCashId`}>{t('settings.integrations.bookamat.cashAccount')}</label>
@@ -2159,6 +2169,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         <option value="">{t('common.notUsed')}</option>
                         {bookamatAccounts.bankAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
                       </Select>
+                      {lostAccount(1)}
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('settings.integrations.bookamat.cashAccountHint')}</p>
                     </div>
                     <div className="space-y-1.5">
@@ -2170,6 +2181,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.costAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
                       </Select>
+                      {lostAccount(2)}
                     </div>
                     <div className="space-y-2">
                       <p className={lbl}>{t('settings.integrations.bookamat.vatAccounts')}</p>
@@ -2181,7 +2193,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         ['10',    10, null, bookamatVat10, setBookamatVat10],
                         ['13',    13, null, bookamatVat13, setBookamatVat13],
                         ['20',    20, null, bookamatVat20, setBookamatVat20],
-                      ] as [string, number, string | null, number | '', (v: number | '') => void][]).map(([key, rate, hint, val, setter]) => (
+                      ] as [string, number, string | null, number | '', typeof setBookamatVat0][]).map(([key, rate, hint, val, setter]) => (
                         <div key={key} className="flex items-start gap-3">
                           <span className="text-xs text-neutral-500 dark:text-neutral-400 w-7 shrink-0 text-right pt-2">{rate}%</span>
                           <div className="flex-1 min-w-0 space-y-1">
@@ -2193,6 +2205,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                               <option value="">{t('common.notUsed')}</option>
                               {bookamatAccounts.vatAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
                             </Select>
+                            {lostAccount(bookamatIdSetters.indexOf(setter))}
                             {hint && <p className="text-xs text-neutral-500 dark:text-neutral-400">{hint}</p>}
                           </div>
                         </div>

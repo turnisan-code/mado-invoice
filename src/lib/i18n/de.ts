@@ -3382,6 +3382,7 @@ export const de = {
         keyPlaceholder: 'Aus Mein Account → API',
         removeSavedKey: 'Gespeicherten Schlüssel entfernen',
         loadAccounts: 'Konten laden',
+        notInYear: 'In {year} nicht gefunden — bitte neu wählen',
         bankAccount: 'Bankkonto (empfängt Zahlungen)',
         cashAccount: 'Kassa (Barzahlungen)',
         cashAccountHint: 'Als bar erfasste Zahlungen und bar bezahlte Belege werden hier statt auf dem Bankkonto gebucht. Leer: Barbelege kommen auf „Barzahlung“, bar erfasste Zahlungen werden nicht übertragen.',
