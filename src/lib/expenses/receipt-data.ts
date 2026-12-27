@@ -47,6 +47,16 @@ export interface InboxPhoto {
   data: ReceiptData | null; chips: AccountChip[]
   load_failed?: true              // what is kept beside it can't be read right now: no form, no save
   line?: { id: string; label: string } // the statement line that has it
+  paid?: 'cash' | 'card'          // how it was paid, as the photo says it: a hint, no more
+  cash?: CashState                // what became of its booking; not there: none, and none under way
+}
+// A receipt paid in cash, once „bar buchen“ was tapped. running: being booked right now; unclear: how the
+// last attempt ended isn't known, `look_in` seconds from now Bookamat can say it
+export interface CashState {
+  state: 'running' | 'unclear' | 'booked'
+  look_in?: number
+  booking?: { id: string; date: string; amount: number; title: string }
+  photo?: boolean                 // false: the photo isn't in Bookamat yet
 }
 
 // What the owner entered for this photo (another file's entry is none of its)
@@ -96,7 +106,7 @@ const isRate = (v: unknown): boolean => {
   // A discount can be read as a rate below 0: it is no rate to book (entryProblems), but nothing to lose
   return Object.keys(o).every(k => RATE_KEYS.includes(k)) && percent(o.percent) && num(o.gross, -AMOUNT_MAX, AMOUNT_MAX) && str(o.label, LABEL_MAX)
 }
-const ENTRY: Record<keyof EntryBody, (v: unknown) => boolean> = {
+const ENTRY: Record<Exclude<keyof EntryBody, 'cash'>, (v: unknown) => boolean> = {
   confirmed: bool, amounts_seen: bool,
   merchant: orNull(v => str(v, NAME_MAX)), date: orNull(v => typeof v === 'string' && realIso(v)), currency: orNull(v => str(v, 40)),
   bill: amount, tip: amount, paid: amount,
@@ -111,10 +121,11 @@ const ENTRY: Record<keyof EntryBody, (v: unknown) => boolean> = {
  */
 export function parseReceiptEntry(v: unknown): EntryBody | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const o = v as Record<string, unknown>
-  const keys = Object.keys(ENTRY) as (keyof EntryBody)[]
+  const { cash, ...o } = v as Record<string, unknown>
+  const keys = Object.keys(ENTRY) as (keyof typeof ENTRY)[]
   if (Object.keys(o).length !== keys.length || !keys.every(k => Object.hasOwn(o, k) && ENTRY[k](o[k]))) return null
-  return Object.fromEntries(keys.map(k => [k, o[k]])) as unknown as EntryBody
+  if (cash !== undefined && cash !== true) return null
+  return { ...Object.fromEntries(keys.map(k => [k, o[k]])), ...(cash ? { cash } : {}) } as unknown as EntryBody
 }
 
 const total = (e: Pick<EntryBody, 'bill' | 'tip' | 'paid'>): number | null =>
@@ -125,9 +136,22 @@ const total = (e: Pick<EntryBody, 'bill' | 'tip' | 'paid'>): number | null =>
  * figures that don't add up (over 2 cents). Without the amounts seen, only what was entered is
  * checked: the reading fills in the rest. A receipt in another currency needs its date only (the euros
  * come from the bank); a rental car no rate (it is booked at 0 %).
+ *
+ * One paid in cash has no line to settle the rest at: it needs its euros, its Steuerkonto and what its
+ * title is made of as well — a meal's guest, else the merchant.
  */
-export function entryProblems(e: EntryBody): ('date' | 'total' | 'rate' | 'sum')[] {
-  const out: ('date' | 'total' | 'rate' | 'sum')[] = []
+export type EntryProblem = 'date' | 'total' | 'rate' | 'sum' | 'euros' | 'account' | 'with' | 'merchant'
+export function entryProblems(e: EntryBody): EntryProblem[] {
+  const out = figureProblems(e)
+  if (!e.cash || !e.amounts_seen) return out
+  if (isForeignCurrency(e.currency) && cents(e.paid ?? 0) <= 0) out.push('euros')
+  const meal = isMealAccount(e.account)
+  if (!e.account.trim()) out.push('account')
+  if (!e.title.trim() && !(meal ? e.with : e.merchant ?? '').trim()) out.push(meal ? 'with' : 'merchant')
+  return out
+}
+function figureProblems(e: EntryBody): EntryProblem[] {
+  const out: EntryProblem[] = []
   if (!e.date && e.amounts_seen) out.push('date')
   if (isForeignCurrency(e.currency)) return out
   const charged = total(e)
@@ -202,7 +226,7 @@ export function receiptFigures(
 // ─── The line ───────────────────────────────────────────────────────────────────
 
 // Why a prepared line is not ticked
-export type HoldWhy = 'unseen' | 'amount' | 'cents' | 'tip' | 'foreign' | 'card_day' | 'year' | 'account' | 'name' | 'edited' | 'photo' | 'checks'
+export type HoldWhy = 'cash' | 'unseen' | 'amount' | 'cents' | 'tip' | 'foreign' | 'card_day' | 'year' | 'account' | 'name' | 'edited' | 'photo' | 'checks'
 export interface Prepared {
   sha256: string; at: string; merchant: string; with: string
   accountFound: boolean           // the phone's Steuerkonto is the line's: Claude isn't asked for one
@@ -307,11 +331,13 @@ export function withReceiptData(
     override: { ...phone, ...Object.fromEntries(Object.entries(own).filter(([k]) => set(k) || !(k in phone))) },
     ...(lines ? { lines } : {}),
   })
-  if (!e.confirmed) return { review: stored.split_from === hand.sha256 ? withPhone() : stored, prepared: null }
+  if (!e.confirmed && !e.cash) return { review: stored.split_from === hand.sha256 ? withPhone() : stored, prepared: null }
   if (date) phone.date_invoice = date
 
   const holds: Prepared['holds'] = []
   const hold: Hold = (why, text) => { holds.push({ why, text }) }
+  // Said on one device while another gave this debit the photo: one of the two is wrong
+  if (e.cash) hold('cash', 'Am Handy steht „Bar“ — gehört der Beleg wirklich zu dieser Abbuchung?')
   const year = bookingDateOf(tx, own, 'expense').slice(0, 4)
   if (!lists) hold('account', `Konten ${year} nicht geladen`)
 

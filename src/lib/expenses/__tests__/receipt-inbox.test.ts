@@ -35,7 +35,7 @@ const rule = (o: Partial<BookingRule>): BookingRule => ({
 })
 
 describe('the list', () => {
-  test('only the phone’s photos, the oldest first, with what lies beside them; how it was paid stays on the server', async () => {
+  test('only the phone’s photos, the oldest first, with what lies beside them; of how it was paid only „card“ or „cash“, the words stay on the server', async () => {
     const s = world()
     s.w.files.set('inbox/0123456789abcdef-Rechnung.pdf', new Uint8Array([1]))
     s.w.files.set('inbox/0123456789abcdef-IMG_1.jpg', JPEG)
@@ -45,7 +45,7 @@ describe('the list', () => {
     const r = await page(s)
     assert.deepEqual([r.newest_booked_on, r.switch_from, r.reader], ['2026-11-21', FROM, true])
     assert.deepEqual(r.items, [
-      { path: P, name: 'foto-karte.jpg', added: '2026-11-19T13:30:00Z', sha256: SHA, read: READ, photo: { ...PHOTO, payment_words: null }, unread: null, data: dataOf({ entry: entry() }), chips: [] },
+      { path: P, name: 'foto-karte.jpg', added: '2026-11-19T13:30:00Z', sha256: SHA, read: READ, photo: { ...PHOTO, payment_words: null }, unread: null, data: dataOf({ entry: entry() }), chips: [], paid: 'card' },
       { path: pathOf('b'), name: 'foto-karte.jpg', added: null, sha256: null, read: null, photo: null, unread: null, data: null, chips: [] },
     ])
     // … and the match, on the server, still knows it

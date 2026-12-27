@@ -548,6 +548,9 @@ export interface ReceiptEntry {
   account: string                // the Steuerkonto's title; '': none chosen
   ba_amount: number; ba_tax: number
   rental: boolean                // „War ein Mietwagen“
+  // Paid in cash: booked from the phone, never matched with a debit. In another currency `paid` is the
+  // euros it cost, the only amount kept
+  cash?: true
 }
 // What travels with a Beleg besides its read (Job 2): the lines it was removed from, which it never
 // goes back to by itself, and what the owner entered on the phone. Beside its file in the inbox

@@ -503,6 +503,15 @@ describe('who wins: the owner at the line, the phone, the rule, Claude', () => {
     assert.deepEqual(draft, { review: { ...taken, override: { title: 'Besprechungskosten - Anna Muster – Dezember 2026' } }, prepared: null })
   })
 
+  test('„Bar“ said on one device while another gave this debit the photo: never ticked, also from a draft', () => {
+    assert.deepEqual([line({}).ready, line({}).why], [true, []])
+    for (const confirmed of [true, false]) {
+      const a = line({ entry: entry({ cash: true, confirmed }) })
+      assert.equal(a.ready, false)
+      assert.ok(a.why?.includes('cash'), String(a.why))
+    }
+  })
+
   test('nothing stored is changed: the review comes back as another object, and the same twice', () => {
     const stored: BankLineReview = Object.freeze({ override: Object.freeze({ vatin: '' }) as Record<string, string>, ack_duplicate_ids: [1] })
     const a = withReceiptData(stored, hand(entry()), row(), lists())

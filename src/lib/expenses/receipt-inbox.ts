@@ -13,7 +13,7 @@ import { BookamatError } from '@/lib/bookamat'
 import { viennaDate, cardDay, cardMoment, realIso } from './booking-dates'
 import { inboxName, isCardPhoto, withSidecars } from './drop-match'
 import { keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
-import { matchPhotos, maybeAnothers, type MatchAnswer } from './photo-match'
+import { matchPhotos, maybeAnothers, paidBy, type MatchAnswer } from './photo-match'
 import { entryOf, noDebitYet, receiptFigures, type AccountChip, type InboxPhoto } from './receipt-data'
 import { cardDebits, dropCandidates, type DropDeps } from './receipt-drop'
 import { shaKey } from './receipt-match'
@@ -124,7 +124,11 @@ export async function listInboxPhotos(supabase: SupabaseClient, deps: InboxDeps)
   return photos.map(p => (p.load_failed ? p : { ...p, chips: chipsOf(p, chips) }))
 }
 
-const forPage = (p: InboxPhoto): InboxPhoto => (p.photo ? { ...p, photo: { ...p.photo, payment_words: null } } : p)
+const forPage = (p: InboxPhoto): InboxPhoto => {
+  if (!p.photo) return p
+  const paid = paidBy(p.photo)
+  return { ...p, ...(paid ? { paid } : {}), photo: { ...p.photo, payment_words: null } }
+}
 
 // The statement's newest line: whether a debit should be there by now
 async function newestBookedOn(supabase: SupabaseClient): Promise<string | null> {

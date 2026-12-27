@@ -9,13 +9,13 @@ import type { BookamatAccounts } from './types'
 import { locksOf } from './account-locks'
 import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
-import { entryOf, entryProblems, isMealAccount, linkTipPaid, MEAL_ACCOUNT, receiptTitle, TITLE_MAX, type AccountChip, type InboxPhoto } from './receipt-data'
+import { entryOf, entryProblems, isMealAccount, linkTipPaid, MEAL_ACCOUNT, receiptFigures, receiptTitle, TITLE_MAX, type AccountChip, type InboxPhoto } from './receipt-data'
 import { defaultDeductTaxPercent, isBewirtungAccount } from './row-defaults'
 import { MONTHS } from './rule-match'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
 export type EntryBody = Omit<ReceiptEntry, 'at'>
-export type FormField = Exclude<keyof EntryBody, 'confirmed' | 'amounts_seen'>
+export type FormField = Exclude<keyof EntryBody, 'confirmed' | 'amounts_seen' | 'cash'>
 type Rates = NonNullable<EntryBody['rates']>
 
 export interface FormState {
@@ -48,6 +48,8 @@ const BLANK: EntryBody = {
   with: '', title: '', account: '', ba_amount: 100, ba_tax: 100, rental: false,
 }
 const FIELDS = Object.keys(BLANK).filter(k => k !== 'confirmed' && k !== 'amounts_seen') as FormField[]
+// Not there for a card receipt, so its entry stays what it always was
+const paidIn = (e: Pick<EntryBody, 'cash'>): Pick<EntryBody, 'cash'> => (e.cash ? { cash: true } : {})
 
 const DAY = 86_400_000
 const near = (a: number, b: number) => Math.abs(cents(a) - cents(b)) <= 2
@@ -140,7 +142,7 @@ const isSameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim(
 // A stored entry as values and what of it is the owner's: all of it once the amounts were seen, else
 // what is there. A tip of 0 says that there is none (toEntry)
 function fromEntry(e: EntryBody): Pick<FormState, 'values' | 'touched' | 'anchor'> {
-  const values = { ...BLANK, ...Object.fromEntries(FIELDS.map(f => [f, e[f]])) } as EntryBody
+  const values = { ...BLANK, ...Object.fromEntries(FIELDS.map(f => [f, e[f]])), ...paidIn(e) } as EntryBody
   const touched = FIELDS.filter(f => e.amounts_seen
     || (f === 'ba_amount' || f === 'ba_tax' ? !!e.account || e[f] !== 100 : e[f] != null && e[f] !== '' && e[f] !== false))
   const anchor = values.tip != null ? 'tip' : values.paid != null ? 'paid' : null
@@ -230,6 +232,13 @@ export function edit<K extends FormField>(s: FormState, field: K, value: EntryBo
   return field === 'with' && s.seenAt == null ? preselect(next, null) : next
 }
 
+/** „Karte“ or „Bar“: nothing else in the form changes. */
+export function payBy(s: FormState, cash: boolean): FormState {
+  const values = { ...s.values }
+  delete values.cash
+  return { ...s, dirty: true, values: { ...values, ...(cash ? { cash } : {}) } }
+}
+
 /** „Wofür war das?“ answered, with the account's BA values; null: no longer. */
 export function takeChip(s: FormState, chip: AccountChip | null): FormState {
   const { account, ba_amount, ba_tax } = chip ?? { account: '', ba_amount: 100, ba_tax: 100 }
@@ -261,7 +270,7 @@ function shown(s: FormState): EntryBody {
   const foreign = isForeignCurrency(v.currency)
   return {
     ...v, confirmed: true, amounts_seen: true, merchant: v.merchant?.trim() || null, date: v.date || null,
-    ...(foreign ? { bill: null, tip: null, paid: null } : {}),
+    ...(foreign ? { bill: null, tip: null, paid: v.cash ? v.paid : null } : {}),
     // A line read that is none of the bill's is emptied: it stays on screen and isn't sent
     rates: foreign || v.rental ? null : v.rates?.some(r => cents(r.gross) > 0) ? v.rates.filter(r => cents(r.gross) !== 0) : v.rates,
     with: v.with.trim(), title: v.title.trim() || ruleTitle(s),
@@ -281,7 +290,7 @@ export function toEntry(s: FormState, confirmed: boolean): EntryBody {
   // Taken out by the owner: 0, or the tip read would come back
   const noTip = (own('tip') || own('paid')) && all.tip == null && all.paid == null
   return {
-    ...BLANK, confirmed,
+    ...BLANK, confirmed, ...paidIn(all),
     merchant: own('merchant') ? all.merchant : null, date: own('date') ? all.date : null, currency: own('currency') ? all.currency : null,
     bill: own('bill') ? all.bill : null, tip: noTip ? 0 : own('tip') ? all.tip : null, paid: own('paid') ? all.paid : null,
     rates: own('rates') ? all.rates : null, with: all.with, title: chosen ? all.title : s.values.title.trim(), rental: own('rental') && all.rental,
@@ -290,8 +299,11 @@ export function toEntry(s: FormState, confirmed: boolean): EntryBody {
   }
 }
 
+/** What „bar buchen“ names: the euros paid, as they stand in the form. */
+export const chargedIn = (s: FormState): number | null => receiptFigures(shown(s), null).charged
+
 const key = (e: EntryBody) => JSON.stringify([
-  e.confirmed, e.amounts_seen, ...FIELDS.map(f => (f === 'rates' ? e.rates?.map(r => [r.percent, r.gross, r.label]) ?? null : e[f])),
+  e.confirmed, e.amounts_seen, !!e.cash, ...FIELDS.map(f => (f === 'rates' ? e.rates?.map(r => [r.percent, r.gross, r.label]) ?? null : e[f])),
 ])
 /** Whether two entries say the same, whenever they were saved. */
 export const sameEntry = (a: EntryBody, b: EntryBody): boolean => key(a) === key(b)
@@ -301,7 +313,7 @@ export const sameEntry = (a: EntryBody, b: EntryBody): boolean => key(a) === key
  * in place of an entry the owner confirmed. Those are only kept on this device (`keep`), and said.
  */
 export function putAway(s: FormState, stored: EntryBody | null): { send?: EntryBody; keep?: EntryBody } {
-  if (!s.dirty || !s.touched.length) return {}
+  if (!s.dirty || (!s.touched.length && !s.values.cash === !stored?.cash)) return {}
   const draft = toEntry(s, false)
   if (!stored?.confirmed) return sameEntry(draft, stored ?? BLANK) ? {} : { send: draft }
   if (stored.amounts_seen) return sameEntry(toEntry(s, true), stored) ? {} : { keep: draft }
@@ -319,7 +331,7 @@ export interface FormView {
   title: ReturnType<typeof receiptTitle> | null
   problems: (ReturnType<typeof entryProblems>[number] | 'future')[]
   settled: boolean                // the amounts have been on screen long enough for a tap
-  canConfirm: boolean             // „Passt“
+  canConfirm: boolean             // „Passt“; „bar buchen“ only once the reading is there, as it books what is shown
   who: boolean                    // „Mit wem?“
   tips: boolean                   // „Trinkgeld“ and „Bezahlt“
   rate: 'ask' | 'change' | null   // „Welcher Satz?“: due, only under „Ändern“, or none to choose
@@ -350,7 +362,7 @@ export function formView(s: FormState, item: InboxPhoto | null, reading: boolean
   const fixed = running || v.rental || mode === 'slip' || abroad === 'seller' || abroad === 'currency'
   const rest = v.bill != null && !!v.rates?.length && cents(v.bill) - sumOf(v.rates) > 2
   return {
-    mode, problems, settled, canConfirm: settled && !problems.length && !running,
+    mode, problems, settled, canConfirm: settled && !problems.length && !running && !(v.cash && mode === 'reading'),
     title: title.title ? title : null,
     who: !running && (mode === 'reading' || mode === 'unread' || meal || !!v.with),
     tips: !running && abroad !== 'currency' && (v.tip != null || v.paid != null || s.tipOffer != null || (mode !== 'reading' && (meal || !!photo?.is_restaurant))),
