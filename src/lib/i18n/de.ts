@@ -2189,6 +2189,7 @@ export const de = {
       reviewAiUnsure: 'Claudes Konten prüfen — unsicher: {parts}',
       reviewPhoto: 'Mehrere Steuersätze oder Trinkgeld — „So buchen“',
       photoWaits: 'Foto wartet unter „Belege“',
+      fifteen: 'Noch für {year}?',
       bookingDate: 'Buchungsdatum {date}',
       reviewPhotoOwn: 'Foto prüfen, dann ankreuzen',
       reviewReceipt: 'Beleg prüfen, dann ankreuzen',
@@ -2289,6 +2290,14 @@ export const de = {
       photoWaits: 'Unter „Belege“ wartet ein Foto, das zu dieser Abbuchung gehören kann. Dort zuordnen — oder hier ankreuzen und ohne das Foto buchen.',
       attachLater: 'Gebucht als #{id}, aber der Beleg fehlt in Bookamat.',
     },
+    // Paid 1.–15. January, perhaps for December (§ 19 EStG; lib/expenses/booking-dates.ts fifteenDay)
+    fifteen: {
+      december: 'Rechnung vom {invoice}, bezahlt am {paid}. Eine regelmäßige Zahlung für Dezember gehört noch ins Jahr {year} (15-Tage-Regel).',
+      regular: 'Bezahlt am {paid}. Rechnet sie den Dezember ab (z. B. Google), gehört sie noch ins Jahr {year} (15-Tage-Regel). Gilt sie für Jänner, bleibt sie dort.',
+      vat: 'Rechnung vom {invoice}, bezahlt am {paid}. Ist es eine regelmäßige Zahlung für Dezember, zählt sie für die Einkommensteuer zu {year}, die Vorsteuer aber zum Jänner. Hier bleibt sie im Jänner — für den Steuerberater notieren.',
+      move: 'Auf {date} setzen',
+      stay: 'Beim {date} lassen',
+    },
     // Job 2: the card receipts prepared on the phone, and what one of them asks at its line
     phone: {
       from: 'Vom Handy: {who}',
@@ -2370,6 +2379,7 @@ export const de = {
       duplicate: 'Bereits gebucht: Bookamat hat „{title}“ vom {date} über {amount} (#{id}) — auf „Kontoauszug“ prüfen',
       possible: 'Möglicherweise gebucht: Bookamat hat „{title}“ vom {date} über {amount} (#{id}) — auf „Kontoauszug“ prüfen und dort entscheiden',
       aiSuggestion: 'KI-Vorschlag — nur du hakst ihn ab, auf „Kontoauszug“',
+      fifteen: 'Gehört vielleicht noch ins Jahr {year} (15-Tage-Regel) — auf „Kontoauszug“ beantworten',
       phoneHold: 'Am Handy vorbereitet, aber noch zu prüfen: {hold} — auf „Kontoauszug“ ansehen',
       notReady: '„{state}“ — Claude bereitet nur „Bereit“-Zeilen vor: diese Zeile auf „Kontoauszug“ bearbeiten',
       inOtherBatch: 'Schon in einem anderen Stapel, der auf deine Freigabe wartet — dort freigeben oder ablehnen',

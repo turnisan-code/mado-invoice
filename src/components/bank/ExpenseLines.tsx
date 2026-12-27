@@ -72,7 +72,7 @@ import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
 import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
-import { fieldUnsure, heldForPhoto, lineOnPage, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
+import { fieldUnsure, heldForPhoto, lineOnPage, otherYear, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { rateStillOpen, ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
@@ -531,9 +531,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
 
   const setOverride = (p: Prepared, key: string, value: string | null) => {
     setReview(p.v.line.id, reviewWithField(p.typed, key, value))
-    // A Buchungsdatum in another year: the line is analysed again with that year's rules and
-    // accounts
-    if (key === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number(value!.slice(0, 4)) !== p.year) {
+    if (key === 'date' && otherYear(p, value)) {
       void autosave.flush([p.v.line.id]).then(left => (left.length ? undefined : onChanged()))
     }
   }
@@ -627,6 +625,14 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     setReview(id, { ...p.typed, lines: p.photoSplit.lines, split_from: p.photoSplit.sha256, split_edited: undefined })
     tickLines(true, [p.v])
     // The button goes with the offer: the focus stays in the row
+    requestAnimationFrame(() => editorBox.current?.focus({ preventScroll: true }))
+  }
+
+  // The 15-day question answered: the Buchungsdatum is the owner's from here on (line-state.ts). The buttons
+  // go with it: the focus stays in the row
+  function answerYear(p: Prepared, date: string) {
+    if (lineBusy(p.v.line.id)) return
+    setOverride(p, 'date', date)
     requestAnimationFrame(() => editorBox.current?.focus({ preventScroll: true }))
   }
 
@@ -1654,6 +1660,18 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             <p><Link href="/receipts" className="inline-flex min-h-9 items-center text-xs font-medium underline underline-offset-2">{t('nav.receipts')}</Link></p>
           </>
         )
+        case 'fifteen': {
+          const { moveTo } = item
+          return (
+            <>
+              <p className="break-words">{say(t, item.text)}</p>
+              <div className="flex flex-wrap gap-2">
+                {moveTo && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => answerYear(p, moveTo)}>{t('expenses.fifteen.move', { date: placeCtx.day(moveTo) })}</Button>}
+                <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => answerYear(p, payload.date)}>{t('expenses.fifteen.stay', { date: placeCtx.day(payload.date) })}</Button>
+              </div>
+            </>
+          )
+        }
         case 'attachLater': return (
           <>
             <p>{t('expenses.todo.attachLater', { id: item.bookingId })}</p>

@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext, rowInvoiceDate } from '../booking-payload'
-import { fifteenDayLoose, isReverseChargeAccount } from '../booking-dates'
+import { fifteenDay, isReverseChargeAccount } from '../booking-dates'
 import { resolveExpenseDefaults } from '../row-defaults'
 import { rowWithHandRead } from '../hand-receipt'
 import { payloadFingerprint } from '../fingerprint'
@@ -115,9 +115,11 @@ describe('rowInvoiceDate — the Rechnungsdatum a row books, and the ticks on an
     assert.equal(rowInvoiceDate('', undefined, null, false), null)
   })
   test('a removed Gmail receipt’s date no longer spares a row paid 07.01. its 15-day question', () => {
-    assert.equal(fifteenDayLoose('2027-01-07', rowInvoiceDate(undefined, null, '2026-11-30', true)), true)
+    const ask = (date_invoice: string | null) => fifteenDay(
+      { date: '2027-01-07', date_invoice, amounts: [{ purchasetaxaccount: 1, tax_percent: '0.00' }] }, id => ({ id, name: 'Keine Vorsteuer', group: '2' }), { regular: true })
+    assert.ok(ask(rowInvoiceDate(undefined, null, '2026-11-30', true)))
     // the stale date the tick used to test: no question, so it was ticked
-    assert.equal(fifteenDayLoose('2027-01-07', '2026-11-30'), false)
+    assert.equal(ask('2026-11-30'), null)
   })
   test('the payload books the date the ticks test (the row built as the import page builds it)', () => {
     for (const ov of [undefined, '', '2027-01-02']) {

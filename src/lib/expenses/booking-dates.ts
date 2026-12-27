@@ -190,19 +190,6 @@ function fifteenDayPaid(bookedDate: string, payDate?: string | null): string | n
   return bookedDate.slice(0, 4) < paid.slice(0, 4) ? null : paid
 }
 
-// The date-only superset of fifteenDayHint, for where the account lists or the new
-// payload are not known yet: paid 01.–15.01. of Y, and the Rechnungsdatum is missing or
-// invalid, in December of Y−1, or between 01.01. of Y and the payment. `payDate`: the
-// row's day of payment (payDay), when known.
-export function fifteenDayLoose(bookedDate: string, invoiceDate: string | null | undefined, payDate?: string | null): boolean {
-  const paid = fifteenDayPaid(bookedDate, payDate)
-  if (!paid || !FIRST_FIFTEEN.test(paid)) return false
-  const y = Number(paid.slice(0, 4))
-  if (!realIso(invoiceDate)) return true
-  return invoiceDate.startsWith(`${y - 1}-12-`) || (invoiceDate >= `${y}-01-01` && invoiceDate <= paid)
-}
-
-export type FifteenDayHint = { message: string; moveTo: string | null }
 type PayloadLike = { date: string; date_invoice: string | null; amounts: { purchasetaxaccount?: number; tax_percent: string }[] }
 // Reverse charge: a purchase-side „IG Erwerb …“ / „Drittland Erwerb …“ account
 const RC = /^(ig|drittland)\s*erwerb/i
@@ -212,59 +199,32 @@ const RC = /^(ig|drittland)\s*erwerb/i
 export const isReverseChargeAccount = (acc: TaxAccountLike | null | undefined): boolean =>
   !!acc && taxAccountSide(acc) === 'purchase' && RC.test(acc.name.trim())
 
-// The 15-day question for an expense paid 01.–15.01., or null. A row with domestic tax is
-// asked only for a December invoice, and never moved here. A row of reverse charge or 0 %
-// only is asked for a December invoice, and for none or one of January before the payment
-// (a Google bill for December carries a January date); the button moves it to 31.12. of
-// the year before, but only while that year is still the one set: after the switch it is
-// booked by hand in bookamat. Paid: on `payDate` (the row's day of payment, payDay) when
-// known, else on the Buchungsdatum.
-export function fifteenDayHint(
-  p: PayloadLike,
-  taxAccount: (id: number) => TaxAccountLike | undefined,
-  configuredYear?: number,
-  payDate?: string | null,
-): FifteenDayHint | null {
-  const paid = fifteenDayPaid(p.date, payDate)
+// What the page asks about a debit paid 01.–15.01. that may be December's (line-state.ts): the day it was
+// paid, the Rechnungsdatum it books, whether that is one of December, and 31.12. of the year before,
+// when its Buchungsdatum can be moved there
+export type FifteenDay = { paid: string; invoice: string | null; december: boolean; moveTo: string | null }
+
+/**
+ * The 15-day question for an expense paid 01.–15.01., or null. With domestic tax it is asked only for a
+ * December invoice, and never moved: its Vorsteuer stays in the month of payment. With reverse charge
+ * or 0 % only it is asked for a December invoice — and, for one that comes back every month (`regular`: a
+ * Buchungsregel's), also without a Rechnungsdatum or with one of January before the payment (billed
+ * afterwards, for December). Paid: on `payDate` (the row's day of payment, payDay) when known, else on
+ * the Buchungsdatum. A tax account the year's lists don't have: not asked yet, the booking is held for
+ * that first.
+ */
+export function fifteenDay(
+  p: PayloadLike, taxAccount: (id: number) => TaxAccountLike | undefined, of: { payDate?: string | null; regular: boolean },
+): FifteenDay | null {
+  const paid = fifteenDayPaid(p.date, of.payDate)
   if (!paid || !FIRST_FIFTEEN.test(paid) || !p.amounts?.length) return null
+  const accounts = p.amounts.map(a => taxAccount(Number(a.purchasetaxaccount) || 0))
+  if (accounts.some(a => !a)) return null
   const y = Number(paid.slice(0, 4))
-  const prev = y - 1
-  const inv = realIso(p.date_invoice) ? p.date_invoice : null
-  const dec = !!inv && inv.startsWith(`${prev}-12-`)
-  const early = !inv || (inv >= `${y}-01-01` && inv <= paid)
-  const kinds = p.amounts.map(a => {
-    const acc = taxAccount(Number(a.purchasetaxaccount) || 0)
-    if (isReverseChargeAccount(acc)) return 'rc'
-    if (Number(a.tax_percent) === 0) return 'zero'
-    return 'domestic'
-  })
-  const head = inv
-    ? `15-Tage-Regel? Rechnung vom ${deDate(inv)}, bezahlt am ${deDate(paid)}.`
-    : `15-Tage-Regel? Kein Rechnungsdatum, bezahlt am ${deDate(paid)}.`
-  if (kinds.includes('domestic')) {
-    return dec
-      ? { moveTo: null, message: `${head} Ist das eine regelmäßige Zahlung für Dezember, zählt sie für die Einkommensteuer zu ${prev} (§ 19 EStG), die Vorsteuer aber zum Jänner ${y} (Ist-Versteuerung) — hier nicht verschieben, mit dem Steuerberater klären.` }
-      : null
-  }
-  if (!dec && !early) return null
-  const question = dec
-    ? ` Ist das eine regelmäßige Zahlung für Dezember (z. B. ein Abo), zählt sie für die Einkommensteuer noch zu ${prev} (§ 19 EStG);`
-    : ` Rechnet sie den Dezember ab (regelmäßig, im Nachhinein — z. B. Google), zählt sie für die Einkommensteuer noch zu ${prev} (§ 19 EStG);`
-  const tail = kinds.includes('rc')
-    ? ' die Reverse-Charge-Steuer gehört ohnehin in den Monat der Leistung.'
-    : ' Umsatzsteuer ist keine dabei.'
-  // After the switch the year before cannot be booked here
-  if (configuredYear != null && configuredYear !== prev) {
-    return {
-      moveTo: null,
-      message: dec
-        ? `${head}${question}${tail} Buchungsjahr ist schon ${configuredYear}: in bookamat ${prev} von Hand auf 31.12.${prev} buchen (falls noch nicht geschehen) und hier nicht ankreuzen — auch nicht bei einem späteren Import.`
-        : `${head}${question}${tail} Dann: Buchungsjahr ist schon ${configuredYear} — in bookamat ${prev} von Hand auf 31.12.${prev} buchen (falls noch nicht geschehen) und hier nicht ankreuzen, auch nicht bei einem späteren Import. Gilt sie für Jänner (im Voraus bezahlt): wie üblich ankreuzen.`,
-    }
-  }
-  return {
-    // The year set unknown: asked all the same, but nothing is moved
-    moveTo: configuredYear === prev ? `${prev}-12-31` : null,
-    message: `${head}${question}${tail}${dec ? '' : ' Gilt sie für Jänner (im Voraus bezahlt), nichts ändern.'}`,
-  }
+  const invoice = realIso(p.date_invoice) ? p.date_invoice : null
+  const december = !!invoice && invoice.startsWith(`${y - 1}-12-`)
+  const domestic = p.amounts.some((a, k) => !isReverseChargeAccount(accounts[k]) && Number(a.tax_percent) !== 0)
+  const afterwards = !invoice || (invoice >= `${y}-01-01` && invoice <= paid)
+  if (!december && (domestic || !of.regular || !afterwards)) return null
+  return { paid, invoice, december, moveTo: domestic ? null : `${y - 1}-12-31` }
 }

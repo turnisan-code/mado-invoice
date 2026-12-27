@@ -761,6 +761,18 @@ is blocked before it is sent.
   it. Any other account Bookamat asks one of is still
   healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
   change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
+- **A payment of 1.–15. January is asked for its year:** a regular payment made within 15 days of New
+  Year counts for income tax in the year it belongs to (§ 19 EStG). A debit paid then is not ticked by
+  itself when its invoice is one of December, or when a Buchungsregel books it without Austrian
+  Vorsteuer and its invoice has no date or one of January up to the payment (billed afterwards, as
+  Google does): the line says „Noch für 2026?“, and „Zu tun“ offers „Auf 31.12.2026 setzen“ and „Beim
+  04.01.2027 lassen“. Either sets the Buchungsdatum, which ends the question (cleared, it is asked
+  again); on 31.12. the line is read again with that year's accounts. With Austrian Vorsteuer a
+  December invoice is asked about too, but the line is never moved: the Vorsteuer stays in the month
+  of payment. A batch of Claude's leaves such a line to the owner. Not asked about: a private payment,
+  a restaurant's bill, a receipt prepared on the phone, a credit. Such a bill may be in Bookamat
+  already, booked by hand on 31.12.: a booking of that day and amount is asked about („Möglicherweise
+  gebucht“), however late the bank posted the payment, and never taken for certain.
 - **The month in a title is the month it is booked in:** a rule's title, Claude's and a
   Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a
   card payment of 30.12. posted on 04.01., a bill set to 31.12.), „Januar 2027“ becomes „Dezember

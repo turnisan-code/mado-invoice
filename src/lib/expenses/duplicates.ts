@@ -19,6 +19,7 @@
 // - The day of payment (lib/booking-dates.ts payDay): a CSV row's card date or
 //   Valutadatum before its bank date counts as its day as well, and the window
 //   reaches back to it.
+// - A debit paid 1.–15. January: a booking on 31.12. as well (the 15-day rule), only asked about.
 import type { EasybankTransaction } from '@/lib/expenses/types'
 import { invoiceKey, invoiceIndexKey, madoInvoiceKey } from './invoice-parsing'
 import { payDay } from './booking-dates'
@@ -208,6 +209,13 @@ export function backWindowFrom(row: Pick<PaymentRow, 'date' | 'payDate' | 'incom
   return pay < lag ? pay : lag
 }
 
+// 31.12. of the year before, for a debit paid 1.–15. January: a bill for December may be booked there
+// (booking-dates.ts fifteenDay), by hand in Bookamat for one, however late the bank posts it
+function yearEndOf(row: Pick<PaymentRow, 'date' | 'payDate' | 'income' | 'direction'>): string | null {
+  const paid = payDayOf(row) ?? row.date
+  return row.direction === 'back' && !row.income && /^\d{4}-01-(0[1-9]|1[0-5])$/.test(paid) ? `${Number(paid.slice(0, 4)) - 1}-12-31` : null
+}
+
 // `gapPay`: days between the booking and the day of payment (the bank date without one);
 // `gapBank`: days to the bank date. Ranked in that order, so each of two rows of the same
 // amount gets the booking on its own day of payment.
@@ -226,6 +234,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
     tipOnTop(b.total, Math.abs(row.amount))
   if (!amountOk && !viaFee && !viaTip) return null
   const pay = payDayOf(row)
+  // On another Zahlungsmittelkonto than the row's (by name: the ids are new every year)
+  const elsewhere = !!row.bank && !!b.bank && normTitle(b.bank) !== normTitle(row.bank)
   const gapBank = row.direction === 'back' ? dayGap(b.date, row.date) : dayGap(row.date, b.date)
   const gapPay = pay ? Math.abs(dayGap(pay, b.date)) : gapBank
   // The day of payment: the bank date, or a 'back' row's earlier card date or Valutadatum
@@ -234,7 +244,7 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
     if (!onPaymentDay) return null
   } else {
     const maxGap = row.direction === 'back' ? dayGap(backWindowFrom(row), row.date) : CARD_LAG_DAYS
-    if (gapBank < 0 || gapBank > maxGap) return null
+    if (gapBank < 0 || (gapBank > maxGap && (elsewhere || b.date !== yearEndOf(row)))) return null
   }
   if (row.income && row.invoiceKey && PER_PAYMENT_TITLE.test(b.title) && invoiceKey(b.title) !== row.invoiceKey) return null
   // The same title (one of the tied rules' titles), or — for a credit — a booking naming
@@ -248,10 +258,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
   // amount, and one booked must not make the other look booked. A row whose rules tie
   // knows their titles: a booking of one of them is its own, another title is not.
   // Anything else in the window is „möglicherweise bereits gebucht“, and so is one on another
-  // Zahlungsmittelkonto (by name: the ids are new every year): as a certain one it would put
-  // away a payment nobody booked.
+  // Zahlungsmittelkonto: as a certain one it would put away a payment nobody booked.
   const known = !!row.title || !!row.titles?.length
-  const elsewhere = !!row.bank && !!b.bank && normTitle(b.bank) !== normTitle(row.bank)
   const fits = !viaFee && !viaTip && onPaymentDay && (titleMatch || !known)
   return { certain: fits && !elsewhere, fits, elsewhere, gapPay, gapBank, titleMatch, viaTip }
 }
@@ -306,7 +314,8 @@ export function windowFor(rows: Pick<PaymentRow, 'date' | 'payDate' | 'direction
   if (!rows.length) return null
   const dates = rows.map(r => r.date).sort()
   const fwd = rows.some(r => r.direction === 'forward' && !r.income) ? CARD_LAG_DAYS : 0
-  return { from: rows.map(backWindowFrom).sort()[0], until: addDays(dates[dates.length - 1], fwd) }
+  const from = rows.flatMap(r => [backWindowFrom(r), yearEndOf(r) ?? r.date]).sort()[0]
+  return { from, until: addDays(dates[dates.length - 1], fwd) }
 }
 
 // The one place a CSV row becomes a row to check (CD-F3): the booking route and Analyse

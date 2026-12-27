@@ -2189,6 +2189,7 @@ export const en = {
       reviewAiUnsure: 'Check Claude’s accounts — unsure: {parts}',
       reviewPhoto: 'Several VAT rates or a tip — “Book like this”',
       photoWaits: 'A photo waits under “Receipts”',
+      fifteen: 'Still for {year}?',
       bookingDate: 'Booking date {date}',
       reviewPhotoOwn: 'Check the photo, then tick',
       reviewReceipt: 'Check the receipt, then tick',
@@ -2288,6 +2289,14 @@ export const en = {
       photoWaits: 'A photo under “Receipts” may belong to this debit. Assign it there — or tick the line here to book it without the photo.',
       attachLater: 'Booked as #{id}, but the receipt isn’t in Bookamat.',
     },
+    // Paid 1.–15. January, perhaps for December (§ 19 EStG; lib/expenses/booking-dates.ts fifteenDay)
+    fifteen: {
+      december: 'Invoice of {invoice}, paid on {paid}. A regular payment for December still belongs to {year} (the 15-day rule).',
+      regular: 'Paid on {paid}. If it bills December (e.g. Google), it still belongs to {year} (the 15-day rule). If it’s for January, it stays there.',
+      vat: 'Invoice of {invoice}, paid on {paid}. If it’s a regular payment for December, it counts for income tax in {year}, but its input VAT in January. Here it stays in January — note it for your tax adviser.',
+      move: 'Set to {date}',
+      stay: 'Leave at {date}',
+    },
     // Job 2: the card receipts prepared on the phone, and what one of them asks at its line
     phone: {
       from: 'From your phone: {who}',
@@ -2368,6 +2377,7 @@ export const en = {
       duplicate: 'Already booked: Bookamat has „{title}“ of {date} for {amount} (#{id}) — check it on „Kontoauszug“',
       possible: 'Possibly booked: Bookamat has „{title}“ of {date} for {amount} (#{id}) — check it on „Kontoauszug“ and decide there',
       aiSuggestion: 'An AI suggestion — only you tick it, on „Kontoauszug“',
+      fifteen: 'It may still belong to {year} (the 15-day rule) — answer it on „Kontoauszug“',
       phoneHold: 'Prepared on the phone but still to check: {hold} — see „Kontoauszug“',
       notReady: '„{state}“ — Claude prepares „Ready“ lines only: edit this line on „Kontoauszug“',
       inOtherBatch: 'Already in another batch waiting for your approval — approve or reject that one',

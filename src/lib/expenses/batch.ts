@@ -151,11 +151,12 @@ export const dupText = (d: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'total'
  * Why the page would not tick the line by itself (`p`: the line as lineOnPage built it), or null:
  * it is „Bereit“ and bookable. A booking Bookamat has of it, certain or possible; Mado's money, the
  * switch-over, another account or currency („Nicht hier buchen“); a check that failed; Claude's
- * suggestion (only the owner ticks it, Q2); the booking's own problems; a review that cannot be
- * stored; a Beleg D15 (1) asks for; else the state it shows („Beleg fehlt“, „Regel wählen“,
- * „Prüfen“, „Nicht erkannt“).
+ * suggestion (only the owner ticks it, Q2); a payment of 1.–15. January the owner has yet to say the
+ * year of (line-state.ts `fifteen`); the booking's own problems; a review that cannot be stored; a
+ * Beleg D15 (1) asks for; else the state it shows („Beleg fehlt“, „Regel wählen“, „Prüfen“, „Nicht
+ * erkannt“).
  */
-export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net' | 'prepared'>): BatchRefusal | null {
+export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net' | 'prepared' | 'fifteen' | 'ready'>): BatchRefusal | null {
   if (p.ticked) return null
   const { pill } = p
   if (pill === 'booked') return refusal('booked', 'Bereits gebucht', pill)
@@ -167,6 +168,7 @@ export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'p
   // Before Claude's answer, which such a line may show too: what is to check is what the phone says
   if (pill === 'review' && p.prepared?.holds.length) return refusal('not_ready', de('expenses.batch.phoneHold', { hold: p.prepared.holds[0].text }), pill)
   if (aiSuggestionOf(p.row)) return refusal('ai_suggestion', de('expenses.batch.aiSuggestion'), pill)
+  if (p.ready && p.fifteen) return refusal('not_ready', de('expenses.batch.fifteen', { year: Number(p.fifteen.paid.slice(0, 4)) - 1 }), pill)
   const blocking = blockingProblems(p.problems)
   if (pill === 'ready' && blocking.length) return refusal('problems', `Nicht gebucht — ${problemText(blocking)}`, pill)
   if (pill === 'ready' && p.invalid) return refusal('invalid_review', de('expenses.batch.invalidReview'), pill)

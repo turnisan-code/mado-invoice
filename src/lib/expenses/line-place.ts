@@ -15,6 +15,7 @@ import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
 import { eur } from './money'
+import type { FifteenDay } from './booking-dates'
 import type { PhotoSplit } from './photo-split'
 import type { Prepared } from './receipt-data'
 import { canonical, OUT_OF_TIME_CODES } from './statement-page'
@@ -107,7 +108,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'photoWaits' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'fifteen' | 'ready' | 'photoWaits' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -235,6 +236,9 @@ export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'review' 
   return PART_ORDER.filter(x => parts.has(x))
 }
 
+// The year the 15-day question asks about
+const yearBefore = (q: FifteenDay): number => Number(q.paid.slice(0, 4)) - 1
+
 const hasRuleFact = (note: string | null | undefined): boolean => noteParts(note).some(x => noteKind(x) === 'ruleFact')
 
 // Job 2: what the photo of the line's Beleg asks comes before what else its hint would say
@@ -245,9 +249,11 @@ const photoHint = (p: Pick<PlaceLine, 'photoSplit'>): Key | null =>
 // only its problems are said (as the field rings and „Hinweise“ say them)
 export const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
 
-// The first blocking problem, short, red — as the hint's second part (§3.1 notes)
-function withProblem(p: PlaceLine, parts: HintPart[], kind: NeedsKind): HintPart[] {
-  if (!booksHere(p)) return parts
+// Before the rest of the hint, „Noch für 2026?“ where a tick on the closed row would book it into January
+// (or nothing else is open); after it the first blocking problem, short, red (§3.1 notes)
+function withProblem(p: PlaceLine, said: HintPart[], kind: NeedsKind): HintPart[] {
+  if (!booksHere(p)) return said
+  const parts = p.fifteen && (p.bookable || p.ready) ? [warn('expenses.hint.fifteen', { year: yearBefore(p.fifteen) }), ...(p.ready && !p.photoWaits ? [] : said)] : said
   const first = blockingProblems(p.problems).find(pr => !(kind === 'unknown' && !!pr.code && ACCOUNTS_MISSING.has(pr.code)))
   return first ? [...parts, { text: shortProblem(first, p.v.kind, p.year), tone: 'error' }] : parts
 }
@@ -597,6 +603,9 @@ export type TodoItem =
   | { kind: 'phone'; holds: Prepared['holds'] }
   // A photo under „Belege“ may be this line's (line-state.ts heldForPhoto)
   | { kind: 'photoWaits' }
+  // Paid 1.–15. January, perhaps December's (line-state.ts `fifteen`): `moveTo` its 31.12., where it can be
+  // moved there
+  | { kind: 'fifteen'; text: Text; moveTo: string | null }
   // the last booking's error (worded by ExpenseLines resultError)
   | { kind: 'notBooked'; result: Extract<LineResult, { status: 'error' }> }
   | { kind: 'pending' }
@@ -635,6 +644,11 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   if (p.photoSplit && booksHere(p)) out.push({ kind: 'photoSplit', split: p.photoSplit })
   if (p.prepared?.holds.length && booksHere(p)) out.push({ kind: 'phone', holds: p.prepared.holds })
   if (p.photoWaits && booksHere(p)) out.push({ kind: 'photoWaits' })
+  if (p.fifteen) {
+    const { paid, invoice, december, moveTo } = p.fifteen
+    const key: Key = !moveTo ? 'expenses.fifteen.vat' : december ? 'expenses.fifteen.december' : 'expenses.fifteen.regular'
+    out.push({ kind: 'fifteen', text: { key, params: { paid: ctx.day(paid), year: yearBefore(p.fifteen), ...(invoice ? { invoice: ctx.day(invoice) } : {}) } }, moveTo })
+  }
   const last: ErrorOrDuplicate | null = lastResultOf(p, ctx)
   if (last?.status === 'error') out.push({ kind: 'notBooked', result: last })
   if (p.pendingLine) out.push({ kind: 'pending' })

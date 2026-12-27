@@ -1,7 +1,7 @@
 import './owner'
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, cardMoment, cardTime, deDate, defaultBookingDate, fifteenDayHint, fifteenDayLoose, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
+import { bookingDateOf, cardAbroad, cardAtNight, cardDay, cardForeignAmount, cardMoment, cardTime, deDate, defaultBookingDate, fifteenDay, payDay, payDayLabel, viennaDate, type PayDay } from '../booking-dates'
 import { parseEasybankCsv } from '../csv-parser'
 import type { BookamatAccount } from '@/lib/expenses/types'
 
@@ -214,24 +214,7 @@ describe('cardForeignAmount — the card stamp’s amount when the card paid in 
   })
 })
 
-describe('fifteenDayLoose — by the dates alone', () => {
-  test('paid 05.01.: a December invoice, none, or one of January before the payment', () => {
-    for (const inv of ['2026-12-31', null, undefined, '', '2026-02-30', '2027-01-02', '2027-01-05']) {
-      assert.equal(fifteenDayLoose('2027-01-05', inv), true, String(inv))
-    }
-  })
-  test('an invoice after the payment, or of November: no', () => {
-    assert.equal(fifteenDayLoose('2027-01-05', '2027-01-06'), false)
-    assert.equal(fifteenDayLoose('2027-01-05', '2026-11-30'), false)
-  })
-  test('paid after the 15th, or in December: no', () => {
-    assert.equal(fifteenDayLoose('2027-01-16', '2026-12-31'), false)
-    assert.equal(fifteenDayLoose('2026-12-31', '2026-12-01'), false)
-    assert.equal(fifteenDayLoose('', null), false)
-  })
-})
-
-describe('fifteenDayHint — § 19 EStG', () => {
+describe('fifteenDay — § 19 EStG', () => {
   // The 2026 books' tax accounts (ids as in booking-validation.test.ts)
   const pt = (id: number, name: string, group: '1' | '2'): BookamatAccount => ({ id, name, group })
   const TAX = [
@@ -239,144 +222,92 @@ describe('fifteenDayHint — § 19 EStG', () => {
     pt(6597, 'Drittland Erwerb von Leistungen', '2'), pt(6598, 'Einfuhr-UST (Zollbehörde)', '2'), pt(6601, 'Keine Vorsteuer', '2'),
   ]
   const byId = new Map(TAX.map(a => [a.id, a]))
-  const taxAccount = (id: number) => byId.get(id)
   const ln = (purchasetaxaccount: number | undefined, tax_percent = '20.00') => ({ purchasetaxaccount, tax_percent })
-  const RC = ln(6594), DRITTLAND = ln(6597), ZERO = ln(6601, '0.00'), VST = ln(6589), EINFUHR = ln(6598), UNKNOWN = ln(99999)
-  const hint = (date: string, inv: string | null, amounts: ReturnType<typeof ln>[], year: number | undefined = 2026) =>
-    fifteenDayHint({ date, date_invoice: inv, amounts }, taxAccount, year)
+  const RC = ln(6594), DRITTLAND = ln(6597), ZERO = ln(6601, '0.00'), VST = ln(6589), EINFUHR = ln(6598)
+  // `regular`: a Buchungsregel's; a debit no rule books is `once`
+  const ask = (regular: boolean) => (date: string, inv: string | null, amounts: ReturnType<typeof ln>[], payDate?: string | null) =>
+    fifteenDay({ date, date_invoice: inv, amounts }, id => byId.get(id), { payDate, regular })
+  const regular = ask(true), once = ask(false)
 
-  const HEAD = '15-Tage-Regel? Rechnung vom 31.12.2026, bezahlt am 05.01.2027.'
-  const DEC = ' Ist das eine regelmäßige Zahlung für Dezember (z. B. ein Abo), zählt sie für die Einkommensteuer noch zu 2026 (§ 19 EStG);'
-  const EARLY = ' Rechnet sie den Dezember ab (regelmäßig, im Nachhinein — z. B. Google), zählt sie für die Einkommensteuer noch zu 2026 (§ 19 EStG);'
-  const T_RC = ' die Reverse-Charge-Steuer gehört ohnehin in den Monat der Leistung.'
-  const T_ZERO = ' Umsatzsteuer ist keine dabei.'
-
-  test('a December invoice of reverse charge or 0 % only: the question and the button', () => {
-    for (const amounts of [[RC], [DRITTLAND], [RC, ZERO]]) {
-      assert.deepEqual(hint('2027-01-05', '2026-12-31', amounts), { moveTo: '2026-12-31', message: HEAD + DEC + T_RC })
-    }
-    assert.deepEqual(hint('2027-01-05', '2026-12-31', [ZERO]), { moveTo: '2026-12-31', message: HEAD + DEC + T_ZERO })
-  })
-  test('a December invoice with domestic tax: asked, never moved here', () => {
-    const domestic = `${HEAD} Ist das eine regelmäßige Zahlung für Dezember, zählt sie für die Einkommensteuer zu 2026 (§ 19 EStG), die Vorsteuer aber zum Jänner 2027 (Ist-Versteuerung) — hier nicht verschieben, mit dem Steuerberater klären.`
-    for (const amounts of [[VST], [EINFUHR], [UNKNOWN], [RC, VST]]) {
-      const h = hint('2027-01-05', '2026-12-31', amounts)
-      assert.deepEqual(h, { moveTo: null, message: domestic })
-      assert.match(h!.message, /Vorsteuer aber zum Jänner 2027 .* Steuerberater/)
+  test('a December invoice with reverse charge or 0 % only: asked of every debit, and it can be moved', () => {
+    for (const amounts of [[RC], [DRITTLAND], [RC, ZERO], [ZERO]]) for (const q of [regular, once]) {
+      assert.deepEqual(q('2027-01-05', '2026-12-31', amounts), { paid: '2027-01-05', invoice: '2026-12-31', december: true, moveTo: '2026-12-31' })
+      assert.equal(q('2027-01-05', '2026-12-01', amounts)?.moveTo, '2026-12-31')
     }
   })
-  test('a sales-side account is no reverse charge', () => {
-    assert.equal(hint('2027-01-05', '2026-12-31', [ln(6592)])?.moveTo, null)
+  test('a December invoice with domestic tax: asked, never moved — its Vorsteuer is January’s', () => {
+    for (const amounts of [[VST], [EINFUHR], [RC, VST]]) for (const q of [regular, once]) {
+      assert.deepEqual(q('2027-01-05', '2026-12-31', amounts), { paid: '2027-01-05', invoice: '2026-12-31', december: true, moveTo: null })
+    }
+    // A sales-side account is no reverse charge
+    assert.equal(regular('2027-01-05', '2026-12-31', [ln(6592)])?.moveTo, null)
   })
-  test('widened (JT-F2): reverse charge without a Rechnungsdatum, or with one of January before the payment', () => {
-    assert.deepEqual(hint('2027-01-04', null, [RC]), {
-      moveTo: '2026-12-31',
-      message: '15-Tage-Regel? Kein Rechnungsdatum, bezahlt am 04.01.2027.' + EARLY + T_RC + ' Gilt sie für Jänner (im Voraus bezahlt), nichts ändern.',
-    })
-    const jan = hint('2027-01-04', '2027-01-01', [RC])
-    assert.equal(jan?.moveTo, '2026-12-31')
-    assert.ok(jan?.message.startsWith('15-Tage-Regel? Rechnung vom 01.01.2027, bezahlt am 04.01.2027. Rechnet sie den Dezember ab'))
+  test('none, or one of January before the payment: only of one that comes back every month, without domestic tax', () => {
+    for (const inv of [null, '', '2026-02-30', '2027-01-01', '2027-01-05']) {
+      assert.deepEqual(regular('2027-01-05', inv, [RC]), { paid: '2027-01-05', invoice: inv && inv > '2027' ? inv : null, december: false, moveTo: '2026-12-31' }, String(inv))
+      assert.ok(regular('2027-01-05', inv, [ZERO]), String(inv))
+      assert.equal(once('2027-01-05', inv, [RC]), null, String(inv))
+      assert.equal(regular('2027-01-05', inv, [VST]), null, String(inv))
+    }
   })
-  test('widened: not after the payment, and never with domestic tax', () => {
-    assert.equal(hint('2027-01-04', '2027-01-06', [RC]), null)
-    assert.equal(hint('2027-01-04', null, [VST]), null)
-    assert.equal(hint('2027-01-04', '2027-01-01', [VST]), null)
+  test('an invoice after the payment, or of November: no', () => {
+    assert.equal(regular('2027-01-05', '2027-01-06', [RC]), null)
+    assert.equal(regular('2027-01-05', '2026-11-30', [RC]), null)
+    assert.equal(regular('2027-01-05', '2025-12-31', [RC]), null)
   })
-  test('after the switch (2027 set): no button, booked by hand in 2026', () => {
-    assert.deepEqual(hint('2027-01-05', '2026-12-31', [RC], 2027), {
-      moveTo: null,
-      message: HEAD + DEC + T_RC + ' Buchungsjahr ist schon 2027: in bookamat 2026 von Hand auf 31.12.2026 buchen (falls noch nicht geschehen) und hier nicht ankreuzen — auch nicht bei einem späteren Import.',
-    })
-    const widened = hint('2027-01-05', null, [ZERO], 2027)
-    assert.deepEqual(widened, {
-      moveTo: null,
-      message: '15-Tage-Regel? Kein Rechnungsdatum, bezahlt am 05.01.2027.' + EARLY + T_ZERO + ' Dann: Buchungsjahr ist schon 2027 — in bookamat 2026 von Hand auf 31.12.2026 buchen (falls noch nicht geschehen) und hier nicht ankreuzen, auch nicht bei einem späteren Import. Gilt sie für Jänner (im Voraus bezahlt): wie üblich ankreuzen.',
-    })
+  test('paid after the 15th, in December, or on no day: no', () => {
+    assert.ok(regular('2027-01-15', '2026-12-31', [RC]) && regular('2027-01-01', '2026-12-31', [RC]))
+    for (const date of ['2027-01-16', '2026-12-31', '2027-02-01', '', '2027-01-32']) assert.equal(regular(date, '2026-12-31', [RC]), null, date)
   })
-  test('the year set unknown: asked, but nothing to move', () => {
-    assert.deepEqual(fifteenDayHint({ date: '2027-01-05', date_invoice: '2026-12-31', amounts: [RC] }, taxAccount),
-      { moveTo: null, message: HEAD + DEC + T_RC })
-  })
-  test('paid on 20.01. or on 31.12.: none', () => {
-    assert.equal(hint('2027-01-20', '2026-12-31', [RC]), null)
-    assert.equal(hint('2026-12-31', '2026-12-01', [RC]), null)
-  })
-  test('the head, exactly', () => {
-    assert.ok(hint('2027-01-05', '2026-12-31', [ZERO])!.message.startsWith('15-Tage-Regel? Rechnung vom 31.12.2026, bezahlt am 05.01.2027.'))
+  test('a tax account the year’s lists don’t have, or no amount: not asked yet, the booking is held for that', () => {
+    for (const amounts of [[ln(99999)], [ln(undefined)], [RC, ln(undefined)], []]) assert.equal(regular('2027-01-05', '2026-12-31', amounts), null)
   })
 
   // TAX-01: a payment of 01.–15.01. posted after the 15th keeps the bank date as its
   // Buchungsdatum (same month); the rule asks by the day of payment
   describe('on the day of payment (TAX-01)', () => {
-    const paidHint = (date: string, inv: string | null, amounts: ReturnType<typeof ln>[], year: number | undefined, payDate: string | null | undefined) =>
-      fifteenDayHint({ date, date_invoice: inv, amounts }, taxAccount, year, payDate)
     // A card payment of Fri 15.01.2027 21:00, posted Mon 18.01.2027
     const card15 = cardRow('E-COMM        15,15 276 D002 15.01. 21:00', '2027-01-18')
     const booked = defaultBookingDate(card15)
     const paid = payDay(card15).payDate
-    const HEAD_PAID = '15-Tage-Regel? Rechnung vom 31.12.2026, bezahlt am 15.01.2027.'
 
-    test('the card payment of 15.01. posted 18.01. books 18.01. and was paid on 15.01.', () => {
+    test('the card payment of 15.01. posted 18.01. books 18.01. and was paid on 15.01.: asked', () => {
       assert.deepEqual([booked, paid], ['2027-01-18', '2027-01-15'])
+      assert.deepEqual(once(booked, '2026-12-31', [RC], paid), { paid: '2027-01-15', invoice: '2026-12-31', december: true, moveTo: '2026-12-31' })
+      assert.ok(regular(booked, null, [RC], paid) && regular(booked, '2027-01-15', [RC], paid))
+      // By the Buchungsdatum alone it said no
+      assert.equal(regular(booked, '2026-12-31', [RC]), null)
+      // An invoice dated after the payment (between the card date and the bank date): no
+      assert.equal(regular(booked, '2027-01-16', [RC], paid), null)
     })
-    test('fifteenDayLoose by the payment day; by the Buchungsdatum alone it said no', () => {
-      assert.equal(fifteenDayLoose(booked, '2026-12-31', paid), true)
-      assert.equal(fifteenDayLoose(booked, null, paid), true)
-      assert.equal(fifteenDayLoose(booked, '2027-01-15', paid), true)
-      assert.equal(fifteenDayLoose(booked, '2026-12-31'), false)
-      assert.equal(fifteenDayLoose(booked, '2026-12-31', null), false)
-      // an invoice dated after the payment (between the card date and the bank date): no
-      assert.equal(fifteenDayLoose(booked, '2027-01-16', paid), false)
+    test('moved to 31.12.: answered', () => {
+      for (const inv of ['2026-12-31', null]) assert.equal(regular('2026-12-31', inv, [RC], paid), null)
     })
-    test('a December invoice of reverse charge: the question, the button, the head on the payment day', () => {
-      assert.deepEqual(paidHint(booked, '2026-12-31', [RC], 2026, paid), { moveTo: '2026-12-31', message: HEAD_PAID + DEC + T_RC })
-      assert.equal(paidHint(booked, '2026-12-31', [RC], 2026, null), null)
-    })
-    test('after the switch (2027 set): no button, booked by hand in 2026', () => {
-      assert.deepEqual(paidHint(booked, '2026-12-31', [RC], 2027, paid), {
-        moveTo: null,
-        message: HEAD_PAID + DEC + T_RC + ' Buchungsjahr ist schon 2027: in bookamat 2026 von Hand auf 31.12.2026 buchen (falls noch nicht geschehen) und hier nicht ankreuzen — auch nicht bei einem späteren Import.',
-      })
-    })
-    test('moved to 31.12. by the button: no hint, nothing loose', () => {
-      assert.equal(paidHint('2026-12-31', '2026-12-31', [RC], 2026, paid), null)
-      assert.equal(paidHint('2026-12-31', null, [RC], 2026, paid), null)
-      assert.equal(fifteenDayLoose('2026-12-31', '2026-12-31', paid), false)
-      assert.equal(fifteenDayLoose('2026-12-31', null, paid), false)
-    })
-    test('a transfer valued 15.01.2027, posted 18.01.2027, domestic with a December invoice: the Steuerberater text, no button', () => {
+    test('a transfer valued 15.01.2027, posted 18.01.2027, domestic with a December invoice: asked, not moved', () => {
       const fe = row(transferText, '2027-01-18', '15.01.2027')
       assert.deepEqual([defaultBookingDate(fe), payDay(fe).payDate], ['2027-01-18', '2027-01-15'])
-      assert.deepEqual(paidHint(defaultBookingDate(fe), '2026-12-05', [VST], 2026, payDay(fe).payDate), {
-        moveTo: null,
-        message: '15-Tage-Regel? Rechnung vom 05.12.2026, bezahlt am 15.01.2027. Ist das eine regelmäßige Zahlung für Dezember, zählt sie für die Einkommensteuer zu 2026 (§ 19 EStG), die Vorsteuer aber zum Jänner 2027 (Ist-Versteuerung) — hier nicht verschieben, mit dem Steuerberater klären.',
-      })
+      assert.deepEqual(once(defaultBookingDate(fe), '2026-12-05', [VST], payDay(fe).payDate), { paid: '2027-01-15', invoice: '2026-12-05', december: true, moveTo: null })
     })
     test('S3: card 01.01.2027 posted 04.01.2027, no invoice — paid on 01.01., and gone after the move', () => {
       const s3 = cardRow('E-COMM        11,11 372 D002 01.01. 13:46', '2027-01-04')
       const [b, p] = [defaultBookingDate(s3), payDay(s3).payDate]
       assert.deepEqual([b, p], ['2027-01-04', '2027-01-01'])
-      assert.deepEqual(paidHint(b, null, [RC], 2026, p), {
-        moveTo: '2026-12-31',
-        message: '15-Tage-Regel? Kein Rechnungsdatum, bezahlt am 01.01.2027.' + EARLY + T_RC + ' Gilt sie für Jänner (im Voraus bezahlt), nichts ändern.',
-      })
-      assert.equal(paidHint('2026-12-31', null, [RC], 2026, p), null)
-      // an invoice of 02.01. is after the payment: no question
-      assert.equal(paidHint(b, '2027-01-02', [RC], 2026, p), null)
+      assert.deepEqual(regular(b, null, [RC], p), { paid: '2027-01-01', invoice: null, december: false, moveTo: '2026-12-31' })
+      assert.equal(regular('2026-12-31', null, [RC], p), null)
+      // An invoice of 02.01. is after the payment: no question
+      assert.equal(regular(b, '2027-01-02', [RC], p), null)
     })
-    test('without a day of payment: as before', () => {
+    test('without a day of payment: by the Buchungsdatum', () => {
       for (const payDate of [null, undefined, '', '2027-02-30']) {
-        assert.deepEqual(paidHint('2027-01-05', '2026-12-31', [RC], 2026, payDate), hint('2027-01-05', '2026-12-31', [RC]), String(payDate))
-        assert.deepEqual(paidHint('2027-01-04', null, [ZERO], 2027, payDate), hint('2027-01-04', null, [ZERO], 2027), String(payDate))
-        assert.equal(fifteenDayLoose('2027-01-05', null, payDate), true, String(payDate))
-        assert.equal(fifteenDayLoose('2027-01-16', null, payDate), false, String(payDate))
+        assert.deepEqual(regular('2027-01-05', '2026-12-31', [RC], payDate), regular('2027-01-05', '2026-12-31', [RC]), String(payDate))
+        assert.ok(regular('2027-01-05', null, [RC], payDate), String(payDate))
+        assert.equal(regular('2027-01-16', null, [RC], payDate), null, String(payDate))
       }
     })
     test('a card payment of 30.12. with its Buchungsdatum retyped to the January bank date: none (A2 refuses it)', () => {
       const dec = cardRow('E-COMM        13,37 276 D002 30.12. 18:05', '2027-01-04')
       assert.equal(payDay(dec).payDate, '2026-12-30')
-      assert.equal(paidHint('2027-01-04', null, [RC], 2026, payDay(dec).payDate), null)
-      assert.equal(fifteenDayLoose('2027-01-04', null, payDay(dec).payDate), false)
+      assert.equal(regular('2027-01-04', null, [RC], payDay(dec).payDate), null)
     })
   })
 })

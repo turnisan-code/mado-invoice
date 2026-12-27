@@ -496,8 +496,10 @@ describe('9d: the page and the batch read the same rules (lib/expenses/line-stat
           const now = lineOnPage(v, typed, year => (accounts as Record<number, BookamatAccounts>)[year] ?? null,
             year => (accountsErrors as Record<number, string>)[year] ? t('expenses.accountsMissing', { year, error: (accountsErrors as Record<number, string>)[year] }) : t('expenses.yearLoading', { year }))
           // New since (Job 2): none of these lines has a photo, so there is nothing to split and
-          // nothing prepared on the phone — the review is the one stored; what waits for one is the page's
-          assert.deepEqual(now, { ...pageBefore9d(v, typed, accounts, accountsErrors, t), photoSplit: null, photoWaits: false, stored: now.review, prepared: null }, `${v.line.id} ${JSON.stringify(typed)}`)
+          // nothing prepared on the phone — the review is the one stored; what waits for one is the page's.
+          // None was paid in the first days of a January: nothing to ask about the year before
+          const before = pageBefore9d(v, typed, accounts, accountsErrors, t)
+          assert.deepEqual(now, { ...before, photoSplit: null, photoWaits: false, stored: now.review, prepared: null, fifteen: null, ready: before.pill === 'ready' }, `${v.line.id} ${JSON.stringify(typed)}`)
           compared++
         }
       }

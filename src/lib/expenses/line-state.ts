@@ -10,18 +10,19 @@ import type { BankLineReview } from '@/types'
 import type { LineView } from './statement'
 import type { AccountLookup } from './row-defaults'
 import type {
-  AiIncomeRowSuggestion, AiSuggestion, BookamatAccount, BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction, UncertainPart,
+  AiIncomeRowSuggestion, AiSuggestion, BookamatAccount, BookamatAccounts, BookingPayload, MatchedIncomeTransaction, MatchedTransaction, UncertainPart,
 } from './types'
 import { parseReview } from './review'
 import { pickRule, isOpenRuleChoice, ownerSetRuleFields } from './rule-match'
-import { bookingDateOf, payDay } from './booking-dates'
+import { bookingDateOf, fifteenDay, payDay } from './booking-dates'
 import { statementBankAccountId } from './bank-account'
 import { buildExpenseBookingPayload, buildIncomeBookingPayload, payloadContext } from './booking-payload'
 import { blockingProblems, validatePayload, type BookingProblem } from './booking-validation'
 import { resolveExpenseDefaults } from './row-defaults'
+import { isPrivateAccountName } from './ai-answer'
 import { aiAskable, aiSuggestionOf, receiptAttached, receiptNet } from './ai-page'
 import { lineSplit } from './photo-split'
-import { withReceiptData } from './receipt-data'
+import { isMealAccount, withReceiptData } from './receipt-data'
 import { handReadOf } from './receipt-state'
 
 type Row = MatchedTransaction | MatchedIncomeTransaction
@@ -54,7 +55,9 @@ export function rowWithReview(v: Pick<PageLineInput, 'kind' | 'row'>, review: Ba
  * booked), the payload and its problems, a booking Bookamat has of it that the owner did not set
  * aside, a refund, an open rule choice, Claude's suggestion and its „Unsicher“ parts, whether Claude
  * can be asked, and D15 (1) as the owner set the line now; what a photo of its Beleg asks (`photoSplit`, Job 2: „So
- * buchen“, or why not). Its state (`pill`); whether it can be booked (`bookable`: a line with an open
+ * buchen“, or why not); whether it may still belong to the year before (`fifteen`, the 15-day question).
+ * Its state (`pill`), „Prüfen“ in place of „Bereit“ while that is open (`ready`: „Bereit“ but for it);
+ * whether it can be booked (`bookable`: a line with an open
  * attempt always, as the server settles the attempt first; never as one line while „So buchen“ is
  * offered); whether the page ticks it by itself (`ticked`: „Bereit“ and bookable). `v` comes back as
  * it was given.
@@ -111,6 +114,14 @@ export function lineOnPage<V extends PageLineInput>(
   else if (status === 'no_invoice' || status === 'missing_invoice' || net.required) pill = 'receipt'
   else if (status === 'needs_review') pill = 'review'
   else pill = 'unknown'
+  // Paid 1.–15. January and perhaps December's (booking-dates.ts fifteenDay): asked until the owner sets the
+  // Buchungsdatum, either way. Not where it can't matter — a private payment, a restaurant's bill, a receipt
+  // from the phone (bought that day) — nor where the line isn't booked here, or is already
+  const fifteen = v.kind === 'expense' && v.line.status === 'open' && !stored.override?.date && !prepared
+    && !['pending', 'blocked', 'failed', 'duplicate'].includes(pill) && asksForYear(payload, ctx.costAccountName)
+    ? fifteenDay(payload, id => ctx.purchaseTaxAccount?.(id), { payDate: payDay(tx).payDate, regular: !!(row as MatchedTransaction).vendor }) : null
+  const ready = pill === 'ready'
+  if (fifteen && ready) pill = 'review'
   const blocking = blockingProblems(problems).length > 0
   const split = v.kind === 'expense' && v.line.status === 'open' && !pendingLine && !invalid && !choice
     ? lineSplit(v.line, tx, stored, payload, lists, prepared) : null
@@ -120,16 +131,30 @@ export function lineOnPage<V extends PageLineInput>(
     && (pendingLine || (!v.madoDocument && !refund && !v.gate && !invalid && !row.duplicate_check_failed && !dup && !choice && !blocking && !net.required
       && split?.kind !== 'offer'))
   const unsure: readonly UncertainPart[] = ai?.uncertain ?? []
-  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, photoWaits: false, ticked: pill === 'ready' && bookable }
+  return { v, typed, stored, review, prepared, row, year, lists, payload, problems, dup, refund, choice, pill, bookable, pendingLine, invalid, ai, unsure, askable, net, photoSplit: split, fifteen, ready, photoWaits: false, ticked: pill === 'ready' && bookable }
 }
+
+/**
+ * Whether the line has to be analysed again, with another year's rules and accounts, for the Buchungsdatum the
+ * owner gave it (empty: the field cleared): it is booked in another year then than shown, or than it was read
+ * for last. Not for the 2 or 202 of a year half typed.
+ */
+export function otherYear(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'year'>, value: string | null): boolean {
+  const year = Number(bookingDateOf(p.row.transaction, { date: value ?? '' }, p.v.kind === 'expense' ? 'expense' : 'income').slice(0, 4))
+  return year > 2000 && (year !== p.year || year !== p.v.year)
+}
+
+// Whether the year of a debit counts: any of its amounts on a Steuerkonto neither private nor a meal's
+const asksForYear = (payload: Pick<BookingPayload, 'amounts'>, nameOf: ((id: number) => string | undefined) | undefined): boolean =>
+  payload.amounts.some(a => { const name = nameOf?.(Number(a.costaccount) || 0); return !!name && !isPrivateAccountName(name) && !isMealAccount(name) })
 
 /**
  * A „Bereit“ line without a Beleg that a photo under „Belege“ may belong to (`waits`: phone-run.ts):
  * booked now, it would go without the photo and what the owner entered for it, and a booked debit
  * takes none. So the page doesn't tick it by itself; the owner's own tick counts.
  */
-export function heldForPhoto<P extends { v: { line: { id: string; receipt_path: string | null } }; pill: LinePill; photoWaits: boolean; ticked: boolean }>(p: P, waits: ReadonlySet<string>): P {
-  return p.pill === 'ready' && !p.v.line.receipt_path && waits.has(p.v.line.id) ? { ...p, pill: 'review', photoWaits: true, ticked: false } : p
+export function heldForPhoto<P extends { v: { line: { id: string; receipt_path: string | null } }; pill: LinePill; ready: boolean; photoWaits: boolean; ticked: boolean }>(p: P, waits: ReadonlySet<string>): P {
+  return p.ready && !p.v.line.receipt_path && waits.has(p.v.line.id) ? { ...p, pill: 'review', photoWaits: true, ticked: false } : p
 }
 
 // ─── „Unsicher“ (PR 9c) ──────────────────────────────────────────────────────────

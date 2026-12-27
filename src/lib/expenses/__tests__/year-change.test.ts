@@ -1,16 +1,18 @@
 import './owner'
-// New Year on the „Kontoauszug“: the month in the title of what is booked in the month before its posting, and the
-// day it is booked on. Whole lines, from the bank’s text to the payload, with the accounts of both years (every id
-// is new each year). Made-up payees, amounts, ids and dates only.
-import { describe, test } from 'node:test'
+// New Year on the „Kontoauszug“: a debit of the first days of January that may still belong to December
+// (the 15-day question: asked, answered by a tap, never ticked before), and the month in the title of
+// what is booked in the month before its posting. Whole lines, from the bank's text to the payload, with
+// the accounts of both years (every id is new each year). Made-up payees, amounts, ids and dates only.
+import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lineRow, lineTransaction } from '../lines'
 import { bookingDateOf } from '../booking-dates'
 import { vendorsOf } from '../rules'
-import { lineOnPage } from '../line-state'
-import { placeOf, say, type PlaceCtx } from '../line-place'
+import { heldForPhoto, lineOnPage, otherYear } from '../line-state'
+import { needsOf, placeOf, say, type PlaceCtx } from '../line-place'
+import { pageHold } from '../batch'
 import { annotateDuplicates, duplicateWindow } from '../analyse'
 import { aiInputsHash, lineAiInputs } from '../ai-answer'
 import { generateTitle, titleForMonth } from '../rule-match'
@@ -83,8 +85,11 @@ function shown(line: BankLine, o: { invoice?: string | null; view?: Partial<Line
   return lineOnPage(v, review, y => LISTS[y] ?? null, y => `Konten ${y} fehlen`)
 }
 type P = ReturnType<typeof shown>
+const de = makeT('de')
 const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
 const ctx: PlaceCtx = { switchFrom: '2026-11-10', claudeReady: true, lastResults: null, day, pageHints: null }
+const hintsOf = (p: P) => placeOf(p, ctx).hint.map(h => say(de, h.text))
+const asked = (p: P) => needsOf(p, placeOf(p, ctx), ctx).flatMap(x => (x.kind === 'fifteen' ? [{ text: say(de, x.text), moveTo: x.moveTo }] : []))
 const answered = (line: BankLine, date: string | null): BankLine => ({ ...line, review: reviewWithField(line.review ?? {}, 'date', date) })
 const SURE = { accounts: false, vat_rate: false, ba: false, receipt_needed: false, private: false }
 const answer = (year: number) => ({
@@ -96,6 +101,124 @@ const withAnswer = (of: BankLine, year: number): BankLine => {
   const line = { ...of, receipt_path: `${of.id}/hand-0000aaaa-Beleg.pdf`, receipt_name: 'Beleg.pdf' }
   return { ...line, ai_answer: { kind: 'expense', model: 'claude-test', at: NOW, inputs: aiInputsHash(lineAiInputs(line, 'expense', year)), answer: answer(year), error: null } }
 }
+
+describe('the 15-day question on a line', () => {
+  test('December’s bill, charged on 3 January: not ticked by itself, asked, and Claude leaves it to the owner', () => {
+    const p = shown(debit('WOLKE MUSTER', '04.01.2027', '03.01.'), { invoice: '2026-12-31' })
+    assert.deepEqual([p.pill, p.ready, p.bookable, p.ticked], ['review', true, true, false])
+    assert.deepEqual([placeOf(p, ctx).group, hintsOf(p)], ['needs', ['Noch für 2026?']])
+    assert.deepEqual(asked(p), [{ text: 'Rechnung vom 31.12.2026, bezahlt am 03.01.2027. Eine regelmäßige Zahlung für Dezember gehört noch ins Jahr 2026 (15-Tage-Regel).', moveTo: '2026-12-31' }])
+    assert.deepEqual(needsOf(p, placeOf(p, ctx), ctx).map(x => x.kind), ['fifteen'])
+    assert.deepEqual(pageHold(p), { code: 'not_ready', reason: 'Gehört vielleicht noch ins Jahr 2026 (15-Tage-Regel) — auf „Kontoauszug“ beantworten', pill: 'review' })
+  })
+  test('„Auf 31.12.2026 setzen“: read again with 2026’s accounts, it is ready — on 31.12., as December’s', () => {
+    const line = debit('WOLKE MUSTER', '04.01.2027', '03.01.')
+    const before = shown(line, { invoice: '2026-12-31' })
+    const p = shown(answered(line, asked(before)[0].moveTo), { invoice: '2026-12-31' })
+    assert.deepEqual([p.pill, p.ticked, p.fifteen, asked(p), pageHold(p), p.year], ['ready', true, null, [], null, 2026])
+    const { title, date, date_invoice, date_delivery, amounts: [a] } = p.payload
+    assert.deepEqual([title, date, date_invoice, date_delivery, a.costaccount, a.purchasetaxaccount, a.bankaccount],
+      ['Wolke Muster – Dezember 2026', '2026-12-31', '2026-12-31', '2026-12-31', 11, 24, 41])
+  })
+  test('„Beim 04.01.2027 lassen“: ready as it stood, asked no more — also when the page is opened again; an emptied date asks again', () => {
+    const line = debit('WOLKE MUSTER', '04.01.2027', '03.01.')
+    const before = shown(line, { invoice: '2026-12-31' })
+    const p = shown(answered(line, before.payload.date), { invoice: '2026-12-31' })
+    assert.deepEqual([p.pill, p.ticked, p.fifteen, pageHold(p)], ['ready', true, null, null])
+    assert.deepEqual(p.payload, before.payload)
+    assert.deepEqual([p.payload.title, p.payload.date, p.payload.amounts[0].costaccount], ['Wolke Muster – Januar 2027', '2027-01-04', 111])
+    for (const none of ['', null]) assert.ok(shown(answered(line, none), { invoice: '2026-12-31' }).fifteen, String(none))
+  })
+  test('no Rechnungsdatum: asked of a Buchungsregel’s payment, in other words; not of a purchase no rule books', () => {
+    const p = shown(debit('WOLKE MUSTER', '05.01.2027'))
+    assert.deepEqual([p.ticked, asked(p)], [false, [{ text: 'Bezahlt am 05.01.2027. Rechnet sie den Dezember ab (z. B. Google), gehört sie noch ins Jahr 2026 (15-Tage-Regel). Gilt sie für Jänner, bleibt sie dort.', moveTo: '2026-12-31' }]])
+    const once = shown(withAnswer(debit('KLANGWERK MUSTER', '05.01.2027', '04.01.'), 2027))
+    assert.deepEqual([once.pill, once.fifteen, asked(once)], ['review', null, []])
+  })
+  test('with Austrian Vorsteuer: asked for a December bill, but nothing moves — only „lassen“', () => {
+    const p = shown(debit('NETZ MUSTER', '08.01.2027'), { invoice: '2026-12-28' })
+    assert.deepEqual([p.ticked, p.bookable, hintsOf(p)], [false, true, ['Noch für 2026?']])
+    assert.deepEqual(asked(p).map(x => x.moveTo), [null])
+    assert.match(asked(p)[0].text, /^Rechnung vom 28\.12\.2026, bezahlt am 08\.01\.2027\. .* die Vorsteuer aber zum Jänner\. Hier bleibt sie im Jänner — für den Steuerberater notieren\.$/)
+    // Without a December bill it is an ordinary payment of January
+    assert.deepEqual([shown(debit('NETZ MUSTER', '08.01.2027')).ticked, shown(debit('NETZ MUSTER', '08.01.2027'), { invoice: '2027-01-05' }).ticked], [true, true])
+  })
+  test('not where it can’t matter: private, a restaurant’s bill, a later day, December itself', () => {
+    for (const [who, posted, used] of [['PRIVAT MUSTER', '05.01.2027', null], ['GASTHAUS MUSTER', '05.01.2027', '04.01.'], ['WOLKE MUSTER', '16.01.2027', null], ['WOLKE MUSTER', '30.12.2026', null], ['WOLKE MUSTER', '04.01.2027', '30.12.']] as const) {
+      const p = shown(debit(who, posted, used), { invoice: '2026-12-30' })
+      assert.deepEqual([p.fifteen, p.pill, p.ticked], [null, 'ready', true], `${who} ${posted}`)
+    }
+    // Paid on Friday the 15th, posted on Monday the 18th: the day of payment counts
+    assert.equal(shown(debit('WOLKE MUSTER', '18.01.2027', '15.01.'), { invoice: '2026-12-31' }).fifteen?.paid, '2027-01-15')
+  })
+  test('nor on a line that isn’t booked here, or is already', () => {
+    const dup = { id: 900001, title: 'Wolke Muster – Januar 2027', date: '2027-01-04', total: 12.5 }
+    const cases: [string, Partial<BankLine>, Parameters<typeof shown>[1]][] = [
+      ['booked', { status: 'booked' }, {}], ['skipped', { status: 'skipped' }, {}], ['before the switch-over', {}, { view: { gate: 'Vor dem Umstellungsdatum' } }],
+      ['certainly booked', {}, { row: { duplicate_of: { ...dup, certain: true }, status: 'duplicate', own_status: 'ready' } }],
+      ['the check failed', {}, { row: { duplicate_check_failed: 'Bookamat nicht erreichbar' } }],
+      ['an open attempt', { bookamat_pending: { year: 2027, kind: 'expense', booking_id: null, amount: -12.5, date: '2027-01-04', title: 'Wolke Muster – Januar 2027', at: NOW } }, {}],
+    ]
+    for (const [name, o, more] of cases) {
+      const p = shown(debit('WOLKE MUSTER', '04.01.2027', '03.01.', o), { invoice: '2026-12-31', ...more })
+      assert.deepEqual([p.fifteen, asked(p)], [null, []], name)
+    }
+    // Perhaps booked: both are asked, and the closed row says the first
+    const maybe = shown(debit('WOLKE MUSTER', '04.01.2027', '03.01.'), { invoice: '2026-12-31', row: { duplicate_of: { ...dup, certain: false } } })
+    assert.deepEqual([maybe.pill, maybe.bookable, needsOf(maybe, placeOf(maybe, ctx), ctx).map(x => x.kind).sort()], ['possible', false, ['dup', 'fifteen']])
+    assert.ok(!hintsOf(maybe).includes('Noch für 2026?'), hintsOf(maybe).join())
+  })
+  test('two Buchungsregeln fit alike: first the rule is chosen — also where Claude answered before there were two —, then the year is asked', () => {
+    const rules = [CLOUD, { ...CLOUD, id: 'r-studio', name: 'Wolke Studio', title_template: 'Wolke Studio – {month}' }]
+    const line = debit('WOLKE MUSTER', '04.01.2027', '03.01.')
+    for (const l of [line, withAnswer(line, 2027)]) {
+      const open = shown(l, { invoice: '2026-12-31', rules })
+      assert.deepEqual([open.pill, open.fifteen, asked(open)], ['choice', null, []])
+    }
+    const picked = shown({ ...line, review: { rule_id: 'r-studio' } }, { invoice: '2026-12-31', rules })
+    assert.deepEqual([picked.pill, picked.ready, asked(picked).map(x => x.moveTo)], ['review', true, ['2026-12-31']])
+  })
+  test('beside what else a line asks: said first where a tick would book it, and the rest stays', () => {
+    const needsBeleg = shown(debit('WOLKE MUSTER', '04.01.2027', '03.01.'), { invoice: '2026-12-31', rules: [{ ...CLOUD, skip_receipt: false }] })
+    assert.deepEqual([needsBeleg.pill, needsBeleg.bookable], ['receipt', true])
+    assert.deepEqual([hintsOf(needsBeleg)[0], hintsOf(needsBeleg).length], ['Noch für 2026?', 2])
+    const ai = shown(withAnswer(debit('KLANGWERK MUSTER', '05.01.2027', '04.01.'), 2027), { invoice: '2026-12-31' })
+    assert.deepEqual([ai.pill, ai.ready, hintsOf(ai)[0], hintsOf(ai).length, pageHold(ai)?.code], ['review', false, 'Noch für 2026?', 2, 'ai_suggestion'])
+    // A photo under „Belege“ that may be its Beleg
+    const p = shown(debit('WOLKE MUSTER', '04.01.2027', '03.01.'), { invoice: '2026-12-31' }), held = heldForPhoto(p, new Set([p.v.line.id]))
+    assert.deepEqual([held.ticked, held.photoWaits, hintsOf(held), needsOf(held, placeOf(held, ctx), ctx).map(x => x.kind)],
+      [false, true, ['Noch für 2026?', 'Foto wartet unter „Belege“'], ['photoWaits', 'fifteen']])
+  })
+  test('Claude’s suggestion set to 31.12.: its accounts were 2027’s, so Claude is to be asked again, and nothing is booked on them', () => {
+    const line = withAnswer(debit('KLANGWERK MUSTER', '05.01.2027', '04.01.'), 2027)
+    const p = shown(answered(line, '2026-12-31'), { invoice: '2026-12-31' })
+    assert.deepEqual([p.year, p.pill, p.bookable, hintsOf(p), needsOf(p, placeOf(p, ctx), ctx).map(x => x.kind)],
+      [2026, 'unknown', false, ['KI-Vorschlag veraltet — erneut fragen'], ['unknown']])
+    // Asked again it is one of 2026
+    const again = shown(withAnswer(answered(line, '2026-12-31'), 2026), { invoice: '2026-12-31' })
+    assert.deepEqual([again.pill, again.bookable, again.fifteen, again.payload.title, again.payload.date, again.payload.amounts[0].costaccount],
+      ['review', true, null, 'Klangwerk Muster – Dezember 2026', '2026-12-31', 11])
+  })
+  test('not a receipt from the phone: bought that day. A bill of New Year’s Eve charged after midnight is held for its year already', () => {
+    const text = 'Bezahlung Karte MC/000000700|POS 2900 K001 01.01. 00:20|MUSTERLADEN\\\\WIEN\\1020'
+    const line = debit('MUSTERLADEN', '04.01.2027', '01.01.', { cells: [OWN, text, '04.01.2027', '04.01.2027', '-12,50', 'EUR'], bank_text: text })
+    const path = `${line.id}/hand-0000aaaa-foto-karte.jpg`, sha256 = 'a'.repeat(64)
+    const entry = {
+      at: NOW, confirmed: true, amounts_seen: true, merchant: 'Musterladen', date: '2026-12-31', currency: 'EUR', bill: 12.5, tip: null, paid: null,
+      rates: [{ percent: 20, gross: 12.5, label: '' }], with: '', title: '', account: 'Lizenzgebühren', ba_amount: 100, ba_tax: 100, rental: false,
+    }
+    const photo = {
+      merchant: 'Musterladen', country: 'AT', is_restaurant: false, car_cost: null, bill: 12.5, tip: null, paid_total: null, cash_given: null, change: null, payment_words: 'Visa',
+      card_slip_only: false, vat_lines: [{ label: '', vat_percent: 20, amount_gross: 12.5 }], vat_unread: false,
+    }
+    const read = { amount: 12.5, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: null, date: '2026-12-31', vatin: null, document_type: 'receipt' }
+    const p = shown({
+      ...line, receipt_path: path, receipt_name: 'foto-karte.jpg',
+      receipt_search: { hand: { path, sha256, at: NOW, via: 'drop', pages: null, text: null, read, unread: null, photo, data: { v: 1, sha256, not_lines: [], entry } } } as never,
+    })
+    assert.deepEqual([p.prepared?.holds.map(h => h.text), p.fifteen, asked(p), p.payload.date_invoice], [['Beleg von 2026, gebucht wird 2027'], null, [], '2026-12-31'])
+  })
+})
 
 describe('the day it is booked on, where the bank’s is in another month', () => {
   const said = (p: P, lang: 'de' | 'en' = 'de') => { const { group, hint } = placeOf(p, ctx); return [group, hint.map(h => [say(makeT(lang), h.text), h.tone])] }
@@ -127,6 +250,32 @@ describe('the day it is booked on, where the bank’s is in another month', () =
   test('the result card counts both days for whether it writes the year', () => {
     const card = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'BookResult.tsx'), 'utf8')
     assert.match(card, /const twoYears = new Set\(Object\.values\(labels\)\.flatMap\(l => \[l\.date, l\.booked\]/)
+  })
+})
+
+describe('the question’s two buttons', () => {
+  test('„setzen“ takes the 31.12. it names, „lassen“ the date booked now: each sets the Buchungsdatum, with the focus left in the row', () => {
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /\{moveTo && <Button [^>]*disabled=\{locked\} onClick=\{\(\) => answerYear\(p, moveTo\)\}>\{t\('expenses\.fifteen\.move', \{ date: placeCtx\.day\(moveTo\) \}\)\}<\/Button>\}/)
+    assert.match(page, /<Button [^>]*disabled=\{locked\} onClick=\{\(\) => answerYear\(p, payload\.date\)\}>\{t\('expenses\.fifteen\.stay', \{ date: placeCtx\.day\(payload\.date\) \}\)\}<\/Button>/)
+    assert.match(page, /function answerYear\(p: Prepared, date: string\) \{\s+if \(lineBusy\(p\.v\.line\.id\)\) return\s+setOverride\(p, 'date', date\)\s+requestAnimationFrame\(\(\) => editorBox\.current\?\.focus/)
+    assert.match(page, /case 'fifteen': \{\s+const \{ moveTo \} = item\s/)
+  })
+  // `p`: shown with the edit, `read` as the server last read it
+  const edited = (value: string | null, read: string | null) => {
+    const line = debit('WOLKE MUSTER', '08.01.2027')
+    const p = shown(answered(line, value))
+    return { ...p, v: { ...p.v, year: shown(answered(line, read)).year } }
+  }
+  test('the line is read again for each change of its year: set to 31.12., cleared, and set to January after that', () => {
+    const DEC = '2026-12-31', JAN = '2027-01-08'
+    for (const [name, from, read, to, again] of [
+      ['moved', null, null, DEC, true], ['cleared: January’s again', DEC, DEC, '', true], ['a day picked while the line still has December’s accounts', '', DEC, JAN, true],
+      ['another day of the year it was read for', null, null, '2027-01-11', false], ['another of December', DEC, DEC, '2026-12-30', false],
+      ['taken back before it was read again', DEC, null, JAN, true], ['a year half typed', DEC, DEC, '0202-12-31', false], ['typed to its end', '0202-12-31', DEC, DEC, true],
+    ] as const) assert.equal(otherYear(edited(from, read), to), again, name)
+    const page = readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'bank', 'ExpenseLines.tsx'), 'utf8')
+    assert.match(page, /if \(key === 'date' && otherYear\(p, value\)\) \{\s+void autosave\.flush\(\[p\.v\.line\.id\]\)\.then\(left => \(left\.length \? undefined : onChanged\(\)\)\)/)
   })
 })
 
@@ -176,5 +325,63 @@ describe('the month in a title is the one it is booked in', () => {
       { transaction: transactionOfCells(cells)!, title: 'Privateinlage Januar 2027', ai_suggested: null } as unknown as MatchedIncomeTransaction, o, {})
     assert.deepEqual([credit().title, credit().date], ['Privateinlage Dezember 2026', '2026-12-31'])
     assert.deepEqual([credit({ date: '2027-01-04' }).title, credit({ title: 'Einlage Januar 2027' }).title], ['Privateinlage Januar 2027', 'Einlage Januar 2027'])
+  })
+})
+
+describe('through the server', () => {
+  // Only production books
+  const env = process.env.VERCEL_ENV
+  before(() => { process.env.VERCEL_ENV = 'production' })
+  after(() => { if (env === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = env })
+  // The world's accounts (cash-world.ts) know no reverse charge: a payment without Vorsteuer is asked about in the same way
+  const PLAIN = { ...CLOUD, cost_account: 'Büromaterial', tax_account: 'Keine Vorsteuer', tax_percent: 0, country: '', vatin: '' }
+  const moved = { override: { date: '2026-12-31' } }
+  const start = (review: BankLineReview | null) => {
+    const w = world()
+    w.mem.t.booking_rules.push(PLAIN as never)
+    const id = w.debit(1, -12.5, '2027-01-04', 'Lastschrift|WOLKE MUSTER')
+    const line = w.mem.t.bank_lines.find(l => l.id === id)!
+    line.review = review
+    const page = async () => (await analyseStored(w.db.client, w.settings, [line as never])).lines[0]
+    return { w, id, page, book: async () => (await bookLines(w.db.client, w.settings, [{ id }]))[0] }
+  }
+  const inBookamat = (w: ReturnType<typeof world>, id: number, date: string, title: string) => {
+    const n = (Number(date.slice(0, 4)) - 2026) * 100
+    w.bookings.push({ id, title, date, files: 0, amounts: [{ group: '2', amount: '12.50', tax_percent: '0.00', bankaccount: { id: 41 + n, name: 'Geschäftskonto - Easybank' } }] })
+  }
+  test('moved to 31.12. it is booked in 2026, as December’s; left alone it is January’s', async () => {
+    const a = start(moved)
+    const r = await a.book()
+    assert.deepEqual([r.status, a.w.bookings.map(b => [b.title, b.date, b.amounts[0].bankaccount.id]), a.w.mem.t.bookamat_bookings.map(b => [b.year, b.booked_on])],
+      ['booked', [['Wolke Muster – Dezember 2026', '2026-12-31', 41]], [[2026, '2026-12-31']]])
+    const b = start(null)
+    assert.deepEqual([(await b.book()).status, b.w.bookings.map(x => [x.title, x.date, x.amounts[0].bankaccount.id])], ['booked', [['Wolke Muster – Januar 2027', '2027-01-04', 141]]])
+  })
+  test('what Bookamat has of it already is found on either day, moved or not: nothing is booked twice', async () => {
+    for (const review of [moved, null]) for (const [date, title] of [['2026-12-31', 'Wolke Muster – Dezember 2026'], ['2027-01-04', 'Wolke Muster – Januar 2027']]) {
+      const a = start(review), name = `${review ? 'moved' : 'as it is'}: ${date}`
+      inBookamat(a.w, 9100, date, title)
+      assert.equal((await a.page()).row.duplicate_of?.id, 9100, name)
+      assert.notEqual((await a.book()).status, 'booked', name)
+      assert.equal(a.w.bookings.length, 1, name)
+    }
+  })
+  test('booked by hand on 31.12. in Bookamat, posted a week later: asked about, not booked again — also once „lassen“ is said', async () => {
+    for (const review of [null, moved, { override: { date: '2027-01-08' } }]) {
+      const w = world(), name = review?.override.date ?? 'as it is'
+      w.mem.t.booking_rules.push(PLAIN as never)
+      const id = w.debit(1, -12.5, '2027-01-08', 'Lastschrift|WOLKE MUSTER')
+      const line = w.mem.t.bank_lines.find(l => l.id === id)!
+      line.review = review
+      inBookamat(w, 9100, '2026-12-31', 'Wolke, Rechnung Dezember')
+      const v = (await analyseStored(w.db.client, w.settings, [line as never])).lines[0]
+      const p = lineOnPage(v, review ?? {}, y => LISTS[y], String)
+      assert.deepEqual([p.pill, p.bookable, p.dup?.id], ['possible', false, 9100], name)
+      assert.equal((await bookLines(w.db.client, w.settings, [{ id }]))[0].status, 'duplicate', name)
+      // „Trotzdem buchen“: another payment after all
+      line.review = { ...review, ack_duplicate_ids: [9100] }
+      assert.equal((await bookLines(w.db.client, w.settings, [{ id }]))[0].status, 'booked', name)
+      assert.equal(w.bookings.length, 2, name)
+    }
   })
 })
