@@ -377,6 +377,24 @@ describe('afterwards', () => {
       await free(w, p, `the list at ${k}`)
     }
   })
+  test('… while the storage does not give the copy it has: nothing is deleted, and the next list has the photo again', async () => {
+    const { w, p } = await booked(), load = w.deps.load
+    w.deps.load = async path => (path.startsWith('cash/') ? null : load(path))
+    const end = await w.act('forget', p.path)
+    assert.deepEqual([end.status, why(end), w.where(p.sha256), w.rows().length], ['not', 'receipt_load_failed', ['cash/'], 1])
+    assert.equal((await w.list()).length, 1)
+    w.deps.load = load
+    await free(w, p, 'given again')
+    assert.equal((await w.list()).length, 1)
+  })
+  test('the phone sends the photo up again, as its first try had no answer: listed once, as booked; forgotten, it has its entry', async () => {
+    const { w, p } = await booked(), [copy] = [...w.files.values()]
+    w.files.set(p.path, { ...copy })
+    assert.deepEqual((await w.list()).map(x => [x.path, x.cash?.state, x.data?.entry?.at]), [[p.path, 'booked', p.at]])
+    assert.equal((await itemForPage(w.db.client, p.path, w.deps as never, Date.now()))?.cash?.state, 'booked')
+    assert.deepEqual(await w.act('forget', p.path), { status: 'free' })
+    await free(w, p, 'forgotten')
+  })
   test('the phone’s outbox sends the entry again: as it was booked it is taken, another one is not', async () => {
     const w = world(), p = w.photo(), entryOf = async (path: string) => { const e: Partial<ReceiptEntry> = { ...(await w.list()).find(x => x.path === path)!.data!.entry! }; delete e.at; return e }
     const send = (q: P, entry: object, base: string | null) => saveReceiptEntry(w.db.client, { path: q.path, sha256: q.sha256, base_at: base, entry: entry as never }, w.deps)

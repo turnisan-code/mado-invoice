@@ -152,12 +152,15 @@ function cashOf(r: CashRow, now: number): CashState | null {
 }
 
 // Each receipt once: its photo in the inbox with what became of its booking, or, once that has left, the
-// row itself
+// row itself. Also for a photo a phone sent up again, as its first try had no answer: under the same path, with
+// nothing beside it
 function withCashRows(photos: readonly InboxPhoto[], rows: readonly CashRow[], now: number): InboxPhoto[] {
   const states = new Map(rows.map(r => [r.sha256, cashOf(r, now)]))
-  const there = new Set(photos.flatMap(p => p.sha256 ?? []))
+  const held = new Set(rows.flatMap(r => (states.get(r.sha256) ? [r.path] : [])))
+  const known = photos.filter(p => p.sha256 || !held.has(p.path))
+  const there = new Set(known.flatMap(p => p.sha256 ?? []))
   return [
-    ...photos.map(p => { const cash = p.sha256 && states.get(p.sha256); return cash ? { ...p, cash } : p }),
+    ...known.map(p => { const cash = p.sha256 && states.get(p.sha256); return cash ? { ...p, cash } : p }),
     ...rows.filter(r => !there.has(r.sha256)).map((r): InboxPhoto => ({
       path: r.path, name: r.read?.name ?? inboxName(r.path), added: r.created_at, sha256: r.sha256, read: r.read?.read ?? null, photo: r.read?.photo ?? null,
       unread: (r.read?.unread ?? null) as InboxPhoto['unread'], data: r.data, chips: [], cash: states.get(r.sha256) ?? { state: 'unclear' },

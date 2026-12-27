@@ -37,7 +37,7 @@ import { cardDebits, dropCandidates } from './receipt-drop'
 import { entryProblems, receiptFigures } from './receipt-data'
 import { ENTRY_TEXT, EntryChanged } from './receipt-entry'
 import { shaKey } from './receipt-match'
-import { claimHolder, ReceiptError, type HandReadDeps } from './receipts'
+import { claimHolder, HAND_TEXT, ReceiptError, type HandReadDeps } from './receipts'
 import type { LoadReceipt } from './post-booking'
 
 export type CashDeps = Pick<HandReadDeps, 'load'> & { inbox: InboxStorage }
@@ -140,18 +140,23 @@ async function take(supabase: SupabaseClient, creds: BookamatCredentials, p: Pho
   throw refuse('cash_busy', CASH_TEXT.inProgress)
 }
 
-// The photo back where it lay in the inbox, what was beside it first: once it is listed, nothing is missing
+// The photo back where it lay in the inbox, what was beside it first: once it is listed, nothing is missing.
+// A copy the storage has but does not give stays, and its row with it: it is often the only one (receipt-back.ts)
 async function putBack(row: CashRow, deps: CashDeps): Promise<void> {
   const [path, readPath, dataPath] = withSidecars(row.path)
-  if (!await deps.inbox.stat(path)) {
-    const bytes = await deps.load(cashPhoto(row.id))
-    if (bytes) {
-      if (row.read) await deps.inbox.saveJson(readPath, row.read)
-      await deps.inbox.saveJson(dataPath, row.data)
-      await deps.inbox.saveFile(path, Buffer.from(bytes), 'image/jpeg')
+  const copy = cashPhoto(row.id)
+  // Sent up again by a phone whose first try had no answer, it lies there with nothing beside it
+  if (!await deps.inbox.stat(path) || !await deps.inbox.loadText(dataPath, { strict: true })) {
+    const bytes = await deps.load(copy)
+    if (!bytes) {
+      if (await deps.inbox.stat(copy)) throw new ReceiptError('receipt_load_failed', HAND_TEXT.loadFailed('Foto'), 503)
+      return
     }
+    if (row.read) await deps.inbox.saveJson(readPath, row.read)
+    await deps.inbox.saveJson(dataPath, row.data)
+    await deps.inbox.saveFile(path, Buffer.from(bytes), 'image/jpeg')
   }
-  await deps.inbox.remove([cashPhoto(row.id)], { strict: true })
+  await deps.inbox.remove([copy], { strict: true })
 }
 // Only one nobody works on, with nothing sent
 async function removeRow(supabase: SupabaseClient, id: string): Promise<void> {
