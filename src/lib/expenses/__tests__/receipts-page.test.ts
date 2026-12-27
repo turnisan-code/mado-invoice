@@ -120,8 +120,8 @@ describe('ReceiptsPage', () => {
   test('one photo being saved or attached holds its own form only, and closes no other’s', () => {
     assert.match(hook, /const \[busy, setBusy\] = useState<ReadonlySet<string>>\(new Set\(\)\)/)
     assert.match(hook, /busy: busy\.has\(sheet\.path\)/)
-    assert.equal(count(hook, 'works(path, true)'), 2)
-    assert.equal(count(hook, 'works(path, false)'), 3)
+    assert.equal(count(hook, 'works(path, true)'), 4)
+    assert.equal(count(hook, 'works(path, false)'), 5)
     assert.match(hook, /if \(openPath\.current !== path\) return heard\(out\)/)
     const pick = hook.slice(hook.indexOf('async function pick('), hook.indexOf('function take('))
     assert.equal(count(pick, 'close()'), 1)

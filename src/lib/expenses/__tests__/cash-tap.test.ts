@@ -1,0 +1,193 @@
+import './owner'
+// „bar buchen“ on the phone (components/receipts/cash.ts) with the real outbox: one tap asks Mado to book
+// once at most, only for the entry that is there, and nothing is asked later by itself. Made-up receipts.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { cashView, createCash, isAnswer, TAP_MS } from '@/components/receipts/cash'
+import { pageItems } from '@/components/receipts/page-items'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createSaves, type Saved, type SaveRequest } from '@/components/receipts/saves'
+import type { CashAnswer, CashRequest } from '../cash-receipt'
+import type { EntryBody } from '../receipt-form'
+import type { Failed } from '../receipt-queue'
+import type { CashState, InboxPhoto } from '../receipt-data'
+import { BODY, entry, SHA } from './card-inbox'
+
+const P = 'inbox/00000000000000aa-foto-karte.jpg'
+const A1 = '2026-12-03T14:00:01.000Z', A2 = '2026-12-03T14:00:02.000Z'
+const mine = (o: Partial<EntryBody> = {}): EntryBody => ({ ...BODY, cash: true, ...o })
+const tick = () => new Promise(r => setTimeout(r, 0))
+const later = <T>() => { let go!: (v: T) => void; const p = new Promise<T>(r => { go = r }); return { p, go } }
+const BOOKED = { status: 'booked', item: null, notes: [] } satisfies CashAnswer
+
+function phone(o: { send?: (Saved | Promise<Saved>)[]; book?: (CashAnswer | Failed | Promise<CashAnswer | Failed>)[] } = {}) {
+  const sent: SaveRequest[] = [], booked: CashRequest[] = []
+  const clock = { t: 1_800_000_000_000 }
+  const timers: { at: number; go: () => void }[] = []
+  const saves = createSaves({
+    prepare: async () => new Blob([new Uint8Array(4)]), hash: async () => SHA, upload: async () => 'ok', discard: async () => 'ok', uploaded: () => {}, changed: () => {},
+    send: async req => { sent.push(req); return await (o.send?.shift() ?? { at: A1 }) },
+  })
+  const cash = createCash({
+    save: (path, x) => saves.save(path, x.entry, { base: x.base, sha256: SHA }), changed: () => {},
+    ask: async req => { booked.push(req); return await (o.book?.shift() ?? BOOKED) },
+    wait: ms => new Promise(go => { timers.push({ at: clock.t + ms, go }) }), now: () => clock.t,
+  })
+  const pass = async (ms: number, timersToo = true) => { clock.t += ms; if (timersToo) for (const x of timers) if (x.at <= clock.t) x.go(); await tick() }
+  return { saves, cash, sent, booked, pass }
+}
+const tap = (e = mine(), base: string | null = null) => ({ entry: e, base })
+
+describe('one tap', () => {
+  test('the entry first, then exactly that one is booked', async () => {
+    const d = phone()
+    assert.equal((await d.cash.book(P, tap())).status, 'booked')
+    assert.deepEqual([d.sent.map(s => [s.entry.cash, s.entry.confirmed]), d.booked], [[[true, true]], [{ path: P, at: A1, anyway: [] }]])
+  })
+  test('two quick taps are one', async () => {
+    const answer = later<CashAnswer>()
+    const d = phone({ book: [answer.p] })
+    const a = d.cash.book(P, tap()), b = d.cash.book(P, tap())
+    await tick()
+    assert.equal(d.cash.running(P), true)
+    answer.go(BOOKED)
+    assert.deepEqual([(await a).status, (await b).status, d.booked.length, d.sent.length], ['booked', 'booked', 1, 1])
+    assert.equal(d.cash.running(P), false)
+  })
+  test('the photo goes by another name by now: booked under that', async () => {
+    const d = phone({ send: [{ at: A1, path: 'inbox/00000000000000bb-foto-karte.jpg' }] })
+    await d.cash.book(P, tap())
+    assert.equal(d.booked[0].path, 'inbox/00000000000000bb-foto-karte.jpg')
+  })
+})
+
+describe('nothing is booked', () => {
+  test('without network, signed out, changed on another device, on a statement line, booked or gone', async () => {
+    for (const how of ['offline', 'auth', 'busy', 'booked', 'skipped', 'gone', { error: 'kaputt' }, { current: entry({ with: 'Ben Muster', at: A2 }) }, { at: A1, lineId: 'l1' }] as Saved[]) {
+      const d = phone({ send: [how] })
+      assert.deepEqual(await d.cash.book(P, tap()), { status: 'unsaved', saved: how })
+      assert.equal(d.booked.length, 0)
+    }
+  })
+  test('nor later by itself: back online the entry goes, the booking waits for a tap', async () => {
+    const d = phone({ send: ['offline'] })
+    await d.cash.book(P, tap())
+    d.saves.wake()
+    await tick(); await tick()
+    assert.deepEqual([d.sent.length, d.booked.length, d.saves.find(P)?.unsent], [2, 0, null])
+    // … and this tap sends the entry again, which the server knows
+    await d.cash.book(P, tap(mine(), A1))
+    assert.equal(d.booked.length, 1)
+  })
+  test('nor when saving took too long, also if the phone slept and its timers with it', async () => {
+    const slow = later<Saved>()
+    const d = phone({ send: [slow.p] })
+    const end = d.cash.book(P, tap())
+    await tick()
+    await d.pass(TAP_MS)
+    assert.deepEqual(await end, { status: 'unsaved', saved: 'late' })
+    slow.go({ at: A1 })
+    await tick(); await tick()
+    assert.deepEqual([d.booked.length, d.saves.find(P)?.saved?.at], [0, A1])
+
+    const asleep = later<Saved>()
+    const e = phone({ send: [asleep.p] })
+    const woken = e.cash.book(P, tap())
+    await tick()
+    await e.pass(TAP_MS * 40, false)
+    asleep.go({ at: A1 })
+    assert.deepEqual(await woken, { status: 'unsaved', saved: 'late' })
+    assert.equal(e.booked.length, 0)
+  })
+  test('refused: with its reason, not as if no answer had come', async () => {
+    const no = { status: 'not', code: 'rate_limited', error: 'x', detail: { time: '15:00' }, item: null } satisfies CashAnswer
+    assert.deepEqual(await phone({ book: [no] }).cash.book(P, tap()), no)
+  })
+  test('the answer is lost: said, and never asked again', async () => {
+    for (const how of ['offline', 'auth', { error: 'kaputt' }] as Failed[]) {
+      const d = phone({ book: [how] })
+      // Signed out, the route did nothing at all
+      assert.deepEqual(await d.cash.book(P, tap()), how === 'auth' ? { status: 'unsaved', saved: 'auth' } : { status: 'lost' })
+      d.saves.wake()
+      await tick()
+      assert.equal(d.booked.length, 1)
+    }
+  })
+})
+
+describe('a question', () => {
+  const ask = (key: string): CashAnswer => ({ status: 'ask', ask: { key, kind: 'year', year: 2026 }, item: null })
+  test('answered for this entry: the next tap says so, also after a second one', async () => {
+    const d = phone({ book: [ask('year:2026'), ask('debit:l1')] })
+    await d.cash.book(P, tap())
+    d.cash.agree(P)
+    await d.cash.book(P, tap(mine(), A1))
+    d.cash.agree(P)
+    await d.cash.book(P, tap(mine(), A1))
+    assert.deepEqual(d.booked.map(b => b.anyway), [[], ['year:2026'], ['year:2026', 'debit:l1']])
+  })
+  test('the form still holds the entry it began with: the next tap goes on from the one just saved, no conflict', async () => {
+    const d = phone({ send: [{ at: A1 }, { at: A2 }], book: [ask('debit:l1')] })
+    await d.cash.book(P, tap())
+    // „Ja, mit Karte“, and a change after „Zurück“
+    assert.deepEqual(await d.saves.save(P, mine({ cash: undefined }), { base: null, sha256: SHA }), { at: A2 })
+    assert.deepEqual(d.sent.map(s => s.base_at), [null, A1])
+  })
+  test('„Zurück“ answers nothing, and another entry is asked about anew', async () => {
+    const d = phone({ send: [{ at: A1 }, { at: A1 }, { at: A2 }], book: [ask('year:2026'), ask('year:2026')] })
+    await d.cash.book(P, tap())
+    await d.cash.book(P, tap(mine(), A1))
+    d.cash.agree(P)
+    await d.cash.book(P, tap(mine({ paid: 46, tip: 6 }), A1))
+    assert.deepEqual(d.booked.map(b => [b.at, b.anyway]), [[A1, []], [A1, []], [A2, []]])
+  })
+})
+
+describe('what stands in the form’s place', () => {
+  const booking = { id: '900001', date: '2026-12-03', amount: 44, title: 'Besprechungskosten - Anna Muster – Dezember 2026' }
+  const item = (cash?: CashState) => ({ path: P, cash }) as InboxPhoto
+  const ask = { key: 'year:2026', kind: 'year', year: 2026 } as const
+  test('booked, or perhaps booked, comes before any question and before „keine Verbindung“; nothing known: the form', () => {
+    const is = (running: boolean, cash?: CashState, note: Parameters<typeof cashView>[2] = null) => cashView(running, item(cash), note, '2026-12-03')?.is ?? 'form'
+    assert.deepEqual([is(false), is(false, undefined, { said: 'x' }), is(true, { state: 'booked', booking }), is(false, undefined, { ask }), is(false, undefined, { lost: true })], ['form', 'form', 'running', 'ask', 'no_answer'])
+    assert.deepEqual([is(false, { state: 'booked', booking }, { ask }), is(false, { state: 'unclear' }, { ask }), is(false, { state: 'running' }, { lost: true })], ['booked', 'unclear', 'unclear'])
+  })
+  test('„not booked“ has an error in it, and is an answer all the same', () => {
+    assert.deepEqual([isAnswer({ status: 'not', code: 'busy', error: 'x', item: null }), isAnswer({ error: 'x' }), isAnswer('offline'), isAnswer('auth')], [true, false, false, false])
+  })
+  test('booked on another device while this one still had a change to it: listed once as booked, and the change apart', () => {
+    const l = { path: P, upload: 'ok', takenAt: '2026-12-03T14:00:00Z', safe: true, sha256: SHA, unsent: { entry: mine(), base: null }, sending: null, failed: 'booked', saving: false, saved: null, gone: false }
+    const r = pageItems([{ ...item({ state: 'booked', booking }), name: 'foto-karte.jpg', added: null, sha256: SHA, read: null, photo: null, unread: 'failed', data: null, chips: [] } as unknown as InboxPhoto], [l as never], () => undefined as never, () => false)
+    assert.deepEqual([r.list.map(x => x.changed), r.gone.length], [[false], 1])
+  })
+  test('discarded on this device while the other one booked it: still listed; one that is not booked is gone', () => {
+    const at = (path: string, cash?: object) => ({ ...item(cash as never), path, name: 'foto-karte.jpg', added: null, sha256: SHA, read: null, photo: null, unread: 'failed', data: null, chips: [] }) as unknown as InboxPhoto
+    const other = P.replace(/[0-9a-f]{16}/, 'f'.repeat(16))
+    const r = pageItems([at(P, { state: 'unclear' }), at(other)], [], () => undefined as never, () => true)
+    assert.deepEqual(r.list.map(x => x.path), [P])
+  })
+})
+
+describe('nothing books by itself', () => {
+  const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', 'receipts', file), 'utf8').replace(/^\s*\/\/.*$/gm, '')
+  test('what waits on the phone knows nothing of booking', () => {
+    for (const f of ['saves.ts', 'photo-record.ts', 'photo-store.ts']) {
+      let code = ''
+      try { code = read(f) } catch { code = readFileSync(join(import.meta.dirname, '..', f), 'utf8') }
+      assert.doesNotMatch(code, /receipts\/cash|\bcash\b|createCash/i, f)
+    }
+  })
+  test('asked for in one place, and only by the owner’s tap: the button, or „Ja“ to a question', () => {
+    const [hook, requests] = [read('useReceipts.tsx'), read('requests.ts')]
+    assert.equal(requests.split("do: 'book', ").length, 2)
+    assert.equal(hook.split('till.book(').length, 2)
+    assert.deepEqual(hook.match(/^.*(?<![\w.])book\(.*$/gm)?.map(l => l.trim().slice(0, 24)), ['async function book(is?:', 'const answer = (is?: str', 'onSubmit: () => void (sh'])
+  })
+  test('a booking pointed at in Bookamat is no „book it anyway“; „nicht gebucht“ is not said of one another request has', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(hook, /if \(now && !is\) till\.agree\(now\)/)
+    assert.match(hook, /said\(end\.item\?\.cash \? reason : t\(end\.code === 'bookamat' \? 'receipts\.cash\.notThere' : 'receipts\.cash\.not', \{ reason \}\)\)/)
+    assert.equal(hook.split("'receipts.cash.not'").length, 2)
+  })
+})

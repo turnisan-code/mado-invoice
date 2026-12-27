@@ -3823,7 +3823,7 @@ export const en = {
     lostChoice: 'Last photo is missing — please choose it again',
     keep: 'Keep the receipt until it says “Saved ✓”',
     signIn: 'Sign in again',
-    empty: 'No photos. Booked only with the bank statement.',
+    empty: 'No photos. Card is booked with the statement, cash right here.',
     check: 'To check',
     waiting: 'Waiting for the bank statement',
     readAgain: 'Read again',

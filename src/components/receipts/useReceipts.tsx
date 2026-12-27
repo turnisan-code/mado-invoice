@@ -15,16 +15,19 @@ import { CARD_PHOTO_NAME, inboxPath, randomHex, type DropResponse } from '@/lib/
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import type { MatchAnswer } from '@/lib/expenses/photo-match'
-import { entryOf, type InboxPhoto } from '@/lib/expenses/receipt-data'
-import { putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, type FormState } from '@/lib/expenses/receipt-form'
+import { bookamatErrorMessage } from '@/lib/bookamat-client'
+import { eur } from '@/lib/expenses/money'
+import { entryOf, receiptFigures, type InboxPhoto } from '@/lib/expenses/receipt-data'
+import { payBy, putAway, sameEntry, startForm, toEntry, withReading, type EntryBody, type FormState } from '@/lib/expenses/receipt-form'
 import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
 import { box, type TakenFrom } from './camera-mark'
+import { cashView, isAnswer, type CashNote } from './cash'
 import { onReturn } from './on-return'
 import { inForm, isChanged, isKept, neverRead, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
-import { device, listInbox, photos, reads, relist, speak, twin, wakePhotos, type Inbox } from './requests'
+import { cashRequest, device, listInbox, photos, reads, relist, speak, till, twin, wakePhotos, type Inbox } from './requests'
 import { isDone, isFailed, isLost, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
@@ -79,6 +82,8 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const [sheet, setSheet] = useState<Sheet | null>(null)
   // The photos being saved or attached: only their own form waits
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+  // „bar buchen“: what Mado asked, or how the last tap ended; gone with the form
+  const [note, setNote] = useState<CashNote | null>(null)
   // Also when only the list was told so: the session on this device can look good still
   const signedOut = over || failed === 'auth'
   const loads = useRef(0)         // how many lists were asked for …
@@ -89,7 +94,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
 
   const { list, gone } = pageItems(data?.items ?? [], local, reads.state, photos.dropped)
   const groups = groupReceipts(list, match, data?.newest_booked_on ?? null, data?.reader ?? true)
-  const rows = [...groups.check, ...groups.waiting]
+  const rows = [...groups.check, ...groups.waiting, ...groups.booked]
 
   const words = (f: Failed) => (f === 'auth' ? t('messages.api.unauthorized') : f === 'offline' ? t('messages.network') : f.error || t('messages.generic'))
   // What kept a photo from being read, where that says nothing of the photo
@@ -166,7 +171,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
 
   // The photos can be matched with the statement now: none is under way and no form is open
   const still = local.some(l => l.saving) || rows.some(r => r.local === 'uploading' || r.local === 'reading')
-  const matching = !!data?.switch_from && !sheet && !still && list.some(l => l.item && !l.item.line && !l.item.load_failed)
+  const matching = !!data?.switch_from && !sheet && !still && rows.some(r => !r.cash && r.item && !r.item.line && !r.item.load_failed)
 
   // ─── The form ───
 
@@ -184,10 +189,12 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const form = startForm(photo, clock(), unsent?.entry)
     openPath.current = path
     setSheet({ path, item: photo, form: unsent ? { ...form, baseAt: unsent.base } : form, conflict: null })
+    setNote(null)
   }
   function close() {
     openPath.current = null
     setSheet(null)
+    setNote(null)
   }
 
   // How a save ended that nobody waits for; what is not saved is said in the list
@@ -260,6 +267,11 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       }
       return
     }
+    ended(path, entry, out)
+  }
+
+  // What a save came to, with its form open or closed meanwhile
+  function ended(path: string, entry: EntryBody, out: Saved) {
     // The form was closed meanwhile: the list says the rest
     if (openPath.current !== path) return heard(out)
     if (isDone(out)) {
@@ -287,9 +299,97 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     }
   }
 
+  // ─── Paid in cash ───
+
+  // One receipt as the server just said it is, before any list asked for earlier
+  function put(p: InboxPhoto) {
+    newest.current = ++loads.current
+    setData(d => d && { ...d, items: d.items.some(o => o.path === p.path) ? d.items.map(o => (o.path === p.path ? p : o)) : [...d.items, p] })
+  }
+
+  // „44,00 € bar buchen“, and „Ja“ to what was asked: nothing here runs again by itself. The form closes only
+  // once it is booked; on another page by then, or with the form closed, a toast says how it ended
+  async function book(is?: string) {
+    if (!sheet || !now || till.running(now)) return
+    const { path, form } = sheet
+    const entry = toEntry(form, true)
+    setNote(null)
+    const end = await till.book(now, { entry, base: form.baseAt, sha256: item?.sha256, is })
+    if (end.status !== 'unsaved' && end.status !== 'lost' && end.item) put(end.item)
+    const here = () => alive.current && openPath.current === path
+    const said = (text: string) => { if (here()) setNote({ said: text }); else toast.error(text, { id: 'receipts' }) }
+    // Its row not read there either: the list knows it
+    if (end.status === 'lost' || (end.status === 'unclear' && !end.item)) return void again(path, said)
+    // The page shown by now
+    void relist.current?.()
+    if (end.status === 'booked') {
+      // One the owner made by hand may be of another amount
+      toast.success(t('receipts.cash.toast', { amount: eur(end.item?.cash?.booking?.amount ?? receiptFigures(entry, null).charged ?? 0) }), { id: 'receipts' })
+      if (!here()) return
+      if (end.item?.cash?.photo === false || end.notes.length) setNote({ notes: end.notes })
+      else close()
+    } else if (end.status === 'ask') {
+      if (here()) setNote({ ask: end.ask })
+      else said(t('receipts.cash.asks'))
+    } else if (end.status === 'not') {
+      const reason = bookamatErrorMessage(t, end, end.error)
+      // Another request has it, or had: „nicht gebucht“ is not known then
+      said(end.item?.cash ? reason : t(end.code === 'bookamat' ? 'receipts.cash.notThere' : 'receipts.cash.not', { reason }))
+    }
+    else if (end.status === 'unclear') { if (!here()) said(t('receipts.cash.state.unclear')) }
+    else if (end.status === 'unsaved') {
+      if (end.saved === 'late' || end.saved === 'offline') said(t('receipts.cash.notNet'))
+      else if (alive.current) ended(path, entry, end.saved)
+    }
+  }
+
+  // No answer to the booking: the list knows what became of it. Asked for, never booked again
+  async function again(path: string, said: (text: string) => void) {
+    if (openPath.current === path) setNote({ lost: true })
+    works(path, true)
+    const list = await listInbox()
+    works(path, false)
+    if (isFailed(list)) { if (openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
+    const it = list.items.find(p => p.path === (photos.find(path)?.path ?? path))
+    if (it) put(it)
+    if (it?.cash) { if (openPath.current === path) setNote(null) } else said(t('receipts.cash.noReply'))
+  }
+
+  // „Ja, mit Karte“: the form says so too, or it would take the entry for an older one and stay open
+  function paidByCard() {
+    if (!sheet) return
+    const form = payBy(sheet.form, false)
+    setNote(null)
+    setSheet({ ...sheet, form })
+    void save(toEntry(form, true), form.baseAt)
+  }
+
+  // „In Bookamat nachsehen“, „Foto anhängen“, „Buchung vergessen“: each asks once
+  async function settle(what: 'look' | 'photo' | 'forget') {
+    if (!sheet || !now) return
+    const { path } = sheet
+    works(path, true)
+    const out = await cashRequest({ do: what, path: now })
+    if (!alive.current) return
+    works(path, false)
+    if (!isAnswer(out)) return say(out)
+    if (out.item) put(out.item)
+    else void load()
+    if (openPath.current !== path) return
+    const wait = out.item?.cash?.look_in ?? 0
+    const left = out.item?.cash?.booking?.id
+    setNote({
+      said: out.status === 'free' ? t('receipts.cash.free') : out.status === 'not' ? bookamatErrorMessage(t, out, out.error)
+        : out.status === 'unclear' ? t('receipts.cash.lookLater', { minutes: Math.max(1, Math.ceil(wait / 60)) })
+        : out.status === 'booked' && what === 'forget' && left ? t('receipts.cash.stillBooked', { id: left }) : null,
+    })
+  }
+
   function decide(mine: boolean) {
     if (!sheet?.conflict || !now) return
     const { conflict } = sheet
+    // Theirs is replaced with the next tap on „bar buchen“, not by this one
+    if (mine && conflict.mine.cash) return setSheet({ ...sheet, conflict: null, form: { ...sheet.form, baseAt: conflict.theirs.at } })
     if (mine) return void save(conflict.mine, conflict.theirs.at)
     photos.keep(now, null)
     const sha256 = item?.sha256 ?? openLocal?.sha256 ?? ''
@@ -388,6 +488,8 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   }
 
   const changed = !!openLocal && isChanged(openLocal)
+  // „That one“ is no „book it anyway“: should it be gone from Bookamat by now, Mado asks again
+  const answer = (is?: string) => { if (now && !is) till.agree(now); void book(is) }
   const shows: (ReceiptSheetProps & { key: string }) | null = sheet && now ? {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
     reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && !isFailed(reads.state(now)) && (data?.reader ?? true))),
@@ -396,7 +498,13 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     failed: openLocal && stored(openLocal) ? null : uploadError(openLocal), notRead: notRead(now), signIn,
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
-    onSubmit: () => void save(toEntry(sheet.form, true), sheet.form.baseAt),
+    onSubmit: () => void (sheet.form.values.cash ? book() : save(toEntry(sheet.form, true), sheet.form.baseAt)),
+    cash: cashView(till.running(now), item, note, sheet.form.values.date), said: note?.said ?? null,
+    onCash: {
+      onAnswer: answer, onCard: paidByCard, onBack: () => setNote(null),
+      onLook: () => void settle('look'), onAttach: () => void settle('photo'), onForget: () => void settle('forget'),
+      onAgain: () => void again(sheet.path, text => setNote({ said: text })),
+    },
     onClose: () => { away(); close() },
     onDiscard: () => void discard(now),
     // Back to what is confirmed: a change goes first; without one, an entry not saved gives way to the server's

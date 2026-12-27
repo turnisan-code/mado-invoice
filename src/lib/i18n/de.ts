@@ -3822,7 +3822,7 @@ export const de = {
     lostChoice: 'Letztes Foto fehlt — bitte nochmals wählen',
     keep: 'Beleg behalten, bis „Gespeichert ✓“ steht',
     signIn: 'Neu anmelden',
-    empty: 'Keine Fotos. Gebucht wird erst mit dem Kontoauszug.',
+    empty: 'Keine Fotos. Karte bucht der Kontoauszug, bar buchst du hier.',
     check: 'Zu prüfen',
     waiting: 'Warten auf den Kontoauszug',
     readAgain: 'Nochmals lesen',
