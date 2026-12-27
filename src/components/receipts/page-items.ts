@@ -41,8 +41,9 @@ function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
 function withLocal(p: InboxPhoto, l: LocalPhoto | undefined, reading: Reading): InboxPhoto {
   if (p.load_failed) return p
   const read = reading && typeof reading === 'object' && 'item' in reading ? reading.item : null
-  // A failed reading that came with the list, too, is behind the one „Nochmals lesen“ brought
-  if (!read || p.read || p.photo || p.line) return newest(p, l)
+  // A failed reading that came with the list, too, is behind the one „Nochmals lesen“ brought. A reading knows
+  // nothing of a booking: one that is booked, or may be, stays as the server lists it
+  if (!read || p.read || p.photo || p.line || p.cash) return newest(p, l)
   const [mine, listed] = [entryOf(read), entryOf(p)]
   const data = listed && (!mine || Date.parse(listed.at) > Date.parse(mine.at)) ? p.data : read.data
   return newest({ ...read, path: p.path, added: p.added ?? read.added, data }, l)

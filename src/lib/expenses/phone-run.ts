@@ -51,7 +51,8 @@ const passedOver = (err: unknown): boolean => err instanceof PhoneRequestError &
 // A photo left to the owner may be this line's: not one paid in cash or taken off it, nor where the
 // debit can't take one
 const MAY_BE_ITS: ReadonlySet<OpenWhy> = new Set<OpenWhy>(['several', 'no_stamp', 'none'])
-const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line
+// One booked as paid in cash, or that may be, is no debit's: it takes no reading, and no match
+const neverRead = (p: InboxPhoto): boolean => !p.read && !p.photo && !p.unread && !p.load_failed && !p.line && !p.cash
 
 async function runOnce(io: PhoneRunIo, before: PhoneRunResult): Promise<PhoneRunResult> {
   const out: PhoneRunResult = { ...before, attached: [...before.attached] }
@@ -72,7 +73,7 @@ async function runOnce(io: PhoneRunIo, before: PhoneRunResult): Promise<PhoneRun
     if (io.stopped()) return out
     // What is left of a photo a line has already, then the photos that belong to one
     const jobs = photos.flatMap(p => (p.line ? [{ path: p.path, lineId: p.line.id, fresh: false }] : []))
-    if (photos.some(p => !p.line && !p.load_failed)) {
+    if (photos.some(p => !p.line && !p.load_failed && !p.cash)) {
       const { pairs, open } = await io.match()
       for (const { path, lineId } of pairs) { jobs.push({ path, lineId, fresh: true }); waits.add(lineId) }
       for (const o of open) if (MAY_BE_ITS.has(o.why)) for (const id of o.lineIds) waits.add(id)

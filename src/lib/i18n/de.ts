@@ -3934,6 +3934,7 @@ export const de = {
       not: 'Nicht gebucht: {reason}',
       notThere: 'Nicht gebucht: {reason} (Klappt es nicht: dort mit demselben Datum von Hand buchen, dann hier nochmals tippen.)',
       notNet: 'Nicht gebucht: kein Netz, oder zu langsam. Am Handy gesichert — tippe später nochmals.',
+      notKept: 'Nicht gebucht: kein Netz, oder zu langsam. Noch nirgends gesichert — Beleg offen lassen und nochmals tippen.',
       noReply: 'Keine Antwort. Nochmals tippen ist sicher: gebucht wird nur einmal.',
       asks: 'Noch nicht gebucht — Mado hat eine Frage dazu.',
       ask: {

@@ -3935,6 +3935,7 @@ export const en = {
       not: 'Not booked: {reason}',
       notThere: 'Not booked: {reason} (If it keeps saying so: book it there by hand under the same date, then tap here again.)',
       notNet: 'Not booked: no network, or too slow. Kept on this phone — tap again later.',
+      notKept: 'Not booked: no network, or too slow. Not kept anywhere yet — leave the receipt open and tap again.',
       noReply: 'No answer. Tapping again is safe: it is booked only once.',
       asks: 'Not booked yet — Mado has a question about it.',
       ask: {

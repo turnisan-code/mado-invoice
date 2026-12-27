@@ -7,6 +7,7 @@
 // What was entered is never dropped: closing the form, putting the phone away or leaving the page saves
 // a draft, and what could not be saved stays on this device (saves.ts) and is said.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { reasonText } from '@/components/bank/drop-text'
 import { buttonVariants } from '@/components/ui/button'
@@ -43,6 +44,8 @@ type Sheet = {
 const clock = () => Date.now()
 // Typed, and stored a moment after. „Passt“ waits so long for the server before the phone's word is enough
 const TYPED_MS = 500, PATIENCE_MS = 4_000
+// A booking takes up to a minute: how often the list is asked for meanwhile
+const RUNNING_MS = 5_000
 // In place of one still shown, a toast without a type of its own would keep that one's red or green
 const PLAIN = { id: 'receipts', type: undefined }
 
@@ -84,6 +87,10 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   // „bar buchen“: what Mado asked, or how the last tap ended; gone with the form
   const [note, setNote] = useState<CashNote | null>(null)
+  // What an answer changed is drawn at once: once iOS has ended Safari's network process, React draws nothing any
+  // more but what a tap sets (ReceiptForm.tsx). A question of Mado's stayed unseen, or why it did not book
+  const [, setDrawn] = useState(0)
+  const draw = useCallback(() => flushSync(() => setDrawn(n => n + 1)), [])
   // Also when only the list was told so: the session on this device can look good still
   const signedOut = over || failed === 'auth'
   const loads = useRef(0)         // how many lists were asked for …
@@ -110,6 +117,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const load = useCallback(async (first = false) => {
     const mine = ++loads.current
     asked.current = Date.now()
+    const known = till.asking()
     const out = await listInbox()
     // Shown though a later one is still on its way: that can take its time, or fail. Never in its place
     if (mine < newest.current || !alive.current) return
@@ -119,11 +127,14 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       asked.current = 0
       if (out === 'auth') setSignedOut(true)
       setFailed(out)
+      draw()
       return
     }
     newest.current = mine
     setFailed(null)
     setData(out)
+    known()
+    draw()
     if (!out.reader || !readAll) return
     // One after another, each once; one whose answer never came once more
     for (const p of out.items) {
@@ -132,7 +143,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       if (state === 'offline' || state === 'auth') reads.wake(p.path)
       else reads.ask(p.path, first && isFailed(state))
     }
-  }, [readAll])
+  }, [readAll, draw])
 
   useEffect(() => { speak(t) }, [t])
   useEffect(() => { relist.current = load; return () => { relist.current = null } }, [load])
@@ -172,6 +183,15 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   // The photos can be matched with the statement now: none is under way and no form is open
   const still = local.some(l => l.saving) || rows.some(r => r.local === 'uploading' || r.local === 'reading')
   const matching = !!data?.switch_from && !sheet && !still && rows.some(r => !r.cash && r.item && !r.item.line && !r.item.load_failed)
+
+  // Mado is booking one, and the answer goes to a request this page doesn't have, or lost: the list says how it
+  // ended, and only when it is asked for
+  const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path))
+  useEffect(() => {
+    if (!elsewhere) return
+    const timer = setTimeout(() => void load(), RUNNING_MS)
+    return () => clearTimeout(timer)
+  }, [elsewhere, data, load])
 
   // ─── The form ───
 
@@ -317,9 +337,10 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const end = await till.book(now, { entry, base: form.baseAt, sha256: item?.sha256, is })
     if (end.status !== 'unsaved' && end.status !== 'lost' && end.item) put(end.item)
     const here = () => alive.current && openPath.current === path
-    const said = (text: string) => { if (here()) setNote({ said: text }); else toast.error(text, { id: 'receipts' }) }
+    const free = !('item' in end && end.item?.cash)
+    const said = (text: string) => { if (here()) setNote({ said: text, free }); else toast.error(text, { id: 'receipts' }) }
     // Its row not read there either: the list knows it
-    if (end.status === 'lost' || (end.status === 'unclear' && !end.item)) return void again(path, said)
+    if (end.status === 'lost' || (end.status === 'unclear' && !end.item)) return void again(path, said).then(draw)
     // The page shown by now
     void relist.current?.()
     if (end.status === 'booked') {
@@ -338,8 +359,14 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     }
     else if (end.status === 'unclear') { if (!here()) said(t('receipts.cash.state.unclear')) }
     else if (end.status === 'unsaved') {
-      if (end.saved === 'late' || end.saved === 'offline') said(t('receipts.cash.notNet'))
-      else if (alive.current) ended(path, entry, end.saved)
+      // Not where the phone could not store it: with the app closed now, what was entered is gone
+      if (end.saved === 'late' || end.saved === 'offline') said(t(photos.find(path)?.safe ? 'receipts.cash.notNet' : 'receipts.cash.notKept'))
+      else if (here()) ended(path, entry, end.saved)
+      else {
+        // The other device has it, or had: „noch nicht gebucht“ is not known then
+        said(t(end.saved === 'booked' || end.saved === 'busy' ? `receipts.notSaved.${end.saved}` : 'receipts.cash.state.open'))
+        heard(end.saved)
+      }
     }
   }
 
@@ -347,17 +374,25 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   async function again(path: string, said: (text: string) => void) {
     if (openPath.current === path) setNote({ lost: true })
     works(path, true)
+    const known = till.asking()
     const list = await listInbox()
+    if (!isFailed(list)) known()
     works(path, false)
-    if (isFailed(list)) { if (openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
+    if (isFailed(list)) { if (!alive.current || openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
+    // Shown whole: the page may have none yet, where the first one failed
+    newest.current = ++loads.current
+    setFailed(null)
+    setData(list)
     const it = list.items.find(p => p.path === (photos.find(path)?.path ?? path))
-    if (it) put(it)
-    if (it?.cash) { if (openPath.current === path) setNote(null) } else said(t('receipts.cash.noReply'))
+    if (!it?.cash) said(t('receipts.cash.noReply'))
+    else if (alive.current && openPath.current === path) setNote(null)
+    else if (it.cash.state === 'booked') toast.success(t('receipts.cash.toast', { amount: eur(it.cash.booking?.amount ?? 0) }), { id: 'receipts' })
+    else if (it.cash.state === 'unclear') said(t('receipts.cash.state.unclear'))
   }
 
   // „Ja, mit Karte“: the form says so too, or it would take the entry for an older one and stay open
   function paidByCard() {
-    if (!sheet) return
+    if (!sheet || !now || till.justAsked(now)) return
     const form = payBy(sheet.form, false)
     setNote(null)
     setSheet({ ...sheet, form })
@@ -379,6 +414,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const wait = out.item?.cash?.look_in ?? 0
     const left = out.item?.cash?.booking?.id
     setNote({
+      free: out.status === 'free',
       said: out.status === 'free' ? t('receipts.cash.free') : out.status === 'not' ? bookamatErrorMessage(t, out, out.error)
         : out.status === 'unclear' ? t('receipts.cash.lookLater', { minutes: Math.max(1, Math.ceil(wait / 60)) })
         : out.status === 'booked' && what === 'forget' && left ? t('receipts.cash.stillBooked', { id: left }) : null,
@@ -489,7 +525,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
 
   const changed = !!openLocal && isChanged(openLocal)
   // „That one“ is no „book it anyway“: should it be gone from Bookamat by now, Mado asks again
-  const answer = (is?: string) => { if (now && !is) till.agree(now); void book(is) }
+  const answer = (is?: string) => { if (!now || till.justAsked(now)) return; if (!is) till.agree(now); void book(is).then(draw) }
   const shows: (ReceiptSheetProps & { key: string }) | null = sheet && now ? {
     key: sheet.path, path: now, form: sheet.form, onForm: form => setSheet(s => s && { ...s, form }), item, local: openLocal, busy: busy.has(sheet.path),
     reading: !!openRow && (!openRow.item || openRow.local === 'reading' || (neverRead(openRow.item) && openRow.local !== 'failed' && !isFailed(reads.state(now)) && (data?.reader ?? true))),
@@ -498,12 +534,14 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     failed: openLocal && stored(openLocal) ? null : uploadError(openLocal), notRead: notRead(now), signIn,
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
-    onSubmit: () => void (sheet.form.values.cash ? book() : save(toEntry(sheet.form, true), sheet.form.baseAt)),
-    cash: cashView(till.running(now), item, note, sheet.form.values.date), said: note?.said ?? null,
+    onSubmit: () => void (sheet.form.values.cash ? book().then(draw) : save(toEntry(sheet.form, true), sheet.form.baseAt)),
+    cash: cashView(till.running(now), item, till.lost(now) ? { ...note, lost: true } : note, sheet.form.values.date),
+    // „Nicht gebucht“ no more once it is, by the other device
+    said: note?.free && item?.cash ? null : note?.said ?? null,
     onCash: {
       onAnswer: answer, onCard: paidByCard, onBack: () => setNote(null),
-      onLook: () => void settle('look'), onAttach: () => void settle('photo'), onForget: () => void settle('forget'),
-      onAgain: () => void again(sheet.path, text => setNote({ said: text })),
+      onLook: () => void settle('look').then(draw), onAttach: () => void settle('photo').then(draw), onForget: () => void settle('forget').then(draw),
+      onAgain: () => void again(sheet.path, text => setNote({ said: text, free: true })).then(draw),
     },
     onClose: () => { away(); close() },
     onDiscard: () => void discard(now),

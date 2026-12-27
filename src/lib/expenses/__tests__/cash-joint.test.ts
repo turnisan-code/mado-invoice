@@ -226,6 +226,19 @@ describe('two devices, and afterwards', () => {
     await d.list()
     assert.deepEqual([isDone(saved), d.row(path), sums(w)], [true, 'waiting null', []])
   })
+  test('… and tapped again, it is asked anew: what was answered before the booking counts no more', async () => {
+    const w = world(), d = phone(w), { path } = fresh(w)
+    w.bookings.push({ id: 7001, title: 'Musterwirt', date: '2026-12-20', files: 0, amounts: [{ group: '2', amount: '40.00', tax_percent: '10.00', bankaccount: { id: 44, name: 'Barzahlung' } }] })
+    await d.list()
+    assert.equal((await d.tap(path, d.form(path, anna))).status, 'ask')
+    // „Keine davon“, by mistake
+    d.till.agree(path)
+    assert.deepEqual([(await d.tap(path, d.form(path))).status, sums(w)], ['booked', [40, 40]])
+    w.bookings[1].status = '3'
+    await d.settle('forget', path)
+    await d.list()
+    assert.deepEqual([(await d.tap(path, d.form(path))).status, sums(w)], ['ask', [40]])
+  })
   test('refused by Bookamat: said why, still there with every value, and the next tap books', async () => {
     const w = world(), d = phone(w), { path } = fresh(w)
     await d.list()

@@ -56,6 +56,7 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
   const { t, lang } = useT()
   const id = useId()
   const top = useRef<HTMLDivElement>(null)
+  const reason = useRef<HTMLParagraphElement>(null)
   const [now, setNow] = useState(() => Date.now())
   const [editing, setEditing] = useState(false)
   const [searching, setSearching] = useState(false)
@@ -76,6 +77,9 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
     const timer = setTimeout(() => flushSync(() => setNow(Date.now())), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
     return () => clearTimeout(timer)
   }, [seenAt])
+
+  // After „Wird gebucht …“ the form comes back at its top, and why it is not booked stands at its end
+  useEffect(() => { if (said) reason.current?.scrollIntoView({ block: 'center' }) }, [said])
 
   // What is missing opens its fields, once: closing them again as soon as the first digit fits would
   // take the field away while it is typed in
@@ -272,7 +276,7 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
       )}
 
       <div className="space-y-2">
-        {said && <p role="alert" className={`break-words ${WARN}`}>{said}</p>}
+        {said && <p ref={reason} role="alert" className={`break-words ${WARN}`}>{said}</p>}
         {(missing.length > 0 || why) && <p id={`${id}-missing`} className={missing.length ? WARN : QUIET}>{missing.join(' · ') || why}</p>}
         <Button type="button" className="h-12 w-full text-base" disabled={busy || !view.canConfirm} aria-describedby={missing.length || why ? `${id}-missing` : undefined} onClick={onSubmit}>
           {busy && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />} {submitLabel}

@@ -74,7 +74,7 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     // What only this phone has comes before what the match says
     const hint = here ? null : r.hint
     const error = r.item || here ? null : uploadError(l)
-    const cash = r.state === 'uploading' || r.state === 'reading' ? null : till.running(r.path) ? 'running' : r.cash
+    const cash = r.state === 'uploading' || r.state === 'reading' ? null : till.running(r.path) ? 'running' : r.cash === 'open' && till.lost(r.path) ? 'unclear' : r.cash
     const note = error ?? (hint === 'load_failed' ? t('receipts.loadFailed') : hint ? t(`receipts.hint.${hint}`) : cash ? [t(`receipts.cash.state.${cash}`), here && t(`receipts.${here}`)].filter(Boolean).join(' · ') : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
     const spins = cash === 'running' || (r.local !== 'stored' && (r.state === 'uploading' || r.state === 'reading'))
     const tone = error ? 'text-sm text-red-600 dark:text-red-400' : hint || (cash ? cash !== 'booked' && cash !== 'running' : r.state === 'unread' && !here) ? WARN : cash === 'running' ? QUIET : cash || r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET

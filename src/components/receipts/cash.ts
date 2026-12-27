@@ -4,7 +4,7 @@
 // owner's next tap. So the outbox (saves.ts) knows nothing of booking, and nothing books by itself.
 import type { CashAnswer, CashAsk, CashRequest } from '@/lib/expenses/cash-receipt'
 import type { CashState, InboxPhoto } from '@/lib/expenses/receipt-data'
-import type { EntryBody } from '@/lib/expenses/receipt-form'
+import { SETTLE_MS, type EntryBody } from '@/lib/expenses/receipt-form'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import { isDone, type Saved } from './saves'
 
@@ -34,9 +34,12 @@ export interface Tap { entry: EntryBody; base: string | null; sha256?: string | 
 
 export function createCash(d: CashDeps) {
   const running = new Map<string, Promise<CashEnd>>()
-  const asked = new Map<string, { at: string; key: string } | null>()
+  const asked = new Map<string, { at: string; key: string; since: number } | null>()
   // What the owner answered for the entry of this `at`; another entry is asked about anew
   const answered = new Map<string, { at: string; keys: string[] }>()
+  // Asked, and no answer came: not „noch nicht gebucht“, also with the form closed and opened again, until a
+  // list asked for after that has come
+  const lost = new Set<string>()
 
   async function go(path: string, tap: Tap): Promise<CashEnd> {
     const tapped = d.now()
@@ -51,10 +54,13 @@ export function createCash(d: CashDeps) {
       path: saved.path ?? path, at: saved.at, anyway: before?.at === saved.at ? before.keys : [],
       ...(tap.is ? { is: tap.is } : {}),
     })
+    // Used up, unless Mado asks on: a booking deleted in Bookamat and forgotten here is asked about anew
+    if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(path)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
-    if (!isAnswer(out)) return { status: 'lost' }
-    asked.set(path, out.status === 'ask' ? { at: saved.at, key: out.ask.key } : null)
+    if (!isAnswer(out)) { lost.add(path); return { status: 'lost' } }
+    lost.delete(path)
+    asked.set(path, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
     return out
   }
 
@@ -68,6 +74,11 @@ export function createCash(d: CashDeps) {
       return p
     },
     running: (path: string) => running.has(path),
+    lost: (path: string) => lost.has(path),
+    /** Called as the list is asked for; what it returns, once that list is there: it knows them all. */
+    asking: () => { const before = [...lost]; return () => { for (const p of before) lost.delete(p) } },
+    /** Its question came less than a second ago: a tap on its way was for what stood there before, as in the form. */
+    justAsked: (path: string) => d.now() - (asked.get(path)?.since ?? 0) < SETTLE_MS,
     /** „Nein, bar buchen“: the question just asked is answered, for that entry only. */
     agree(path: string) {
       const q = asked.get(path)
@@ -78,8 +89,8 @@ export function createCash(d: CashDeps) {
   }
 }
 
-/** What the page knows of the open receipt beyond the list: gone with its form. */
-export interface CashNote { ask?: CashAsk; lost?: boolean; said?: string | null; notes?: readonly string[] }
+/** What the page knows of the open receipt beyond the list: gone with its form. `free`: said of one not booked. */
+export interface CashNote { ask?: CashAsk; lost?: boolean; said?: string | null; free?: boolean; notes?: readonly string[] }
 
 export type CashView =
   | { is: 'running' }

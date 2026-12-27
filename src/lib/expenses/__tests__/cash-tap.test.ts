@@ -116,6 +116,22 @@ describe('nothing is booked', () => {
   })
 })
 
+describe('no answer', () => {
+  test('is known of the receipt until a list asked for after it has come, or the next answer', async () => {
+    const d = phone({ book: ['offline', 'offline', BOOKED] })
+    const early = d.cash.asking()
+    await d.cash.book(P, tap())
+    early()
+    assert.equal(d.cash.lost(P), true, 'a list asked for before knows nothing of it')
+    d.cash.asking()()
+    assert.equal(d.cash.lost(P), false)
+    await d.cash.book(P, tap(mine(), A1))
+    assert.equal(d.cash.lost(P), true)
+    await d.cash.book(P, tap(mine(), A1))
+    assert.equal(d.cash.lost(P), false)
+  })
+})
+
 describe('a question', () => {
   const ask = (key: string): CashAnswer => ({ status: 'ask', ask: { key, kind: 'year', year: 2026 }, item: null })
   test('answered for this entry: the next tap says so, also after a second one', async () => {
@@ -126,6 +142,16 @@ describe('a question', () => {
     d.cash.agree(P)
     await d.cash.book(P, tap(mine(), A1))
     assert.deepEqual(d.booked.map(b => b.anyway), [[], ['year:2026'], ['year:2026', 'debit:l1']])
+  })
+  test('that has just come can’t be answered for a second: a tap on its way was for what stood there before', async () => {
+    const d = phone({ book: [ask('debit:l1'), ask('booked:7001')] })
+    await d.cash.book(P, tap())
+    assert.equal(d.cash.justAsked(P), true)
+    await d.pass(1000)
+    assert.equal(d.cash.justAsked(P), false)
+    d.cash.agree(P)
+    await d.cash.book(P, tap(mine(), A1))
+    assert.equal(d.cash.justAsked(P), true)
   })
   test('the form still holds the entry it began with: the next tap goes on from the one just saved, no conflict', async () => {
     const d = phone({ send: [{ at: A1 }, { at: A2 }], book: [ask('debit:l1')] })
@@ -161,6 +187,13 @@ describe('what stands in the form’s place', () => {
     const r = pageItems([{ ...item({ state: 'booked', booking }), name: 'foto-karte.jpg', added: null, sha256: SHA, read: null, photo: null, unread: 'failed', data: null, chips: [] } as unknown as InboxPhoto], [l as never], () => undefined as never, () => false)
     assert.deepEqual([r.list.map(x => x.changed), r.gone.length], [[false], 1])
   })
+  test('entered by hand as its reading had failed on this very visit: booked, it is listed as booked, and an unclear one as unclear', () => {
+    const at = (cash?: object) => ({ ...item(cash as never), name: 'foto-karte.jpg', added: null, sha256: SHA, read: null, photo: null, unread: 'failed', data: null, chips: [] }) as unknown as InboxPhoto
+    for (const cash of [{ state: 'booked', booking }, { state: 'unclear' }]) {
+      const r = pageItems([at(cash)], [], () => ({ item: at() }), () => false)
+      assert.deepEqual(r.list.map(x => x.item?.cash), [cash])
+    }
+  })
   test('discarded on this device while the other one booked it: still listed; one that is not booked is gone', () => {
     const at = (path: string, cash?: object) => ({ ...item(cash as never), path, name: 'foto-karte.jpg', added: null, sha256: SHA, read: null, photo: null, unread: 'failed', data: null, chips: [] }) as unknown as InboxPhoto
     const other = P.replace(/[0-9a-f]{16}/, 'f'.repeat(16))
@@ -184,9 +217,14 @@ describe('nothing books by itself', () => {
     assert.equal(hook.split('till.book(').length, 2)
     assert.deepEqual(hook.match(/^.*(?<![\w.])book\(.*$/gm)?.map(l => l.trim().slice(0, 24)), ['async function book(is?:', 'const answer = (is?: str', 'onSubmit: () => void (sh'])
   })
+  test('neither „Nein, bar buchen“ nor „Ja, mit Karte“ nor a booking pointed at counts where the question has just come', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(hook, /const answer = \(is\?: string\) => \{ if \(!now \|\| till\.justAsked\(now\)\) return/)
+    assert.match(hook, /function paidByCard\(\) \{\s+if \(!sheet \|\| !now \|\| till\.justAsked\(now\)\) return/)
+  })
   test('a booking pointed at in Bookamat is no „book it anyway“; „nicht gebucht“ is not said of one another request has', () => {
     const hook = read('useReceipts.tsx')
-    assert.match(hook, /if \(now && !is\) till\.agree\(now\)/)
+    assert.match(hook, /if \(!is\) till\.agree\(now\)/)
     assert.match(hook, /said\(end\.item\?\.cash \? reason : t\(end\.code === 'bookamat' \? 'receipts\.cash\.notThere' : 'receipts\.cash\.not', \{ reason \}\)\)/)
     assert.equal(hook.split("'receipts.cash.not'").length, 2)
   })

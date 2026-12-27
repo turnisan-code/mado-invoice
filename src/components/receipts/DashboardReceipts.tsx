@@ -14,7 +14,7 @@ import type { ExpenseOwner } from '@/lib/expenses/owner'
 import { ReceiptsLink } from './DashboardCamera'
 import { counts, onPhone } from './dashboard-line'
 import ReceiptSheet from './ReceiptSheet'
-import { matchReceipts, photos, type Inbox } from './requests'
+import { matchReceipts, photos, till, type Inbox } from './requests'
 import { useReceipts } from './useReceipts'
 
 const QUIET = 'text-sm text-neutral-600 dark:text-neutral-400'
@@ -52,7 +52,8 @@ export default function DashboardReceipts({ owner, came, onSignedOut }: Dashboar
   const waited = useRef<string[]>([])
   useEffect(() => {
     const before = waited.current
-    waited.current = here && !form ? here.paths : []
+    // One being booked is none of them: its own toast says how that ended
+    waited.current = here && !form ? here.paths.filter(p => !till.running(p)) : []
     // Not one the server refused, or that another tab discarded
     const there = (path: string) => { const l = photos.find(path); return !!l && l.upload === 'ok' && !l.sending }
     // Nor in place of an error still to be read: what was typed goes up again as „Verwerfen“ is refused, and
