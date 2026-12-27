@@ -100,6 +100,8 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
   const deductible = (p: number) => t('receipts.form.deductible', { percent: p })
   const day = values.date && new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${values.date}T00:00:00Z`))
   const foreign = isForeignCurrency(values.currency)
+  // A taxi's tip isn't on its receipt either: by card the debit shows it, in cash nothing does
+  const tips = view.tips || (kind === 'cash' && fields && !foreign)
   const chosen = state.pick?.percent ?? (rates.length === 1 && rest <= 2 ? rates[0].percent : null)
   const locked = busy || !view.settled
 
@@ -188,8 +190,8 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
             ? rates.map((r, i) => amount(`rate-${i}`, `${r.label || t('receipts.form.bill')} ${percent(r.percent)}`, r.gross, v => set('rates', rates.map((x, k) => (k === i ? { ...x, gross: v ?? 0 } : x)))))
             : !fields && rates.map((r, i) => figure(`rate-${i}`, `${r.label || t(view.tips || rates.length > 1 || rest > 2 ? 'receipts.form.bill' : 'receipts.form.paid')} ${percent(r.percent)}`, formatMoney(r.gross))))}
           {!foreign && !fields && values.bill != null && (rates.length !== 1 || rest > 2 || values.rental) && figure('total', t('receipts.form.bill'), formatMoney(values.bill))}
-          {view.tips && amount('tip', t('receipts.form.tip'), values.tip, v => set('tip', v))}
-          {view.tips && amount('paid', t('receipts.form.paid'), values.paid, v => set('paid', v))}
+          {tips && amount('tip', t('receipts.form.tip'), values.tip, v => set('tip', v))}
+          {tips && amount('paid', t('receipts.form.paid'), values.paid, v => set('paid', v))}
           {view.tips && state.tipOffer != null && (
             <Button type="button" variant="outline" className={`${FIELD} w-full`} disabled={locked} onClick={() => set('tip', state.tipOffer)}>
               {t('receipts.form.takeTip', { amount: formatMoney(state.tipOffer) })}

@@ -9,13 +9,18 @@ import type { BookamatAccounts, BookingPayload, MatchedTransaction } from './typ
 import { lineReceiptOf } from './ai-answer'
 import { buildExpenseBookingPayload, payloadContext } from './booking-payload'
 import { blockingProblems, problemText, validatePayload } from './booking-validation'
+import { eur } from './money'
 import { entryProblems, receiptFigures, withReceiptData } from './receipt-data'
 import { receiptChecks } from './receipt-checks'
 
 export type CashBooking = { payload: BookingPayload; year: number; total: number; notes: string[] } | { refused: string }
 
+// From here on a tip is asked about: „Bezahlt“ may be the banknote handed over. A debit would contradict it,
+// in cash nothing does
+const TIP_ASKED = { euros: 5, share: 0.2 }
+
 export function cashBooking(entry: ReceiptEntry, read: Omit<BankLineHandRead, 'data'>, lists: BookamatAccounts, kassa: number): CashBooking {
-  const total = receiptFigures(entry, null).charged
+  const { bill, charged: total } = receiptFigures(entry, null)
   if (!entry.date || total == null || entryProblems(entry).length) return { refused: 'Am Beleg fehlt noch etwas — bitte nochmals prüfen' }
   if (read.photo?.car_cost === 'running' && !entry.rental) return { refused: 'Kosten des eigenen Autos deckt das Kilometergeld' }
   const year = Number(entry.date.slice(0, 4))
@@ -32,6 +37,8 @@ export function cashBooking(entry: ReceiptEntry, read: Omit<BankLineHandRead, 'd
   const { review, prepared } = withReceiptData({}, hand, { ...row, receipt_checks: checks }, lists)
 
   const notes: string[] = []
+  const tip = Math.round((total - (bill ?? total)) * 100) / 100
+  if (bill != null && tip >= TIP_ASKED.euros && tip > bill * TIP_ASKED.share) notes.push(`${eur(tip)} Trinkgeld bei ${eur(bill)} Rechnung? „Bezahlt“ heißt: Rückgeld schon abgezogen`)
   for (const h of prepared?.holds ?? []) {
     // A meal with a title of the owner's own needs no guest, as at a line
     if (h.why === 'cash' || h.why === 'name') continue

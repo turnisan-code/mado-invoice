@@ -72,6 +72,14 @@ function merged(rates: Rates): Rates {
   return [...by].map(([percent, r]) => ({ percent, gross: r.amount / 100, label: r.labels.join(', ').slice(0, LABEL_MAX) }))
 }
 
+// Bottles given back or a voucher, on a line of its own at 0 %: nothing is booked below zero, so it goes off the
+// highest rate that holds it, and the Vorsteuer is never more than the receipt shows
+function withoutMinus(rates: Rates): Rates {
+  const minus = rates.find(r => r.percent === 0 && r.gross < 0)
+  const from = minus && rates.filter(r => cents(r.gross) + cents(minus.gross) > 0).sort((a, b) => b.percent - a.percent)[0]
+  return minus && from ? merged(rates.flatMap(r => (r === minus ? [] : r === from ? [r, { ...minus, percent: r.percent }] : [r]))) : rates
+}
+
 // ─── What the photo says ────────────────────────────────────────────────────────
 
 const hasReading = (item: InboxPhoto | null): boolean => !!item && (!!item.read || !!item.photo)
@@ -192,7 +200,7 @@ export function withReading(s: FormState, item: InboxPhoto, now: number): FormSt
   // A slip says no tax, a bill from abroad none that Mado books: one line at 0 %
   if (!own('rates')) {
     const lines = (photo?.vat_lines ?? []).map(l => ({ percent: l.vat_percent, gross: l.amount_gross, label: l.label }))
-    const rates = merged(lines).filter(r => cents(r.gross) !== 0)
+    const rates = withoutMinus(merged(lines).filter(r => cents(r.gross) !== 0))
     const one = rates.length === 1 && readBill != null && near(rates[0].gross, readBill) && bill != null
     next.rates = foreign ? null : abroadBy(null, item) || photo?.card_slip_only ? whole(0, bill) : one ? [{ ...rates[0], gross: bill }] : rates
   } else next.rates = ratesAt(s, bill)
@@ -365,7 +373,8 @@ export function formView(s: FormState, item: InboxPhoto | null, reading: boolean
     mode, problems, settled, canConfirm: settled && !problems.length && !running && !(v.cash && mode === 'reading'),
     title: title.title ? title : null,
     who: !running && (mode === 'reading' || mode === 'unread' || meal || !!v.with),
-    tips: !running && abroad !== 'currency' && (v.tip != null || v.paid != null || s.tipOffer != null || (mode !== 'reading' && (meal || !!photo?.is_restaurant))),
+    // Once there they stay, also emptied: a tip misread is typed again
+    tips: !running && abroad !== 'currency' && (s.anchor != null || s.tipOffer != null || (mode !== 'reading' && (meal || !!photo?.is_restaurant))),
     rate: fixed ? null : mode === 'unread' || problems.includes('rate') || rest ? 'ask' : 'change',
     what: !running && !(meal && !!photo?.is_restaurant && !item?.chips.some(c => c.from === 'rule')),
   }

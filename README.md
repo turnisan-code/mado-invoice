@@ -593,9 +593,10 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       long to get there, it says so, keeps everything and waits for another tap.
     - Mado asks first where something speaks against it: the receipt names a card, a debit of the
       statement fits, another receipt of that day with the same total or bill is booked as cash or may be,
-      the receipt is of another year, Bookamat has such a booking already (tap it: Mado records it with the
-      photo and books nothing), or what would hold a statement line too, like a photo it couldn't read or
-      something for the Anlagenverzeichnis. An answer counts for that entry only. A bill from abroad is
+      the receipt is of another year, the tip is more than a fifth of the bill (from 5 € on: „Bezahlt“ may
+      be the banknote you handed over), Bookamat has such a booking already (tap it: Mado records it with
+      the photo and books nothing), or what would hold a statement line too, like a photo it couldn't read
+      or something for the Anlagenverzeichnis. An answer counts for that entry only. A bill from abroad is
       booked without Vorsteuer, and asked about only if you enter a rate.
     - „Unklar, ob gebucht“: no answer came. Don't book it again or by hand; „In Bookamat nachsehen“ tells.
       If Bookamat doesn't have it, that is certain after two minutes, and the receipt is free again.

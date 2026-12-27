@@ -87,6 +87,12 @@ describe('„44,00 € bar buchen“', () => {
     assert.equal(chargedIn(s), 40)
     assert.deepEqual([chargedIn(edit(s, 'tip', 4)), chargedIn(edit(s, 'paid', 44)), sent(edit(s, 'paid', 44)).tip], [44, 44, 4])
   })
+  test('a taxi’s tip misread and emptied: its field stays, also after „Später“', () => {
+    const taxi = (more: Partial<InboxPhoto> = {}) => item({ merchant: 'Taxi Muster', is_restaurant: false, bill: 18.4, tip: 1.6, vat_lines: [line(10, 18.4)] }, more)
+    const s = edit(bar(taxi()), 'tip', null)
+    const again = startForm(taxi(stored(putAway(s, null).send!)), T)
+    for (const at of [s, again]) assert.deepEqual([view(at, taxi()).tips, chargedIn(at), chargedIn(edit(at, 'tip', 2))], [true, 18.4, 20.4])
+  })
   test('nobody asks later: a guest or a title of its own, a Steuerkonto, a merchant', () => {
     assert.deepEqual(view(bar(item()), item()).problems, ['with'])
     assert.equal(view(edit(bar(item()), 'title', 'Arbeitsessen Projekt Muster'), item()).canConfirm, true)
