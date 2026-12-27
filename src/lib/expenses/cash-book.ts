@@ -65,6 +65,7 @@ export const CASH_TEXT = {
 const TEXT = {
   noTable: 'Die Datenbank ist dafür noch nicht vorbereitet',
   noTime: 'Zu wenig Zeit — bitte nochmals',
+  notBack: 'Steht nicht in Bookamat. Das Foto lässt sich gerade nicht laden — später erneut versuchen',
   onLine: (label: string) => `Das Foto hängt schon an ${label}`,
   notSwitched: 'Zuerst unter Buchungsregeln das Umstellungsdatum setzen',
   beforeSwitch: (from: string) => `Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
@@ -173,22 +174,23 @@ export async function settleCash(supabase: SupabaseClient, creds: BookamatCreden
   const out = await underClaim(supabase, creds, bookableOf(row), { deadline }, async claim => {
     const settled = await settleAttempt(claim)
     if (settled) return settled
-    await putBack(row, deps)
+    // Certain by now that nothing is booked: said, as the receipt stays „Unklar“ until its photo is back
+    await putBack(row, deps).catch((err: unknown) => { throw err instanceof ReceiptError && err.code === 'receipt_load_failed' ? new ReceiptError(err.code, TEXT.notBack, 503) : err })
     return 'free' as const
   })
   if (out === 'free') await removeRow(supabase, row.id)
   return out
 }
 
-/** Rows a request left behind, settled where Bookamat isn't needed for it. A failure waits for the next time. */
+/** Rows a request left behind, settled where Bookamat isn't needed for it. A failure waits for the next time.
+ *  Side by side: „Belege“ waits for it, and a copy the storage does not answer for takes 20 s */
 export async function sweepCash(supabase: SupabaseClient, creds: BookamatCredentials, rows: readonly CashRow[], deps: CashDeps, now: number): Promise<boolean> {
-  let swept = false
-  for (const r of rows) {
+  const left = rows.filter(r => {
     const known = !r.bookamat_pending || !!r.bookamat_pending.booking_id || !!bookingOf(r)
-    const left = r.status === 'booked' ? !bookingOf(r) : cashStateOf(r, now) !== 'running' && known
-    if (left) await settleCash(supabase, creds, r, deps).then(() => { swept = true }, (err: unknown) => console.error('[cash] row not settled:', errorText(err)))
-  }
-  return swept
+    return r.status === 'booked' ? !bookingOf(r) : cashStateOf(r, now) !== 'running' && known
+  })
+  const swept = await Promise.all(left.map(r => settleCash(supabase, creds, r, deps).then(() => true, (err: unknown) => { console.error('[cash] row not settled:', errorText(err)); return false })))
+  return swept.includes(true)
 }
 
 // ─── What is asked first ──────────────────────────────────────────────────────

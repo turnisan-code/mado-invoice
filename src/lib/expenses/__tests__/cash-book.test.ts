@@ -322,6 +322,17 @@ describe('what „Belege“ lists', () => {
     w.deps.inbox.saveFile = async (path, bytes, type) => { await save(path, bytes, type); if (path.startsWith('cash/')) { const l = await w.list(); seen = [l[0].cash?.state, w.rows().length, w.files.has(path)] } }
     assert.deepEqual([why(await w.book(p)), seen], ['booked', ['running', 1, true]])
   })
+  test('several at once: a copy the storage does not answer for holds up no other', async () => {
+    const w = world()
+    await w.book(w.photo()); await through(w, w.photo()); w.age()
+    // Forgotten, their photos not put back
+    w.mem.t.bookamat_bookings.length = 0
+    for (const r of w.mem.t.cash_receipts as { status: string }[]) r.status = 'open'
+    let asked = 0
+    const first: number[] = []
+    w.gate.turn = async what => { if (what === 'load cash/') { asked++; await new Promise(r => setTimeout(r, 50)); first.push(asked) } }
+    assert.deepEqual([(await w.list()).map(x => x.cash), first, w.rows()], [[undefined, undefined], [2, 2], []])
+  })
   test('a photo goes back with what lies beside it first, and never over one that is there', async () => {
     let w = world(), p = w.photo()
     w.posts.push('never'); await w.book(p); w.age(); clear(w)
@@ -382,6 +393,8 @@ describe('afterwards', () => {
     w.deps.load = async path => (path.startsWith('cash/') ? null : load(path))
     const end = await w.act('forget', p.path)
     assert.deepEqual([end.status, why(end), w.where(p.sha256), w.rows().length], ['not', 'receipt_load_failed', ['cash/'], 1])
+    // That nothing is booked is certain, and said
+    assert.match('error' in end ? end.error : '', /^Steht nicht in Bookamat\. Das Foto /)
     assert.equal((await w.list()).length, 1)
     w.deps.load = load
     await free(w, p, 'given again')

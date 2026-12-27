@@ -242,6 +242,7 @@ export function edit<K extends FormField>(s: FormState, field: K, value: EntryBo
 
 /** „Karte“ or „Bar“: nothing else in the form changes. */
 export function payBy(s: FormState, cash: boolean): FormState {
+  if (!s.values.cash === !cash) return s
   const values = { ...s.values }
   delete values.cash
   return { ...s, dirty: true, values: { ...values, ...(cash ? { cash } : {}) } }
@@ -310,8 +311,9 @@ export function toEntry(s: FormState, confirmed: boolean): EntryBody {
 /** What „bar buchen“ names: the euros paid, as they stand in the form. */
 export const chargedIn = (s: FormState): number | null => receiptFigures(shown(s), null).charged
 
+// Once the amounts were seen, a tip of 0 is none
 const key = (e: EntryBody) => JSON.stringify([
-  e.confirmed, e.amounts_seen, !!e.cash, ...FIELDS.map(f => (f === 'rates' ? e.rates?.map(r => [r.percent, r.gross, r.label]) ?? null : e[f])),
+  e.confirmed, e.amounts_seen, !!e.cash, ...FIELDS.map(f => (f === 'rates' ? e.rates?.map(r => [r.percent, r.gross, r.label]) ?? null : f === 'tip' && e.amounts_seen ? e.tip || null : e[f])),
 ])
 /** Whether two entries say the same, whenever they were saved. */
 export const sameEntry = (a: EntryBody, b: EntryBody): boolean => key(a) === key(b)

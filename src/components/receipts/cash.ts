@@ -49,18 +49,24 @@ export function createCash(d: CashDeps) {
     if (d.now() - tapped > TAP_MS) return { status: 'unsaved', saved: 'late' }
     // A statement line has the photo
     if (saved.lineId) return { status: 'unsaved', saved }
-    const before = answered.get(path)
+    // The photo has another name by now, and the page calls it that: what is known of it goes along
+    const name = saved.path ?? path
+    if (name !== path) {
+      for (const m of [running, answered] as Map<string, unknown>[]) if (m.has(path)) m.set(name, m.get(path))
+      d.changed()
+    }
+    const before = answered.get(name)
     const out = await d.ask({
-      path: saved.path ?? path, at: saved.at, anyway: before?.at === saved.at ? before.keys : [],
+      path: name, at: saved.at, anyway: before?.at === saved.at ? before.keys : [],
       ...(tap.is ? { is: tap.is } : {}),
     })
     // Used up, unless Mado asks on: a booking deleted in Bookamat and forgotten here is asked about anew
-    if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(path)
+    if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(name)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
-    if (!isAnswer(out)) { lost.add(path); return { status: 'lost' } }
-    lost.delete(path)
-    asked.set(path, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
+    if (!isAnswer(out)) { lost.add(name); return { status: 'lost' } }
+    lost.delete(name)
+    asked.set(name, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
     return out
   }
 
@@ -68,7 +74,7 @@ export function createCash(d: CashDeps) {
     book(path: string, tap: Tap): Promise<CashEnd> {
       const now = running.get(path)
       if (now) return now
-      const p = go(path, tap).finally(() => { running.delete(path); d.changed() })
+      const p = go(path, tap).finally(() => { for (const [name, of] of running) if (of === p) running.delete(name); d.changed() })
       running.set(path, p)
       d.changed()
       return p
@@ -78,7 +84,11 @@ export function createCash(d: CashDeps) {
     /** Called as the list is asked for; what it returns, once that list is there: it knows them all. */
     asking: () => { const before = [...lost]; return () => { for (const p of before) lost.delete(p) } },
     /** Its question came less than a second ago: a tap on its way was for what stood there before, as in the form. */
-    justAsked: (path: string) => d.now() - (asked.get(path)?.since ?? 0) < SETTLE_MS,
+    justAsked(path: string) {
+      const ago = d.now() - (asked.get(path)?.since ?? 0)
+      // The phone's clock can be set back meanwhile: the answers counted no more until it was there again
+      return ago >= 0 && ago < SETTLE_MS
+    },
     /** „Nein, bar buchen“: the question just asked is answered, for that entry only. */
     agree(path: string) {
       const q = asked.get(path)

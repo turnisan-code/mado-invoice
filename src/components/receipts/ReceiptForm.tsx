@@ -71,10 +71,11 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
 
   // „Passt“ comes alive a second after the amounts did. Drawn within the timer itself: once iOS has ended
   // Safari's network process, React draws nothing any more that a timer sets, and „Passt“ stayed grey
+  // It is over then, also where the phone's clock was set back meanwhile
   const { seenAt } = state
   useEffect(() => {
     if (seenAt == null) return
-    const timer = setTimeout(() => flushSync(() => setNow(Date.now())), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
+    const timer = setTimeout(() => flushSync(() => setNow(Math.max(Date.now(), seenAt + SETTLE_MS))), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
     return () => clearTimeout(timer)
   }, [seenAt])
 

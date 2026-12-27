@@ -72,6 +72,17 @@ describe('„Karte“ or „Bar“', () => {
     assert.equal(putAway(payBy(startForm(item({}, stored(e)), T), true), e).keep?.cash, true)
     assert.equal(sameEntry(e, { ...e, cash: true }), false)
   })
+  test('„Karte“ tapped where it is chosen, or „Bar“ and back, is no change to a „Passt“', () => {
+    // No tip, said with a 0
+    const e = sent(anna(edit(startForm(item(), T), 'tip', 0)))
+    const again = startForm(item({}, stored(e)), T)
+    assert.deepEqual(putAway(payBy(again, false), e), {})
+    assert.deepEqual(putAway(payBy(payBy(again, true), false), e), {})
+    // A rule made since then has a title for the Steuerkonto
+    const shop = sent(takeChip(startForm(item(SHOP), T), { account: 'Büromaterial', ba_amount: 100, ba_tax: 100, from: 'earlier' }))
+    const rule = { account: 'Büromaterial', ba_amount: 100, ba_tax: 100, from: 'rule' as const, title: 'Papier Dezember 2026' }
+    assert.deepEqual(putAway(payBy(startForm(item(SHOP, { ...stored(shop), chips: [rule] }), T), false), shop), {})
+  })
 })
 
 describe('„44,00 € bar buchen“', () => {

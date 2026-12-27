@@ -89,7 +89,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const [note, setNote] = useState<CashNote | null>(null)
   // What an answer changed is drawn at once: once iOS has ended Safari's network process, React draws nothing any
   // more but what a tap sets (ReceiptForm.tsx). A question of Mado's stayed unseen, or why it did not book
-  const [, setDrawn] = useState(0)
+  const [drawn, setDrawn] = useState(0)
   const draw = useCallback(() => flushSync(() => setDrawn(n => n + 1)), [])
   // Also when only the list was told so: the session on this device can look good still
   const signedOut = over || failed === 'auth'
@@ -185,13 +185,14 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const matching = !!data?.switch_from && !sheet && !still && rows.some(r => !r.cash && r.item && !r.item.line && !r.item.load_failed)
 
   // Mado is booking one, and the answer goes to a request this page doesn't have, or lost: the list says how it
-  // ended, and only when it is asked for
+  // ended, and only when it is asked for. Again after each answer, `drawn` counts them, also after a list that
+  // did not come: with bad net that one was the last
   const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path))
   useEffect(() => {
-    if (!elsewhere) return
+    if (!elsewhere || signedOut) return
     const timer = setTimeout(() => void load(), RUNNING_MS)
     return () => clearTimeout(timer)
-  }, [elsewhere, data, load])
+  }, [elsewhere, signedOut, drawn, load])
 
   // ─── The form ───
 
@@ -378,6 +379,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const list = await listInbox()
     if (!isFailed(list)) known()
     works(path, false)
+    if (list === 'auth') setSignedOut(true)
     if (isFailed(list)) { if (!alive.current || openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
     // Shown whole: the page may have none yet, where the first one failed
     newest.current = ++loads.current

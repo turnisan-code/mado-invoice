@@ -153,6 +153,26 @@ describe('a question', () => {
     await d.cash.book(P, tap(mine(), A1))
     assert.equal(d.cash.justAsked(P), true)
   })
+  test('… nor for longer where the phone’s clock was set back meanwhile', async () => {
+    const d = phone({ book: [ask('debit:l1')] })
+    await d.cash.book(P, tap())
+    await d.pass(2000)
+    await d.pass(-30_000)
+    assert.equal(d.cash.justAsked(P), false)
+  })
+  test('of a photo that goes by another name by now: it is being booked, asked about and answered under that one', async () => {
+    const Q = 'inbox/00000000000000bb-foto-karte.jpg', answer = later<CashAnswer>()
+    const d = phone({ send: [{ at: A1, path: Q }], book: [answer.p] })
+    const end = d.cash.book(P, tap())
+    await tick()
+    assert.equal(d.cash.running(Q), true)
+    answer.go(ask('year:2026'))
+    await end
+    assert.deepEqual([d.cash.running(P), d.cash.running(Q), d.cash.justAsked(Q)], [false, false, true])
+    d.cash.agree(Q)
+    await d.cash.book(Q, tap(mine(), A1))
+    assert.deepEqual(d.booked.map(b => b.anyway), [[], ['year:2026']])
+  })
   test('the form still holds the entry it began with: the next tap goes on from the one just saved, no conflict', async () => {
     const d = phone({ send: [{ at: A1 }, { at: A2 }], book: [ask('debit:l1')] })
     await d.cash.book(P, tap())
@@ -221,6 +241,19 @@ describe('nothing books by itself', () => {
     const hook = read('useReceipts.tsx')
     assert.match(hook, /const answer = \(is\?: string\) => \{ if \(!now \|\| till\.justAsked\(now\)\) return/)
     assert.match(hook, /function paidByCard\(\) \{\s+if \(!sheet \|\| !now \|\| till\.justAsked\(now\)\) return/)
+  })
+  test('while another request books one, the list is asked for again after every answer, also when it did not come', () => {
+    const hook = read('useReceipts.tsx')
+    assert.match(hook, /if \(!elsewhere \|\| signedOut\) return\s+const timer = setTimeout\(\(\) => void load\(\), RUNNING_MS\)\s+return \(\) => clearTimeout\(timer\)\s+\}, \[elsewhere, signedOut, drawn, load\]\)/)
+    // Counted where it failed as well as where it came
+    assert.equal(hook.split('const load = useCallback')[1].split('}, [readAll, draw])')[0].split('draw()').length - 1, 2)
+  })
+  test('with VoiceOver the end of a tap is read out: a question by itself, „Unklar, ob gebucht“ and „Gebucht ✓“ by the line above', () => {
+    assert.match(read('ReceiptCash.tsx'), /top\.current\?\.focus\(\) \}, \[view\.is\]\)/)
+    assert.match(read('ReceiptSheet.tsx'), /const ended = view && view\.is !== 'running' && view\.is !== 'ask' \? view\.is : null\s+useEffect\(\(\) => \{ if \(ended\) heading\.current\?\.focus\(\) \}, \[ended\]\)/)
+  })
+  test('„Gespeichert ✓“ does not stand above „Noch nirgends gesichert“', () => {
+    assert.match(read('ReceiptSheet.tsx'), /const at = !view \? \(cash && said && local && !local\.safe \? 'open' : null\)/)
   })
   test('a booking pointed at in Bookamat is no „book it anyway“; „nicht gebucht“ is not said of one another request has', () => {
     const hook = read('useReceipts.tsx')

@@ -60,7 +60,7 @@ describe('ReceiptForm', () => {
     assert.equal(count(sheet, "t('receipts.state.uploading')"), 0)
   })
   test('„Passt“ is drawn by its timer itself: React’s own draws nothing any more once iOS ended Safari’s network process', () => {
-    assert.match(code, /setTimeout\(\(\) => flushSync\(\(\) => setNow\(Date\.now\(\)\)\), /)
+    assert.match(code, /setTimeout\(\(\) => flushSync\(\(\) => setNow\(Math\.max\(Date\.now\(\), seenAt \+ SETTLE_MS\)\)\), /)
   })
   test('amber and grey text has its dark colour', () => {
     for (const cls of code.match(/'[^']*text-(?:neutral|amber)-\d00[^']*'/g) ?? []) assert.match(cls, /dark:text-/, cls)
@@ -140,6 +140,8 @@ describe('ReceiptsPage', () => {
     assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
     assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
     assert.match(hook, /const expired = local\.some\(l => l\.upload === 'auth' \|\| l\.failed === 'auth'\) \|\| rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\n[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
+    // … and where „bar buchen“ had no answer and the list, asked for in its place, is refused
+    assert.match(hook, /const list = await listInbox\(\)[\s\S]{0,120}if \(list === 'auth'\) setSignedOut\(true\)\n    if \(isFailed\(list\)\) \{/)
     // Also where the server only refused the list: the session on this device can look good still
     assert.match(hook, /const signedOut = over \|\| failed === 'auth'/)
     // What was typed is stored at the tap: Safari drops a write that begins as the page goes

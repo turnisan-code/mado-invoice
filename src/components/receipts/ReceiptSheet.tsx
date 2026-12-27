@@ -86,6 +86,9 @@ export default function ReceiptSheet({
 
   useEffect(() => () => { if (photo?.startsWith('blob:')) URL.revokeObjectURL(photo) }, [photo])
   useEffect(() => { if (asking) keep.current?.focus() }, [asking])
+  // With VoiceOver: what Mado asks is read out as it comes (ReceiptCash.tsx); how it ended otherwise, here
+  const ended = view && view.is !== 'running' && view.is !== 'ask' ? view.is : null
+  useEffect(() => { if (ended) heading.current?.focus() }, [ended])
 
   const saved = local ? local.upload === 'ok' : !!item
   const there = saved && !local?.gone
@@ -99,8 +102,8 @@ export default function ReceiptSheet({
   const back = () => (asking ? setAsking(false) : onClose())
   const cash = !!form.values.cash
   const euros = chargedIn(form)
-  // Not known is never „noch nicht gebucht“
-  const at = !view ? null : view.is === 'running' ? 'running' : view.is === 'no_answer' ? 'unclear' : item?.cash ? placeOf(item.cash) : 'open'
+  // Not known is never „noch nicht gebucht“; and no „Gespeichert ✓“ above „Noch nirgends gesichert“
+  const at = !view ? (cash && said && local && !local.safe ? 'open' : null) : view.is === 'running' ? 'running' : view.is === 'no_answer' ? 'unclear' : item?.cash ? placeOf(item.cash) : 'open'
 
   return (
     <Dialog
