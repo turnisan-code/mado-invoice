@@ -220,8 +220,17 @@ export async function fetchBookamatAccounts(creds: BookamatCredentials, year: nu
   return { bankAccounts, costAccounts, vatAccounts }
 }
 
-type AccountKind = 'bankAccounts' | 'costAccounts' | 'vatAccounts'
+export type AccountKind = 'bankAccounts' | 'costAccounts' | 'vatAccounts'
 const norm = (s: string) => s.trim().toLowerCase()
+
+/** Another year's account ids to those of the same title in `to`, per list: what is chosen in Settings, in the year loaded there. */
+export function sameAccounts(from: BookamatAccounts, to: BookamatAccounts): Record<AccountKind, Record<number, number>> {
+  const same = (kind: AccountKind) => Object.fromEntries(from[kind].flatMap(a => {
+    const there = to[kind].find(b => norm(b.title) === norm(a.title))
+    return there ? [[a.id, there.id]] : []
+  }))
+  return { bankAccounts: same('bankAccounts'), costAccounts: same('costAccounts'), vatAccounts: same('vatAccounts') }
+}
 
 // Bookamat keeps separate accounts per fiscal year. The ids in Settings were picked in one year
 // (`configuredYear`; null for settings saved before it was stored: then this or last year); a

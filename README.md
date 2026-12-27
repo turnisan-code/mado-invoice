@@ -843,6 +843,16 @@ routes answer 503, the documents and the statement page say so (the limit with i
 and so does Claude; the daily job stops until its next run. Every 429 is logged (`[bookamat] 429 …`,
 with its Retry-After and any rate-limit headers).
 
+## Bookamat: a new year
+
+Each year's books have their own accounts with their own ids. Settings keep the chosen ids with the
+year they are of (`bookamat_accounts_year`), and a booking of another year goes to the accounts of the
+same title there, so nothing has to be chosen again in January. Loaded again in a new year („Konten
+laden“), each picker holds the account of the same title in that year, and is empty where there is
+none; while the old year's lists can't be read nothing is loaded, and what is chosen stays. „Verbindung
+testen“ looks for each account in the year it is of and, once that is over, in this one: it names the
+year all were found in, or what is missing.
+
 ## Crons
 
 `vercel.json` schedules two daily runs (the Vercel Hobby plan allows two, once a day each):

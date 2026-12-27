@@ -14,7 +14,7 @@ import type { PostgrestError } from '@supabase/supabase-js'
 import { toastApiError } from '@/lib/google/toast'
 import { googleErrorText } from '@/lib/google/reauth'
 import { apiErrorMessage, dbErrorMessage } from '@/lib/api-errors'
-import { bookamatErrorMessage } from '@/lib/bookamat-client'
+import { accountIn, bookamatErrorMessage } from '@/lib/bookamat-client'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -841,7 +841,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     const res = await fetch('/api/bookamat/accounts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: bookamatUsername, apiKey: bookamatApiKey, country: bookamatCountry }),
+      body: JSON.stringify({ username: bookamatUsername, apiKey: bookamatApiKey, country: bookamatCountry, from: bookamatAccountsYear }),
     }).catch(() => null)
     const data = res ? await res.json().catch(() => null) : null
     setLoadingAccounts(false)
@@ -849,6 +849,11 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     if (!res.ok || !data) { toast.error(bookamatProblem(data, t('settings.integrations.bookamat.loadFailed'))); return }
     setBookamatAccounts(data)
     setBookamatAccountsYear(typeof data.year === 'number' ? data.year : null)
+    // Chosen in another year: those of the same name in this one
+    bookamatIdSetters.forEach((set, i) => {
+      const kind = i < 2 ? 'bankAccounts' : i === 2 ? 'costAccounts' : 'vatAccounts'
+      set(id => accountIn(id, data[kind], data.same?.[kind]))
+    })
   }
 
   async function saveBookamat() {

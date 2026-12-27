@@ -342,3 +342,13 @@ export async function requestBookamatSync(documentId: string, opts: { acknowledg
   else if (res.ok) unrecorded.delete(documentId)
   return res
 }
+
+// ─── Accounts ────────────────────────────────────────────────────────────────
+
+/**
+ * An account chosen in Settings, once a year's lists are loaded: itself when they have it, else the one of the
+ * same title there (`same`, from /api/bookamat/accounts), else none. The picker shows no id its list doesn't
+ * have, and it would be saved all the same.
+ */
+export const accountIn = (id: number | '', list: readonly { id: number }[], same?: Readonly<Record<string, number>>): number | '' =>
+  id === '' || list.some(a => a.id === id) ? id : same?.[id] ?? ''
