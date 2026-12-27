@@ -779,9 +779,12 @@ is blocked before it is sent.
 - **The month in a title is the month it is booked in:** a rule's title, Claude's and a
   Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a
   card payment of 30.12. posted on 04.01., a bill set to 31.12.), „Januar 2027“ becomes „Dezember
-  2026“. A title you typed stays. A booking of it made with the posting's month is still found. The row
-  shows the bank's day; booked in another month, it says „Buchungsdatum 31.12.2026“ in grey, ready or
-  booked, the Ergebnis card lists it by that day, and Claude's list and batches have it as `books_on`.
+  2026“ — „12/2026“ where the longer name would pass Bookamat's 50 characters. In Claude's words only
+  a month written out changes, and none where they name a day, or another month as well: „Rechnung
+  01/2027“ is a number, „Dezember 2026 – Januar 2027“ a period. A title you typed stays. A booking of
+  the title made with the posting's month is still found. The row shows the bank's day; booked in
+  another month, it says „Buchungsdatum 31.12.2026“ in grey, ready or booked, the Ergebnis card lists
+  it by that day, and Claude's list and batches have it as `books_on`.
 - **A Beleg that does not load is tried again, and its error said (D24):** Mado's copy of a Beleg
   (the booking, „Beleg anhängen“, Claude's batches, „Beleg lesen“, „Belege ablegen“) is loaded
   once more half a second after the storage failed it, never more often, and never in the time a

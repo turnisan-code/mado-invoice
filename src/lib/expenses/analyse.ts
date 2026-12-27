@@ -28,7 +28,7 @@ import {
 } from './rule-match'
 import { amazonRefundOf, authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
-import { assignDuplicates, bankRows, nearBankDate, windowFor, type BookingLite, type DuplicateMatch } from './duplicates'
+import { assignDuplicates, bankRows, nearBankDate, windowFor, yearEndOf, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
 import { cleanCounterparty, emailDateToIso, extractInvoiceNumberFromReference, incomeInvoiceNumbers, incomeTitle } from './invoice-parsing'
 import { receiptDoubt, RECEIPT_NO_TEXT_NOTE, type ReceiptPick, type ReceiptRead, type ReceiptVia } from './receipt-match'
@@ -495,7 +495,7 @@ function paymentRows(l: AnalysedLine) {
   return { ...bankRows(tx, { kind: 'expense', bookedDate, title, titles: [...titles, ...before] }), titles, bookedDate }
 }
 
-const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}), ...(m.elsewhere ? { elsewhere: m.elsewhere } : {}) })
+const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}), ...(m.elsewhere ? { elsewhere: m.elsewhere } : {}), ...(m.onlyAsked ? { onlyAsked: m.onlyAsked } : {}) })
 
 function annotate<T extends MatchedTransaction | MatchedIncomeTransaction>(row: T, match: DuplicateMatch | null): T {
   if (!match) return row
@@ -540,6 +540,13 @@ export function annotateDuplicates(
     assignDuplicates(ks.map(k => built[k].row), bookings, taken).forEach((m, i) => give(ks[i], m))
     for (const k of ks) if (moved[k] && !assigned[k]) give(k, assignDuplicates([moved[k]], bookings, taken)[0])
   }
+  // A bill for December the owner set to 31.12. may be booked there by hand, and that booking given to another
+  // debit of its amount: this one is asked about it too, or its bill would be booked again
+  moved.forEach((day, k) => {
+    if (!day || assigned[k] || day.date !== yearEndOf(built[k].row)) return
+    const m = assignDuplicates([day], bookings.filter(b => b.date === day.date))[0]
+    if (m) assigned[k] = { ...m, certain: false, onlyAsked: true }
+  })
   // Mado may have given two equal payments each other's booking: a line whose owner said „not this
   // one“ is free, and could be booked again, only when no booking may be its own, also none another
   // line has. That line keeps it, as before, until this one is skipped for it (lib/expenses/lines.ts)

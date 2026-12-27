@@ -13,7 +13,7 @@ import { vendorsOf } from '../rules'
 import { accountsErrorText, heldForPhoto, lineOnPage, otherYear, YEAR_MISSING } from '../line-state'
 import { needsOf, placeOf, say, warnNotes, type PlaceCtx } from '../line-place'
 import { pageHold } from '../batch'
-import { annotateDuplicates, duplicateWindow } from '../analyse'
+import { analyseCredit, annotateDuplicates, duplicateWindow } from '../analyse'
 import { aiInputsHash, lineAiInputs } from '../ai-answer'
 import { generateTitle, titleForMonth } from '../rule-match'
 import { reviewWithField } from '../photo-split'
@@ -233,6 +233,10 @@ describe('the day it is booked on, where the bank’s is in another month', () =
     const booked = (booked_on: string | null) => shown({ ...december, status: 'booked' }, { view: { booking: { year: 2026, booking_id: '900001', booked_on, pdf_attached_at: null } } })
     assert.deepEqual(said(booked('2026-12-30')), ['done', [['Buchungsdatum 30.12.2026', 'info']]])
     for (const p of [booked(null), booked('2027-01-02'), shown(debit('WOLKE MUSTER', '20.01.2027', '18.01.'))]) assert.deepEqual(said(p)[1], [])
+    // A credit too: valued on 31.12., posted in January
+    const credit = { ...debit('PRIVATEINLAGE', '04.01.2027'), cells: [OWN, 'Privateinlage', '04.01.2027', '31.12.2026', '500,00', 'EUR'], amount: 500, status: 'booked' as const }
+    const p = shown(credit, { view: { booking: { year: 2026, booking_id: '900002', booked_on: '2026-12-31', pdf_attached_at: null } } })
+    assert.deepEqual([p.v.kind, said(p)], ['bank_income', ['done', [['Buchungsdatum 31.12.2026', 'info']]]])
   })
   test('the server gives the booking’s day with a booked line, and Claude’s list the day of an open one', async () => {
     const w = world(), env = process.env.VERCEL_ENV
@@ -241,8 +245,15 @@ describe('the day it is booked on, where the bank’s is in another month', () =
       w.mem.t.booking_rules.push({ ...CLOUD, cost_account: 'Büromaterial', tax_account: 'Keine Vorsteuer', tax_percent: 0, country: '', vatin: '' } as never)
       const id = w.debit(1, -12.5, '2027-01-04', debit('WOLKE MUSTER', '04.01.2027', '30.12.').bank_text)
       const view = async () => (await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines.filter(l => l.id === id) as never)).lines[0]
-      const open = statementLine(lineOnPage(await view(), {}, y => LISTS[y], String), null)
-      assert.deepEqual([open.date, open.books_on], ['2027-01-04', '2026-12-30'])
+      const open = async () => { const s = statementLine(lineOnPage(await view(), {}, y => LISTS[y], String), null); return [s.date, s.books_on, s.state] }
+      assert.deepEqual(await open(), ['2027-01-04', '2026-12-30', 'ready'])
+      // Booked by hand on the bank's day: that is its day, not the card's
+      w.bookings.push({ id: 9100, title: 'Wolke Muster – Januar 2027', date: '2027-01-04', files: 0, amounts: [{ group: '2', amount: '12.50', tax_percent: '0.00', bankaccount: { id: 141, name: 'Geschäftskonto - Easybank' } }] })
+      assert.deepEqual(await open(), ['2027-01-04', undefined, 'duplicate'])
+      // Only asked about it: the day it would be booked on
+      w.bookings[0].title = 'Von Hand'
+      assert.deepEqual(await open(), ['2027-01-04', '2026-12-30', 'possible'])
+      w.bookings.length = 0
       assert.equal((await bookLines(w.db.client, w.settings, [{ id }]))[0].status, 'booked')
       const v = await view()
       assert.deepEqual([v.line.status, v.booking?.booked_on], ['booked', '2026-12-30'])
@@ -313,12 +324,43 @@ describe('the month in a title is the one it is booked in', () => {
     assert.equal(titleForMonth('Wolke 01/2027', '2027-01-04', '2026-12-30'), 'Wolke 12/2026')
     assert.equal(titleForMonth('Wolke Jänner 2027', '2027-01-04', '2026-12-30'), 'Wolke Dezember 2026')
     assert.equal(titleForMonth('Wolke – Februar 2027', '2027-02-02', '2027-01-31'), 'Wolke – Januar 2027')
+    // Named twice: both
+    for (const free of [true, false]) assert.equal(titleForMonth('Miete Januar 2027, Strom Januar 2027', '2027-01-04', '2026-12-30', free), 'Miete Dezember 2026, Strom Dezember 2026')
+    assert.equal(titleForMonth('Miete 01/2027, Strom 01/2027', '2027-01-04', '2026-12-30'), 'Miete 12/2026, Strom 12/2026')
     for (const same of ['Wolke – März 2027', 'Wolke 2027', 'Rechnung 401/2027', 'Wolke 01/20271', 'Januar', '']) assert.equal(titleForMonth(same, '2027-01-04', '2026-12-30'), same)
     assert.equal(titleForMonth('Wolke – Januar 2027', '2027-01-04', '2027-01-31'), 'Wolke – Januar 2027')
     for (const none of ['', '2027-13-01', '30.12.2026', 'morgen']) assert.equal(titleForMonth('Wolke – Januar 2027', '2027-01-04', none), 'Wolke – Januar 2027')
   })
+  test('in Claude’s words only a month written out, and only where no day and no other month is named: „01/2027“ may be an invoice’s number, two months are a period', () => {
+    const claude = (title: string) => titleForMonth(title, '2027-01-04', '2026-12-30', true)
+    assert.deepEqual(['Muster – Januar 2027', 'Muster Jänner 2027', 'Muster Rechnung 01/2027 – Januar 2027'].map(claude), ['Muster – Dezember 2026', 'Muster Dezember 2026', 'Muster Rechnung 01/2027 – Dezember 2026'])
+    for (const same of ['Muster – Rechnung 01/2027', 'Muster R-01/2027-7', 'Muster 01/2027', 'Muster Domain 01/2027–12/2027', 'Muster Dezember 2026 – Januar 2027', 'Muster Domain Januar 2027 – 12/2027', 'Muster']) assert.equal(claude(same), same)
+    for (const same of ['Muster Dezember/Januar 2027', 'Muster Dez. 2026 – Januar 2027', 'Muster 2. Januar 2027', 'Muster 1.–31. Januar 2027']) assert.equal(claude(same), same)
+    assert.equal(titleForMonth('Muster Jänner 2027 – Februar 2027', '2027-02-02', '2027-01-29', true), 'Muster Jänner 2027 – Februar 2027')
+    assert.equal(claude('Maier – Januar 2027'), 'Maier – Dezember 2026')
+    // On a line: Claude's words, and a Buchungsregel's title, whose month is one whatever stands beside it
+    const titled = (title: string) => { const l = withAnswer(debit('KLANGWERK MUSTER', '04.01.2027', '30.12.'), 2026); return shown({ ...l, ai_answer: { ...l.ai_answer!, answer: { ...answer(2026), title } } }).payload.title }
+    assert.deepEqual([titled('Klangwerk – Januar 2027'), titled('Klangwerk – Rechnung 01/2027')], ['Klangwerk – Dezember 2026', 'Klangwerk – Rechnung 01/2027'])
+    const ruled = (title_template: string) => shown(debit('WOLKE MUSTER', '04.01.2027', '30.12.'), { rules: [{ ...CLOUD, title_template }] }).payload.title
+    assert.deepEqual(['Rechnung {month_short}', '{vendor} RE {month_short}', '{vendor}-{month_short}'].map(ruled), ['Rechnung 12/2026', 'Wolke Muster RE 12/2026', 'Wolke Muster-12/2026'])
+  })
+  test('never past Bookamat’s 50 characters: a longer month’s name that doesn’t fit is written „02/2026“', () => {
+    const name = 'Klangwerk Muster Studio Abo Professional' // 40
+    const at = (n: number) => `${name.slice(0, n - 12)} – März 2026`
+    assert.deepEqual([47, 48, 50].map(n => at(n).length), [47, 48, 50])
+    assert.equal(titleForMonth(at(47), '2026-03-02', '2026-02-27'), `${name.slice(0, 35)} – Februar 2026`)
+    for (const n of [48, 50]) assert.equal(titleForMonth(at(n), '2026-03-02', '2026-02-27'), `${name.slice(0, n - 12)} – 02/2026`)
+    // A rule's name so long that its title is cut every month: written short where that fits
+    assert.deepEqual([`${name} – Januar 2027`, `${name}s – Januar 2027`].map(t => titleForMonth(t, '2027-01-04', '2026-12-30')), [`${name} – 12/2026`, `${name}s – Dezember 2026`])
+    // The row, the booking and the look for one already there have the same
+    const p = shown(debit('LANG MUSTER', '04.01.2027', '30.12.'), { rules: [{ ...CLOUD, name: name.slice(0, 36), title_template: '{vendor} – {month}', match_strings: ['LANG MUSTER'] }] })
+    const title = `${name.slice(0, 36)} – 12/2026`
+    assert.equal(p.payload.title, title)
+    const [found] = annotateDuplicates([{ kind: 'expense', row: p.row as MatchedTransaction }], [toBookingLite({ id: 7, title, date: '2026-12-30', amounts: [{ group: '2', amount: '12.50', tax_percent: '20.00' }] })])
+    assert.equal(found.duplicate_of?.certain, true)
+  })
   test('a rule’s, for every template: as if its row had been made for that day', () => {
-    for (const title_template of ['{vendor} – {month}', '{vendor} {month_short}', '{month_short} {vendor} ({month})', '{vendor}']) {
+    for (const title_template of ['{vendor} – {month}', '{vendor} {month_short}', '{month_short} {vendor} ({month})', 'Rechnung {month_short}', '{vendor}']) {
       const r = { name: 'Wolke Muster', title_template }
       assert.equal(titleForMonth(generateTitle(r, '2027-01-04'), '2027-01-04', '2026-12-30'), generateTitle(r, '2026-12-30'), title_template)
     }
@@ -347,12 +389,22 @@ describe('the month in a title is the one it is booked in', () => {
     const booked = (title: string) => annotateDuplicates([either], [toBookingLite({ id: 7, title, date: '2026-12-30', amounts: [{ group: '2', amount: '12.50', tax_percent: '20.00' }] })])[0].duplicate_of?.certain
     assert.deepEqual(['Wolke Studio – Dezember 2026', 'Wolke Studio – Januar 2027', 'Netz Muster – Dezember 2026'].map(booked), [true, true, false])
   })
+  test('one another line is asked about: this one, set to its day, is asked too — not put away for it, though the title is its own', () => {
+    const own = { kind: 'expense' as const, row: shown(debit('WOLKE MUSTER', '08.01.2027')).row as MatchedTransaction, override: { date: '2026-12-31' } }
+    const other = { kind: 'expense' as const, row: shown(debit('KLANGWERK MUSTER', '04.01.2027', '31.12.')).row as MatchedTransaction, bank: 'Geschäftskonto' }
+    const booked = toBookingLite({ id: 7, title: 'Wolke Muster – Dezember 2026', date: '2026-12-31', amounts: [{ group: '2', amount: '12.50', tax_percent: '20.00', bankaccount: { id: 42, name: 'Barzahlung' } }] })
+    assert.deepEqual(annotateDuplicates([own, other], [booked]).map(r => [r.duplicate_of?.id, r.duplicate_of?.certain]), [[7, false], [7, false]])
+    assert.deepEqual(annotateDuplicates([own], [booked]).map(r => [r.duplicate_of?.id, r.duplicate_of?.certain]), [[7, false]])
+  })
   test('a credit’s: a Privateinlage valued on 31.12. and posted in January is December’s', () => {
     const cells = [OWN, 'Privateinlage', '04.01.2027', '31.12.2026', '500,00', 'EUR']
-    const credit = (o: Record<string, string> = {}) => buildIncomeBookingPayload(
-      { transaction: transactionOfCells(cells)!, title: 'Privateinlage Januar 2027', ai_suggested: null } as unknown as MatchedIncomeTransaction, o, {})
-    assert.deepEqual([credit().title, credit().date], ['Privateinlage Dezember 2026', '2026-12-31'])
-    assert.deepEqual([credit({ date: '2027-01-04' }).title, credit({ title: 'Einlage Januar 2027' }).title], ['Privateinlage Januar 2027', 'Einlage Januar 2027'])
+    const credit = (title: string, o: Record<string, string> = {}, source?: 'rule' | 'ai') => buildIncomeBookingPayload(
+      { transaction: transactionOfCells(cells)!, title, ai_suggested: source ? { source } : null } as unknown as MatchedIncomeTransaction, o, {})
+    const own = analyseCredit(transactionOfCells(cells)!, [], { ...LISTS[2027], revenue_accounts: [{ id: 131, name: 'Privateinlagen (allgemein)' }] })
+    assert.deepEqual([own.title, buildIncomeBookingPayload(own, {}, {}).title, buildIncomeBookingPayload(own, {}, {}).date], ['Privateinlage 01/2027', 'Privateinlage 12/2026', '2026-12-31'])
+    assert.deepEqual([credit('Privateinlage 01/2027', { date: '2027-01-04' }, 'rule').title, credit('', { title: 'Einlage Januar 2027' }, 'rule').title], ['Privateinlage 01/2027', 'Einlage Januar 2027'])
+    // Claude's words, or the payer's name
+    assert.deepEqual([credit('Miete Januar 2027', {}, 'ai').title, credit('Kunde Muster Rechnung 01/2027', {}, 'ai').title, credit('RN 01/2027').title], ['Miete Dezember 2026', 'Kunde Muster Rechnung 01/2027', 'RN 01/2027'])
   })
 })
 
@@ -410,6 +462,73 @@ describe('through the server', () => {
       line.review = { ...review, ack_duplicate_ids: [9100] }
       assert.equal((await bookLines(w.db.client, w.settings, [{ id }]))[0].status, 'booked', name)
       assert.equal(w.bookings.length, 2, name)
+    }
+  })
+  test('two equal debits of January, the bill of one booked by hand on 31.12.: set to that day, either is asked about it — each booked once', async () => {
+    const OTHER = { ...PLAIN, id: 'r-other', name: 'Netz Muster', match_strings: ['NETZ MUSTER'] }
+    for (const [a, b] of [['2027-01-03', '2027-01-01'], ['2027-01-11', '2027-01-08'], ['2027-01-08', '2027-01-08']]) for (const own of [0, 1]) {
+      const w = world(), name = `${a}, ${b}, ${own}`
+      w.mem.t.booking_rules.push(PLAIN as never, OTHER as never)
+      const ids = [w.debit(1, -12.5, a, 'Lastschrift|WOLKE MUSTER'), w.debit(2, -12.5, b, 'Lastschrift|NETZ MUSTER')]
+      const line = (k: number) => w.mem.t.bank_lines.find(l => l.id === ids[k])!
+      const book = async (k: number) => (await bookLines(w.db.client, w.settings, [{ id: ids[k] }]))[0].status
+      inBookamat(w, 9100, '2026-12-31', 'Rechnung Dezember, von Hand')
+      for (const k of [0, 1]) {
+        line(k).review = moved
+        const { lines } = await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)
+        const { duplicate_of } = lines.find(v => v.line.id === ids[k])!.row
+        assert.deepEqual([duplicate_of?.id, duplicate_of?.certain, await book(k)], [9100, false, 'duplicate'], `${name}: ${k}`)
+      }
+      // It is the one's: skipped. The other is another payment
+      line(own).status = 'skipped'
+      line(1 - own).review = { ...moved, ack_duplicate_ids: [9100] }
+      assert.deepEqual([await book(1 - own), w.bookings.map(x => x.date)], ['booked', ['2026-12-31', '2026-12-31']], name)
+    }
+  })
+  test('… and where that booking is another’s for certain — a card payment of 31.12. —, but not where one of another day is', async () => {
+    const card = debit('WOLKE MUSTER', '04.01.2027', '31.12.').bank_text
+    const start = () => {
+      const w = world()
+      w.mem.t.booking_rules.push(PLAIN as never)
+      const ids = [w.debit(1, -12.5, '2027-01-04', card), w.debit(2, -12.5, '2027-01-02', 'Lastschrift|WOLKE MUSTER')]
+      w.mem.t.bank_lines[1].review = moved
+      const page = async () => (await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)).lines.map(v => v.row.duplicate_of)
+      const book = async (k: number) => (await bookLines(w.db.client, w.settings, [{ id: ids[k] }]))[0].status
+      return { w, page, book }
+    }
+    // Both booked by hand, the card payment on the bank's day
+    const a = start()
+    inBookamat(a.w, 9100, '2026-12-31', 'Wolke Muster – Dezember 2026')
+    inBookamat(a.w, 9200, '2027-01-04', 'Wolke Muster – Januar 2027')
+    assert.deepEqual((await a.page()).map(d => [d?.id, d?.certain]), [[9100, true], [9100, false]])
+    assert.equal(await a.book(1), 'duplicate')
+    a.w.mem.t.bank_lines[1].status = 'skipped'
+    assert.deepEqual([await a.book(0), a.w.bookings.length], ['duplicate', 2])
+    // Only the card payment, on the day before: the bill is another payment
+    const b = start()
+    inBookamat(b.w, 9100, '2026-12-30', 'Wolke Muster – Dezember 2026')
+    assert.deepEqual([(await b.page()).map(d => d?.id), await b.book(1)], [[9100, undefined], 'booked'])
+  })
+  test('a refund Mado booked on 31.12., and a debit of its amount: a week later, or set to that day beside the refund’s own line, it is asked about, not „Über Mado“ for good; the refund’s own line is', async () => {
+    for (const [posted, review, own, first, then] of [
+      ['2027-01-11', null, false, 'duplicate', 'booked'], ['2027-01-11', moved, true, 'duplicate', 'booked'], ['2027-01-04', null, false, 'error', 'error'],
+    ] as const) {
+      const w = world(), name = `${posted}, ${own}`
+      w.mem.t.booking_rules.push(PLAIN as never)
+      const id = w.debit(1, -12.5, posted, 'Lastschrift|WOLKE MUSTER')
+      const line = w.mem.t.bank_lines[0]
+      line.review = review
+      if (own) w.debit(2, -12.5, '2027-01-04', 'Überweisung|KUNDE MUSTER')
+      inBookamat(w, 9100, '2026-12-31', 'GU-2026012 – Kunde Muster')
+      w.mem.t.bookamat_bookings.push({ id: 'b-1', year: 2026, booking_id: '9100', bank_line_id: null, cash_receipt_id: null, document_id: 'doc-1', payment_id: null, amount: -12.5, kind: 'refund', booked_on: '2026-12-31', pdf_attached_at: null } as never)
+      const book = async () => (await bookLines(w.db.client, w.settings, [{ id }]))[0].status
+      if (own) {
+        const v = (await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)).lines[1]
+        assert.deepEqual([!!v.madoDocument, statementLine(lineOnPage(v, {}, y => LISTS[y], String), null).books_on], [true, '2026-12-31'])
+      }
+      assert.equal(await book(), first, name)
+      line.review = { ...review, ack_duplicate_ids: [9100] }
+      assert.equal(await book(), then, name)
     }
   })
   test('2027 not created in Bookamat yet: January’s lines name the year, on the line and under „Zu tun“; December’s are booked', async () => {

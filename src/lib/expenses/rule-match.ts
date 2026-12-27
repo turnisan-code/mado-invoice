@@ -160,16 +160,25 @@ const monthNames = (day: string): string[] => {
   return [`${MONTHS[Number(month) - 1]} ${year}`, `${month}/${year}`, ...(month === '01' ? [`Jänner ${year}`] : [])]
 }
 
+// Every month and day a title names: „Dezember“, „Dez. 2026“, „2. Januar 2027“, „01/2027“
+const ANY_MONTH = new RegExp(`(?:\\b\\d{1,2}\\. ?)?\\b(?:(?:${[...MONTHS, 'Jänner'].join('|')})\\b|(?:Jan|Jän|Feb|Mär|Apr|Jun|Jul|Aug|Sept?|Okt|Nov|Dez)\\.)(?: \\d{4})?|\\b(?:0[1-9]|1[0-2])/\\d{4}`, 'g')
+
 /**
  * A title made for the month of one day (`from`), for another's (`to`): the month where it names it. What
  * a line books names the month of its Buchungsdatum — a card payment of 30.12. posted on 04.01. says
- * „Dezember“, and so does a bill set to 31.12. A day that is none leaves the title as it is.
+ * „Dezember“, and so does a bill set to 31.12. A day that is none leaves the title as it is. Bookamat's
+ * titles end at 50 characters: where „Februar 2026“ is too long for „März 2026“, it is „02/2026“.
+ * `free`: no rule's title but Claude's words. Only a month written out is changed there („01/2027“ may be an
+ * invoice's number), and nothing where they name a day, or another month as well (a period).
  */
-export function titleForMonth(title: string, from: string, to: string): string {
+export function titleForMonth(title: string, from: string, to: string, free = false): string {
   const day = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/
   if (!day.test(from) || !day.test(to) || from.slice(0, 7) === to.slice(0, 7)) return title
-  const [long, short] = monthNames(to)
-  return monthNames(from).reduce((t, name) => t.replace(new RegExp(`(?<!\\d)${name}(?!\\d)`), name.includes('/') ? short : long), title)
+  const [long, short] = monthNames(to), own = monthNames(from)
+  if (free && title.match(ANY_MONTH)?.some(m => !own.includes(m))) return title
+  const named = (month: string) => own.reduce((t, name) => (!name.includes('/') ? t.replace(new RegExp(`${name}(?!\\d)`, 'g'), month)
+    : free ? t : t.replace(new RegExp(`(?<!\\d)${name}(?!\\d)`, 'g'), short)), title)
+  return named(long).length > 50 && named(short).length <= 50 ? named(short) : named(long)
 }
 
 // ─── Texts ──────────────────────────────────────────────────────────────────────────

@@ -92,7 +92,7 @@ export function buildExpenseBookingPayload(
   // kept in step when a receipt re-classifies the row); the AI's only if it is empty.
   // A draft saved before that showed one title and booked another. Its month is the
   // Buchungsdatum's (rule-match.ts titleForMonth)
-  const defaultTitle = titleForMonth(matched.title || ai?.title || matched.transaction.counterparty, matched.transaction.date, date)
+  const defaultTitle = titleForMonth(matched.title || ai?.title || matched.transaction.counterparty, matched.transaction.date, date, !matched.vendor)
   const defaultDescription = matched.transaction.reference ? matched.transaction.reference.slice(0, 500) : ''
 
   // The same resolver the review row uses (lib/row-defaults.ts), so what the row
@@ -187,7 +187,7 @@ export function buildIncomeBookingPayload(
     // the AI title when there's no invoice number, so ai.title must NOT jump the
     // queue here: doing so booked a different, unformatted title than the preview.
     // Its month is the Buchungsdatum's (rule-match.ts titleForMonth)
-    title: (ov['title'] || titleForMonth(matched.title || matched.transaction.counterparty, matched.transaction.date, date)).slice(0, 50),
+    title: (ov['title'] || titleForMonth(matched.title || matched.transaction.counterparty, matched.transaction.date, date, matched.ai_suggested?.source !== 'rule')).slice(0, 50),
     date,
     date_invoice: ov['date_invoice'] || matched.extracted_invoice_date || null,
     amounts: [
