@@ -15,7 +15,7 @@ import { prepareReceiptFile, uprightPhoto } from '@/lib/expenses/receipt-image'
 import { createReadQueue, type Failed, type ReadAnswer } from '@/lib/expenses/receipt-queue'
 import { asUser, sessionUser, sha256Hex, uploadPhoto, type Sent } from '@/lib/expenses/receipt-upload'
 import { createClient } from '@/lib/supabase/client'
-import { createCash } from './cash'
+import { createCash, watchToasts } from './cash'
 import type { Reading } from './page-items'
 import { createSaves, type LocalPhoto, type Saved, type SaveRequest } from './saves'
 
@@ -190,6 +190,7 @@ export const till = createCash({
   save: (path, tap) => photos.save(path, tap.entry, { base: tap.base, sha256: tap.sha256 }),
   ask: req => cashRequest({ do: 'book', ...req }), changed, wait: pause, now: Date.now,
 })
+export const stillUp = watchToasts(Date.now)
 
 const accounts = new Map<number, AccountChoice[]>()
 export async function loadAccounts(year: number): Promise<AccountChoice[] | null> {

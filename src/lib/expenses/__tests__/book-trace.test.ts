@@ -762,8 +762,8 @@ describe('„Buchung vergessen“', () => {
   for (const [name, said] of [['has it not', gone], ['has deleted it', { status: 200, body: { id: 9001, status: '3' } }]] as const) {
     test(`Bookamat ${name}: forgotten, the line open again`, t => run(t, [[ledger, recorded], [ask, said], remove, reopen, `= { forgotten: '9001' }`]))
   }
-  test('Bookamat has it: nothing forgotten', t => run(t, [
-    [ledger, recorded], [ask, { status: 200, body: { id: 9001, status: '1' } }],
+  for (const body of [{ id: 9001, status: '1' }, false, 0, '']) test(`Bookamat has it, or answers something odd (${JSON.stringify(body)}): nothing forgotten`, t => run(t, [
+    [ledger, recorded], [ask, { status: 200, body }],
     throws('forget_still_booked', 'Bookamat hat Buchung #9001 noch — zuerst dort löschen, dann hier vergessen', 409, { detail: { id: '9001', year: 2026 } }),
   ]))
   test('Bookamat cannot be asked: nothing forgotten', t => run(t, [

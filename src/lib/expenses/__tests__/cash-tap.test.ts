@@ -3,7 +3,7 @@ import './owner'
 // once at most, only for the entry that is there, and nothing is asked later by itself. Made-up receipts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cashView, createCash, isAnswer, TAP_MS } from '@/components/receipts/cash'
+import { cashView, createCash, isAnswer, noEnd, TAP_MS, watchToasts, type CashLost } from '@/components/receipts/cash'
 import { pageItems } from '@/components/receipts/page-items'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -116,14 +116,24 @@ describe('nothing is booked', () => {
   })
 })
 
+// The list as Mado sends it, with what became of the booking; not booked: nothing
+const listed = (state?: CashState['state'], path = P, sha256: string | null = null) => [{ path, sha256, ...(state && { cash: { state } }) } as InboxPhoto]
+type Known = ReturnType<ReturnType<typeof createCash>['asking']>
+// What the owner hears once that list has come. `room`: how much of it, before an answer still to be read is in the way
+const said = (known: Known, items: InboxPhoto[], shown = true, room = 9) => {
+  const heard: string[] = []
+  known(items, shown, end => heard.length < room && !!heard.push(end.cash?.state ?? 'not booked'))
+  return heard
+}
+
 describe('no answer', () => {
   test('is known of the receipt until a list asked for after it has come, or the next answer', async () => {
     const d = phone({ book: ['offline', 'offline', BOOKED] })
     const early = d.cash.asking()
     await d.cash.book(P, tap())
-    early()
+    assert.deepEqual(said(early, listed()), [])
     assert.equal(d.cash.lost(P), true, 'a list asked for before knows nothing of it')
-    d.cash.asking()()
+    said(d.cash.asking(), listed())
     assert.equal(d.cash.lost(P), false)
     await d.cash.book(P, tap(mine(), A1))
     assert.equal(d.cash.lost(P), true)
@@ -137,8 +147,21 @@ describe('no answer', () => {
     const f = phone({ book: ['offline'], send: [{ at: A1, path: `${P}2` }] })
     await f.cash.book(P, tap())
     assert.deepEqual([f.cash.lost(P), f.cash.lost(`${P}2`)], [true, true])
-    f.cash.asking()()
-    assert.deepEqual([f.cash.lost(P), f.cash.lost(`${P}2`)], [false, false])
+    assert.deepEqual(said(f.cash.asking(), listed('booked', `${P}2`)), ['booked'])
+    assert.deepEqual([f.cash.lost(P), f.cash.lost(`${P}2`), f.cash.unsure()], [false, false, false])
+  })
+  test('… and its end is known by the photo’s bytes where the same picture was added again on the other device', async () => {
+    const d = phone({ book: ['offline'] })
+    await d.cash.book(P, { ...tap(), sha256: SHA })
+    assert.deepEqual(said(d.cash.asking(), listed('booked', `${P}3`, SHA.replace(/^./, 'x'))), [])
+    // … with the name it has there: a form that is open under that one shows it by itself
+    const ends: CashLost[] = []
+    d.cash.asking()(listed('booked', `${P}3`, SHA), true, end => !!ends.push(end))
+    assert.deepEqual([ends.map(e => [e.cash?.state, e.names.includes(`${P}3`)]), d.cash.unsure()], [[['booked', true]], false])
+    // Nothing known of its bytes: another photo of which nothing is known either is not taken for it
+    const e = phone({ book: ['offline'] })
+    await e.cash.book(P, tap())
+    assert.deepEqual(said(e.cash.asking(), listed('booked', `${P}3`)), [])
   })
   test('the list asked for right after can be ahead of the tap: it goes on until one asked for later has come', async () => {
     const d = phone({ book: ['offline', 'offline', BOOKED] })
@@ -147,25 +170,148 @@ describe('no answer', () => {
     const first = d.cash.asking()
     await d.pass(5_000)
     const second = d.cash.asking()
-    first()
+    said(first, listed())
     assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [false, true], 'the form is back, and the list is asked for again')
-    second()
+    said(second, listed())
     assert.equal(d.cash.unsure(), true)
     await d.pass(5_000)
     const third = d.cash.asking()
     // Lost once more meanwhile: that one knows nothing of it
     await d.cash.book(P, tap(mine(), A1))
-    third()
+    said(third, listed())
     assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [true, true])
     await d.pass(10_000)
-    d.cash.asking()()
+    said(d.cash.asking(), listed())
     assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [false, false])
+    // By when it was asked for, not by when it came
+    const slow = phone({ book: ['offline'] })
+    await slow.cash.book(P, tap())
+    const early = slow.cash.asking()
+    await slow.pass(10_000)
+    said(early, listed())
+    assert.equal(slow.cash.unsure(), true)
     // The clock set back: no asking on until it is there again
     const e = phone({ book: ['offline'] })
     await e.cash.book(P, tap())
     await e.pass(-3_600_000)
-    e.cash.asking()()
+    said(e.cash.asking(), listed())
     assert.equal(e.cash.unsure(), false)
+  })
+  test('how it ended is said once, by whichever list knows it first, and „nochmals tippen ist sicher“ never after „Gebucht ✓“', async () => {
+    const d = phone({ book: ['offline'] })
+    await d.cash.book(P, tap())
+    const [a, b, late] = [d.cash.asking(), d.cash.asking(), d.cash.asking()]
+    assert.deepEqual([said(a, listed()), said(b, listed())], [['not booked'], []])
+    assert.equal(d.cash.unsure(), true)
+    assert.deepEqual([said(d.cash.asking(), listed('booked')), d.cash.unsure()], [['booked'], false])
+    assert.deepEqual([said(late, listed()), said(d.cash.asking(), listed('booked'))], [[], []])
+    // Nor by a list asked for before the next tap, once that one had its answer
+    const f = phone({ book: ['offline', BOOKED] })
+    await f.cash.book(P, tap())
+    const before = f.cash.asking()
+    await f.cash.book(P, tap(mine(), A1))
+    assert.deepEqual([said(before, listed()), f.cash.unsure()], [[], false])
+    // „Unklar“ is the owner's to look at: no list knows more of it by itself
+    const e = phone({ book: ['offline'] })
+    await e.cash.book(P, tap())
+    assert.deepEqual([said(e.cash.asking(), listed()), said(e.cash.asking(), listed('unclear')), e.cash.unsure()], [['not booked'], ['unclear'], false])
+  })
+  test('of two receipts each has an end of its own: neither the other one’s loss nor its answer ends it', async () => {
+    const Q = P.replace('aa-', 'cc-')
+    const d = phone({ book: ['offline', 'offline', BOOKED] })
+    await d.cash.book(P, tap())
+    assert.deepEqual([d.cash.lost(P), d.cash.lost(Q)], [true, false])
+    await d.cash.book(Q, tap())
+    assert.deepEqual(said(d.cash.asking(), [...listed('booked', Q), ...listed()]), ['not booked', 'booked'])
+    await d.cash.book(Q, tap(mine(), A1))
+    assert.deepEqual([said(d.cash.asking(), listed('booked')), d.cash.unsure()], [['booked'], false])
+  })
+  test('… and what can’t be said now, the next list says: „Gebucht ✓“ came in place of another receipt’s „Nicht gebucht“', async () => {
+    const Q = P.replace('aa-', 'cc-')
+    const d = phone({ book: ['offline', 'offline'] })
+    await d.cash.book(P, tap())
+    await d.cash.book(Q, tap())
+    const both = () => [...listed('booked'), ...listed('booked', Q)]
+    assert.deepEqual([said(d.cash.asking(), both(), true, 0), d.cash.unsure()], [[], true])
+    // Its form needn't wait for that
+    assert.deepEqual([d.cash.lost(P), d.cash.lost(Q)], [false, false])
+    assert.deepEqual([said(d.cash.asking(), both(), true, 1), d.cash.unsure()], [['booked'], true])
+    assert.deepEqual([said(d.cash.asking(), both()), d.cash.unsure()], [['booked'], false])
+    assert.deepEqual(said(d.cash.asking(), both()), [])
+    // Not booked, and that for certain by now: said all the same
+    const e = phone({ book: ['offline'] })
+    await e.cash.book(P, tap())
+    await e.pass(10_000)
+    assert.deepEqual([said(e.cash.asking(), listed(), true, 0), said(e.cash.asking(), listed()), e.cash.unsure()], [[], ['not booked'], false])
+  })
+  test('… for as long as a toast can be read, by the clock too: to sonner one can stand for good', () => {
+    const c = { at: 1_000_000 }
+    const stillUp = watchToasts(() => c.at)
+    const [red, green] = [{ id: 'receipts' }, { id: 'receipts' }]
+    assert.deepEqual([stillUp(undefined), stillUp(red)], [false, true])
+    c.at += 4_000
+    assert.equal(stillUp(red), true)
+    c.at += 1_000 // when the next list comes
+    assert.deepEqual([stillUp(red), stillUp(red)], [false, false])
+    // The one said then has its own time, also where two more wait for it
+    assert.deepEqual([stillUp(green), stillUp(green)], [true, true])
+    c.at += 5_000
+    assert.equal(stillUp(green), false)
+    // The clock set back: no waiting until it is there again
+    stillUp(red)
+    c.at -= 3_600_000
+    assert.equal(stillUp(red), false)
+  })
+  test('tapped again before its end was known: no list says anything of it until that tap has its answer', async () => {
+    const second = later<CashAnswer | Failed>()
+    const d = phone({ book: ['offline', second.p] })
+    await d.cash.book(P, tap())
+    assert.deepEqual(said(d.cash.asking(), listed()), ['not booked'])
+    const again = d.cash.book(P, tap(mine(), A1))
+    await tick()
+    // „Gebucht ✓“ from this list, and then „Keine Antwort“ from the tap itself: taken back
+    assert.deepEqual([said(d.cash.asking(), listed('booked')), d.cash.unsure()], [[], true])
+    second.go('offline')
+    assert.equal((await again).status, 'lost')
+    assert.deepEqual([said(d.cash.asking(), listed('booked')), d.cash.unsure()], [['booked'], false])
+  })
+  test('… and where that answer finds the first one still being booked, how it ends is still to be said', async () => {
+    for (const [end, word] of [['booked', 'booked'], ['unclear', 'unclear'], [undefined, 'not booked']] as const) {
+      const d = phone({ book: ['offline', { status: 'unclear', item: listed('running')[0] }] })
+      await d.cash.book(P, tap())
+      said(d.cash.asking(), listed())
+      const found = await d.cash.book(P, tap(mine(), A1))
+      assert.deepEqual([found.status, noEnd(found), said(d.cash.asking(), listed('running')), d.cash.unsure()], ['unclear', true, [], true])
+      assert.deepEqual(said(d.cash.asking(), listed(end)), [word])
+    }
+    // „Unklar“ of the row itself is an end: the owner's to look at
+    const e = phone({ book: [{ status: 'unclear', item: listed('unclear')[0] }] })
+    assert.deepEqual([noEnd(await e.cash.book(P, tap())), e.cash.unsure(), noEnd(BOOKED)], [false, false, false])
+  })
+  test('while Mado is booking there is nothing to say yet: the list is asked for until that has ended', async () => {
+    for (const [end, word] of [['booked', 'booked'], ['unclear', 'unclear'], [undefined, 'not booked']] as const) {
+      const d = phone({ book: ['offline'] })
+      await d.cash.book(P, tap())
+      for (let i = 0; i < 4; i++) {
+        assert.deepEqual([said(d.cash.asking(), listed('running')), d.cash.lost(P), d.cash.unsure()], [[], false, true])
+        await d.pass(5_000)
+      }
+      assert.deepEqual([said(d.cash.asking(), listed(end)), d.cash.unsure()], [[word], false])
+    }
+  })
+  test('the page left meanwhile: its list says it too, and the page there is now asks on and says no more than that', async () => {
+    const d = phone({ book: ['offline', 'offline'] })
+    await d.cash.book(P, tap())
+    assert.deepEqual([said(d.cash.asking(), listed(), false), d.cash.lost(P), d.cash.unsure()], [['not booked'], true, true])
+    assert.deepEqual([said(d.cash.asking(), listed()), d.cash.lost(P)], [[], false])
+    const late = d.cash.asking()
+    assert.deepEqual([said(d.cash.asking(), listed('booked'), false), d.cash.unsure()], [['booked'], true])
+    assert.deepEqual([said(late, listed()), d.cash.unsure()], [[], true])
+    assert.deepEqual([said(d.cash.asking(), listed('booked')), d.cash.unsure()], [[], false])
+    // Discarded or on a statement line by then: nothing to say, and no asking for good
+    await d.cash.book(P, tap(mine(), A1))
+    await d.pass(10_000)
+    assert.deepEqual([said(d.cash.asking(), []), d.cash.unsure()], [[], false])
   })
 })
 
@@ -284,7 +430,8 @@ describe('nothing books by itself', () => {
     assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\) \|\| till\.unsure\(\)\n/)
     assert.match(hook, /if \(!elsewhere \|\| signedOut\) return\s+const timer = setTimeout\(\(\) => void load\(\), RUNNING_MS\)\s+return \(\) => clearTimeout\(timer\)\s+\}, \[elsewhere, signedOut, drawn, load\]\)/)
     // Counted where it failed as well as where it came
-    assert.equal(hook.split('const load = useCallback')[1].split('}, [readAll, draw])')[0].split('draw()').length - 1, 2)
+    const load = /const load = useCallback\([^]*?\n  \}, \[readAll, draw, tell\]\)/.exec(hook)?.[0]
+    assert.equal(load?.split('draw()').length, 3)
   })
   test('with VoiceOver the end of a tap is read out: a question by itself, „Unklar, ob gebucht“ and „Gebucht ✓“ by the line above', () => {
     assert.match(read('ReceiptCash.tsx'), /top\.current\?\.focus\(\) \}, \[view\.is\]\)/)
@@ -307,12 +454,24 @@ describe('nothing books by itself', () => {
     assert.match(hook, /cash: cashView\(till\.running\(now\), item, till\.lost\(now\) \? \{ \.\.\.note, lost: true \} : note\?\.lost \? null : note, /)
     assert.match(hook, /note\?\.lost && !till\.lost\(now\) && !item\?\.cash \? t\('receipts\.cash\.noReply'\)/)
     assert.equal(hook.match(/const known = till\.asking\(\)\s+const \w+ = await listInbox\(\)/g)?.length, 2)
-    assert.match(hook, /setData\(out\)\s+known\(\)/)
+    assert.match(hook, /setData\(out\)\s+known\(out\.items, true, tell\)\s+draw\(\)/)
     // Its own list goes by the order they were asked for: one that came late made „noch nicht gebucht“ of
     // „Gebucht ✓“, for good. Whole: the page has none yet where its first one failed. Where the page was left
     // meanwhile, the one shown now asks for its own, and goes on asking
     assert.match(hook, /const mine = \+\+loads\.current\s+const known = till\.asking\(\)\s+const list = await listInbox\(\)\s+works\(path, false\)\s+if \(mine < newest\.current\) return\n/)
-    assert.match(hook, /if \(alive\.current\) \{\s+newest\.current = mine\s+setFailed\(null\)\s+setData\(list\)\s+known\(\)\s+\} else void relist\.current\?\.\(\)/)
+    assert.match(hook, /const shown = alive\.current\s+if \(shown\) \{\s+newest\.current = mine\s+setFailed\(null\)\s+setData\(list\)\s+\} else void relist\.current\?\.\(\)[^\n]*\s+known\(list\.items, shown, tell\)/)
+    // „Ob gebucht ist, zeigt sich, …“ came as a toast when another list had shown it already
+    assert.match(hook, /if \(isFailed\(list\)\) \{\s+if \(!here\(\) && till\.lost\(photos\.find\(path\)\?\.path \?\? path\)\) toast\.error\(t\('receipts\.cash\.noAnswer'\), \{ id: 'receipts' \}\)/)
+  })
+  test('how it ended is said in one place, for every list: on the dashboard nothing did where its own list was overtaken', () => {
+    const hook = read('useReceipts.tsx')
+    const tell = hook.split('const tell = useCallback(')[1].split('}, [t])')[0]
+    // Its open form shows it, under whichever name it has by now; with the page left, no form is open
+    assert.match(tell, /if \(names\.includes\(alive\.current && openPath\.current \? photos\.find\(openPath\.current\)\?\.path \?\? openPath\.current : ''\)\) return true/)
+    // Not in place of what was just said of another one, nor two at once, of which only one can be read. „Ob gebucht
+    // ist, zeigt sich, …“ makes room: this is what it promised
+    assert.match(tell, /if \(stillUp\(toast\.getToasts\(\)\.find\(x => x\.id === 'receipts' && 'title' in x && x\.title !== t\('receipts\.cash\.noAnswer'\)\)\)\) return false\s+if \(cash\?\.state === 'booked'\) toast\.success\(t\('receipts\.cash\.toast', \{ amount: eur\(cash\.booking\?\.amount \?\? 0\) \}\), \{ id: 'receipts' \}\)\s+else toast\.error\(t\(cash \? 'receipts\.cash\.state\.unclear' : 'receipts\.cash\.noReply'\), \{ id: 'receipts' \}\)\s+return true/)
+    assert.equal(hook.split(', tell)\n').length, 3)
   })
   test('not booked: said with the form closed too, „gesichert“ only where it is, and no more once the other device has booked it', () => {
     const hook = read('useReceipts.tsx')
@@ -320,9 +479,10 @@ describe('nothing books by itself', () => {
     assert.match(hook, /else if \(here\(\)\) ended\(path, entry, end\.saved\)\s+else \{\s+said\(t\(end\.saved === 'booked' \|\| end\.saved === 'busy' \? `receipts\.notSaved\.\$\{end\.saved\}` : 'receipts\.cash\.state\.open'\)\)/)
     assert.match(hook, /said: note\?\.free && item\?\.cash \? null : /)
     // Only in the form of the receipt it is about, „Erneut versuchen“ too: it stood in whichever was open by then
-    assert.match(hook, /const saidOf = \(path: string, free: boolean\) => \(text: string\) => \{ if \(alive\.current && openPath\.current === path\) setNote\(\{ said: text, free \}\); else toast\.error\(/)
-    assert.match(hook, /const said = saidOf\(path, !\('item' in end && end\.item\?\.cash\)\)/)
-    assert.match(hook, /onAgain: \(\) => void again\(sheet\.path, saidOf\(sheet\.path, true\)\)\.then\(draw\)/)
+    assert.equal(hook.match(/const here = \(\) => alive\.current && openPath\.current === path\n/g)?.length, 2)
+    assert.match(hook, /const free = !\('item' in end && end\.item\?\.cash\)\s+const said = \(text: string\) => \{ if \(here\(\)\) setNote\(\{ said: text, free \}\); else toast\.error\(/)
+    assert.match(hook, /async function again\(path: string\) \{[^}]+if \(here\(\)\) setNote\(\{ lost: true \}\)/)
+    assert.match(hook, /if \(noEnd\(end\)\) return void again\(path\)\.then\(draw\)\n[^]*onAgain: \(\) => void again\(sheet\.path\)\.then\(draw\),/)
   })
   test('each button does what it says: „Ja, mit Karte“, „Derselbe“ and „Zurück“ book nothing, and a booking tapped goes with its number', () => {
     const view = read('ReceiptCash.tsx')

@@ -24,11 +24,11 @@ import { groupReceipts } from '@/lib/expenses/receipt-list'
 import type { Failed } from '@/lib/expenses/receipt-queue'
 import type { ReceiptEntry } from '@/types'
 import { box, type TakenFrom } from './camera-mark'
-import { cashView, isAnswer, type CashNote } from './cash'
+import { cashView, noEnd, isAnswer, type CashLost, type CashNote } from './cash'
 import { onReturn } from './on-return'
 import { inForm, isChanged, isKept, pageItems, stored } from './page-items'
 import type { ReceiptSheetProps } from './ReceiptSheet'
-import { cashRequest, device, listInbox, photos, reads, relist, speak, till, twin, wakePhotos, type Inbox } from './requests'
+import { cashRequest, device, listInbox, photos, reads, relist, speak, stillUp, till, twin, wakePhotos, type Inbox } from './requests'
 import { isDone, isFailed, isLost, UNREAD, type LocalPhoto, type Saved } from './saves'
 import { differing } from './words'
 
@@ -114,6 +114,16 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
 
   // ─── Loading ───
 
+  // How a „bar buchen“ ended whose answer got lost, by whichever list knows: its open form shows it, else a toast does
+  const tell = useCallback(({ names, cash }: CashLost) => {
+    if (names.includes(alive.current && openPath.current ? photos.find(openPath.current)?.path ?? openPath.current : '')) return true
+    // One after the other: „Gebucht ✓“ came in place of another receipt's „Nicht gebucht“ just said
+    if (stillUp(toast.getToasts().find(x => x.id === 'receipts' && 'title' in x && x.title !== t('receipts.cash.noAnswer')))) return false
+    if (cash?.state === 'booked') toast.success(t('receipts.cash.toast', { amount: eur(cash.booking?.amount ?? 0) }), { id: 'receipts' })
+    else toast.error(t(cash ? 'receipts.cash.state.unclear' : 'receipts.cash.noReply'), { id: 'receipts' })
+    return true
+  }, [t])
+
   const load = useCallback(async (first = false) => {
     const mine = ++loads.current
     asked.current = Date.now()
@@ -133,7 +143,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     newest.current = mine
     setFailed(null)
     setData(out)
-    known()
+    known(out.items, true, tell)
     draw()
     if (!out.reader || !readAll) return
     // One after another, each once; one whose answer never came once more
@@ -143,7 +153,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
       if (state === 'offline' || state === 'auth') reads.wake(p.path)
       else reads.ask(p.path, first && isFailed(state))
     }
-  }, [readAll, draw])
+  }, [readAll, draw, tell])
 
   useEffect(() => { speak(t) }, [t])
   useEffect(() => { relist.current = load; return () => { relist.current = null } }, [load])
@@ -328,9 +338,6 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     setData(d => d && { ...d, items: d.items.some(o => o.path === p.path) ? d.items.map(o => (o.path === p.path ? p : o)) : [...d.items, p] })
   }
 
-  // In its own form while that is open, else as a toast: never in the form of another receipt
-  const saidOf = (path: string, free: boolean) => (text: string) => { if (alive.current && openPath.current === path) setNote({ said: text, free }); else toast.error(text, { id: 'receipts' }) }
-
   // „44,00 € bar buchen“, and „Ja“ to what was asked: nothing here runs again by itself. The form closes only
   // once it is booked; on another page by then, or with the form closed, a toast says how it ended
   async function book(is?: string) {
@@ -341,9 +348,9 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const end = await till.book(now, { entry, base: form.baseAt, sha256: item?.sha256, is })
     if (end.status !== 'unsaved' && end.status !== 'lost' && end.item) put(end.item)
     const here = () => alive.current && openPath.current === path
-    const said = saidOf(path, !('item' in end && end.item?.cash))
-    // Its row not read there either: the list knows it
-    if (end.status === 'lost' || (end.status === 'unclear' && !end.item)) return void again(path, said).then(draw)
+    const free = !('item' in end && end.item?.cash)
+    const said = (text: string) => { if (here()) setNote({ said: text, free }); else toast.error(text, { id: 'receipts' }) }
+    if (noEnd(end)) return void again(path).then(draw)
     // The page shown by now
     void relist.current?.()
     if (end.status === 'booked') {
@@ -374,29 +381,30 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   }
 
   // No answer to the booking: the list knows what became of it. Asked for, never booked again
-  async function again(path: string, said: (text: string) => void) {
-    if (openPath.current === path) setNote({ lost: true })
+  async function again(path: string) {
+    const here = () => alive.current && openPath.current === path
+    if (here()) setNote({ lost: true })
     works(path, true)
     const mine = ++loads.current
     const known = till.asking()
     const list = await listInbox()
     works(path, false)
-    // One asked for later is shown already: what this one says may be over
+    // Something newer is shown already: what there is still to say, the next list says
     if (mine < newest.current) return
     if (list === 'auth') setSignedOut(true)
-    if (isFailed(list)) { if (!alive.current || openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
-    if (alive.current) {
-      // Shown whole: the page may have none yet, where the first one failed
+    if (isFailed(list)) {
+      // Unless another list has come since
+      if (!here() && till.lost(photos.find(path)?.path ?? path)) toast.error(t('receipts.cash.noAnswer'), { id: 'receipts' })
+      return
+    }
+    const shown = alive.current
+    if (shown) {
+      // Whole: the page may have none yet, where the first one failed
       newest.current = mine
       setFailed(null)
       setData(list)
-      known()
-    } else void relist.current?.() // The page shown by now has not got it: it asks until one came
-    const it = list.items.find(p => p.path === (photos.find(path)?.path ?? path))
-    if (!it?.cash) said(t('receipts.cash.noReply'))
-    else if (alive.current && openPath.current === path) setNote(null)
-    else if (it.cash.state === 'booked') toast.success(t('receipts.cash.toast', { amount: eur(it.cash.booking?.amount ?? 0) }), { id: 'receipts' })
-    else if (it.cash.state === 'unclear') said(t('receipts.cash.state.unclear'))
+    } else void relist.current?.() // The page there is now has not got it: it asks for its own, until it knows
+    known(list.items, shown, tell)
   }
 
   // „Ja, mit Karte“: the form says so too, or it would take the entry for an older one and stay open
@@ -551,7 +559,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     onCash: {
       onAnswer: answer, onCard: paidByCard, onBack: () => setNote(null),
       onLook: () => void settle('look').then(draw), onAttach: () => void settle('photo').then(draw), onForget: () => void settle('forget').then(draw),
-      onAgain: () => void again(sheet.path, saidOf(sheet.path, true)).then(draw),
+      onAgain: () => void again(sheet.path).then(draw),
     },
     onClose: () => { away(); close() },
     onDiscard: () => void discard(now),

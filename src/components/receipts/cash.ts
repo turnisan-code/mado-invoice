@@ -24,6 +24,9 @@ export type CashEnd =
 /** Not `isFailed` (saves.ts): „not booked“ has an `error` too, and is an answer. */
 export const isAnswer = (out: CashAnswer | Failed): out is CashAnswer => typeof out === 'object' && 'status' in out
 
+/** Only a list says how it ended: also where „unklar“ came without its row, or that is being booked for the tap before. */
+export const noEnd = (end: CashEnd) => end.status === 'lost' || (end.status === 'unclear' && end.item?.cash?.state !== 'unclear')
+
 export interface CashDeps {
   save(path: string, tap: Tap): Promise<Saved>
   ask(req: CashRequest): Promise<CashAnswer | Failed>
@@ -35,14 +38,19 @@ export interface CashDeps {
 
 export interface Tap { entry: EntryBody; base: string | null; sha256?: string | null; is?: string }
 
+/** One whose answer got lost, by the names its photo has, and what a list says of it by now. `cash` null: not booked. */
+export interface CashLost { names: readonly string[]; cash: CashState | null }
+// What the owner hears of one only goes up: „Gebucht ✓“ also after „nochmals tippen ist sicher“, never the other way
+const WORDS = ['open', 'unclear', 'booked']
+
 export function createCash(d: CashDeps) {
   const running = new Map<string, Promise<CashEnd>>()
   const asked = new Map<string, { at: string; key: string; since: number } | null>()
   // What the owner answered for the entry of this `at`; another entry is asked about anew
   const answered = new Map<string, { at: string; keys: string[] }>()
   // Asked, and no answer came: not „noch nicht gebucht“, also with the form closed and opened again, until a
-  // list asked for after that has come (`told`). Kept until the last word
-  const lost = new Map<string, { since: number; told: boolean }>()
+  // list asked for after that has come (`told`). Kept until one knows how it ended; `said`: what the owner heard
+  let lost: readonly { names: readonly string[]; sha256?: string | null; since: number; told: boolean; said: number }[] = []
 
   async function go(path: string, tap: Tap): Promise<CashEnd> {
     const tapped = d.now()
@@ -68,9 +76,9 @@ export function createCash(d: CashDeps) {
     if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(name)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
-    // „Unklar“ without its row: the list knows it, too. Under both names: the one shown can have the old one yet
-    const open = !isAnswer(out) || (out.status === 'unclear' && !out.item)
-    for (const n of [path, name]) { if (open) lost.set(n, { since: d.now(), told: false }); else lost.delete(n) }
+    lost = lost.filter(l => !l.names.includes(path) && !l.names.includes(name))
+    // Under both names: the one shown can have the old one yet
+    if (!isAnswer(out) || noEnd(out)) lost = [...lost, { names: [path, name], sha256: tap.sha256, since: d.now(), told: false, said: -1 }]
     if (!isAnswer(out)) return { status: 'lost' }
     asked.set(name, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
     return out
@@ -86,14 +94,33 @@ export function createCash(d: CashDeps) {
       return p
     },
     running: (path: string) => running.has(path),
-    lost: (path: string) => lost.get(path)?.told === false,
-    /** The last word is still to come: the list is asked for again. */
-    unsure: () => lost.size > 0,
-    /** Called as the list is asked for; what it returns, once that list is shown: it knows them all. */
+    lost: (path: string) => lost.some(l => !l.told && l.names.includes(path)),
+    /** How one ended isn't known yet: the list is asked for again. */
+    unsure: () => lost.length > 0,
+    /**
+     * Called as the list is asked for; what it returns, once that list has come: `say` gets what there is to say of
+     * those lost before. False: not now, and the next list says it. Not `shown`, as its page was left meanwhile:
+     * the page there is now goes on asking.
+     */
     asking: () => {
-      const at = d.now(), before = [...lost]
-      // The clock can have been set back meanwhile
-      return () => { for (const [p, l] of before) if (lost.get(p) === l) { if (Math.abs(at - l.since) >= SURE_MS) lost.delete(p); else l.told = true } }
+      const at = d.now(), before = lost
+      return (items: readonly InboxPhoto[], shown: boolean, say: (end: CashLost) => boolean) => {
+        for (const l of before) {
+          // Tapped again meanwhile: the answer to that says it, or, where that gets lost too, the next list
+          if (!lost.includes(l) || l.names.some(n => running.has(n))) continue
+          // By its bytes too: the same picture, discarded and added again on another device, has another name
+          const it = items.find(i => l.names.includes(i.path) || (!!l.sha256 && i.sha256 === l.sha256))
+          const is = it?.cash?.state ?? 'open'
+          if (shown) l.told = true
+          const word = WORDS.indexOf(is)
+          if (it && word > l.said) {
+            if (!say({ names: [...l.names, it.path], cash: it.cash ?? null })) continue
+            l.said = word
+          }
+          // The clock can have been set back meanwhile
+          if (shown && (is === 'open' ? Math.abs(at - l.since) >= SURE_MS : is !== 'running')) lost = lost.filter(x => x !== l)
+        }
+      }
     },
     /** Its question came less than a second ago: a tap on its way was for what stood there before, as in the form. */
     justAsked(path: string) {
@@ -108,6 +135,22 @@ export function createCash(d: CashDeps) {
       const before = answered.get(path)
       answered.set(path, { at: q.at, keys: [...(before?.at === q.at ? before.keys : []), q.key] })
     },
+  }
+}
+
+// Four seconds, and a moment until it is off the screen
+const TOAST_MS = 4_500
+
+/**
+ * Whether a toast can still be read: what else there is to say waits for that. By the clock as well: to sonner one is
+ * gone once React has drawn that, and React can have stopped drawing by itself (`draw` in useReceipts.tsx).
+ */
+export function watchToasts(now: () => number) {
+  let seen: { toast: object; since: number } | null = null
+  return (toast: object | undefined) => {
+    if (!toast) return false
+    if (seen?.toast !== toast) seen = { toast, since: now() }
+    return Math.abs(now() - seen.since) < TOAST_MS
   }
 }
 
