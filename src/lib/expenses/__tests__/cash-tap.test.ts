@@ -129,6 +129,10 @@ describe('no answer', () => {
     assert.equal(d.cash.lost(P), true)
     await d.cash.book(P, tap(mine(), A1))
     assert.equal(d.cash.lost(P), false)
+    // „Unklar“ without its row is asked of the list, too
+    const e = phone({ book: [{ status: 'unclear', item: null }] })
+    await e.cash.book(P, tap())
+    assert.equal(e.cash.lost(P), true)
   })
 })
 
@@ -244,7 +248,7 @@ describe('nothing books by itself', () => {
   })
   test('while another request books one, the list is asked for again after every answer, also when it did not come', () => {
     const hook = read('useReceipts.tsx')
-    assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\)/)
+    assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\) \|\| rows\.some\(r => till\.lost\(r\.path\)\)/)
     assert.match(hook, /if \(!elsewhere \|\| signedOut\) return\s+const timer = setTimeout\(\(\) => void load\(\), RUNNING_MS\)\s+return \(\) => clearTimeout\(timer\)\s+\}, \[elsewhere, signedOut, drawn, load\]\)/)
     // Counted where it failed as well as where it came
     assert.equal(hook.split('const load = useCallback')[1].split('}, [readAll, draw])')[0].split('draw()').length - 1, 2)
@@ -253,8 +257,8 @@ describe('nothing books by itself', () => {
     assert.match(read('ReceiptCash.tsx'), /top\.current\?\.focus\(\) \}, \[view\.is\]\)/)
     assert.match(read('ReceiptSheet.tsx'), /const ended = view && view\.is !== 'running' && view\.is !== 'ask' \? view\.is : null\s+useEffect\(\(\) => \{ if \(ended\) heading\.current\?\.focus\(\) \}, \[ended\]\)/)
   })
-  test('„Gespeichert ✓“ does not stand above „Noch nirgends gesichert“', () => {
-    assert.match(read('ReceiptSheet.tsx'), /const at = !view \? \(cash && said && local && !local\.safe \? 'open' : null\)/)
+  test('„Gespeichert ✓“ does not stand above an entry saved nowhere yet, also with the form opened again', () => {
+    assert.match(read('ReceiptSheet.tsx'), /const at = !view \? \(cash && there && local && !local\.safe \? 'open' : null\)/)
   })
   test('a booking pointed at in Bookamat is no „book it anyway“; „nicht gebucht“ is not said of one another request has', () => {
     const hook = read('useReceipts.tsx')
@@ -266,7 +270,9 @@ describe('nothing books by itself', () => {
     const hook = read('useReceipts.tsx')
     assert.match(read('ReceiptsPage.tsx'), /r\.cash === 'open' && till\.lost\(r\.path\) \? 'unclear' : r\.cash/)
     assert.match(read('ReceiptSheet.tsx'), /view\.is === 'no_answer' \? 'unclear' : /)
-    assert.match(hook, /cash: cashView\(till\.running\(now\), item, till\.lost\(now\) \? \{ \.\.\.note, lost: true \} : note, /)
+    // By whichever list: the open form kept saying „Keine Antwort“ until „Erneut versuchen“
+    assert.match(hook, /cash: cashView\(till\.running\(now\), item, till\.lost\(now\) \? \{ \.\.\.note, lost: true \} : note\?\.lost \? null : note, /)
+    assert.match(hook, /note\?\.lost && !till\.lost\(now\) && !item\?\.cash \? t\('receipts\.cash\.noReply'\)/)
     assert.equal(hook.match(/const known = till\.asking\(\)\s+const \w+ = await listInbox\(\)/g)?.length, 2)
     assert.match(hook, /setData\(out\)\s+known\(\)/)
     assert.match(hook, /if \(!isFailed\(list\)\) known\(\)/)
@@ -285,6 +291,9 @@ describe('nothing books by itself', () => {
     assert.match(view, /yes\(t\('receipts\.cash\.yes\.card'\), onCard\)\}\{no\(t\('receipts\.cash\.no\.card'\), \(\) => onAnswer\(\)\)\}/)
     assert.match(view, /yes\(t\('receipts\.cash\.yes\.same'\), onDiscard\)\}\{no\(t\('receipts\.cash\.no\.same'\), \(\) => onAnswer\(\)\)\}/)
     assert.match(view, /onClick=\{\(\) => onAnswer\(b\.id\)\}>\{b\.label\}/)
+    assert.match(view, /onClick=\{onBack\}>\{t\('common\.back'\)\}/)
+    // „Ja, ins Jahr … buchen“, „Trotzdem bar buchen“ and „Keine davon“ answer, and book
+    for (const say of [/yes\(t\('receipts\.cash\.yes\.year', \{ year: ask\.year \}\), \(\) => onAnswer\(\)\)\}/, /yes\(t\('receipts\.cash\.yes\.notes'\), \(\) => onAnswer\(\)\)\}/, /no\(t\('receipts\.cash\.no\.booked'\), \(\) => onAnswer\(\)\)\}/]) assert.match(view, say)
     assert.match(read('useReceipts.tsx'), /onAnswer: answer, onCard: paidByCard, onBack: \(\) => setNote\(null\),/)
   })
   test('„Ja, mit Karte“ takes „Bar“ away before it saves, „Meine nehmen“ sends nothing, and what Bookamat changed is shown', () => {

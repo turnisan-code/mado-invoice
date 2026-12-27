@@ -187,7 +187,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   // Mado is booking one, and the answer goes to a request this page doesn't have, or lost: the list says how it
   // ended, and only when it is asked for. Again after each answer, `drawn` counts them, also after a list that
   // did not come: with bad net that one was the last
-  const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path))
+  const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path)) || rows.some(r => till.lost(r.path))
   useEffect(() => {
     if (!elsewhere || signedOut) return
     const timer = setTimeout(() => void load(), RUNNING_MS)
@@ -537,9 +537,10 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
     onSubmit: () => void (sheet.form.values.cash ? book().then(draw) : save(toEntry(sheet.form, true), sheet.form.baseAt)),
-    cash: cashView(till.running(now), item, till.lost(now) ? { ...note, lost: true } : note, sheet.form.values.date),
+    // No longer „Keine Antwort“ once any list asked for after it has come, not only the one it asked for itself
+    cash: cashView(till.running(now), item, till.lost(now) ? { ...note, lost: true } : note?.lost ? null : note, sheet.form.values.date),
     // „Nicht gebucht“ no more once it is, by the other device
-    said: note?.free && item?.cash ? null : note?.said ?? null,
+    said: note?.free && item?.cash ? null : note?.lost && !till.lost(now) && !item?.cash ? t('receipts.cash.noReply') : note?.said ?? null,
     onCash: {
       onAnswer: answer, onCard: paidByCard, onBack: () => setNote(null),
       onLook: () => void settle('look').then(draw), onAttach: () => void settle('photo').then(draw), onForget: () => void settle('forget').then(draw),

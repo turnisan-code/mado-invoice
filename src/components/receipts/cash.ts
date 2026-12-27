@@ -65,8 +65,10 @@ export function createCash(d: CashDeps) {
     if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(name)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
-    if (!isAnswer(out)) { lost.add(name); return { status: 'lost' } }
-    lost.delete(name)
+    // „Unklar“ without its row: the list knows it, too
+    if (!isAnswer(out) || (out.status === 'unclear' && !out.item)) lost.add(name)
+    else lost.delete(name)
+    if (!isAnswer(out)) return { status: 'lost' }
     asked.set(name, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
     return out
   }

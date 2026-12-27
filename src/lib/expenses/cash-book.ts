@@ -64,7 +64,7 @@ const CASH_TEXT = {
 const TEXT = {
   noTable: 'Die Datenbank ist dafür noch nicht vorbereitet',
   noTime: 'Zu wenig Zeit — bitte nochmals',
-  notBack: 'Steht nicht in Bookamat. Das Foto lässt sich gerade nicht laden — später erneut versuchen',
+  notBack: 'Steht nicht in Bookamat. Der Speicher ist gerade nicht erreichbar — später erneut versuchen',
   onLine: (label: string) => `Das Foto hängt schon an ${label}`,
   notSwitched: 'Zuerst unter Buchungsregeln das Umstellungsdatum setzen',
   beforeSwitch: (from: string) => `Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
@@ -173,7 +173,10 @@ async function settleCash(supabase: SupabaseClient, creds: BookamatCredentials, 
     const settled = await settleAttempt(claim)
     if (settled) return settled
     // Certain by now that nothing is booked: said, as the receipt stays „Unklar“ until its photo is back
-    await putBack(row, deps).catch((err: unknown) => { throw err instanceof ReceiptError && err.code === 'receipt_load_failed' ? new ReceiptError(err.code, TEXT.notBack, 503) : err })
+    await putBack(row, deps).catch((err: unknown) => {
+      console.error('[cash] photo not put back:', errorText(err))
+      throw new ReceiptError('receipt_load_failed', TEXT.notBack, 503)
+    })
     return 'free' as const
   })
   if (out === 'free') await removeRow(supabase, row.id)

@@ -102,8 +102,8 @@ export default function ReceiptSheet({
   const back = () => (asking ? setAsking(false) : onClose())
   const cash = !!form.values.cash
   const euros = chargedIn(form)
-  // Not known is never „noch nicht gebucht“; and no „Gespeichert ✓“ above „Noch nirgends gesichert“
-  const at = !view ? (cash && said && local && !local.safe ? 'open' : null) : view.is === 'running' ? 'running' : view.is === 'no_answer' ? 'unclear' : item?.cash ? placeOf(item.cash) : 'open'
+  // Not known is never „noch nicht gebucht“; and no „Gespeichert ✓“ above an entry saved nowhere yet
+  const at = !view ? (cash && there && local && !local.safe ? 'open' : null) : view.is === 'running' ? 'running' : view.is === 'no_answer' ? 'unclear' : item?.cash ? placeOf(item.cash) : 'open'
 
   return (
     <Dialog

@@ -23,7 +23,7 @@ import { transactionOfCells } from './csv-parser'
 import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { cashHit, cashSide } from './cash-match'
 import { bookingOf, cashPaidIn, cashStateOf, cashTitle, type CashRow } from './cash-rows'
-import { bookingGone, CLAIM_TTL_MS } from './post-booking'
+import { CLAIM_TTL_MS, liveBooking } from './post-booking'
 import { ownTransfer } from './own-transfer'
 import { cardSettlement } from './card-settlement'
 import { isNonBookable } from './classifier'
@@ -307,7 +307,8 @@ const CASH_DAYS = 3
 // wrong tap. Only asked, also of the booking the check found by itself; not once the owner said „not
 // this one“ (`ack`). One being booked, or whose outcome nobody knows yet, lets no debit it may be
 // through: this check may have missed it by a moment. `bank`: the line's own account; a booking the owner
-// moved there in Bookamat, as the question says, is paid in cash no more and asked about like any other
+// moved there in Bookamat, as the question says, is paid in cash no more and asked about like any other. One
+// the check didn't find by itself only once its amount is right too, or a skipped line has it
 function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>, bank: string | null | undefined, bookings: readonly BookingLite[], theirs: ReadonlySet<number>): MatchedTransaction {
   const idOf = (c: CashRow) => Number(bookingOf(c)?.booking_id) || 0
   const found = row.duplicate_of
@@ -386,12 +387,13 @@ export async function checkDuplicates(
     // Bookamat is asked for its number, where a debit may be it. No answer: it counts as there. One of the
     // last minutes may have been booked after that
     const mayBe = (c: CashRow) => given.some(g => g.built.kind === 'expense' && cashHit(cashSide(c), (g.built.row as MatchedTransaction).transaction))
-    const gone = await Promise.all(paid.map(async c => {
+    const asked = await Promise.all(paid.map(async c => {
       const b = bookingOf(c)
-      if (!b || bookings.some(x => x.id === Number(b.booking_id)) || Date.parse(c.created_at) > Date.now() - CLAIM_TTL_MS || !mayBe(c)) return false
-      return bookingGone(creds, b, deadline).catch(() => false)
+      if (!b || bookings.some(x => x.id === Number(b.booking_id)) || Date.parse(c.created_at) > Date.now() - CLAIM_TTL_MS || !mayBe(c)) return undefined
+      return liveBooking(creds, b, deadline).catch(() => undefined)
     }))
-    const cash = paid.filter((_, k) => !gone[k])
+    const cash = paid.filter((_, k) => asked[k] !== null)
+    const live = [...bookings, ...(asked as (Partial<BookingLike> | null | undefined)[]).flatMap(b => (typeof b?.title === 'string' && typeof b.date === 'string' && Array.isArray(b.amounts) ? [toBookingLite({ ...b, id: Number(b.id) } as BookingLike)] : []))]
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)
@@ -422,7 +424,7 @@ export async function checkDuplicates(
       const m = ofDocument[k]
       rows.set(a.line.id, found && (skippedOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
-      if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank, bookings, theirs))
+      if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank, live, theirs))
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })

@@ -499,14 +499,14 @@ export async function attachLater(
 
 // ─── A booking forgotten, an attempt discarded ────────────────────────────────
 
-/** Whether the owner deleted a recorded booking in Bookamat: asked for by its number, whatever its day is now. */
-export async function bookingGone(creds: BookamatCredentials, b: { year: number; booking_id: string }, deadline?: number): Promise<boolean> {
+/** A recorded booking as Bookamat has it now: asked for by its number, whatever its day is. null: the owner deleted it there. */
+export async function liveBooking(creds: BookamatCredentials, b: { year: number; booking_id: string }, deadline?: number): Promise<object | null> {
   try {
-    const live = await bookamatFetch<{ status?: unknown }>(creds, b.year, `bookings/${b.booking_id}/?format=json`, { deadline })
-    return String(live?.status ?? '1') === '3'
+    const live = await bookamatFetch<{ status?: unknown } | null>(creds, b.year, `bookings/${b.booking_id}/?format=json`, { deadline })
+    return String(live?.status ?? '1') === '3' ? null : live ?? {}
   } catch (err) {
     // Bookamat answers 404 for a booking it does not have (bookamatFetch calls any 404 year_missing)
-    if (err instanceof BookamatError && err.code === 'year_missing') return true
+    if (err instanceof BookamatError && err.code === 'year_missing') return null
     throw err
   }
 }
@@ -525,7 +525,7 @@ export async function forgetBooking(supabase: SupabaseClient, creds: BookamatCre
     if (!reopened?.length) throw new BookamatError('forget_not_found', row.text.nothingToForget, 404)
     return { forgotten: null }
   }
-  if (!await bookingGone(creds, mine)) throw new BookamatError('forget_still_booked', `Bookamat hat Buchung #${mine.booking_id} noch — zuerst dort löschen, dann hier vergessen`, 409, { id: mine.booking_id, year: mine.year })
+  if (await liveBooking(creds, mine)) throw new BookamatError('forget_still_booked', `Bookamat hat Buchung #${mine.booking_id} noch — zuerst dort löschen, dann hier vergessen`, 409, { id: mine.booking_id, year: mine.year })
   const { error: delErr } = await supabase.from('bookamat_bookings').delete().eq(row.column, row.id).eq('booking_id', mine.booking_id)
   if (delErr) throw new BookamatError('database', delErr.message)
   const { error: updErr } = await supabase.from(row.table).update({ status: 'open' }).eq('id', row.id)

@@ -394,11 +394,21 @@ describe('afterwards', () => {
     const end = await w.act('forget', p.path)
     assert.deepEqual([end.status, why(end), w.where(p.sha256), w.rows().length], ['not', 'receipt_load_failed', ['cash/'], 1])
     // That nothing is booked is certain, and said
-    assert.match('error' in end ? end.error : '', /^Steht nicht in Bookamat\. Das Foto /)
+    const NOT_THERE = /^Steht nicht in Bookamat\. Der Speicher /
+    assert.match('error' in end ? end.error : '', NOT_THERE)
     assert.equal((await w.list()).length, 1)
     w.deps.load = load
     await free(w, p, 'given again')
     assert.equal((await w.list()).length, 1)
+    // Whatever else the storage fails at on the way: saving the photo, or removing the copy once it is back
+    for (const part of ['saveJson', 'saveFile', 'remove'] as const) {
+      const b = await booked(), inbox = b.w.deps.inbox as unknown as Record<string, unknown>, was = inbox[part]
+      inbox[part] = async () => { throw new Error('storage: 503') }
+      const said = await b.w.act('forget', b.p.path)
+      assert.match('error' in said ? said.error : '', NOT_THERE, part)
+      inbox[part] = was
+      await free(b.w, b.p, part)
+    }
   })
   test('the phone sends the photo up again, as its first try had no answer: listed once, as booked; forgotten, it has its entry', async () => {
     const { w, p } = await booked(), [copy] = [...w.files.values()]
@@ -485,7 +495,15 @@ describe('its debit after all', () => {
     await w.book(w.photo()); w.age()
     const late = w.debit(1, -44, '2026-12-27', 'Abbuchung Lastschrift|MUSTERWIRT WIEN')
     assert.equal(await asked(w, late), 9001)
-    w.bookings[0].status = '3'
+    // As Bookamat answers it: another title and amount, and on the line's account paid in cash no more
+    const b = w.bookings[0]
+    b.title = 'Arbeitsessen'; b.amounts[0].amount = '26.50'
+    const said = async () => { const [r] = await bookLines(w.db.client, w.settings, [{ id: late }], { dryRun: true }), d = r.status === 'dry_run' ? r.wouldDuplicate as { title: string; total: number; cash?: true } | null : null; return d && [d.title, d.total, !!d.cash] }
+    assert.deepEqual(await said(), ['Arbeitsessen', 43, true])
+    b.amounts[0].amount = '27.50'
+    for (const a of b.amounts) a.bankaccount = { id: 41, name: 'Geschäftskonto - Easybank' }
+    assert.deepEqual(await said(), ['Arbeitsessen', 44, false])
+    b.status = '3'
     assert.equal(await asked(w, late), null)
   })
   test('two debits beside one cash booking, in one „N buchen“: both ask', async () => {
