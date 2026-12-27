@@ -20,7 +20,7 @@ import { receiptChecks } from './receipt-checks'
 import { entryDate, receiptFigures, withReceiptData, type Prepared } from './receipt-data'
 import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
-import { toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
+import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { bookingDateOf } from './booking-dates'
 import { refundReason, privateDepositKind } from './refunds'
 import {
@@ -347,9 +347,11 @@ export async function checkDuplicates(
     // A line the owner skipped may be booked: one of these is then its booking, and an open line put away
     // for it would be booked by nobody. Those told „not this one“ have fewer left to choose from: they go
     // first, so that two skipped lines seldom count one booking. `left`: what the open lines have beside those
+    // A purchase paid in cash is not the booking of a bank line, and puts no other away
+    const here = index.filter(b => !b.bank || skipped.some(l => !l.bank || normTitle(l.bank) === normTitle(b.bank!)))
     const theirs = new Set<number>()
     for (const told of [true, false]) {
-      const free = index.filter(b => !theirs.has(b.id))
+      const free = here.filter(b => !theirs.has(b.id))
       for (const r of annotateDuplicates(skipped.filter(l => !!l.ack?.length === told), free)) if (r.duplicate_of) theirs.add(r.duplicate_of.id)
     }
     const left = theirs.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id))) : checked
