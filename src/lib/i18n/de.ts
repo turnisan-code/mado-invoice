@@ -2102,6 +2102,7 @@ export const de = {
     duplicatePossible: 'Möglicherweise bereits gebucht: „{title}“ am {date} (#{id}){why}',
     // After such a booking: why Mado asks instead of putting the line away (lib/expenses/line-place.ts foundText)
     dupWhy: {
+      cash: ', als bar bezahlt — dieselbe Zahlung? Dann überspringen und in Bookamat das Konto ändern',
       elsewhere: ', aber auf dem Konto „{bank}“',
       skipped: ' — für diese Zeile oder für eine ähnliche, die du übersprungen hast?',
       both: ', aber auf dem Konto „{bank}“ — für diese Zeile oder für eine ähnliche, die du übersprungen hast?',

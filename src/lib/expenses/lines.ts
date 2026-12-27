@@ -21,7 +21,13 @@ import { entryDate, receiptFigures, withReceiptData, type Prepared } from './rec
 import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
 import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
-import { bookingDateOf } from './booking-dates'
+import { cashHit, cashSide } from './cash-match'
+import { bookingOf, cashPaidIn, cashStateOf, cashTitle, entryOfCash, type CashRow } from './cash-rows'
+import { ownTransfer } from './own-transfer'
+import { cardSettlement } from './card-settlement'
+import { isNonBookable } from './classifier'
+import { eur } from './money'
+import { bookingDateOf, deDate } from './booking-dates'
 import { refundReason, privateDepositKind } from './refunds'
 import {
   aiInputsHash, autoAskAllowed, failedAttempts, lineAiInputs, lineReceiptOf, noRuleDebit, AI_UNREADABLE_NOTE, NO_AI_CONTEXT, NO_RECEIPT,
@@ -225,6 +231,8 @@ export async function readBookingsInWindow(creds: BookamatCredentials, w: { from
 const PAGE = 1000
 
 export type Recorded = {
+  // Receipts paid in cash that were booked from the phone
+  onCash: Set<number>
   // Bookings Mado recorded on a document (an invoice's payment, a credit note's refund)
   onDocuments: Set<number>
   // Bookings Mado recorded on a statement line, by line
@@ -237,9 +245,10 @@ export type Recorded = {
 // The bookings Mado recorded in these years, read page by page
 export async function readRecorded(supabase: SupabaseClient, years: readonly number[]): Promise<Recorded> {
   const onDocuments = new Set<number>()
+  const onCash = new Set<number>()
   const onLines = new Map<number, string>()
   const ofImportedPayment = new Set<number>()
-  if (!years.length) return { onDocuments, onLines, ofImportedPayment }
+  if (!years.length) return { onDocuments, onLines, onCash, ofImportedPayment }
   const byPayment = new Map<string, number>()
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase.from('bookamat_bookings').select('id, year, booking_id, bank_line_id, document_id, payment_id')
@@ -253,7 +262,7 @@ export async function readRecorded(supabase: SupabaseClient, years: readonly num
       else if (r.document_id) {
         onDocuments.add(id)
         if (r.payment_id) byPayment.set(r.payment_id, id)
-      }
+      } else onCash.add(id)
     }
     if (rows.length < PAGE) break
   }
@@ -265,7 +274,7 @@ export async function readRecorded(supabase: SupabaseClient, years: readonly num
       if (isImportedPayment(p)) ofImportedPayment.add(byPayment.get(p.id)!)
     }
   }
-  return { onDocuments, onLines, ofImportedPayment }
+  return { onDocuments, onLines, onCash, ofImportedPayment }
 }
 
 export type DuplicateCheck = {
@@ -288,6 +297,29 @@ export type DuplicateCheck = {
 
 const dayBefore = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
 const dayAfter = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+
+// How far before the earliest day a debit looks back to a receipt paid in cash can be its own: a week
+// without a card day (the window looks five days back), or the day before one
+const CASH_DAYS = 3
+
+// A debit beside the receipts the owner paid in cash and booked from the phone: „Bar“ may have been the
+// wrong tap. Only asked, also of the booking the check found by itself; not once the owner said „not
+// this one“ (`ack`). One being booked, or whose booking nobody can tell yet, lets no debit it may be
+// through: this check may have missed it by a moment
+function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>): MatchedTransaction {
+  const idOf = (c: CashRow) => Number(bookingOf(c)?.booking_id) || 0
+  const found = row.duplicate_of
+  if (found) return onCash.has(found.id) ? askedAbout({ ...row, duplicate_of: { ...found, cash: true } }) : row
+  const tx = row.transaction
+  if (!cash.length || ownTransfer(tx) || cardSettlement(tx) || isNonBookable(tx)) return row
+  const hits = cash.filter(c => (idOf(c) || ['running', 'unclear'].includes(cashStateOf(c, Date.now()))) && !ack.includes(idOf(c))
+    && cashHit(cashSide({ ...c, entry: entryOfCash(c), read: c.read?.read ?? null, photo: c.read?.photo ?? null }), tx))
+    .sort((a, b) => (a.paid_on < b.paid_on ? 1 : -1))
+  const open = hits.find(c => !idOf(c))
+  if (open) return { ...row, duplicate_check_failed: `Barbeleg vom ${deDate(open.paid_on)} über ${eur(Number(open.total))} unklar: unter „Belege“ nachsehen` }
+  const [c] = hits
+  return c ? { ...row, duplicate_of: { id: idOf(c), title: cashTitle(c), date: c.paid_on, total: Number(c.total), certain: false, cash: true } } : row
+}
 
 // The duplicate check of `lines` (open, with their rows built): over these and every other open or
 // skipped line of the store whose window meets theirs, in one fixed order, so the page and the
@@ -340,7 +372,9 @@ export async function checkDuplicates(
     const analysed = all.map(a => toAnalysed(a.line, a.built))
     const skipped = withRows(skippedLines).map(a => toAnalysed(a.line, a.built))
     const w = duplicateWindow([...analysed, ...skipped])!
-    const [bookings, recorded] = await Promise.all([readBookingsInWindow(creds, w, deadline), readRecorded(supabase, yearsOf(w))])
+    const [bookings, cash, recorded] = await Promise.all([
+      readBookingsInWindow(creds, w, deadline), cashPaidIn(supabase, dayBefore(w0.from, CASH_DAYS), w0.until), readRecorded(supabase, yearsOf(w)),
+    ])
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)
@@ -371,6 +405,7 @@ export async function checkDuplicates(
       const m = ofDocument[k]
       rows.set(a.line.id, found && (skippedOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
+      if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash))
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })
