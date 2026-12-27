@@ -75,6 +75,11 @@ describe('what is booked', () => {
     assert.deepEqual(await on('2026-12-20', '2026-12-20'), ['booked', 1])
     assert.deepEqual(await on('2025-01-01', '2026-12-27'), ['future', 0])
   })
+  test('a January receipt read with last year’s date: the refusal names the day and where to mend it', async () => {
+    const w = world({ settings: { expenses_from: '2026-11-10' } as never })
+    const r = await w.book(w.photo({ date: '2026-01-02' }), {}, Date.parse('2027-01-02T10:00:00Z'))
+    assert.deepEqual([r, w.bookings.length], [{ status: 'not', code: 'before_switch', error: 'Bezahlt am 02.01.2026? Wenn nicht, unter „Ändern“ richtigstellen. Belege vor dem 10.11.2026 bitte von Hand in Bookamat buchen' }, 0])
+  })
   test('the entry is read again once the photo has its row: one saved meanwhile is not booked over', async () => {
     for (const [step, end] of [['db cash_receipts insert', 'entry_changed'], ['db bank_lines select', 'booked'], ['http POST 2026 bookings/', 'booked']]) {
       const w = world(), p = w.photo(), [it] = await w.list()

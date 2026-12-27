@@ -72,7 +72,7 @@ import { payloadFingerprint } from '@/lib/expenses/fingerprint'
 import { setExpenseOwner, type ExpenseOwner } from '@/lib/expenses/owner'
 import { parseReview } from '@/lib/expenses/review'
 import { amazonWaiting, askCapped, autoAskDue, noteKind, noteLines, noteParts, ownerDecided, receiptAttached, rereadDue, type NoteKind } from '@/lib/expenses/ai-page'
-import { fieldUnsure, heldForPhoto, lineOnPage, otherYear, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
+import { accountsErrorText, fieldUnsure, heldForPhoto, lineOnPage, otherYear, receiptUnsure, wholeUnsure, type LinePill, type UnsureField } from '@/lib/expenses/line-state'
 import { rateStillOpen, ruleFromRow, ruleFromRowFits, type RuleDraft } from '@/lib/expenses/rule-from-row'
 import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
@@ -495,7 +495,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
   // Each line's booking as it would be posted, and what stops it (lib/expenses/line-state.ts: the
   // rules Claude's batches keep to as well)
   const prepared = useMemo(() => lines.map(v => heldForPhoto(lineOnPage(v, reviewOf(v), year => accounts[year] ?? null, year =>
-    accountsErrors[year] ? t('expenses.accountsMissing', { year, error: accountsErrors[year] }) : t('expenses.yearLoading', { year })), photoWaits)),
+    accountsErrors[year] ? accountsErrorText(t, year, accountsErrors[year]) : t('expenses.yearLoading', { year })), photoWaits)),
   [lines, reviewOf, accounts, accountsErrors, photoWaits, t])
 
   type Prepared = (typeof prepared)[number]
@@ -2466,7 +2466,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         </p>
       )}
       {Object.entries(accountsErrors).map(([year, error]) => (
-        <p key={year} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {t('expenses.accountsMissing', { year, error })}</p>
+        <p key={year} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 px-4 sm:px-6"><AlertTriangle size={13} /> {accountsErrorText(t, year, error)}</p>
       ))}
       {resultCard}
 

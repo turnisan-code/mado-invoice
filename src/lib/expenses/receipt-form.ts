@@ -394,6 +394,8 @@ export function offeredChips(s: FormState, item: InboxPhoto | null): { chip: Acc
 // ─── „Anderes …“ ────────────────────────────────────────────────────────────────
 
 export type AccountChoice = Omit<AccountChip, 'from' | 'title'>
+/** A year's; 'year_missing': the owner has to create the year in Bookamat first; null: not readable right now. */
+export type AccountsRead = AccountChoice[] | 'year_missing' | null
 
 /**
  * The year's Steuerkonten to search in, with the BA values each is booked with: Bookamat's fixed ones,

@@ -20,6 +20,7 @@ import VendorHintsEditor from './VendorHintsEditor'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { apiErrorMessage } from '@/lib/api-errors'
+import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import type { BookingRule } from '@/types'
 import type { BookamatAccounts } from '@/lib/expenses/types'
 import type { VendorHint } from '@/lib/expenses/classifier-guards'
@@ -68,7 +69,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         const body = await res.json().catch(() => ({}))
         if (!active) return
         if (res.ok) setLists(body as BookamatAccounts)
-        else setListsError(apiErrorMessage(t, body))
+        else setListsError(bookamatErrorMessage(t, body))
       })
       .catch(() => { if (active) setListsError(t('messages.network')) })
     return () => { active = false }

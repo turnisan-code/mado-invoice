@@ -10,8 +10,8 @@ import { join } from 'node:path'
 import { lineRow, lineTransaction } from '../lines'
 import { bookingDateOf } from '../booking-dates'
 import { vendorsOf } from '../rules'
-import { heldForPhoto, lineOnPage, otherYear } from '../line-state'
-import { needsOf, placeOf, say, type PlaceCtx } from '../line-place'
+import { accountsErrorText, heldForPhoto, lineOnPage, otherYear, YEAR_MISSING } from '../line-state'
+import { needsOf, placeOf, say, warnNotes, type PlaceCtx } from '../line-place'
 import { pageHold } from '../batch'
 import { annotateDuplicates, duplicateWindow } from '../analyse'
 import { aiInputsHash, lineAiInputs } from '../ai-answer'
@@ -21,9 +21,12 @@ import { toBookingLite } from '../duplicates'
 import { buildIncomeBookingPayload } from '../booking-payload'
 import { transactionOfCells } from '../csv-parser'
 import { bookLines } from '../book'
+import { CLASSIFY_TEXT } from '../classify'
 import { statementLine } from '@/lib/mcp/tools/expenses'
 import { analyseStored } from '../statement'
 import { world } from './cash-world'
+import { BookamatError } from '@/lib/bookamat'
+import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import { makeT } from '@/lib/i18n'
 import type { LineView } from '../statement'
 import type { BookamatAccounts, MatchedIncomeTransaction, MatchedTransaction } from '../types'
@@ -279,6 +282,31 @@ describe('the question’s two buttons', () => {
   })
 })
 
+describe('a date whose year is mistyped', () => {
+  const of = (date: string) => {
+    const p = shown(answered(debit('WOLKE MUSTER', '15.01.2027'), date))
+    return [p.bookable, p.ticked, placeOf(p, ctx).group, needsOf(p, placeOf(p, ctx), ctx).flatMap(i => ('problem' in i ? [i.problem.message] : []))]
+  }
+  test('31.12.2027 for 31.12.2026, or last year’s January: held, and named on the line', () => {
+    for (const date of ['2027-12-31', '2026-01-11', '2026-01-31']) {
+      assert.deepEqual(of(date), [false, false, 'needs', [`Buchungsdatum ${day(date)} liegt weit weg vom Bankdatum 15.01.2027`]], date)
+    }
+  })
+  test('what the 15-day rule moves is booked, and so is a day the owner chose months away', () => {
+    for (const date of ['2026-12-31', '2027-06-30', '2026-11-30']) assert.deepEqual(of(date), [true, true, 'ready', []], date)
+  })
+  test('the Rechnungsdatum: 31.12. typed with the year left at 2027 holds the line; one of a year ago is only noted; the Buchungsdatum’s mistake is said once', () => {
+    const typed = (invoice: string, date?: string) => {
+      const line = debit('WOLKE MUSTER', '07.01.2027'), review = reviewWithField(line.review ?? {}, 'date_invoice', invoice)
+      const p = shown({ ...line, review: date ? reviewWithField(review, 'date', date) : review })
+      return [p.ticked, hintsOf(p), p.problems.map(x => x.code), warnNotes(p).map(x => say(de, x))]
+    }
+    assert.deepEqual(typed('2027-12-31'), [false, ['Jahr im Rechnungsdatum prüfen'], ['invoice_year'], []])
+    assert.deepEqual(typed('2026-01-04'), [true, [], ['invoice_year'], ['Rechnungsdatum 04.01.2026 liegt weit weg von der Zahlung am 07.01.2027 — Jahr prüfen']])
+    assert.deepEqual(typed('2026-12-31', '2027-12-31'), [false, ['Jahr im Buchungsdatum prüfen'], ['year'], []])
+  })
+})
+
 describe('the month in a title is the one it is booked in', () => {
   test('titleForMonth: „Januar 2027“, „01/2027“ and „Jänner 2027“; nothing else, and nothing within a month', () => {
     assert.equal(titleForMonth('Wolke – Januar 2027', '2027-01-04', '2026-12-30'), 'Wolke – Dezember 2026')
@@ -383,5 +411,66 @@ describe('through the server', () => {
       assert.equal((await bookLines(w.db.client, w.settings, [{ id }]))[0].status, 'booked', name)
       assert.equal(w.bookings.length, 2, name)
     }
+  })
+  test('2027 not created in Bookamat yet: January’s lines name the year, on the line and under „Zu tun“; December’s are booked', async () => {
+    const w = world({ years: [2025, 2026] })
+    w.mem.t.booking_rules.push(PLAIN as never)
+    const card = (id: number, used: string) => w.debit(id, -12.5, '2027-01-04', debit('WOLKE MUSTER', '04.01.2027', used).bank_text)
+    const [january, december] = [card(1, '03.01.'), card(2, '30.12.')]
+    const view = await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)
+    assert.deepEqual([view.accountsErrors, Object.keys(view.accounts)], [{ 2027: YEAR_MISSING }, ['2026']])
+    const line = (id: string, lang: 'de' | 'en' = 'de') => {
+      const t = makeT(lang)
+      const p = heldForPhoto(lineOnPage(view.lines.find(v => v.line.id === id)!, {}, y => view.accounts[y] ?? null, y => accountsErrorText(t, y, view.accountsErrors[y])), new Set())
+      const place = placeOf(p, ctx)
+      return [place.group, p.bookable, place.hint.map(h => say(t, h.text)), needsOf(p, place, ctx).map(i => ('problem' in i ? i.problem.message : i.kind))]
+    }
+    assert.deepEqual(line(january), ['needs', false, ['Jahr 2027 fehlt in Bookamat'], ['Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug neu hochladen']])
+    assert.deepEqual(line(january, 'en').slice(2), [['Year 2027 is missing in Bookamat'], ['Year 2027 is missing in Bookamat — create it there, then upload the statement again']])
+    assert.deepEqual(line(december), ['ready', true, ['Buchungsdatum 30.12.2026'], []])
+    const MISSING = 'Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug neu hochladen'
+    assert.deepEqual((await bookLines(w.db.client, w.settings, [{ id: january }, { id: december }])).map(r => [r.status, r.status === 'error' ? r.error : null]), [['error', MISSING], ['booked', null]])
+    assert.deepEqual(w.bookings.map(b => [b.title, b.date]), [['Wolke Muster – Dezember 2026', '2026-12-30']])
+  })
+  test('any other failure keeps its words: only a year Bookamat doesn’t have is one to create', async () => {
+    const w = world(), real = globalThis.fetch
+    w.mem.t.booking_rules.push(PLAIN as never)
+    w.debit(1, -12.5, '2027-01-04', 'Lastschrift|WOLKE MUSTER')
+    globalThis.fetch = (async (input: string | URL) => (/\/2027\//.test(String(input)) ? new Response('{"detail":"Wartung"}', { status: 500 }) : real(input))) as typeof fetch
+    const { accountsErrors } = await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)
+    assert.match(accountsErrors[2027], /Wartung/)
+    assert.equal(accountsErrorText(makeT('de'), 2027, 'Wartung'), 'Konten von Bookamat 2027 nicht ladbar — nichts buchbar (Wartung)')
+  })
+})
+
+describe('2027 not created in Bookamat yet, elsewhere', () => {
+  test('„KI fragen“: the same words; another failure keeps its own', () => {
+    assert.equal(CLASSIFY_TEXT.accounts(2027, new BookamatError('year_missing', 'Nicht gefunden.', 404, { year: 2027 })), 'Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug neu hochladen')
+    for (const err of [new BookamatError('bookamat', 'Wartung', 503), new Error('Wartung')]) assert.equal(CLASSIFY_TEXT.accounts(2027, err), 'Konten von Bookamat 2027 nicht ladbar — nichts gefragt (Wartung)')
+  })
+  const answer = { error: 'Nicht gefunden.', code: 'year_missing', detail: { year: 2027 } }
+  const SAID = 'In Bookamat gibt es das Wirtschaftsjahr 2027 noch nicht — zuerst dort anlegen.'
+  const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', '..', 'components', file), 'utf8')
+  test('the phone’s „Anderes …“: told apart from accounts that can’t be read right now, and asked for again', async () => {
+    const real = globalThis.fetch
+    const { loadAccounts, speak } = await import('@/components/receipts/requests')
+    speak(makeT('de'))
+    const now = async (body: object, status: number) => { globalThis.fetch = (async () => new Response(JSON.stringify(body), { status })) as typeof fetch; return loadAccounts(2027) }
+    try {
+      assert.equal(await now(answer, 400), 'year_missing')
+      assert.equal(await now({ error: 'Bookamat', code: 'network' }, 502), null)
+      assert.deepEqual((await now(LISTS[2027], 200) as { account: string }[]).map(a => a.account).sort(), ['Besprechungskosten', 'Lizenzgebühren'])
+    } finally { globalThis.fetch = real }
+    assert.match(read('receipts/ReceiptForm.tsx'), /found\.list === 'year_missing' \? t\('books\.errors\.year_missing', \{ year \}\) : t\('receipts\.form\.accountsFailed'\)/)
+  })
+  test('„Kontoauszug“: in the notice above the lines, and on each', () => {
+    const page = read('bank/ExpenseLines.tsx')
+    assert.match(page, /accountsErrors\[year\] \? accountsErrorText\(t, year, accountsErrors\[year\]\) : t\('expenses\.yearLoading'/)
+    assert.match(page, /Object\.entries\(accountsErrors\)\.map\(\(\[year, error\]\) => \([\s\S]{0,200}\{accountsErrorText\(t, year, error\)\}<\/p>/)
+    assert.doesNotMatch(page, /expenses\.accountsMissing/)
+  })
+  test('„Buchungsregeln“: by its code, not „bitte noch einmal versuchen“', () => {
+    assert.equal(bookamatErrorMessage(makeT('de'), answer), SAID)
+    assert.match(read('bank/BookingRulesEditor.tsx'), /setListsError\(bookamatErrorMessage\(t, body\)\)/)
   })
 })

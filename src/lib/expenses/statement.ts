@@ -13,6 +13,7 @@ import { checkDuplicates, engineKind, lineKind, lineRow, lineTransaction, receip
 import { LINE_TEXT, type LineSettings } from './book'
 import { transactionOfCells } from './csv-parser'
 import { bookingDateOf } from './booking-dates'
+import { YEAR_MISSING } from './line-state'
 import { normIban } from './own-transfer'
 import { withoutRefundQuestion, withoutRefundQuestionGuess } from './refunds'
 import { withoutMadoQuestion } from './income-guards'
@@ -106,7 +107,7 @@ export type LineView = {
 export type StatementView = {
   lines: LineView[]
   accounts: Record<number, BookamatAccounts>
-  // A year whose accounts Bookamat did not give: its lines are analysed without them
+  // A year whose accounts Bookamat did not give: its lines are analysed without them (accountsErrorText)
   accountsErrors: Record<number, string>
   unreadable: number
   // From when Mado books statement lines (Einstellungen → Buchungsregeln); null: not yet
@@ -157,7 +158,9 @@ export async function analyseStored(
   const accounts: Record<number, BookamatAccounts> = {}
   const accountsErrors: Record<number, string> = {}
   for (const year of [...new Set(planned.map(p => p.year))]) {
-    try { accounts[year] = await readExpenseAccounts(creds, year, opts.deadline) } catch (err) { accountsErrors[year] = err instanceof Error ? err.message : String(err) }
+    try { accounts[year] = await readExpenseAccounts(creds, year, opts.deadline) } catch (err) {
+      accountsErrors[year] = err instanceof BookamatError && err.code === YEAR_MISSING ? YEAR_MISSING : err instanceof Error ? err.message : String(err)
+    }
   }
   const listsOf = (year: number) => accounts[year] ?? null
 

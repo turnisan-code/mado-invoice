@@ -15,7 +15,7 @@ import { z } from 'zod'
 import { amountsOf, cutIbans, lineHold, pageHold, purposeOf, type BatchRefusal } from '@/lib/expenses/batch'
 import { LINE_TEXT, type LineSettings } from '@/lib/expenses/book'
 import { receiptAttached } from '@/lib/expenses/ai-page'
-import { lineOnPage, openUnsure, wholeUnsure, type LinePill } from '@/lib/expenses/line-state'
+import { accountsErrorText, lineOnPage, openUnsure, wholeUnsure, type LinePill } from '@/lib/expenses/line-state'
 import { MAX_BOOK } from '@/lib/expenses/limits'
 import { handReceipt } from '@/lib/expenses/receipt-state'
 import { analyseStored, openLines, type LineView } from '@/lib/expenses/statement'
@@ -210,8 +210,7 @@ const listStatementLines = defineTool({
     // Only the page's lines are analysed: Bookamat is read for their years and around their dates
     // (the duplicate check takes in the other open lines near them, as for the page)
     const view = await analyseStored(ctx.supabase, settings, chosen, { deadline: ctx.deadline - ANALYSIS_MARGIN_MS, acknowledged: true })
-    const listsMissing = (year: number) => (view.accountsErrors[year]
-      ? de('expenses.accountsMissing', { year, error: view.accountsErrors[year] }) : LINE_TEXT.accounts(year))
+    const listsMissing = (year: number) => (view.accountsErrors[year] ? accountsErrorText(de, year, view.accountsErrors[year]) : LINE_TEXT.accounts(year))
     const lines: StatementLine[] = []
     let chars = 0
     // How many of the chosen lines this page takes: the analysis leaves out a stored line whose

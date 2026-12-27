@@ -7,6 +7,7 @@
 //
 // Pure and client-safe.
 import type { BankLineReview } from '@/types'
+import type { TFn } from '@/lib/i18n'
 import type { LineView } from './statement'
 import type { AccountLookup } from './row-defaults'
 import type {
@@ -143,6 +144,12 @@ export function otherYear(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | '
   const year = Number(bookingDateOf(p.row.transaction, { date: value ?? '' }, p.v.kind === 'expense' ? 'expense' : 'income').slice(0, 4))
   return year > 2000 && (year !== p.year || year !== p.v.year)
 }
+
+/** StatementView.accountsErrors of a year that isn't in Bookamat yet; else what failed, in its words. */
+export const YEAR_MISSING = 'year_missing'
+/** Why nothing of `year` can be booked now (lineOnPage `listsMissing`). */
+export const accountsErrorText = (t: TFn, year: number | string, error: string): string =>
+  error === YEAR_MISSING ? t('expenses.yearMissing', { year }) : t('expenses.accountsMissing', { year, error })
 
 // Whether the year of a debit counts: any of its amounts on a Steuerkonto neither private nor a meal's
 const asksForYear = (payload: Pick<BookingPayload, 'amounts'>, nameOf: ((id: number) => string | undefined) | undefined): boolean =>

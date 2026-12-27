@@ -17,7 +17,7 @@ import { MoneyInput } from '@/components/ui/MoneyInput'
 import { useT } from '@/lib/i18n/client'
 import { amountIn, cents } from '@/lib/expenses/money'
 import { TITLE_MAX, type AccountChip, type InboxPhoto } from '@/lib/expenses/receipt-data'
-import { edit, formView, offeredChips, pickRate, takeChip, RATE_CHOICES, SETTLE_MS, type AccountChoice, type FormState } from '@/lib/expenses/receipt-form'
+import { edit, formView, offeredChips, pickRate, takeChip, RATE_CHOICES, SETTLE_MS, type AccountsRead, type FormState } from '@/lib/expenses/receipt-form'
 import { isForeignCurrency } from '@/lib/expenses/vat-origin'
 import { formatMoney } from '@/lib/utils/document'
 
@@ -34,8 +34,7 @@ export interface ReceiptFormProps {
   uploaded: boolean               // until then the line above says it all; this one stays empty, so nothing moves
   notRead?: string                // why there is no reading, where that is not the photo's fault
   busy: boolean
-  // The year's Steuerkonten; null: not readable right now
-  loadAccounts: (year: number) => Promise<AccountChoice[] | null>
+  loadAccounts: (year: number) => Promise<AccountsRead>
   onSubmit: () => void
   onLater: () => void
   onDiscard: () => void
@@ -61,7 +60,7 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
   const [editing, setEditing] = useState(false)
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
-  const [accounts, setAccounts] = useState<{ year: number; list: AccountChoice[] | null } | null>(null)
+  const [accounts, setAccounts] = useState<{ year: number; list: AccountsRead } | null>(null)
 
   const { values } = state
   const view = formView(state, item, reading, now)
@@ -113,6 +112,7 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
   const choose = (chip: AccountChip) => { onChange(takeChip(state, chip)); setSearching(false); setQuery('') }
   const chips = offeredChips(state, item)
   const found = accounts?.year === year ? accounts : null
+  const choices = Array.isArray(found?.list) ? found.list : null
   const wanted = query.trim().toLowerCase()
 
   // Label above, field below
@@ -233,15 +233,15 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
           </div>
           {searching && (
             <div className="space-y-2 rounded-lg border border-border p-2">
-              {found?.list === null ? <p className={WARN}>{t('receipts.form.accountsFailed')}</p> : (
+              {found && !choices ? <p className={WARN}>{found.list === 'year_missing' ? t('books.errors.year_missing', { year }) : t('receipts.form.accountsFailed')}</p> : (
                 <>
                   <div className="relative">
                     <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-3.5 text-neutral-500 dark:text-neutral-400" />
                     <Input value={query} aria-label={t('receipts.form.search')} placeholder={t('receipts.form.search')} autoComplete="off" enterKeyHint="search" onKeyDown={doneOnEnter} className={`${FIELD} pl-9`} onChange={e => setQuery(e.target.value)} />
                   </div>
-                  {!found ? <p className={`flex items-center gap-2 px-1 py-2 ${QUIET}`}><Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" /> {t('common.loading')}</p> : (
+                  {!choices ? <p className={`flex items-center gap-2 px-1 py-2 ${QUIET}`}><Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" /> {t('common.loading')}</p> : (
                     <ul className="max-h-64 overflow-y-auto overscroll-contain">
-                      {found.list!.filter(a => a.account.toLowerCase().includes(wanted)).map(a => (
+                      {choices.filter(a => a.account.toLowerCase().includes(wanted)).map(a => (
                         <li key={a.account}>
                           <button type="button" className="min-h-11 w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted" onClick={() => choose({ ...a, from: 'earlier' })}>
                             {a.account}{a.ba_amount !== 100 && <span className="text-neutral-600 dark:text-neutral-400"> · {deductible(a.ba_amount)}</span>}

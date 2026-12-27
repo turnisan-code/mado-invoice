@@ -19,7 +19,7 @@ export const MAX_AMOUNTS = 10
 
 // What the page says of a problem, short (lib/expenses/line-place.ts); the server ignores it
 export type ProblemCode = 'vatin_missing' | 'cost_account_missing' | 'tax_account_missing' | 'account_gone'
-  | 'rate' | 'ba' | 'ba_tax' | 'split_sum' | 'year' | 'invoice_date_missing'
+  | 'rate' | 'ba' | 'ba_tax' | 'split_sum' | 'year' | 'invoice_date_missing' | 'invoice_year'
 
 export type BookingProblem = {
   line?: number        // 0-based line of a split; unset = the booking as a whole
@@ -363,6 +363,13 @@ export function validatePayload(
     const rc = usedTaxAccounts.find(t => taxAccountSide(t) === 'purchase' && NEEDS_INVOICE_DATE.test(t.name))
     if (rc) add(`Rechnungsdatum fehlt — bookamat verlangt es für ${q(rc.name)}; sonst wird das Buchungsdatum eingesetzt`, false, undefined, 'invoice_date_missing')
   }
+  // One almost a year from the payment has its year mistyped or misread. After it: refused, no bill is paid
+  // so long before it is written. Before it: said only, it may have been paid that late
+  const paid = opts.pay?.bankDate || p.date
+  if (isoDate.test(p.date_invoice || '') && isoDate.test(paid || '')) {
+    const days = (Date.parse(p.date_invoice!) - Date.parse(paid)) / 86_400_000
+    if (Math.abs(days) > 300) add(`Rechnungsdatum ${deDate(p.date_invoice!)} liegt weit weg von der Zahlung am ${deDate(paid)} — Jahr prüfen`, days > 0, undefined, 'invoice_year')
+  }
 
   // A split must add up to what left the account
   if (opts.expectedTotal != null && p.amounts.length > 1) {
@@ -405,7 +412,9 @@ function collapseLines(problems: BookingProblem[], lineCount: number): BookingPr
 // window). A later year waits for the switch. A row's day of payment — its card date or
 // Valutadatum — is named when it lies in the Buchungsdatum's year, and a Buchungsdatum
 // moved into a later year than that day is refused (A2): typing the bank date would book
-// a December payment into January. The other way (a 15-day move to 31.12.) is allowed.
+// a December payment into January. The other way (a 15-day move to 31.12.) is allowed. A
+// Buchungsdatum almost a year from the bank date has its year mistyped (31.12.2027 for
+// 31.12.2026, last year's January): refused, whatever year is open.
 export function bookingYearProblem(date: string, opts: Pick<ValidationOptions, 'year' | 'pay'>): BookingProblem | null {
   if (!isoDate.test(date || '')) return null
   const y = Number(date.slice(0, 4))
@@ -419,6 +428,10 @@ export function bookingYearProblem(date: string, opts: Pick<ValidationOptions, '
         ? `Kartenzahlung vom ${deDate(P)} gehört ins Jahr ${py} — Buchungsdatum ${deDate(date)} liegt in ${y}: Buchungsdatum auf ${deDate(P)} setzen`
         : `Zahlung vom ${deDate(P)} (Valuta) gehört ins Jahr ${py} — Buchungsdatum ${deDate(date)} liegt in ${y}: Buchungsdatum auf ${deDate(P)} setzen`,
     }
+  }
+  const bank = opts.pay?.bankDate ?? ''
+  if (isoDate.test(bank) && Math.abs(Date.parse(date) - Date.parse(bank)) > 300 * 86_400_000) {
+    return { blocking: true, message: `Buchungsdatum ${deDate(date)} liegt weit weg vom Bankdatum ${deDate(bank)}` }
   }
   if (!opts.year || y === opts.year) return null
   const what = !pay || py !== y ? `Buchungsdatum ${deDate(date)}`

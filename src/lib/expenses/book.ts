@@ -57,7 +57,8 @@ export const LINE_TEXT = {
   beforeSwitch: (from: string) => `Vor der Umstellung am ${deDay(from)} — diese Zeile bucht Bookmatic`,
   notBusiness: (iban: string) => `Konto ${iban || '—'} ist keines deiner Geschäftskonten (Einstellungen → Buchungsregeln) — nicht gebucht`,
   currency: (currency: string) => `In ${currency}, nicht in Euro — in Bookamat selbst buchen`,
-  accounts: (year: number) => `Konten von Bookamat ${year} nicht ladbar — nichts gebucht`,
+  accounts: (year: number, err?: unknown) => (err instanceof BookamatError && err.code === 'year_missing'
+    ? de('expenses.yearMissing', { year }) : `Konten von Bookamat ${year} nicht ladbar — nichts gebucht`),
   // D15 (1): a debit no Buchungsregel and no fixed rule books, on a business Steuerkonto, without
   // a Beleg and without „ohne Beleg“ (lib/expenses/ai-answer.ts belegRequired)
   receiptRequired: BELEG_REQUIRED_TEXT,
@@ -224,7 +225,7 @@ export function prepareLine(load: BookingLoad, line: StoredLine, entry: BookEntr
   if (String(line.booked_on) < settings.expenses_from) return { result: error(line.id, LINE_TEXT.beforeSwitch(settings.expenses_from), 'before_switch') }
   const year = load.yearOf(line, tx)
   const yearLists = listsOf(year)
-  if (!yearLists) return { result: error(line.id, LINE_TEXT.accounts(year), 'accounts') }
+  if (!yearLists) return { result: error(line.id, LINE_TEXT.accounts(year, load.listErrors.get(year)), 'accounts') }
   const iban = normIban(tx.raw?.col0)
   if (!isBusinessAccount(iban, settings, yearLists)) return { result: error(line.id, LINE_TEXT.notBusiness(iban), 'not_business_account') }
   const currency = (tx.currency || 'EUR').trim().toUpperCase()

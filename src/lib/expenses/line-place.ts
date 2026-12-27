@@ -62,6 +62,7 @@ const PROBLEM_KEY: Record<ProblemCode, Key> = {
   split_sum: 'expenses.problem.split_sum',
   year: 'expenses.problem.year',
   invoice_date_missing: 'expenses.problem.invoice_date_missing',
+  invoice_year: 'expenses.problem.invoice_year',
 }
 // Worded for a debit only („Steuerkonto“, „Vorsteuerkonto“, „UID des Lieferanten“): a credit's
 // says its server text
@@ -79,7 +80,7 @@ export function problemField(code: ProblemCode | undefined, kind: LineView['kind
   if (!code) return null
   if (kind === 'bank_income') {
     return code === 'cost_account_missing' ? 'revenue_account_id' : code === 'tax_account_missing' ? 'vat_account_id'
-      : code === 'rate' ? 'vat_percent' : code === 'year' ? 'date' : null
+      : code === 'rate' ? 'vat_percent' : code === 'year' ? 'date' : code === 'invoice_year' ? 'date_invoice' : null
   }
   switch (code) {
     case 'vatin_missing': return 'vatin'
@@ -89,7 +90,7 @@ export function problemField(code: ProblemCode | undefined, kind: LineView['kind
     case 'ba': return 'deductibility_amount_percent'
     case 'ba_tax': return 'deductibility_tax_percent'
     case 'year': return 'date'
-    case 'invoice_date_missing': return 'date_invoice'
+    case 'invoice_date_missing': case 'invoice_year': return 'date_invoice'
     case 'split_sum': return 'split'
     case 'account_gone': return null
   }

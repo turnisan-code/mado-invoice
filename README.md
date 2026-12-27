@@ -772,7 +772,10 @@ is blocked before it is sent.
   of payment. A batch of Claude's leaves such a line to the owner. Not asked about: a private payment,
   a restaurant's bill, a receipt prepared on the phone, a credit. Such a bill may be in Bookamat
   already, booked by hand on 31.12.: a booking of that day and amount is asked about („Möglicherweise
-  gebucht“), however late the bank posted the payment, and never taken for certain.
+  gebucht“), however late the bank posted the payment, and never taken for certain. A Buchungsdatum
+  almost a year from the bank's day has its year mistyped: the line is held („Jahr im Buchungsdatum
+  prüfen“). So it is for a Rechnungsdatum that long after the payment; one that long before it is only
+  noted.
 - **The month in a title is the month it is booked in:** a rule's title, Claude's and a
   Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a
   card payment of 30.12. posted on 04.01., a bill set to 31.12.), „Januar 2027“ becomes „Dezember
@@ -870,6 +873,13 @@ laden“), each picker holds the account of the same title in that year, and is 
 none; while the old year's lists can't be read nothing is loaded, and what is chosen stays. „Verbindung
 testen“ looks for each account in the year it is of and, once that is over, in this one: it names the
 year all were found in, or what is missing.
+
+Create the new year in Bookamat before its first booking. Until then nothing dated in it is booked: the
+statement page and Claude's list say „Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug
+neu hochladen“ (the page without a file shows debits only: a credit needs its statement),
+„Buchungsregeln“, a receipt's form and a document's sync „In Bookamat gibt es das Wirtschaftsjahr 2027
+noch nicht“, and the old year's payments are booked as before. „Mit Bookamat abgleichen“ (Einstellungen
+→ Integrationen) checks what Mado booked of invoices and credit notes, not the expenses.
 
 ## Crons
 
