@@ -1,0 +1,103 @@
+// „44,00 € bar buchen“: what one tap does. The entry goes first, as every „Passt“ does, and it books
+// nothing by itself; only when it is there soon after the tap is Mado asked to book exactly that entry.
+// The request to book is never stored and never sent again: whatever happens to it, the next one is the
+// owner's next tap. So the outbox (saves.ts) knows nothing of booking, and nothing books by itself.
+import type { CashAnswer, CashAsk, CashRequest } from '@/lib/expenses/cash-receipt'
+import type { CashState, InboxPhoto } from '@/lib/expenses/receipt-data'
+import type { EntryBody } from '@/lib/expenses/receipt-form'
+import type { Failed } from '@/lib/expenses/receipt-queue'
+import { isDone, type Saved } from './saves'
+
+// How long after the tap it still counts. Later the owner may be elsewhere, or have paid by card after all
+export const TAP_MS = 15_000
+
+export type CashEnd =
+  | CashAnswer
+  /** Bookamat was not asked: how the entry was saved, or `late`. */
+  | { status: 'unsaved'; saved: Saved | 'late' }
+  /** Asked, and no answer came: only the list can say what became of it. */
+  | { status: 'lost' }
+
+/** Not `isFailed` (saves.ts): „not booked“ has an `error` too, and is an answer. */
+export const isAnswer = (out: CashAnswer | Failed): out is CashAnswer => typeof out === 'object' && 'status' in out
+
+export interface CashDeps {
+  save(path: string, tap: Tap): Promise<Saved>
+  ask(req: CashRequest): Promise<CashAnswer | Failed>
+  /** One began or ended: the page shown may be another one by then. */
+  changed(): void
+  wait(ms: number): Promise<void>
+  now(): number
+}
+
+export interface Tap { entry: EntryBody; base: string | null; sha256?: string | null; is?: string }
+
+export function createCash(d: CashDeps) {
+  const running = new Map<string, Promise<CashEnd>>()
+  const asked = new Map<string, { at: string; key: string } | null>()
+  // What the owner answered for the entry of this `at`; another entry is asked about anew
+  const answered = new Map<string, { at: string; keys: string[] }>()
+
+  async function go(path: string, tap: Tap): Promise<CashEnd> {
+    const tapped = d.now()
+    const saved = await Promise.race([d.save(path, tap), d.wait(TAP_MS).then(() => 'late' as const)])
+    // A phone that slept lets a timer sleep with it: the clock counts too
+    if (saved === 'late' || !isDone(saved)) return { status: 'unsaved', saved }
+    if (d.now() - tapped > TAP_MS) return { status: 'unsaved', saved: 'late' }
+    // A statement line has the photo
+    if (saved.lineId) return { status: 'unsaved', saved }
+    const before = answered.get(path)
+    const out = await d.ask({
+      path: saved.path ?? path, at: saved.at, anyway: before?.at === saved.at ? before.keys : [],
+      ...(tap.is ? { is: tap.is } : {}),
+    })
+    // The route asks for the session before anything else
+    if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
+    if (!isAnswer(out)) return { status: 'lost' }
+    asked.set(path, out.status === 'ask' ? { at: saved.at, key: out.ask.key } : null)
+    return out
+  }
+
+  return {
+    book(path: string, tap: Tap): Promise<CashEnd> {
+      const now = running.get(path)
+      if (now) return now
+      const p = go(path, tap).finally(() => { running.delete(path); d.changed() })
+      running.set(path, p)
+      d.changed()
+      return p
+    },
+    running: (path: string) => running.has(path),
+    /** „Nein, bar buchen“: the question just asked is answered, for that entry only. */
+    agree(path: string) {
+      const q = asked.get(path)
+      if (!q) return
+      const before = answered.get(path)
+      answered.set(path, { at: q.at, keys: [...(before?.at === q.at ? before.keys : []), q.key] })
+    },
+  }
+}
+
+/** What the page knows of the open receipt beyond the list: gone with its form. */
+export interface CashNote { ask?: CashAsk; lost?: boolean; said?: string | null; notes?: readonly string[] }
+
+export type CashView =
+  | { is: 'running' }
+  | { is: 'ask'; ask: CashAsk; date: string }   // `date`: the receipt's, as the form has it
+  | { is: 'unclear'; lookIn: number }
+  | { is: 'booked'; booking: NonNullable<CashState['booking']>; photo: boolean; notes: readonly string[] }
+  // The request to book brought no answer, nor did the list
+  | { is: 'no_answer' }
+
+/**
+ * What stands in the form's place; null: the form. What is booked, or may be, comes before any question:
+ * the other device can have been quicker.
+ */
+export function cashView(running: boolean, item: InboxPhoto | null, note: CashNote | null, date: string | null): CashView | null {
+  const c = item?.cash
+  if (running) return { is: 'running' }
+  if (c?.state === 'booked' && c.booking) return { is: 'booked', booking: c.booking, photo: c.photo !== false, notes: note?.notes ?? [] }
+  if (c) return { is: 'unclear', lookIn: c.look_in ?? 0 }
+  if (note?.ask) return { is: 'ask', ask: note.ask, date: date ?? '' }
+  return note?.lost ? { is: 'no_answer' } : null
+}

@@ -7,11 +7,12 @@ import type { Inbox } from './requests'
 import { isLost, type LocalPhoto } from './saves'
 
 /** null: not known for sure, and then no number is said. */
-export function counts(data: Inbox | null, failed: boolean, match: MatchAnswer | null, groups: ReturnType<typeof groupReceipts>, gone: readonly LocalPhoto[]): { check: number; waiting: number } | null {
+export function counts(data: Inbox | null, failed: boolean, match: MatchAnswer | null, groups: Pick<ReturnType<typeof groupReceipts>, 'check' | 'waiting'>, gone: readonly LocalPhoto[]): { check: number; waiting: number } | null {
   if (!data || failed) return null
   const rows = [...groups.check, ...groups.waiting]
-  // Without the match, a photo two debits fit would count as one that waits
-  if (data.switch_from && !match && rows.some(r => r.item && !r.item.line && !r.item.load_failed)) return null
+  // Without the match, a photo two debits fit would count as one that waits. None is asked for only for
+  // those paid in cash
+  if (data.switch_from && !match && rows.some(r => !r.cash && r.item && !r.item.line && !r.item.load_failed)) return null
   return { check: groups.check.length + gone.length, waiting: groups.waiting.length }
 }
 

@@ -28,6 +28,8 @@ export const isKept = (l: LocalPhoto): boolean => !!l.unsent && l.unsent.entry !
 /** An entry of the owner's that does not count, and won't by itself: „Änderung nicht übernommen“. */
 export const isChanged = (l: LocalPhoto): boolean => !!l.unsent && (isKept(l) || (!l.saving && !stored(l)))
 
+const inCash = (e: { cash?: true } | null | undefined): Pick<ListItem, 'cash'> => (e?.cash ? { cash: true } : {})
+
 // The entry saved last: the list can have been asked for before it
 function newest(p: InboxPhoto, l: LocalPhoto | undefined): InboxPhoto {
   const at = entryOf(p)?.at
@@ -69,15 +71,18 @@ export function pageItems(server: readonly InboxPhoto[], local: readonly LocalPh
     return {
       path: p.path, item, takenAt: p.added,
       local: r === 'waiting' || r === 'reading' ? 'reading' : l && stored(l) ? 'stored' : never && r ? 'failed' : null,
-      changed: !!l && isChanged(l) && !p.load_failed,
+      // One booked by now is no change to finish: `gone` says so
+      changed: !!l && isChanged(l) && !p.load_failed && !p.cash,
+      ...inCash(l?.unsent?.entry ?? entryOf(item)),
     }
   }
-  const list = server.filter(p => !dropped(p.path)).map(row)
+  // One that is booked, or may be, stays in sight whoever discarded its photo
+  const list = server.filter(p => p.cash || !dropped(p.path)).map(row)
   const listed = new Set(server.map(p => p.path))
   for (const l of local) {
     if (l.gone || l.failed === 'booked' || !l.takenAt || listed.has(l.path)) continue
     if (l.upload === 'ok') list.push(row({ path: l.path, name: inboxName(l.path), added: l.takenAt, sha256: l.sha256, read: null, photo: null, unread: null, data: null, chips: [] }))
-    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : stored(l) ? 'stored' : 'failed', changed: false })
+    else list.push({ path: l.path, item: null, takenAt: l.takenAt, local: l.upload === 'running' ? 'uploading' : stored(l) ? 'stored' : 'failed', changed: false, ...inCash(l.unsent?.entry) })
   }
   return { list, gone: local.filter(l => (l.gone || l.failed === 'booked') && !!l.unsent) }
 }

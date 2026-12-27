@@ -58,7 +58,7 @@ export default function DashboardReceipts({ owner, came, onSignedOut }: Dashboar
     // Nor in place of an error still to be read: what was typed goes up again as „Verwerfen“ is refused, and
     // a green „Gespeichert“ would pass for its answer
     const refused = toast.getToasts().some(x => x.id === 'receipts' && 'type' in x && x.type === 'error')
-    if (before.length && !here && !form && before.every(there) && !refused) toast.success(t('receipts.form.saved'), { id: 'receipts' })
+    if (before.length && !here && !form && before.every(there) && !refused) toast.success(t(before.some(p => photos.find(p)?.saved?.cash) ? 'receipts.cash.saved' : 'receipts.form.saved'), { id: 'receipts' })
   }, [here, form, t])
 
   const c = counts(data, !!failed, match, groups, gone)
