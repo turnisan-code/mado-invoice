@@ -133,6 +133,39 @@ describe('no answer', () => {
     const e = phone({ book: [{ status: 'unclear', item: null }] })
     await e.cash.book(P, tap())
     assert.equal(e.cash.lost(P), true)
+    // Of a photo that goes by another name since, too: the list shown has the old one, and is asked for again
+    const f = phone({ book: ['offline'], send: [{ at: A1, path: `${P}2` }] })
+    await f.cash.book(P, tap())
+    assert.deepEqual([f.cash.lost(P), f.cash.lost(`${P}2`)], [true, true])
+    f.cash.asking()()
+    assert.deepEqual([f.cash.lost(P), f.cash.lost(`${P}2`)], [false, false])
+  })
+  test('the list asked for right after can be ahead of the tap: it goes on until one asked for later has come', async () => {
+    const d = phone({ book: ['offline', 'offline', BOOKED] })
+    assert.equal(d.cash.unsure(), false)
+    await d.cash.book(P, tap())
+    const first = d.cash.asking()
+    await d.pass(5_000)
+    const second = d.cash.asking()
+    first()
+    assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [false, true], 'the form is back, and the list is asked for again')
+    second()
+    assert.equal(d.cash.unsure(), true)
+    await d.pass(5_000)
+    const third = d.cash.asking()
+    // Lost once more meanwhile: that one knows nothing of it
+    await d.cash.book(P, tap(mine(), A1))
+    third()
+    assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [true, true])
+    await d.pass(10_000)
+    d.cash.asking()()
+    assert.deepEqual([d.cash.lost(P), d.cash.unsure()], [false, false])
+    // The clock set back: no asking on until it is there again
+    const e = phone({ book: ['offline'] })
+    await e.cash.book(P, tap())
+    await e.pass(-3_600_000)
+    e.cash.asking()()
+    assert.equal(e.cash.unsure(), false)
   })
 })
 
@@ -248,7 +281,7 @@ describe('nothing books by itself', () => {
   })
   test('while another request books one, the list is asked for again after every answer, also when it did not come', () => {
     const hook = read('useReceipts.tsx')
-    assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\) \|\| rows\.some\(r => till\.lost\(r\.path\)\)/)
+    assert.match(hook, /const elsewhere = !!data\?\.items\.some\(i => i\.cash\?\.state === 'running' && !till\.running\(i\.path\)\) \|\| till\.unsure\(\)\n/)
     assert.match(hook, /if \(!elsewhere \|\| signedOut\) return\s+const timer = setTimeout\(\(\) => void load\(\), RUNNING_MS\)\s+return \(\) => clearTimeout\(timer\)\s+\}, \[elsewhere, signedOut, drawn, load\]\)/)
     // Counted where it failed as well as where it came
     assert.equal(hook.split('const load = useCallback')[1].split('}, [readAll, draw])')[0].split('draw()').length - 1, 2)
@@ -275,16 +308,21 @@ describe('nothing books by itself', () => {
     assert.match(hook, /note\?\.lost && !till\.lost\(now\) && !item\?\.cash \? t\('receipts\.cash\.noReply'\)/)
     assert.equal(hook.match(/const known = till\.asking\(\)\s+const \w+ = await listInbox\(\)/g)?.length, 2)
     assert.match(hook, /setData\(out\)\s+known\(\)/)
-    assert.match(hook, /if \(!isFailed\(list\)\) known\(\)/)
-    // Whole: the page has none yet where its first one failed, and the form came back without a word
-    assert.match(hook, /setFailed\(null\)\s+setData\(list\)/)
+    // Its own list goes by the order they were asked for: one that came late made „noch nicht gebucht“ of
+    // „Gebucht ✓“, for good. Whole: the page has none yet where its first one failed. Where the page was left
+    // meanwhile, the one shown now asks for its own, and goes on asking
+    assert.match(hook, /const mine = \+\+loads\.current\s+const known = till\.asking\(\)\s+const list = await listInbox\(\)\s+works\(path, false\)\s+if \(mine < newest\.current\) return\n/)
+    assert.match(hook, /if \(alive\.current\) \{\s+newest\.current = mine\s+setFailed\(null\)\s+setData\(list\)\s+known\(\)\s+\} else void relist\.current\?\.\(\)/)
   })
   test('not booked: said with the form closed too, „gesichert“ only where it is, and no more once the other device has booked it', () => {
     const hook = read('useReceipts.tsx')
     assert.match(hook, /photos\.find\(path\)\?\.safe \? 'receipts\.cash\.notNet' : 'receipts\.cash\.notKept'/)
     assert.match(hook, /else if \(here\(\)\) ended\(path, entry, end\.saved\)\s+else \{\s+said\(t\(end\.saved === 'booked' \|\| end\.saved === 'busy' \? `receipts\.notSaved\.\$\{end\.saved\}` : 'receipts\.cash\.state\.open'\)\)/)
     assert.match(hook, /said: note\?\.free && item\?\.cash \? null : /)
-    assert.match(hook, /setNote\(\{ said: text, free \}\)/)
+    // Only in the form of the receipt it is about, „Erneut versuchen“ too: it stood in whichever was open by then
+    assert.match(hook, /const saidOf = \(path: string, free: boolean\) => \(text: string\) => \{ if \(alive\.current && openPath\.current === path\) setNote\(\{ said: text, free \}\); else toast\.error\(/)
+    assert.match(hook, /const said = saidOf\(path, !\('item' in end && end\.item\?\.cash\)\)/)
+    assert.match(hook, /onAgain: \(\) => void again\(sheet\.path, saidOf\(sheet\.path, true\)\)\.then\(draw\)/)
   })
   test('each button does what it says: „Ja, mit Karte“, „Derselbe“ and „Zurück“ book nothing, and a booking tapped goes with its number', () => {
     const view = read('ReceiptCash.tsx')

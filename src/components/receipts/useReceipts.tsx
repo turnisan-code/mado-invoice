@@ -187,7 +187,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   // Mado is booking one, and the answer goes to a request this page doesn't have, or lost: the list says how it
   // ended, and only when it is asked for. Again after each answer, `drawn` counts them, also after a list that
   // did not come: with bad net that one was the last
-  const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path)) || rows.some(r => till.lost(r.path))
+  const elsewhere = !!data?.items.some(i => i.cash?.state === 'running' && !till.running(i.path)) || till.unsure()
   useEffect(() => {
     if (!elsewhere || signedOut) return
     const timer = setTimeout(() => void load(), RUNNING_MS)
@@ -328,6 +328,9 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     setData(d => d && { ...d, items: d.items.some(o => o.path === p.path) ? d.items.map(o => (o.path === p.path ? p : o)) : [...d.items, p] })
   }
 
+  // In its own form while that is open, else as a toast: never in the form of another receipt
+  const saidOf = (path: string, free: boolean) => (text: string) => { if (alive.current && openPath.current === path) setNote({ said: text, free }); else toast.error(text, { id: 'receipts' }) }
+
   // „44,00 € bar buchen“, and „Ja“ to what was asked: nothing here runs again by itself. The form closes only
   // once it is booked; on another page by then, or with the form closed, a toast says how it ended
   async function book(is?: string) {
@@ -338,8 +341,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     const end = await till.book(now, { entry, base: form.baseAt, sha256: item?.sha256, is })
     if (end.status !== 'unsaved' && end.status !== 'lost' && end.item) put(end.item)
     const here = () => alive.current && openPath.current === path
-    const free = !('item' in end && end.item?.cash)
-    const said = (text: string) => { if (here()) setNote({ said: text, free }); else toast.error(text, { id: 'receipts' }) }
+    const said = saidOf(path, !('item' in end && end.item?.cash))
     // Its row not read there either: the list knows it
     if (end.status === 'lost' || (end.status === 'unclear' && !end.item)) return void again(path, said).then(draw)
     // The page shown by now
@@ -375,16 +377,21 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   async function again(path: string, said: (text: string) => void) {
     if (openPath.current === path) setNote({ lost: true })
     works(path, true)
+    const mine = ++loads.current
     const known = till.asking()
     const list = await listInbox()
-    if (!isFailed(list)) known()
     works(path, false)
+    // One asked for later is shown already: what this one says may be over
+    if (mine < newest.current) return
     if (list === 'auth') setSignedOut(true)
     if (isFailed(list)) { if (!alive.current || openPath.current !== path) said(t('receipts.cash.noAnswer')); return }
-    // Shown whole: the page may have none yet, where the first one failed
-    newest.current = ++loads.current
-    setFailed(null)
-    setData(list)
+    if (alive.current) {
+      // Shown whole: the page may have none yet, where the first one failed
+      newest.current = mine
+      setFailed(null)
+      setData(list)
+      known()
+    } else void relist.current?.() // The page shown by now has not got it: it asks until one came
     const it = list.items.find(p => p.path === (photos.find(path)?.path ?? path))
     if (!it?.cash) said(t('receipts.cash.noReply'))
     else if (alive.current && openPath.current === path) setNote(null)
@@ -537,14 +544,14 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
     conflict: sheet.conflict && (([mine, theirs]) => ({ mine, theirs }))(differing(sheet.conflict.mine, sheet.conflict.theirs, item, lang, t('receipts.form.tip'))),
     onConflict: decide,
     onSubmit: () => void (sheet.form.values.cash ? book().then(draw) : save(toEntry(sheet.form, true), sheet.form.baseAt)),
-    // No longer „Keine Antwort“ once any list asked for after it has come, not only the one it asked for itself
+    // The lost answer counts no more once any list asked for after it has come, not only the one it asked for itself
     cash: cashView(till.running(now), item, till.lost(now) ? { ...note, lost: true } : note?.lost ? null : note, sheet.form.values.date),
     // „Nicht gebucht“ no more once it is, by the other device
     said: note?.free && item?.cash ? null : note?.lost && !till.lost(now) && !item?.cash ? t('receipts.cash.noReply') : note?.said ?? null,
     onCash: {
       onAnswer: answer, onCard: paidByCard, onBack: () => setNote(null),
       onLook: () => void settle('look').then(draw), onAttach: () => void settle('photo').then(draw), onForget: () => void settle('forget').then(draw),
-      onAgain: () => void again(sheet.path, text => setNote({ said: text, free: true })).then(draw),
+      onAgain: () => void again(sheet.path, saidOf(sheet.path, true)).then(draw),
     },
     onClose: () => { away(); close() },
     onDiscard: () => void discard(now),

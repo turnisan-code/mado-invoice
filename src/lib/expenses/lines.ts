@@ -393,7 +393,7 @@ export async function checkDuplicates(
       return liveBooking(creds, b, deadline).catch(() => undefined)
     }))
     const cash = paid.filter((_, k) => asked[k] !== null)
-    const live = [...bookings, ...(asked as (Partial<BookingLike> | null | undefined)[]).flatMap(b => (typeof b?.title === 'string' && typeof b.date === 'string' && Array.isArray(b.amounts) ? [toBookingLite({ ...b, id: Number(b.id) } as BookingLike)] : []))]
+    const live = [...bookings, ...(asked as (Partial<BookingLike> | null | undefined)[]).flatMap(b => (typeof b?.title === 'string' && typeof b.date === 'string' && Array.isArray(b.amounts) && b.amounts.length && b.amounts.every(a => a?.amount) ? [toBookingLite({ ...b, id: Number(b.id) } as BookingLike)] : []))]
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)

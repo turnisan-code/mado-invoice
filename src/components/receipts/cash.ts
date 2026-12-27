@@ -10,6 +10,9 @@ import { isDone, type Saved } from './saves'
 
 // How long after the tap it still counts. Later the owner may be elsewhere, or have paid by card after all
 export const TAP_MS = 15_000
+// The answer lost, a list can be ahead of the tap: Mado loads the photo first, and only then writes down that it
+// books. One asked for this long after the loss is the last word
+const SURE_MS = 9_000
 
 export type CashEnd =
   | CashAnswer
@@ -38,8 +41,8 @@ export function createCash(d: CashDeps) {
   // What the owner answered for the entry of this `at`; another entry is asked about anew
   const answered = new Map<string, { at: string; keys: string[] }>()
   // Asked, and no answer came: not „noch nicht gebucht“, also with the form closed and opened again, until a
-  // list asked for after that has come
-  const lost = new Set<string>()
+  // list asked for after that has come (`told`). Kept until the last word
+  const lost = new Map<string, { since: number; told: boolean }>()
 
   async function go(path: string, tap: Tap): Promise<CashEnd> {
     const tapped = d.now()
@@ -65,9 +68,9 @@ export function createCash(d: CashDeps) {
     if (!isAnswer(out) || (out.status !== 'ask' && out.status !== 'not')) answered.delete(name)
     // The route asks for the session before anything else
     if (out === 'auth') return { status: 'unsaved', saved: 'auth' }
-    // „Unklar“ without its row: the list knows it, too
-    if (!isAnswer(out) || (out.status === 'unclear' && !out.item)) lost.add(name)
-    else lost.delete(name)
+    // „Unklar“ without its row: the list knows it, too. Under both names: the one shown can have the old one yet
+    const open = !isAnswer(out) || (out.status === 'unclear' && !out.item)
+    for (const n of [path, name]) { if (open) lost.set(n, { since: d.now(), told: false }); else lost.delete(n) }
     if (!isAnswer(out)) return { status: 'lost' }
     asked.set(name, out.status === 'ask' ? { at: saved.at, key: out.ask.key, since: d.now() } : null)
     return out
@@ -83,9 +86,15 @@ export function createCash(d: CashDeps) {
       return p
     },
     running: (path: string) => running.has(path),
-    lost: (path: string) => lost.has(path),
-    /** Called as the list is asked for; what it returns, once that list is there: it knows them all. */
-    asking: () => { const before = [...lost]; return () => { for (const p of before) lost.delete(p) } },
+    lost: (path: string) => lost.get(path)?.told === false,
+    /** The last word is still to come: the list is asked for again. */
+    unsure: () => lost.size > 0,
+    /** Called as the list is asked for; what it returns, once that list is shown: it knows them all. */
+    asking: () => {
+      const at = d.now(), before = [...lost]
+      // The clock can have been set back meanwhile
+      return () => { for (const [p, l] of before) if (lost.get(p) === l) { if (Math.abs(at - l.since) >= SURE_MS) lost.delete(p); else l.told = true } }
+    },
     /** Its question came less than a second ago: a tap on its way was for what stood there before, as in the form. */
     justAsked(path: string) {
       const ago = d.now() - (asked.get(path)?.since ?? 0)

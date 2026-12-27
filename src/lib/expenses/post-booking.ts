@@ -502,8 +502,10 @@ export async function attachLater(
 /** A recorded booking as Bookamat has it now: asked for by its number, whatever its day is. null: the owner deleted it there. */
 export async function liveBooking(creds: BookamatCredentials, b: { year: number; booking_id: string }, deadline?: number): Promise<object | null> {
   try {
-    const live = await bookamatFetch<{ status?: unknown } | null>(creds, b.year, `bookings/${b.booking_id}/?format=json`, { deadline })
-    return String(live?.status ?? '1') === '3' ? null : live ?? {}
+    const live = await bookamatFetch<unknown>(creds, b.year, `bookings/${b.booking_id}/?format=json`, { deadline })
+    // Whatever else it answered: not that it is gone
+    const booking: { status?: unknown } = live && typeof live === 'object' ? live : {}
+    return String(booking.status ?? '1') === '3' ? null : booking
   } catch (err) {
     // Bookamat answers 404 for a booking it does not have (bookamatFetch calls any 404 year_missing)
     if (err instanceof BookamatError && err.code === 'year_missing') return null

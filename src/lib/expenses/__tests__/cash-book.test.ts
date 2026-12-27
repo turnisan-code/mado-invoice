@@ -503,6 +503,10 @@ describe('its debit after all', () => {
     b.amounts[0].amount = '27.50'
     for (const a of b.amounts) a.bankaccount = { id: 41, name: 'Geschäftskonto - Easybank' }
     assert.deepEqual(await said(), ['Arbeitsessen', 44, false])
+    // An answer without what a question names: Mado's own words, as where none came
+    const { amounts } = b
+    for (const odd of [[], [null], ['/x/1/']] as unknown[]) { b.amounts = odd as typeof amounts; assert.deepEqual((await said())?.slice(1), [44, true], JSON.stringify(odd)) }
+    b.amounts = amounts
     b.status = '3'
     assert.equal(await asked(w, late), null)
   })
