@@ -49,7 +49,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
             {doc.issued_at && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.issued', { date: formatDate(doc.issued_at, lang) })}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-2 pl-7 sm:pl-0">
+        <div className="flex flex-wrap justify-end sm:flex-nowrap sm:justify-start items-center gap-2 pl-7 sm:pl-0">
           <DocumentStatusBar document={doc} />
           {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
           <div className="flex-1 sm:hidden" />

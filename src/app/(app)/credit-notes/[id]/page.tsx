@@ -55,7 +55,7 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
           </div>
           {reference && reference.kind !== 'correction' && <span className="text-xs text-neutral-500 dark:text-neutral-500 shrink-0">{t('documents.stornoOf', { number: reference.number })}</span>}
         </div>
-        <div className="flex items-center gap-2 pl-7 sm:pl-0">
+        <div className="flex flex-wrap justify-end sm:flex-nowrap sm:justify-start items-center gap-2 pl-7 sm:pl-0">
           <DocumentStatusBar document={doc} display={settlement.settled ? 'settled' : undefined} />
           {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
           <div className="flex-1 sm:hidden" />
