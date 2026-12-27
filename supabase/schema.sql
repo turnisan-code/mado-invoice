@@ -511,20 +511,45 @@ create table bank_lines (
 );
 create index bank_lines_open_idx on bank_lines(booked_on) where status = 'open';
 
+-- A receipt paid in cash that is booked in Bookamat or being booked, as it was confirmed on the phone
+-- (20261226_cash_receipts.sql). Until then its photo lies in the inbox of the private 'receipts' bucket
+-- like any other; once booked, at cash/<id>.jpg there.
+create table cash_receipts (
+  id                uuid primary key default uuid_generate_v4(),
+  sha256            text not null unique check (sha256 ~ '^[0-9a-f]{64}$'),
+  -- Where the photo lay in the inbox: the name the phone knows it by, and goes back to
+  path              text not null,
+  paid_on           date not null,
+  -- Euros paid, the tip included
+  total             numeric(12,2) not null check (total > 0),
+  -- What Mado read of the photo, and what the owner confirmed: the two files beside it in the inbox
+  read              jsonb,
+  data              jsonb not null,
+  status            text not null default 'open' check (status in ('open','booked')),
+  bookamat_claim    timestamptz,
+  bookamat_pending  jsonb,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
 -- Each receipt held by one line only: by its Gmail part, its bytes (sha256) and its sender's
--- invoice number (20261118_receipts.sql). A line's claims go with its receipt.
+-- invoice number (20261118_receipts.sql). A line's claims go with its receipt. Or by one cash receipt,
+-- by its bytes (cash_receipts_claim).
 create table receipt_claims (
-  key          text primary key,
-  bank_line_id uuid not null references bank_lines(id) on delete cascade,
-  label        text not null default '',
-  created_at   timestamptz not null default now()
+  key             text primary key,
+  bank_line_id    uuid references bank_lines(id) on delete cascade,
+  label           text not null default '',
+  created_at      timestamptz not null default now(),
+  cash_receipt_id uuid references cash_receipts(id) on delete cascade,
+  constraint receipt_claims_holder_check check (num_nonnulls(bank_line_id, cash_receipt_id) = 1)
 );
 create index receipt_claims_line_idx on receipt_claims (bank_line_id);
+create unique index receipt_claims_cash_receipt_key on receipt_claims (cash_receipt_id) where cash_receipt_id is not null;
 
 create table bookamat_bookings (
   id              uuid primary key default uuid_generate_v4(),
-  -- A booking of a document (an invoice's payment, a credit note's refund) or of a statement line
-  -- (an expense, a credit that pays no invoice): exactly one of the two.
+  -- A booking of a document (an invoice's payment, a credit note's refund), of a statement line
+  -- (an expense, a credit that pays no invoice) or of a cash receipt: exactly one of the three.
   document_id     uuid references documents(id) on delete cascade,
   bank_line_id    uuid references bank_lines(id),
   year            integer not null check (year between 2000 and 2999),
@@ -537,10 +562,12 @@ create table bookamat_bookings (
   -- (20261116), which covers its year's money, and for a statement line's.
   payment_id      uuid references payments(id),
   created_at      timestamptz not null default now(),
+  cash_receipt_id uuid references cash_receipts(id),
   constraint bookamat_bookings_source_check check (
-    (document_id is null) <> (bank_line_id is null)
+    num_nonnulls(document_id, bank_line_id, cash_receipt_id) = 1
+    and (document_id is null or kind in ('income','refund'))
     and (bank_line_id is null or (kind in ('expense','bank_income') and payment_id is null))
-    and (document_id is null or kind in ('income','refund')))
+    and (cash_receipt_id is null or (kind = 'expense' and payment_id is null)))
 );
 
 -- One booking per payment; the rows without one keep the old one-per-(document, year, kind) rule.
@@ -548,7 +575,9 @@ create unique index bookamat_bookings_legacy_key on bookamat_bookings(document_i
 create unique index bookamat_bookings_payment_key on bookamat_bookings(payment_id) where payment_id is not null;
 -- One booking per statement line.
 create unique index bookamat_bookings_bank_line_key on bookamat_bookings(bank_line_id) where bank_line_id is not null;
--- A Bookamat booking is recorded once, on one document or line.
+-- One booking per cash receipt.
+create unique index bookamat_bookings_cash_receipt_key on bookamat_bookings(cash_receipt_id) where cash_receipt_id is not null;
+-- A Bookamat booking is recorded once, on one document, line or cash receipt.
 create unique index bookamat_bookings_booking_key on bookamat_bookings(year, booking_id);
 
 -- ─── Buchungsregeln (20261117_expenses.sql) ──────────────────────────────────
@@ -1452,6 +1481,56 @@ create trigger bank_lines_booking_guard
   before update or delete on bank_lines
   for each row execute function bank_lines_booking_guard();
 
+-- ─── A booked cash receipt stays as it was booked ────────────────────────────
+create or replace function cash_receipts_booking_guard()
+returns trigger language plpgsql as $$
+declare
+  booked text;
+begin
+  select b.booking_id into booked from bookamat_bookings b where b.cash_receipt_id = old.id limit 1;
+  if tg_op = 'UPDATE' then
+    new.updated_at := now();
+    if (new.sha256, new.path, new.paid_on, new.total, new.read, new.data) is distinct from (old.sha256, old.path, old.paid_on, old.total, old.read, old.data) then
+      raise exception 'A cash receipt stays as it was confirmed.';
+    end if;
+    if new.status = old.status then return new; end if;
+    if new.status = 'booked' then
+      if booked is null then raise exception 'A cash receipt is marked booked only once its booking is recorded.'; end if;
+      -- The booking sets the status and clears its journal in one update
+      if new.bookamat_pending is null then return new; end if;
+    end if;
+  end if;
+  -- Opened again, or deleted
+  if old.bookamat_pending is not null or old.bookamat_claim > now() - interval '3 minutes' then
+    raise exception using errcode = 'MI053',
+      message = 'A Bookamat booking of this cash receipt is not settled yet. Look it up in Bookamat first.';
+  end if;
+  if booked is not null then
+    raise exception using errcode = 'MI052', detail = booked,
+      message = format('This cash receipt is booked in Bookamat (#%s). Delete the booking there and use "Buchung vergessen" first.', booked);
+  end if;
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$$;
+drop trigger if exists cash_receipts_booking_guard on cash_receipts;
+create trigger cash_receipts_booking_guard
+  before update or delete on cash_receipts
+  for each row execute function cash_receipts_booking_guard();
+
+-- The key as shaKey() writes it (src/lib/expenses/receipt-match.ts). A photo a line holds: 23505, no row
+create or replace function cash_receipts_claim()
+returns trigger language plpgsql as $$
+begin
+  insert into receipt_claims (key, cash_receipt_id, label) values ('sha:' || new.sha256, new.id, 'einem Barbeleg');
+  return null;
+end;
+$$;
+drop trigger if exists cash_receipts_claim on cash_receipts;
+create trigger cash_receipts_claim
+  after insert on cash_receipts
+  for each row execute function cash_receipts_claim();
+
 -- ─── A statement line's receipt (20261118_receipts.sql) ──────────────────────
 -- One step for the receipt of a statement line (PR 9b): the line as the caller loaded it, its
 -- claims swapped and its receipt fields set — or nothing. Called by a Gmail search, by „Anhängen“
@@ -1710,6 +1789,7 @@ alter table bookamat_bookings enable row level security;
 alter table bank_lines      enable row level security;
 alter table booking_rules   enable row level security;
 alter table receipt_claims  enable row level security;
+alter table cash_receipts   enable row level security;
 alter table client_rates    enable row level security;
 
 create policy "owner" on settings        for all to authenticated using (is_app_user()) with check (is_app_user());
@@ -1725,6 +1805,8 @@ create policy "owner" on bookamat_bookings for all to authenticated using (is_ap
 create policy "owner" on bank_lines      for all to authenticated using (is_app_user()) with check (is_app_user());
 create policy "owner" on booking_rules   for all to authenticated using (is_app_user()) with check (is_app_user());
 create policy "owner" on receipt_claims  for all to authenticated using (is_app_user()) with check (is_app_user());
+create policy "owner" on cash_receipts   for all to authenticated using (is_app_user()) with check (is_app_user());
+grant select, insert, update, delete on cash_receipts to authenticated, service_role;
 create policy "owner" on client_rates    for all to authenticated using (is_app_user()) with check (is_app_user());
 
 -- ─── Projects, time tracking and billable expenses ───────────────────────────
