@@ -51,7 +51,7 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   tables, RPCs (`issue_document`, `create_credit_note`, `convert_quote_to_invoice`, …), RLS pinned
   to `app_users`, the public `logos` bucket, the private `documents` bucket for frozen PDFs and
   the private `receipts` bucket for the Belege of statement lines (uploaded on the Kontoauszug page,
-  or copied from Gmail).
+  photographed on the phone or copied from Gmail) and for the receipts booked as paid in cash (`cash/`).
   The settings table holds exactly one row (`settings_singleton`).
 - **Existing database:** run the files in `supabase/migrations/` that are not applied yet, in
   filename order (they are dated, e.g. `20261030_lifecycle.sql` before `20261031_editor.sql`).
@@ -394,11 +394,11 @@ Bookmatic's Job 1 searched it (`src/lib/expenses/gmail*.ts`, `receipt-match.ts`)
   credit note, order confirmation or reminder. One attached without that proof shows „Beleg
   prüfen“ and is not ticked. What was found and not attached is listed under the line, with
   „Vorschau“ and „Anhängen“; the one attached opens with „Ansehen“.
-- **One line per receipt:** `receipt_claims` holds each receipt by its Gmail part, its bytes and its
-  sender's invoice number. A copy goes into the `receipts` bucket, and the booking attaches that
-  copy. A line's receipt and its claims change in one step (`set_line_receipt`), only while the
-  line is open and as it was read; a booking claims its line only with the receipt it was
-  prepared with.
+- **One line per receipt:** `receipt_claims` holds each receipt by its Gmail part, its bytes and
+  its sender's invoice number. One booked as paid in cash is held there too, so no line takes it as
+  well. A copy goes into the `receipts` bucket, and the booking attaches that copy. A line's
+  receipt and its claims change in one step (`set_line_receipt`), only while the line is open and
+  as it was read; a booking claims its line only with the receipt it was prepared with.
 - **Never searched:** own transfers, card settlements, credits, a line that names a Mado document,
   lines booked, skipped or with a booking attempt open, lines on an account Mado does not book or
   in another currency, and a line with a Beleg uploaded by hand.
@@ -541,7 +541,8 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       debit, rates not fully read, a sum that is not the debit, no Steuerkonto yet or a private one,
       no Vorsteuerkonto. Then split it by hand („Aufteilung“) or tick it as it is. A credit note or
       a paper that is no invoice gets no button: the line asks if it is the right Beleg.
-  - **„Belege“ (`/receipts`) takes a card receipt as you pay.**
+  - **„Belege“ (`/receipts`) takes a receipt as you pay, by card or in cash.** What follows is a card
+    receipt; „Bar“ comes after it.
     - On a phone „Beleg fotografieren“ opens the camera and „Aus Fotos“ takes up to 30 photos taken
       before; on a wide screen there is one button, „Foto hinzufügen“. Claude reads each. Until a photo
       is up, the phone keeps it and says so („Am Handy gesichert — wartet auf Netz“). If an upload is
@@ -581,6 +582,30 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       them when it is closed, and Mado can't tell that it is one. In a tab, Safari may delete them
       after 7 days of use without a visit to Mado; not so for Mado on the Home Screen.
     - „Verwerfen“ asks first, since it deletes the photo and what you entered.
+  - **„Bar“ books a receipt you paid in cash right from the phone.**
+    - „Wie bezahlt?“ stands at the top of the form: „Karte“ until you tap „Bar“. What the receipt itself
+      says is only a hint („Am Beleg steht „bar“ — bar bezahlt?“).
+    - „44,00 € bar buchen“ books what the form shows, with the photo, under the day and the title shown: on
+      the Kassa of the settings, or on „Barzahlung“ where none is set. A meal is Besprechungskosten, as by
+      card. The button is grey until Mado has read the photo, and while something is missing: the
+      Steuerkonto, „Mit wem?“ or a title of your own, the shop, in another currency the euros.
+    - One tap is one booking, and nothing is booked later by itself. Without network, or when it takes too
+      long to get there, it says so, keeps everything and waits for another tap.
+    - Mado asks first where something speaks against it: the receipt names a card, a debit of the
+      statement fits, the same amount of that day was photographed before, the receipt is of another year,
+      Bookamat has such a booking already (tap it: Mado records it with the photo and books nothing), or
+      what would hold a statement line too, like a bill from abroad or something for the
+      Anlagenverzeichnis. An answer counts for that entry only.
+    - „Unklar, ob gebucht“: no answer came. Don't book it again or by hand; „In Bookamat nachsehen“ tells.
+      If Bookamat doesn't have it, that is certain after two minutes, and the receipt is free again.
+    - If Bookamat refuses a receipt for something the phone can't change, book it there by hand under the
+      same date and amount, tap again and choose that booking.
+    - „Bar gebucht“ lists the last 60 days, and longer what has no photo in Bookamat yet („Foto
+      anhängen“). „Buchung vergessen“ frees a receipt whose booking you deleted in Bookamat.
+    - Tapped „Bar“ for a card payment? Its debit asks at its line: „… als bar bezahlt — dieselbe Zahlung?“,
+      up to a week later. Skip the line and change the account in Bookamat; or delete the booking there, tap
+      „Buchung vergessen“ and „Karte“, and the photo goes to its debit.
+    - Money you got back in cash is booked by hand in Bookamat.
   - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
     guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
     - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks
@@ -702,7 +727,8 @@ equal line of the days before may come back with a question about its own bookin
 „Überspringen“ the one before it: one of them may be the payment nobody booked. A booking is posted
 once: a claim per line, a journal written before the post, a lost answer looked up in Bookamat
 before anything is posted again (never a booking Mado saw there before the post, nor one recorded
-elsewhere since), the booking recorded on the line (`bookamat_bookings.bank_line_id`, unique).
+elsewhere since), the booking recorded on the line (`bookamat_bookings.bank_line_id`, unique). A receipt
+paid in cash is booked the same way (`post-booking.ts`), recorded by `cash_receipt_id`.
 A booked line stays as it was booked (MI050) until its booking is deleted in Bookamat
 and „Buchung vergessen…“ is chosen; while an attempt's outcome is open the line is held
 (MI051, „Offenen Versuch verwerfen“ once Bookamat has no booking of it). A booking Bookamat
