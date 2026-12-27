@@ -20,8 +20,10 @@ import { shaKey } from './receipt-match'
 import { photoNotTried } from './receipt-state'
 import { claimHolder, readHandFile, ReceiptError } from './receipts'
 import { bookingOf, cashListed, cashOfAll, cashStateOf, cashTitle, cashWith, type CashRow } from './cash-rows'
+import { sweepCash } from './cash-book'
 import type { CashState } from './receipt-data'
 import { UNCONFIRMED_MS } from './post-booking'
+import type { BookamatCredentials } from '@/lib/bookamat'
 import { ENTRY_TEXT } from './receipt-entry'
 import { generateTitle, suggestReceiptRules } from './rule-match'
 import { normName } from './rule-accounts'
@@ -165,10 +167,12 @@ function withCashRows(photos: readonly InboxPhoto[], rows: readonly CashRow[], n
 
 /** What GET /api/receipts answers. */
 export async function inboxForPage(
-  supabase: SupabaseClient, deps: InboxDeps, o: { switchFrom: string | null; reader: boolean; now?: () => number },
+  supabase: SupabaseClient, deps: InboxDeps, o: { switchFrom: string | null; reader: boolean; creds?: BookamatCredentials; now?: () => number },
 ): Promise<{ items: InboxPhoto[]; newest_booked_on: string | null; switch_from: string | null; reader: boolean }> {
   const now = (o.now ?? Date.now)()
+  // A row a request left behind gives its photo back before the inbox is listed
   let rows = await cashListed(supabase, now)
+  if (o.creds && await sweepCash(supabase, o.creds, rows, deps, now)) rows = await cashListed(supabase, now)
   const [photos, newest] = await Promise.all([listInboxPhotos(supabase, deps), newestBookedOn(supabase)])
   // Booked longer ago than is listed, and clearing its photo away had failed: never „noch nicht gebucht“.
   // Not cleared away here: „Buchung vergessen“ may just have put it back

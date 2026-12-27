@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import type { BankLinePending } from '@/types'
-import { attachLater, discardAttempt, forgetBooking, postBooking, settleAttempt, underClaim, type BookableRow, type LoadReceipt, type PreparedBooking, type RowText } from '../post-booking'
+import { adoptBooking, attachLater, discardAttempt, forgetBooking, postBooking, settleAttempt, underClaim, type BookableRow, type LoadReceipt, type PreparedBooking, type RowText } from '../post-booking'
 
 const CREDS = { username: 'synthetic', apiKey: 'not-a-key', country: 'at' }
 // Each text says which it is
@@ -86,6 +86,20 @@ test('not posted over an attempt still open, nor again under the claim of a post
     await assert.rejects(postBooking(claim, PREP, HOW), /settleAttempt/)
   })
   assert.deepEqual(sent, ['POST'])
+})
+
+test('one made by hand is recorded once an earlier attempt is settled: its number journaled first, nothing posted', async () => {
+  const { client, ops } = rows()
+  const made = { year: 2026, kind: 'expense' as const, booking_id: '7001', amount: -12, date: '2026-06-15', title: 'Testmiete' }
+  await underClaim(client, CREDS, ROW, {}, async claim => {
+    await assert.rejects(adoptBooking(claim, made), /settleAttempt/)
+    assert.equal(await settleAttempt(claim), null)
+    await adoptBooking(claim, made)
+    await assert.rejects(postBooking(claim, PREP, HOW), /settleAttempt/)
+  })
+  assert.deepEqual(sent, [])
+  const written = ops.filter(op => op.action !== 'select').map(op => (op.action === 'insert' ? 'recorded' : Object.entries(op.values as object).map(([k, v]) => `${k}: ${k === 'bookamat_pending' ? v?.booking_id ?? null : k === 'bookamat_claim' ? v && 'taken' : v}`).join(', ')))
+  assert.deepEqual(written, ['bookamat_claim: taken', 'bookamat_pending: 7001', 'recorded', 'status: booked, bookamat_pending: null, bookamat_claim: null', 'bookamat_claim: null'])
 })
 
 test('settling alone posts nothing: an attempt Bookamat never got is cleared, the claim released', async () => {

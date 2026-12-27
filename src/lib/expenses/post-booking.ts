@@ -50,7 +50,9 @@ export type RowText = {
   inProgress: string
   // The booking is recorded on something else
   recordedElsewhere: (bookingId: string) => string
-  // Booked and recorded, but the row not marked (`why`: the database's words)
+  // Booked, but recorded nowhere yet (`why`: the database's words)
+  notRecorded: (bookingId: string, why: string) => string
+  // Booked and recorded, but the row not marked
   notMarked: (bookingId: string, why: string) => string
   // A refusal Bookamat names the cause of, not corrected and posted again (`heal: false`)
   notHealed: (said: string, corrections: readonly string[]) => string
@@ -180,7 +182,7 @@ async function record(claim: Claim, pending: BankLinePending, bookingId: string)
   const { error: insertErr } = await supabase.from('bookamat_bookings').insert({
     [row.column]: row.id, year: pending.year, booking_id: bookingId, amount: pending.amount, kind: pending.kind, booked_on: pending.date,
   })
-  if (insertErr && insertErr.code !== '23505') throw new BookamatError('db_write', `In Bookamat gebucht (#${bookingId}), in Mado aber nicht vermerkt (${insertErr.message}) — erneut buchen vermerkt sie`)
+  if (insertErr && insertErr.code !== '23505') throw new BookamatError('db_write', row.text.notRecorded(bookingId, insertErr.message))
   if (insertErr) {
     // Recorded already: on this row it is done, on anything else it is not this row's booking
     const { data: same, error: sameErr } = await supabase.from('bookamat_bookings').select(row.column).eq('year', pending.year).eq('booking_id', bookingId)
@@ -259,6 +261,18 @@ export async function settleAttempt(claim: Claim): Promise<Booked | NotBooked | 
   }
   claim.free = true
   return null
+}
+
+/**
+ * A booking the owner says is this row's, made in Bookamat by hand: recorded as an attempt that had
+ * posted it would be. Nothing is posted; its Beleg is attachLater's.
+ */
+export async function adoptBooking(claim: Claim, of: Omit<BankLinePending, 'at' | 'before'> & { booking_id: string }): Promise<void> {
+  if (!claim.free) throw new Error('settleAttempt comes before adoptBooking')
+  claim.free = false
+  const journal: BankLinePending = { ...of, at: new Date().toISOString() }
+  if (!await saveJournal(claim, journal)) throw new BookamatError('in_progress', claim.row.text.inProgress, 409)
+  await record(claim, journal, of.booking_id)
 }
 
 // ─── The post ─────────────────────────────────────────────────────────────────
