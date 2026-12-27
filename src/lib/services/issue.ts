@@ -10,7 +10,7 @@ import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIss
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
-import { formatDocumentNumber, hasYearToken, nextCounter } from '@/lib/utils/numbering'
+import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType, IssueProblem, Settings } from '@/types'
 
@@ -218,7 +218,7 @@ export async function expectedNumbers(
   const out: string[] = []
   for (const date of dates) {
     const year = Number(date.slice(0, 4))
-    if (n.resetYearly && hasYearToken(n.format) && counterYear !== null && year < counterYear) {
+    if (closedYear(counterYear, n.resetYearly, n.format, year)) {
       throw numberingRefusal('MI002', `Numbering for ${counterYear} has already started`, String(counterYear))
     }
     let num = nextCounter(next, counterYear, n.resetYearly, n.format, year)
