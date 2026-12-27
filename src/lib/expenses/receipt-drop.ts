@@ -136,7 +136,7 @@ export async function dropReceipt(
 
   const key = shaKey(sha256)
   const holder = await claimHolder(supabase, key)
-  if (req.card && holder && holder.bank_line_id === req.lineId) {
+  if (req.card && holder?.bank_line_id && holder.bank_line_id === req.lineId) {
     const label = holder.label || 'einer anderen Zeile'
     return await finished() ? { status: 'attached', line_id: holder.bank_line_id, label, on: 'card' } : { status: 'open', reason: 'duplicate', line: label, read: null, suggestions: [] }
   }

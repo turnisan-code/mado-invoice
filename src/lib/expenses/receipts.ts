@@ -452,10 +452,10 @@ export async function attachGmailCandidate(
 // ─── D23: a Beleg uploaded by hand, read ─────────────────────────────────────
 
 // The line that holds a claim key, or null
-export async function claimHolder(supabase: SupabaseClient, key: string): Promise<{ bank_line_id: string; label: string } | null> {
+export async function claimHolder(supabase: SupabaseClient, key: string): Promise<{ bank_line_id: string | null; label: string } | null> {
   const { data, error } = await supabase.from('receipt_claims').select('key, bank_line_id, label').in('key', [key]).limit(1)
   if (error) throw new BookamatError('database', error.message)
-  const row = ((data ?? []) as { bank_line_id: string; label: string }[])[0]
+  const row = ((data ?? []) as { bank_line_id: string | null; label: string }[])[0]
   return row ? { bank_line_id: row.bank_line_id, label: row.label ?? '' } : null
 }
 
@@ -489,9 +489,11 @@ export async function claimHandReceipt(
   const step = (keys: string[]) => setLineReceipt(supabase, line, {
     keys, label, path: receipt.path, name: receipt.name, search: withoutChosen(line.receipt_search), gmail: null,
   })
-  let result = await step([shaKey(createHash('sha256').update(bytes).digest('hex'))])
+  const key = shaKey(createHash('sha256').update(bytes).digest('hex'))
+  let result = await step([key])
   if (result.status === 'held') {
-    if (sniffAttachmentType(bytes) !== 'pdf') throw new ReceiptError('claimed', RECEIPT_TEXT.claimed(result.label || 'einer anderen Zeile'), 409)
+    // A receipt paid in cash has it: only the claim says so
+    if (sniffAttachmentType(bytes) !== 'pdf') throw new ReceiptError('claimed', RECEIPT_TEXT.claimed(result.label || (await claimHolder(supabase, key))?.label || 'einer anderen Zeile'), 409)
     result = await step([])
   }
   if (result.status === 'not_found') throw new BookamatError('not_found', 'Kontozeile nicht gefunden', 404)

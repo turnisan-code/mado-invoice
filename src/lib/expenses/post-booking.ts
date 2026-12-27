@@ -82,8 +82,8 @@ export type LoadReceipt = (
 // it, and its Beleg as the loader takes it. The table keeps the claim, the journal and the status
 // as bookamat_claim, bookamat_pending and status.
 export type BookableRow = {
-  table: 'bank_lines'
-  column: 'bank_line_id'
+  table: 'bank_lines' | 'cash_receipts'
+  column: 'bank_line_id' | 'cash_receipt_id'
   id: string
   text: RowText
   receipt: Parameters<LoadReceipt>[0]
