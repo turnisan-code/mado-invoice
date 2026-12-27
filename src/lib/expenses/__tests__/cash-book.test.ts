@@ -461,12 +461,39 @@ describe('its debit after all', () => {
     w.mem.t.bank_lines[0].status = 'skipped'
     assert.deepEqual(await said(ids[1]), [9001, false, false, true])
   })
+  test('a booking not read with the statement’s: asked for by its number, only another day or deleted', async () => {
+    let w = world()
+    await w.book(w.photo()); w.age()
+    const id = w.debit(1, -44, '2026-12-22', CARD('20.12.'))
+    w.bookings[0].date = '2026-12-24'
+    assert.equal(await asked(w, id), 9001)
+    // A week after the receipt, without a card day: its day lies before what is read
+    w = world()
+    await w.book(w.photo()); w.age()
+    const late = w.debit(1, -44, '2026-12-27', 'Abbuchung Lastschrift|MUSTERWIRT WIEN')
+    assert.equal(await asked(w, late), 9001)
+    w.bookings[0].status = '3'
+    assert.equal(await asked(w, late), null)
+  })
   test('two debits beside one cash booking, in one „N buchen“: both ask', async () => {
     const w = world()
     await w.book(w.photo())
     const ids = [w.debit(1, -44, '2026-12-22', CARD('20.12.')), w.debit(2, -44, '2026-12-22', CARD('21.12.', 'ANDERSWO'))]
     const both = await bookLines(w.db.client, w.settings, ids.map(id => ({ id })), { dryRun: true })
     assert.deepEqual(both.map(r => r.status === 'dry_run' && (r.wouldDuplicate as { id: number } | null)?.id), [9001, 9001])
+  })
+  test('a debit of another amount: what Bookamat has by now, and paid in cash no more once a skipped line has it', async () => {
+    const w = world()
+    await w.book(w.photo())
+    const ids = [w.debit(1, -43, '2026-12-22', CARD('20.12.')), w.debit(2, -44.5, '2026-12-22', CARD('21.12.', 'ANDERSWO'))], b = w.bookings[0]
+    const said = async (id: string) => { const [r] = await bookLines(w.db.client, w.settings, [{ id }], { dryRun: true }), d = r.status === 'dry_run' ? r.wouldDuplicate as { id: number; total: number; cash?: true; skipped?: true } | null : null; return d && [d.id, d.total, !!d.cash, !!d.skipped] }
+    assert.deepEqual([await said(ids[0]), await said(ids[1])], [[9001, 44, true, false], [9001, 44, true, false]])
+    for (const a of b.amounts) a.bankaccount = { id: 41, name: 'Geschäftskonto - Easybank' }
+    // Its amount is still to be put right
+    assert.deepEqual(await said(ids[0]), [9001, 44, true, false])
+    b.amounts[0].amount = (Number(b.amounts[0].amount) - 1).toFixed(2)
+    w.mem.t.bank_lines[0].status = 'skipped'
+    assert.deepEqual(await said(ids[1]), [9001, 43, false, true])
   })
   test('its booking deleted in Bookamat: the line asks about none, „Buchung vergessen“ tapped or not', async () => {
     const w = world()

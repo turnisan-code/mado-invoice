@@ -23,7 +23,7 @@ import { transactionOfCells } from './csv-parser'
 import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { cashHit, cashSide } from './cash-match'
 import { bookingOf, cashPaidIn, cashStateOf, cashTitle, entryOfCash, type CashRow } from './cash-rows'
-import { CLAIM_TTL_MS } from './post-booking'
+import { bookingGone, CLAIM_TTL_MS } from './post-booking'
 import { ownTransfer } from './own-transfer'
 import { cardSettlement } from './card-settlement'
 import { isNonBookable } from './classifier'
@@ -303,12 +303,14 @@ const dayAfter = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:0
 // without a card day (the window looks five days back), or the day before one
 const CASH_DAYS = 3
 
+const sideOfRow = (c: CashRow) => cashSide({ ...c, entry: entryOfCash(c), read: c.read?.read ?? null, photo: c.read?.photo ?? null })
+
 // A debit beside the receipts the owner paid in cash and booked from the phone: „Bar“ may have been the
 // wrong tap. Only asked, also of the booking the check found by itself; not once the owner said „not
 // this one“ (`ack`). One being booked, or whose booking nobody can tell yet, lets no debit it may be
 // through: this check may have missed it by a moment. `bank`: the line's own account; a booking the owner
 // moved there in Bookamat, as the question says, is paid in cash no more and asked about like any other
-function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>, bank: string | null | undefined): MatchedTransaction {
+function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>, bank: string | null | undefined, bookings: readonly BookingLite[], theirs: ReadonlySet<number>): MatchedTransaction {
   const idOf = (c: CashRow) => Number(bookingOf(c)?.booking_id) || 0
   const found = row.duplicate_of
   const moved = !!bank && normTitle(found?.bank) === normTitle(bank)
@@ -316,12 +318,16 @@ function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonl
   const tx = row.transaction
   if (!cash.length || ownTransfer(tx) || cardSettlement(tx) || isNonBookable(tx)) return row
   const hits = cash.filter(c => (idOf(c) || ['running', 'unclear'].includes(cashStateOf(c, Date.now()))) && !ack.includes(idOf(c))
-    && cashHit(cashSide({ ...c, entry: entryOfCash(c), read: c.read?.read ?? null, photo: c.read?.photo ?? null }), tx))
+    && cashHit(sideOfRow(c), tx))
     .sort((a, b) => (a.paid_on < b.paid_on ? 1 : -1))
   const open = hits.find(c => !idOf(c))
   if (open) return { ...row, duplicate_check_failed: `Barbeleg vom ${deDate(open.paid_on)} über ${eur(Number(open.total))} unklar: unter „Belege“ nachsehen` }
   const [c] = hits
-  return c ? { ...row, duplicate_of: { id: idOf(c), title: cashTitle(c), date: c.paid_on, total: Number(c.total), certain: false, cash: true } } : row
+  if (!c) return row
+  // As Bookamat has it by now. On the line's account, and its amount right or a skipped line's: nothing is left to change there
+  const b = bookings.find(x => x.id === idOf(c)), total = b?.total ?? Number(c.total)
+  const skipped = theirs.has(idOf(c)), done = !!b && !!bank && normTitle(b.bank) === normTitle(bank) && (skipped || Math.abs(total - Math.abs(tx.amount)) < 0.005)
+  return { ...row, duplicate_of: { id: idOf(c), title: b?.title ?? cashTitle(c), date: b?.date ?? c.paid_on, total, certain: false, ...(done ? (skipped ? { skipped: true as const } : {}) : { cash: true as const }) } }
 }
 
 // The duplicate check of `lines` (open, with their rows built): over these and every other open or
@@ -378,12 +384,16 @@ export async function checkDuplicates(
     const [bookings, paid, recorded] = await Promise.all([
       readBookingsInWindow(creds, w, deadline), cashPaidIn(supabase, dayBefore(w0.from, CASH_DAYS), w0.until), readRecorded(supabase, yearsOf(w)),
     ])
-    // None whose booking the owner deleted in Bookamat: its day was read, and it isn't there. One of the last
-    // minutes may have been booked after that
-    const cash = paid.filter(c => {
-      const b = bookingOf(c), on = b?.booked_on ?? c.paid_on
-      return !b || bookings.some(x => x.id === Number(b.booking_id)) || on < w.from || on > w.until || Date.parse(c.created_at) > Date.now() - CLAIM_TTL_MS
-    })
+    // None whose booking the owner deleted in Bookamat. One that wasn't read may only have another day by now:
+    // Bookamat is asked for its number, where a debit may be it. No answer: it counts as there. One of the
+    // last minutes may have been booked after that
+    const mayBe = (c: CashRow) => given.some(g => g.built.kind === 'expense' && cashHit(sideOfRow(c), (g.built.row as MatchedTransaction).transaction))
+    const gone = await Promise.all(paid.map(async c => {
+      const b = bookingOf(c)
+      if (!b || bookings.some(x => x.id === Number(b.booking_id)) || Date.parse(c.created_at) > Date.now() - CLAIM_TTL_MS || !mayBe(c)) return false
+      return bookingGone(creds, b, deadline).catch(() => false)
+    }))
+    const cash = paid.filter((_, k) => !gone[k])
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
     const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
     const checked = annotateDuplicates(analysed, index)
@@ -414,7 +424,7 @@ export async function checkDuplicates(
       const m = ofDocument[k]
       rows.set(a.line.id, found && (skippedOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
-      if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank))
+      if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank, bookings, theirs))
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
       if (acked.length) acknowledged.set(a.line.id, acked)
     })
