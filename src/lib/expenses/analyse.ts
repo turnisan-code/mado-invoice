@@ -24,7 +24,7 @@ import {
 import { cardSettlement, cardSettlementExpenseRow } from './card-settlement'
 import {
   generateTitle, matchRules, otherRuleBookedNote, otherRuleBooking, ownRuleOverride, pickRule, receiptRuleIds, ruleChoiceStatus,
-  ruleOutcome, ruleRowStatus, tiedRuleBookings,
+  ruleOutcome, ruleRowStatus, tiedRuleBookings, titleForMonth,
 } from './rule-match'
 import { amazonRefundOf, authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
@@ -485,9 +485,14 @@ function paymentRows(l: AnalysedLine) {
   const bookedDate = bookingDateOf(tx, l.override ?? undefined, l.kind)
   if (l.kind === 'income') return { ...bankRows(tx, { kind: 'income', bookedDate }), titles: [] as string[], bookedDate }
   const row = l.row
-  const title = l.override?.title || (row.vendor || row.title === 'Privatentnahme' ? row.title : null)
-  const titles = row.vendor ? [] : (row.rule_choices ?? []).map(r => generateTitle(r, tx.date))
-  return { ...bankRows(tx, { kind: 'expense', bookedDate, title, titles }), titles, bookedDate }
+  // A Buchungsregel's title names the month it is booked in (titleForMonth). Bookings from before that
+  // name the posting's: known as well
+  const inMonth = (t: string) => titleForMonth(t, tx.date, bookedDate)
+  const own = row.vendor || row.title === 'Privatentnahme' ? row.title : null
+  const title = l.override?.title || (own && inMonth(own))
+  const titles = row.vendor ? [] : (row.rule_choices ?? []).flatMap(r => { const t = generateTitle(r, tx.date); return [...new Set([inMonth(t), t])] })
+  const before = own && !l.override?.title && title !== own ? [own] : []
+  return { ...bankRows(tx, { kind: 'expense', bookedDate, title, titles: [...titles, ...before] }), titles, bookedDate }
 }
 
 const asInfo = (m: DuplicateMatch): DuplicateInfo => ({ id: m.id, title: m.title, date: m.date, total: m.total, certain: m.certain, ...(m.bank ? { bank: m.bank } : {}), ...(m.viaTip ? { viaTip: m.viaTip } : {}), ...(m.elsewhere ? { elsewhere: m.elsewhere } : {}) })

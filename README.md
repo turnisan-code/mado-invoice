@@ -761,6 +761,12 @@ is blocked before it is sent.
   it. Any other account Bookamat asks one of is still
   healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
   change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
+- **The month in a title is the month it is booked in:** a rule's title, Claude's and a
+  Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a
+  card payment of 30.12. posted on 04.01., a bill set to 31.12.), „Januar 2027“ becomes „Dezember
+  2026“. A title you typed stays. A booking of it made with the posting's month is still found. The row
+  shows the bank's day; booked in another month, it says „Buchungsdatum 31.12.2026“ in grey, ready or
+  booked, the Ergebnis card lists it by that day, and Claude's list and batches have it as `books_on`.
 - **A Beleg that does not load is tried again, and its error said (D24):** Mado's copy of a Beleg
   (the booking, „Beleg anhängen“, Claude's batches, „Beleg lesen“, „Belege ablegen“) is loaded
   once more half a second after the storage failed it, never more often, and never in the time a

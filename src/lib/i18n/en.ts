@@ -2189,6 +2189,7 @@ export const en = {
       reviewAiUnsure: 'Check Claude’s accounts — unsure: {parts}',
       reviewPhoto: 'Several VAT rates or a tip — “Book like this”',
       photoWaits: 'A photo waits under “Receipts”',
+      bookingDate: 'Booking date {date}',
       reviewPhotoOwn: 'Check the photo, then tick',
       reviewReceipt: 'Check the receipt, then tick',
       reviewRule: 'Check the rule’s note, then tick',

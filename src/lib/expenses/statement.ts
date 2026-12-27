@@ -95,7 +95,7 @@ export type LineView = {
   // A receipt from Gmail the row dropped (the rule picked did not send it): never attached (PR 9b)
   receiptDropped: boolean
   row: MatchedTransaction | MatchedIncomeTransaction
-  booking: { year: number; booking_id: string; pdf_attached_at: string | null } | null
+  booking: { year: number; booking_id: string; booked_on?: string | null; pdf_attached_at: string | null } | null
   // PR 9c: Claude's last answer for a line no Buchungsregel and no fixed rule books — its kind,
   // model, when it was asked, why it failed, and whether the line has outgrown it („KI-Vorschlag
   // veraltet“) — or null (never asked, or a row the answer is not for). The row carries what it
@@ -134,13 +134,13 @@ export async function analyseStored(
   const paid = new Set<string>()
   for (let i = 0; i < ids.length; i += CHUNK) {
     const [b, p] = await Promise.all([
-      supabase.from('bookamat_bookings').select('bank_line_id, year, booking_id, pdf_attached_at').in('bank_line_id', ids.slice(i, i + CHUNK)),
+      supabase.from('bookamat_bookings').select('bank_line_id, year, booking_id, booked_on, pdf_attached_at').in('bank_line_id', ids.slice(i, i + CHUNK)),
       supabase.from('payments').select('import_ref').in('import_ref', keys.slice(i, i + CHUNK)),
     ])
     if (b.error) throw new BookamatError('database', b.error.message)
     if (p.error) throw new BookamatError('database', p.error.message)
-    for (const r of (b.data ?? []) as { bank_line_id: string; year: number; booking_id: string; pdf_attached_at: string | null }[]) {
-      bookingOf.set(r.bank_line_id, { year: r.year, booking_id: String(r.booking_id), pdf_attached_at: r.pdf_attached_at })
+    for (const r of (b.data ?? []) as { bank_line_id: string; year: number; booking_id: string; booked_on: string | null; pdf_attached_at: string | null }[]) {
+      bookingOf.set(r.bank_line_id, { year: r.year, booking_id: String(r.booking_id), booked_on: r.booked_on, pdf_attached_at: r.pdf_attached_at })
     }
     for (const r of (p.data ?? []) as { import_ref: string }[]) paid.add(r.import_ref)
   }

@@ -103,12 +103,12 @@ const RENT: World = {
   payload: { ...DEBIT, amounts: [{ ...AMOUNT, amount: '700.00', costaccount: 12 }], description: 'Abbuchung Dauerauftrag|Testvermieter Max|Miete Juni', title: 'Studio 4.1 06/2026' },
 }
 // Booked by a Buchungsregel: its Beleg is attached after the post. Paid in December, so booked in
-// the old year, though the bank posted it in January
+// the old year, as December's, though the bank posted it in January
 const SOFTWARE: World = {
-  text: 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo', amount: -49.9, days: ['2026-01-05', '2025-12-31'], line: BELEG, shown: 'c1ac4973',
-  receipt: WITH_BELEG, file: 'Software_Abo_01_2026_2025-12-31.pdf',
-  journal: { amount: -49.9, date: '2025-12-31', kind: 'expense', title: 'Software Abo 01/2026', year: 2025 },
-  payload: { ...DEBIT, amounts: [{ ...AMOUNT, amount: '49.90', costaccount: 11 }], date: '2025-12-31', description: 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo', title: 'Software Abo 01/2026' },
+  text: 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo', amount: -49.9, days: ['2026-01-05', '2025-12-31'], line: BELEG, shown: '542c5108',
+  receipt: WITH_BELEG, file: 'Software_Abo_12_2025_2025-12-31.pdf',
+  journal: { amount: -49.9, date: '2025-12-31', kind: 'expense', title: 'Software Abo 12/2025', year: 2025 },
+  payload: { ...DEBIT, amounts: [{ ...AMOUNT, amount: '49.90', costaccount: 11 }], date: '2025-12-31', description: 'Abbuchung Lastschrift|MUSTER SOFTWARE Abo', title: 'Software Abo 12/2025' },
 }
 // Booked by what the owner set, in the old year too, on a day of their own: it needs its Beleg,
 // loaded before the post

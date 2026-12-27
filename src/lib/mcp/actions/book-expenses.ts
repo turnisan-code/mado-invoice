@@ -131,14 +131,15 @@ export function batchNotices(lines: readonly CardLine[]): Worded[] {
 }
 
 // What Claude gets of a batch in prepare's answer (ActionPreparation.answer; 9d spec §3): per line
-// its id, bank date, payee, amount, the accounts it is booked on by name (each pair once, at most
-// ANSWER_ACCOUNTS, the rest counted) and its Beleg — far under MAX_RESULT_CHARS for 25 lines
-// however long their texts and split lines. The approval card keeps the whole booking.
+// its id, bank date, Buchungsdatum if that is another day, payee, amount, the accounts it is booked on
+// by name (each pair once, at most ANSWER_ACCOUNTS, the rest counted) and its Beleg — far under
+// MAX_RESULT_CHARS for 25 lines however long their texts and split lines. The approval card keeps the
+// whole booking.
 export const ANSWER_ACCOUNTS = 3
 
 export type AnswerAccount = { cost: string; tax: string | null; rate: string }
 export type AnswerLine = {
-  id: string; date: string; payee: string; amount: number
+  id: string; date: string; books_on?: string; payee: string; amount: number
   accounts: AnswerAccount[]; more_accounts?: number; beleg: CardLine['beleg']['state']
 }
 
@@ -156,7 +157,7 @@ export function answerLine(l: CardLine): AnswerLine {
   }
   const accounts = [...pairs.values()]
   return {
-    id: l.id, date: l.date, payee: clip(cutIbans(l.payee ?? '')), amount: l.amount,
+    id: l.id, date: l.date, ...(l.bookingDate !== l.date ? { books_on: l.bookingDate } : {}), payee: clip(cutIbans(l.payee ?? '')), amount: l.amount,
     accounts: accounts.slice(0, ANSWER_ACCOUNTS),
     ...(accounts.length > ANSWER_ACCOUNTS ? { more_accounts: accounts.length - ANSWER_ACCOUNTS } : {}),
     beleg: l.beleg.state,

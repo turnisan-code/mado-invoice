@@ -154,6 +154,24 @@ export function generateTitle(rule: Pick<Vendor, 'name' | 'title_template'>, dat
     .replace('{month_short}', `${d[2]}/${d[1]}`)
 }
 
+// A day's month as titles name it: „Juli 2026“, „07/2026“, and Austria's „Jänner 2027“ (read only)
+const monthNames = (day: string): string[] => {
+  const [year, month] = [day.slice(0, 4), day.slice(5, 7)]
+  return [`${MONTHS[Number(month) - 1]} ${year}`, `${month}/${year}`, ...(month === '01' ? [`Jänner ${year}`] : [])]
+}
+
+/**
+ * A title made for the month of one day (`from`), for another's (`to`): the month where it names it. What
+ * a line books names the month of its Buchungsdatum — a card payment of 30.12. posted on 04.01. says
+ * „Dezember“, and so does a bill set to 31.12. A day that is none leaves the title as it is.
+ */
+export function titleForMonth(title: string, from: string, to: string): string {
+  const day = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/
+  if (!day.test(from) || !day.test(to) || from.slice(0, 7) === to.slice(0, 7)) return title
+  const [long, short] = monthNames(to)
+  return monthNames(from).reduce((t, name) => t.replace(new RegExp(`(?<!\\d)${name}(?!\\d)`), name.includes('/') ? short : long), title)
+}
+
 // ─── Texts ──────────────────────────────────────────────────────────────────────────
 
 const quoted = (rules: readonly Pick<Vendor, 'name'>[], sep = ', ') => rules.map(r => `„${r.name}“`).join(sep)

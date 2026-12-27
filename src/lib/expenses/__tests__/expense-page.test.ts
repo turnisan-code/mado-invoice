@@ -349,8 +349,8 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.doesNotMatch(card, /RESULT_TEXT|resultReceipt/)
   })
 
-  test('book() keeps date, amount and title per line', () => {
-    assert.match(book, /\[p\.v\.line\.id, \{ date: p\.v\.line\.booked_on, amount: Number\(p\.v\.line\.amount\), title:/)
+  test('book() keeps the bank’s date, the Buchungsdatum, amount and title per line', () => {
+    assert.match(book, /\[p\.v\.line\.id, \{ date: p\.v\.line\.booked_on, booked: p\.payload\.date, amount: Number\(p\.v\.line\.amount\), title:/)
   })
 
   test('a new booking hides the last card; its rows keep their place until the new results are there', () => {
@@ -408,7 +408,7 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
 
   test('an amount in the card is never broken', () => {
     // the bookings' fold: „-€ 1.234,56“ in one piece (a line may break after the minus sign)
-    assert.match(card, /\{l \? <>\{day\(l\.date\)\} · \{l\.title\} · <span className="whitespace-nowrap">\{money\(l\.amount\)\}<\/span><\/> : r\.title\}/)
+    assert.match(card, /\{l \? <>\{day\(l\.booked\)\} · \{l\.title\} · <span className="whitespace-nowrap">\{money\(l\.amount\)\}<\/span><\/> : r\.title\}/)
     // a line's amount: a span of its own that never shrinks
     assert.match(card, /<span className="shrink-0 tabular-nums font-medium"><span className="sr-only"> · <\/span>\{money\(l\.amount\)\}<\/span>/)
     // and no other amount in the card

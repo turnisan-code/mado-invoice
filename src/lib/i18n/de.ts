@@ -2189,6 +2189,7 @@ export const de = {
       reviewAiUnsure: 'Claudes Konten prüfen — unsicher: {parts}',
       reviewPhoto: 'Mehrere Steuersätze oder Trinkgeld — „So buchen“',
       photoWaits: 'Foto wartet unter „Belege“',
+      bookingDate: 'Buchungsdatum {date}',
       reviewPhotoOwn: 'Foto prüfen, dann ankreuzen',
       reviewReceipt: 'Beleg prüfen, dann ankreuzen',
       reviewRule: 'Hinweis der Regel prüfen, dann ankreuzen',

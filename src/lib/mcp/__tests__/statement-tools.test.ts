@@ -550,6 +550,8 @@ describe('9d: prepare_expense_booking prepares once and answers a compact previe
     assert.equal(row.more_accounts, 9)
     assert.equal(row.beleg, 'owner_none')
     assert.equal(answerLine({ ...card, amounts: [amount(99)] }).accounts[0].cost, '#99')
+    // The day it is booked on, where that isn't the bank's (a card payment of 30.12. posted in January)
+    assert.deepEqual([row.date, 'books_on' in row, answerLine({ ...card, date: '2027-01-04', bookingDate: '2026-12-30' }).books_on], ['2026-06-15', false, '2026-12-30'])
     // A row however long its texts and its split: 25 of them stay far under the cap
     assert.ok(JSON.stringify(row).length * 25 < MAX_RESULT_CHARS / 3, `${JSON.stringify(row).length} characters a row`)
   })

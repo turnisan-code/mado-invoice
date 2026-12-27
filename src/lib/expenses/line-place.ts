@@ -107,7 +107,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'photoWaits' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'photoWaits' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -131,7 +131,8 @@ export const GROUP_ORDER: readonly Group[] = ['needs', 'ready', 'done']
 export type ChipTone = LinePillTone | 'done' | 'doneBooked'
 type LinePillTone = Shown['pill']
 export type Chip = { text: Text; tone: ChipTone; title?: Text }
-export type HintPart = { text: Text; tone: 'warn' | 'error' }
+// 'info': nothing to do
+export type HintPart = { text: Text; tone: 'warn' | 'error' | 'info' }
 
 export type Place = {
   id: string
@@ -172,7 +173,7 @@ export type PlaceCtx = {
 // What ExpenseLines reports for the tab badge
 export type LineCounts = { needs: number; ready: number; done: number; booked: number }
 // A booked or failed line as the Ergebnis card lists it (book() keeps one per line)
-export type ResultLabel = { date: string; amount: number; title: string }
+export type ResultLabel = { date: string; booked: string; amount: number; title: string }
 
 const PILL_KEY: Record<Shown['pill'], Key> = {
   ready: 'expenses.pill.ready', receipt: 'expenses.pill.receipt', choice: 'expenses.pill.choice', review: 'expenses.pill.review',
@@ -269,11 +270,15 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   }
   const pillChip: Chip = { text: { key: PILL_KEY[pill] }, tone: pill }
   const bookedAs: Text = v.booking ? { key: 'expenses.pill.bookedAs', params: { id: v.booking.booking_id } } : { key: 'expenses.pill.booked' }
+  // The row shows the bank's day: what is booked in another month than that says so (a card payment of 30.12.
+  // posted on 04.01., a bill set to 31.12.)
+  const bookedOn = (day: string | null | undefined): HintPart[] => (day && day.slice(0, 7) !== String(line.booked_on).slice(0, 7)
+    ? [{ text: { key: 'expenses.hint.bookingDate', params: { date: ctx.day(day) } }, tone: 'info' }] : [])
   const dupTitle = (d: DuplicateInfo): Text => foundText(d.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', d, ctx.day)
 
   // 1–3
   if (attachLaterDue(v)) return at('needs', 'attachLater', { text: bookedAs, tone: 'booked' }, [warn('expenses.hint.attachLater')])
-  if (line.status === 'booked') return at('done', 'booked', { text: bookedAs, tone: 'doneBooked' })
+  if (line.status === 'booked') return at('done', 'booked', { text: bookedAs, tone: 'doneBooked' }, bookedOn(v.booking?.booked_on))
   if (line.status === 'skipped') return at('done', 'skipped', { text: { key: 'expenses.pill.skipped' }, tone: 'done' })
   // 4
   if (p.pendingLine) return at('needs', 'pending', pillChip, withProblem(p, [warn('expenses.hint.pending')], 'pending'))
@@ -306,7 +311,7 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
     return at('needs', 'choice', pillChip, withProblem(p, [warn('expenses.hint.choice', { count })], 'choice'))
   }
   // 14–15
-  if (pill === 'ready' && p.bookable) return at('ready', 'ready', pillChip)
+  if (pill === 'ready' && p.bookable) return at('ready', 'ready', pillChip, bookedOn(p.payload.date))
   if (pill === 'ready') {
     const first = blockingProblems(p.problems)[0]
     return at('needs', 'blocking', pillChip, first ? [{ text: shortProblem(first, v.kind, p.year), tone: 'error' }]

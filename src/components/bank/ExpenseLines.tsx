@@ -703,7 +703,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const now = chosen
     if (!now.length) return
     // What the results name, as it is now: the lines leave the list once booked
-    const labels = Object.fromEntries(now.map(p => [p.v.line.id, { date: p.v.line.booked_on, amount: Number(p.v.line.amount), title: p.payload.title || p.row.transaction.counterparty || '—' }]))
+    const labels = Object.fromEntries(now.map(p => [p.v.line.id, { date: p.v.line.booked_on, booked: p.payload.date, amount: Number(p.v.line.amount), title: p.payload.title || p.row.transaction.counterparty || '—' }]))
     setBusy(true)
     setBooking(true)
     // The last card goes; its lines keep their place until the new results are there
