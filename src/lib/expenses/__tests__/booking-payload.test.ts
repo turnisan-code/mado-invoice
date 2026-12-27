@@ -267,7 +267,8 @@ describe('D24: the Lieferdatum goes with the first post of a reverse charge', ()
     }
     walk(src)
     const callers = files.filter(f => /buildExpenseBookingPayload\(/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f)).sort()
-    assert.deepEqual(callers, ['lib/expenses/book.ts', 'lib/expenses/booking-payload.ts', 'lib/expenses/line-state.ts'])
+    assert.deepEqual(callers, ['lib/expenses/book.ts', 'lib/expenses/booking-payload.ts',
+      'lib/expenses/cash-booking.ts', 'lib/expenses/line-state.ts'])
     for (const f of ['lib/expenses/book.ts', 'lib/expenses/line-state.ts']) {
       assert.match(readFileSync(join(src, f), 'utf8'), /const ctx = \{ \.\.\.payloadContext\((yearLists|lists)\), csvBankId: [^}]+\}(?:\n[^\n]*){1,2}?buildExpenseBookingPayload\([^)]*, ctx\)/, f)
     }
