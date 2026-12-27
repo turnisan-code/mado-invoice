@@ -228,7 +228,7 @@ describe('the figures', () => {
     assert.deepEqual([formView(s, d.item(path), false, TODAY + 5000).canConfirm, formView(s, d.item(path), false, TODAY + 5000).problems], [false, ['rate']])
     const saved = await send({ path, entry: { ...toEntry(s, true), confirmed: false }, base_at: null })
     const end = await w.book({ path, at: saved.body.at! })
-    assert.deepEqual([end.status === 'not' && end.code, w.bookings.length], ['incomplete', 0])
+    assert.deepEqual([end.status === 'not' && end.code, w.bookings.length], ['cash_incomplete', 0])
   })
   test('a meal with a title of its own and no guest: booked under that title', async () => {
     const w = world(), d = phone(w), { path } = fresh(w)

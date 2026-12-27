@@ -9,8 +9,8 @@ export interface CashRequest { path: string; at: string; anyway: string[]; is?: 
 
 export type CashAsk = { key: string } & (
   | { kind: 'year'; year: number }
-  // What speaks against it at a statement line too (from abroad, a car cost, something for the
-  // Anlagenverzeichnis), or what Bookamat takes only otherwise
+  // What speaks against it at a statement line too (a photo not read, something for the Anlagenverzeichnis;
+  // from abroad only if a rate was entered), or what Bookamat takes only otherwise
   | { kind: 'notes'; texts: string[] }
   | { kind: 'card_words' }
   | { kind: 'card_debit'; lines: { id: string; label: string }[] }

@@ -592,20 +592,22 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - One tap is one booking, and nothing is booked later by itself. Without network, or when it takes too
       long to get there, it says so, keeps everything and waits for another tap.
     - Mado asks first where something speaks against it: the receipt names a card, a debit of the
-      statement fits, the same amount of that day was photographed before, the receipt is of another year,
-      Bookamat has such a booking already (tap it: Mado records it with the photo and books nothing), or
-      what would hold a statement line too, like a bill from abroad or something for the
-      Anlagenverzeichnis. An answer counts for that entry only.
+      statement fits, another receipt of that day with the same total or bill is booked as cash or may be,
+      the receipt is of another year, Bookamat has such a booking already (tap it: Mado records it with the
+      photo and books nothing), or what would hold a statement line too, like a photo it couldn't read or
+      something for the Anlagenverzeichnis. An answer counts for that entry only. A bill from abroad is
+      booked without Vorsteuer, and asked about only if you enter a rate.
     - „Unklar, ob gebucht“: no answer came. Don't book it again or by hand; „In Bookamat nachsehen“ tells.
       If Bookamat doesn't have it, that is certain after two minutes, and the receipt is free again.
     - If Bookamat refuses a receipt for something the phone can't change, book it there by hand under the
       same date and amount, tap again and choose that booking.
-    - „Bar gebucht“ lists the last 60 days, and longer what has no photo in Bookamat yet („Foto
-      anhängen“). „Buchung vergessen“ frees a receipt whose booking you deleted in Bookamat.
+    - „Bar gebucht“ lists the last 60 days; what has no photo in Bookamat yet stays under „Zu prüfen“
+      („Foto anhängen“). „Buchung vergessen“ frees a receipt whose booking you deleted in Bookamat.
     - Tapped „Bar“ for a card payment? Its debit asks at its line: „… als bar bezahlt — dieselbe Zahlung?“,
       up to a week later. Skip the line and change the account in Bookamat; or delete the booking there, tap
-      „Buchung vergessen“ and „Karte“, and the photo goes to its debit.
-    - Money you got back in cash is booked by hand in Bookamat.
+      „Buchung vergessen“, „Karte“ and „Passt“, and the photo goes to its debit.
+    - Money you got back in cash, and a receipt from before the switch-over date, you book by hand in
+      Bookamat.
   - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
     guest are the line's as soon as the photo is on it; Claude isn't asked for a Steuerkonto then.
     - The line is ticked only when the debit is, to the cent, what you confirmed and nothing speaks

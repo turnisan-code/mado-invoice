@@ -37,7 +37,7 @@ type Booking = { id: number; title: string; date: string; amounts: { group: stri
 /** The request a step belongs to. */
 export const who = new AsyncLocalStorage<string>()
 
-export function world(o: { years?: number[]; settings?: Partial<LineSettings>; noTable?: boolean } = {}) {
+export function world(o: { years?: number[]; settings?: Partial<LineSettings>; noTable?: string } = {}) {
   const mem = memory({ noCash: o.noTable })
   mem.t.settings.push({ ...SETTINGS, ...o.settings } as never)
   const files = new Map<string, { bytes: Uint8Array; added: string }>()

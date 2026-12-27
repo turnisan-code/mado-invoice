@@ -336,7 +336,7 @@ describe('the other questions and ends', () => {
     console.log('    said:', reads(end))
   })
   test('before the owner has run the SQL: said, nothing booked, the list as before', async () => {
-    const w = world({ noTable: true }), d = phone(w), { path } = fresh(w)
+    const w = world({ noTable: 'PGRST205' }), d = phone(w), { path } = fresh(w)
     await d.list()
     const end = await d.tap(path, d.form(path, anna))
     await d.list()

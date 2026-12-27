@@ -67,7 +67,7 @@ const TEXT = {
   noTime: 'Zu wenig Zeit — bitte nochmals',
   onLine: (label: string) => `Das Foto hängt schon an ${label}`,
   notSwitched: 'Zuerst unter Buchungsregeln das Umstellungsdatum setzen',
-  beforeSwitch: (from: string) => `Vor dem ${deDate(from)} bucht Mado nicht`,
+  beforeSwitch: (from: string) => `Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
   future: 'Das Datum liegt in der Zukunft',
   noKassa: (name: string, year: number | string) => `Kein Konto „${name}“ in Bookamat ${year} — in den Einstellungen die Kassa wählen`,
   isGone: 'Diese Buchung steht nicht mehr in Bookamat — nochmals tippen',
@@ -78,7 +78,7 @@ const bookableOf = (r: Pick<CashRow, 'id'>): BookableRow =>
   ({ table: 'cash_receipts', column: 'cash_receipt_id', id: r.id, text: CASH_TEXT, receipt: { id: r.id, receipt_path: cashPhoto(r.id), receipt_name: null } })
 // Nothing was booked, and why
 class CashRefusal extends Error {
-  constructor(readonly code: 'incomplete' | 'not_switched' | 'before_switch' | 'future' | 'no_table' | 'on_line' | 'cash_busy' | 'cash_no_time' | 'no_kassa' | 'problems' | 'is_gone', message: string) {
+  constructor(readonly code: 'cash_incomplete' | 'not_switched' | 'before_switch' | 'future' | 'no_table' | 'on_line' | 'cash_busy' | 'cash_no_time' | 'no_kassa' | 'problems' | 'is_gone', message: string) {
     super(message)
     this.name = 'CashRefusal'
     Object.setPrototypeOf(this, CashRefusal.prototype)
@@ -111,7 +111,7 @@ async function rowById(supabase: SupabaseClient, id: string): Promise<CashRow | 
 function bookable(data: ReceiptData | null, at: string, settings: LineSettings, now: number): ReceiptEntry & { date: string } {
   const e = data?.entry
   if (!e || e.at !== at) throw new EntryChanged(e ?? null)
-  if (!e.cash || !e.confirmed || !e.amounts_seen || !e.date || entryProblems(e).length) throw refuse('incomplete', ENTRY_TEXT.incomplete)
+  if (!e.cash || !e.confirmed || !e.amounts_seen || !e.date || entryProblems(e).length) throw refuse('cash_incomplete', ENTRY_TEXT.incomplete)
   if (!settings.expenses_from) throw refuse('not_switched', TEXT.notSwitched)
   if (e.date < settings.expenses_from) throw refuse('before_switch', TEXT.beforeSwitch(settings.expenses_from))
   if (e.date > viennaDate(new Date(now))) throw refuse('future', TEXT.future)
@@ -303,7 +303,8 @@ const WORDED = new Set(['auth', 'year_missing', 'timeout', 'network', 'bookamat'
 const not = (code: string, error: string, detail?: Record<string, unknown>): Not =>
   ({ status: 'not', code: WORDED.has(code) ? code : `cash_${code.replace(/^cash_/, '')}`, error: code === 'unknown_outcome' ? TEXT.ambiguous : error, ...(detail ? { detail } : {}) })
 function refusal(err: unknown): Not {
-  if (err instanceof BookamatError) return not(err.code, err.message, err.detail)
+  // Bookamat's own fault, answered with a page or a line of English (`body`): it is down, and refused nothing
+  if (err instanceof BookamatError) return not(err.code === 'bookamat' && err.status >= 500 && err.body !== undefined ? 'network' : err.code, err.message, err.detail)
   if (err instanceof EntryChanged) return { status: 'not', code: err.code, error: err.message, detail: { current: err.current } }
   if (err instanceof ReceiptError || err instanceof CashRefusal) return { status: 'not', code: err.code, error: err.message }
   console.error('[cash]', err)

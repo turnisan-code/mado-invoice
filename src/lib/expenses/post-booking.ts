@@ -187,7 +187,7 @@ async function record(claim: Claim, pending: BankLinePending, bookingId: string)
   if (insertErr) {
     // Recorded already: on this row it is done, on anything else it is not this row's booking
     const { data: same, error: sameErr } = await supabase.from('bookamat_bookings').select(row.column).eq('year', pending.year).eq('booking_id', bookingId)
-    if (sameErr) throw new BookamatError('database', sameErr.message)
+    if (sameErr) throw new BookamatError('db_write', row.text.notRecorded(bookingId, sameErr.message))
     if (!((same ?? []) as Record<string, string | null>[]).some(r => r[row.column] === row.id)) {
       // …and the attempt is not held to it: booked again, another is looked for, or it is discarded
       await saveJournal(claim, { ...pending, booking_id: null, before: [...(pending.before ?? []), Number(bookingId)] })
@@ -290,8 +290,8 @@ export type PreparedBooking = { payload: BookingPayload; year: number; kind: Ban
  * The booking posted, recorded on the row, and its Beleg attached (`receiptError`: why not); or why
  * nothing is booked. 'no_time': too little time left in this run, for the Beleg too where the
  * booking needs it. Throws what Bookamat refuses, 'in_progress' when the journal is not kept
- * (nothing was sent), and 'unconfirmed', 'db_write' or 'database' where Bookamat has or may have the
- * booking and the row is not marked: the next attempt settles it.
+ * (nothing was sent), and 'unconfirmed' or 'db_write' where Bookamat has or may have the booking and
+ * the row is not marked: the next attempt settles it.
  *
  * `aside`: the bookings the owner said are not this payment; `seen`: what Bookamat had before the
  * post. None of them is taken for the booking made here. `heal`: a booking Bookamat refuses for a

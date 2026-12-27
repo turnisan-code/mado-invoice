@@ -506,7 +506,7 @@ describe('a line without a Beleg', () => {
     [insert, TWICE], [whose, { data: [{ bank_line_id: null }] }], [journal(-300, { before: [9001] }), LOST], release, failed('db_write', ELSEWHERE),
   ]))
   test('its number is recorded already, on which line cannot be read: said, not marked', t => book(t, RENT, [
-    claim, ledger, journal(2), post(), number(2), [insert, TWICE], [whose, LOST], release, failed('database', 'connection lost'),
+    claim, ledger, journal(2), post(), number(2), [insert, TWICE], [whose, LOST], release, failed('db_write', 'In Bookamat gebucht (#9001), in Mado aber nicht vermerkt (connection lost) — erneut buchen vermerkt sie'),
   ]))
   // '': the database was not reached; '57014': it took too long
   for (const code of ['', '57014']) test(`the ledger does not take it${code && ` (${code})`}: said, not marked, the journal stays with its number`, t => book(t, RENT, [

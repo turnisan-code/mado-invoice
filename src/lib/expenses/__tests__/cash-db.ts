@@ -19,7 +19,8 @@ const same = (a: unknown, b: unknown) => a != null && b != null && cmp(a, b) ===
 // „data->entry->>at“
 const at = (row: Row, path: string): unknown => path.split(/->>?/).reduce<unknown>((v, k) => (v == null ? null : (v as Row)[k]), row) ?? null
 
-export function memory(o: { noCash?: boolean; clock?: () => number } = {}) {
+// `noCash`: the table is not there; what PostgREST answers then
+export function memory(o: { noCash?: string; clock?: () => number } = {}) {
   const now = o.clock ?? Date.now
   const t: Record<string, Row[]> = { cash_receipts: [], bookamat_bookings: [], receipt_claims: [], bank_lines: [], settings: [], payments: [], booking_rules: [], documents: [] }
   const booking = (col: string, id: unknown) => t.bookamat_bookings.find(b => b[col] === id)
@@ -112,7 +113,7 @@ export function memory(o: { noCash?: boolean; clock?: () => number } = {}) {
     }
   }
   function run(op: Op): Row[] {
-    if (o.noCash && op.table === 'cash_receipts') throw new Refused('PGRST205', "Could not find the table 'public.cash_receipts' in the schema cache")
+    if (o.noCash && op.table === 'cash_receipts') throw new Refused(o.noCash, "Could not find 'cash_receipts' in the schema cache")
     const rows = t[op.table]
     if (!rows) throw new Error(`no table ${op.table}`)
     if (op.action === 'insert') return (Array.isArray(op.values) ? op.values : [op.values]).map(v => project(insert(op.table, v as Row), op.returning))

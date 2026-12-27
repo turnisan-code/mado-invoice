@@ -56,8 +56,8 @@ describe('what is booked', () => {
   })
   test('only an entry confirmed as paid in cash, complete, and the one the owner sees', async () => {
     const cases: [Partial<ReceiptEntry>, string][] = [
-      [{ cash: undefined }, 'incomplete'], [{ confirmed: false }, 'incomplete'], [{ amounts_seen: false }, 'incomplete'], [{ with: '' }, 'incomplete'], [{ account: '' }, 'incomplete'],
-      [{ bill: null, tip: null, paid: null, rates: null }, 'incomplete'], [{ rates: null }, 'incomplete'], [{ with: '', title: 'Kaffee mit Anna' }, 'booked'],
+      [{ cash: undefined }, 'cash_incomplete'], [{ confirmed: false }, 'cash_incomplete'], [{ amounts_seen: false }, 'cash_incomplete'], [{ with: '' }, 'cash_incomplete'], [{ account: '' }, 'cash_incomplete'],
+      [{ bill: null, tip: null, paid: null, rates: null }, 'cash_incomplete'], [{ rates: null }, 'cash_incomplete'], [{ with: '', title: 'Kaffee mit Anna' }, 'booked'],
     ]
     for (const [e, end] of cases) {
       const w = world()
@@ -110,8 +110,8 @@ describe('what is booked', () => {
     assert.deepEqual(await kassa(null, '2027-01-02', JANUARY), ['booked', 144, null])
     assert.deepEqual(await kassa(99), ['no_kassa', null, 99])
   })
-  test('before the owner has run the SQL: said, and everything else as before', async () => {
-    const w = world({ noTable: true }), p = w.photo()
+  for (const code of ['PGRST205', 'PGRST200', '42P01']) test(`before the owner has run the SQL (${code}): said, and everything else as before`, async () => {
+    const w = world({ noTable: code }), p = w.photo()
     assert.deepEqual([why(await w.book(p)), w.where(p.sha256), w.bookings.length], ['no_table', ['inbox'], 0])
     const [it] = await w.list()
     assert.equal(it.cash, undefined)
@@ -201,6 +201,18 @@ describe('how it ends', () => {
     assert.deepEqual([why(await w.book(p)), w.rows().map(r => r.pending), (await w.list())[0].cash], ['unclear', [true], { state: 'unclear', look_in: 120 }])
     w = world({ years: [2025, 2026] }); p = w.photo({ date: '2027-01-02' })
     assert.deepEqual([why(await w.book(p, {}, Date.parse('2027-01-04T10:00:00Z'))), w.rows(), w.where(p.sha256)], ['year_missing', [], ['inbox']])
+  })
+  test('Bookamat is down: said so, not with its page; what it refuses keeps its words', async () => {
+    for (const down of [() => new Response('<html>502 Bad Gateway</html>', { status: 502 }), () => Response.json({ detail: 'Unavailable.' }, { status: 503 })]) {
+      const w = world(), p = w.photo()
+      globalThis.fetch = async () => down()
+      assert.deepEqual([why(await w.book(p)), w.rows(), w.where(p.sha256)], ['network', [], ['inbox']])
+    }
+    const w = world(), p = w.photo()
+    w.posts.push('no_file'); await w.book(p)
+    const real = globalThis.fetch
+    globalThis.fetch = async (u, i) => (String(u).endsWith('attachments/') ? Response.json({ detail: 'Datei abgelehnt' }, { status: 400 }) : real(u, i))
+    assert.equal(why(await w.act('photo', p.path)), 'bookamat')
   })
   test('Bookamat refuses the photo: booked, and said until „Foto anhängen“', async () => {
     const w = world(), p = w.photo()

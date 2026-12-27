@@ -3889,7 +3889,7 @@ export const en = {
         sum: 'Rates don’t add up to the total',
         euros: 'Amount in euros missing',
         account: 'Expense account missing',
-        with: '“Who with?” missing',
+        with: '“Who with?” or title missing',
         merchant: 'Merchant missing',
       },
       ok: 'Looks right',
@@ -3942,7 +3942,7 @@ export const en = {
         notes: 'Please look at this:',
         card_words: 'The receipt shows a card payment. Did you pay by card?',
         card_debit: 'This debit fits. Did you pay by card?',
-        same_receipt: 'Photographed before? The same amount on the same day:',
+        same_receipt: 'Photographed before? From the same day:',
         in_bookamat: 'Is it in Bookamat already? Then tap it:',
       },
       yes: {

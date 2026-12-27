@@ -84,7 +84,7 @@ export default function ReceiptForm({ kind, onKind, submitLabel, why, said, stat
   // What the rates leave of the bill: „Welcher Satz?“ asks for that
   const rest = values.bill != null && rates.length > 0 ? cents(values.bill) - sum : 0
   const off = Math.abs(rest) > 2 && view.rate !== 'ask'
-  if (seen && !running && !editing && (problems.includes('date') || problems.includes('future') || problems.includes('total') || off)) setEditing(true)
+  if (seen && !running && !editing && (problems.includes('date') || problems.includes('future') || problems.includes('total') || problems.includes('merchant') || off)) setEditing(true)
   const fields = !running && (editing || mode === 'unread')
 
   const year = Number((values.date ?? '').slice(0, 4)) || new Date(now).getFullYear()

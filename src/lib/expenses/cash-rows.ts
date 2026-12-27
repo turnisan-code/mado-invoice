@@ -10,8 +10,9 @@ import { CLAIM_TTL_MS } from './post-booking'
 import { isMealAccount, receiptTitle } from './receipt-data'
 import type { ReceiptRead } from './receipt-match'
 
-// The Mado of today runs on a database without the table until its SQL has run
-const NO_TABLE = new Set(['PGRST205', '42P01'])
+// The Mado of today runs on a database without the table until its SQL has run. PGRST200: it is asked for
+// with its bookings, and an older PostgREST, or one that finds only the table, misses the link between them
+const NO_TABLE = new Set(['PGRST205', 'PGRST200', '42P01'])
 export const noCashTable = (error: { code?: string } | null | undefined): boolean => NO_TABLE.has(error?.code ?? '')
 
 type Booking = { booking_id: string; year: number; amount: number; booked_on: string | null; pdf_attached_at: string | null }
