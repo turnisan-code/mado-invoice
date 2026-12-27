@@ -431,12 +431,35 @@ describe('its debit after all', () => {
     for (const ack of [[], [9001], [9001, 9002]]) { w.mem.t.bank_lines.find(l => l.id === id)!.review = { ack_duplicate_ids: ack }; said.push(await asked(w, id)) }
     assert.deepEqual(said, [9001, 9002, null])
   })
+  test('its account changed in Bookamat, as the line says: paid in cash no more, and an equal debit hears of the skipped one', async () => {
+    const w = world()
+    await w.book(w.photo())
+    const ids = [w.debit(1, -44, '2026-12-22', CARD('20.12.')), w.debit(2, -44, '2026-12-22', CARD('21.12.', 'ANDERSWO'))], amounts = w.bookings[0].amounts
+    const said = async (id: string) => { const [r] = await bookLines(w.db.client, w.settings, [{ id }], { dryRun: true }), d = r.status === 'dry_run' ? r.wouldDuplicate as { id: number; certain: boolean; cash?: true; skipped?: true } | null : null; return d && [d.id, d.certain, !!d.cash, !!d.skipped] }
+    const change = (n: number) => amounts.slice(0, n).forEach(a => { a.bankaccount = { id: 41, name: 'Geschäftskonto - Easybank' } })
+    // A meal is booked in several amounts, each on an account of its own: one changed is not all of it
+    change(1); assert.deepEqual(await said(ids[0]), [9001, false, true, false])
+    change(amounts.length); assert.deepEqual(await said(ids[0]), [9001, false, false, false])
+    w.mem.t.bank_lines[0].status = 'skipped'
+    assert.deepEqual(await said(ids[1]), [9001, false, false, true])
+  })
   test('two debits beside one cash booking, in one „N buchen“: both ask', async () => {
     const w = world()
     await w.book(w.photo())
     const ids = [w.debit(1, -44, '2026-12-22', CARD('20.12.')), w.debit(2, -44, '2026-12-22', CARD('21.12.', 'ANDERSWO'))]
     const both = await bookLines(w.db.client, w.settings, ids.map(id => ({ id })), { dryRun: true })
     assert.deepEqual(both.map(r => r.status === 'dry_run' && (r.wouldDuplicate as { id: number } | null)?.id), [9001, 9001])
+  })
+  test('its booking deleted in Bookamat: the line asks about none, „Buchung vergessen“ tapped or not', async () => {
+    const w = world()
+    await w.book(w.photo())
+    const ids = [w.debit(1, -44, '2026-12-22', CARD('20.12.')), w.debit(2, -43, '2026-12-22', CARD('20.12.'))], said = async () => [await asked(w, ids[0]), await asked(w, ids[1])]
+    assert.deepEqual(await said(), [9001, 9001])
+    w.bookings[0].status = '3'
+    // A moment ago: Bookamat's answer may be from before it was booked
+    assert.deepEqual(await said(), [9001, 9001])
+    w.age()
+    assert.deepEqual(await said(), [null, null])
   })
   test('while it is being booked, or nobody can tell: the line is not booked, and it says where to look', async () => {
     const UNCLEAR = /Barbeleg vom 20\.12\.2026 über 44,00 € unklar: unter „Belege“ nachsehen/

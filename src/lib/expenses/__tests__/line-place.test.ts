@@ -586,8 +586,8 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
     assert.equal(found(skipped, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104) — for this line, or for a similar one you skipped?')
     // Booked as paid in cash from the phone: that and what to do, also where it is on another account
     const paidCash = { ...cash, ...skipped, cash: true as const }
-    assert.equal(found(paidCash), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), als bar bezahlt — dieselbe Zahlung? Dann überspringen und in Bookamat das Konto ändern')
-    assert.equal(found(paidCash, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104), as paid in cash — the same payment? Then skip this line and change the account in Bookamat')
+    assert.equal(found(paidCash), 'Bookamat hat „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104), 12,50 € als bar bezahlt — dieselbe Zahlung? Dann überspringen und in Bookamat das Zahlungsmittelkonto ändern, und den Betrag, falls er abweicht')
+    assert.equal(found(paidCash, en), 'Bookamat has “Cloudspeicher Muster 12/2026” on 08.12.2026 (#900104), 12,50 € as paid in cash — the same payment? Then skip this line and change the Zahlungsmittelkonto in Bookamat, and the amount if it differs')
     assert.equal(say(de, placeOf(shown(bankLine(card(1, 'CLOUDSPEICHER MUSTER')), [CLOUD], {}, { duplicate_of: skipped }), ctx).chip.title!), 'Möglicherweise bereits gebucht: „Cloudspeicher Muster 12/2026“ am 08.12.2026 (#900104) — für diese Zeile oder für eine ähnliche, die du übersprungen hast?')
   })
 

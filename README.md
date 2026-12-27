@@ -605,8 +605,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - „Bar gebucht“ lists the last 60 days; what has no photo in Bookamat yet stays under „Zu prüfen“
       („Foto anhängen“). „Buchung vergessen“ frees a receipt whose booking you deleted in Bookamat.
     - Tapped „Bar“ for a card payment? Its debit asks at its line: „… als bar bezahlt — dieselbe Zahlung?“,
-      up to a week later. Skip the line and change the account in Bookamat; or delete the booking there, tap
-      „Buchung vergessen“, „Karte“ and „Passt“, and the photo goes to its debit.
+      up to a week later. Skip the line and change the Zahlungsmittelkonto in Bookamat, and the amount if it
+      differs; or delete the booking there, tap „Buchung vergessen“, „Karte“ and „Passt“, and the photo goes
+      to its debit.
     - Money you got back in cash, and a receipt from before the switch-over date, you book by hand in
       Bookamat.
   - **A receipt prepared on the phone fills in its line.** Its Steuerkonto, rates, tip, title and
