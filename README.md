@@ -187,7 +187,7 @@ is set to, these are always approved in Mado:
 - deleting the template of a recurring schedule. Claude cannot change what the template of any
   schedule bills (issuing automatically or creating drafts, active or paused alike: a schedule that
   creates drafts can be switched to issue them without the template being opened again); the
-  owner edits recurring templates in Mado;
+  owner sets up a new price in Mado (see “Crons”);
 - a batch of bank statement lines to book (`prepare_expense_booking`, 9d): it is not among the
   kinds that can be switched, and it asks for a current authenticator code also with the approval
   code off (`20261215_mcp_expenses.sql`).
@@ -919,12 +919,34 @@ edit in place. The same skip happens when a generated invoice's service period i
 next period (in the invoice editor or by Claude's `update_document`): the whole next period is
 skipped, so no day is billed twice. The days such a run leaves unbilled are recorded on the
 schedule (`recurring_schedules.unbilled`, `20261107_recurring.sql`): the schedule list
-(“Not billed: …”) and `list_recurring` (`not_covered`) show them until an invoice of the
+(“Not billed by this schedule: …”) and `list_recurring` (`not_covered`) show them until an invoice of the
 schedule covers them or the owner clicks “Dismiss” in the list; bill them with a separate invoice
 if needed. Days the schedule's next invoice, or a later one, will bill (after “Bill from” in the
 editor, for example) are not shown. A run creates at most 12 invoices per schedule; a longer backlog follows with the next
 runs, as the editor says. “Generate now” while another run is creating the same upcoming period
 creates nothing (“this period already exists”) rather than the period after it.
+
+A schedule bills whole periods up to its end date. In arrears those are the periods that are over by
+then, each billed by an invoice dated the day after it: with 31 December as the end date the last
+invoice is dated 1 January and bills December. In advance they are the periods that have started by
+then, billed in full. The editor names the last invoice, the days of an unfinished period that stay
+unbilled and the days after the end date that are billed all the same; the run that ends the schedule
+keeps the unbilled ones, up to the end date as it stands now, on the schedule list until they are
+dismissed. Past its last invoice a schedule is ended; an existing one can also be ended with what it has
+billed so far, by an end date before its next period is over (in advance: before it starts). Whether an
+invoice still comes is decided in one place, `pastEnd` in `src/lib/utils/recurring.ts`.
+
+A new price: a template that is still a draft is edited, and the next invoice has the new price. An
+issued template stays as it is, because editing it changes that invoice's own amount in Mado: end its
+schedule with the last day at the old price, duplicate it, change the price in the copy and make the
+copy recurring from the day after (“Edit schedule” says so). The dialog opens with the interval and
+the billing in advance of the client's newest schedule of the same name; issuing automatically is
+chosen anew. It names every other schedule of the client that bills days of the first period too, or
+that stopped up to three months before it and leaves days unbilled, and offers to start right after
+it (“Bill from”), unless that one goes on without an end date. Invoices that belong to no schedule it
+doesn't know, so it asks to check for one before such days are billed. The service period in the
+header of an issued template (from–to) is not billed by its new schedule again: that one starts after
+it. “Select all” in the invoice list leaves template drafts out.
 
 ## Checks
 

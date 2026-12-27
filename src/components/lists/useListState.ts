@@ -102,11 +102,12 @@ export function paginate<T>(list: T[], page: number) {
   return { page: current, pageCount, pageItems: list.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE) }
 }
 
-// Only rows the user can currently see take part in bulk actions; selecting "all" means all on this page.
-export function useSelection<T extends { id: string }>(filtered: T[], pageItems: T[]) {
+// Only rows the user can currently see take part in bulk actions; selecting "all" means all on this page,
+// or those of them in `byAll`.
+export function useSelection<T extends { id: string }>(filtered: T[], pageItems: T[], byAll: T[] = pageItems) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const selectedVisible = useMemo(() => filtered.filter(d => selected.has(d.id)), [filtered, selected])
-  const allPageSelected = pageItems.length > 0 && pageItems.every(d => selected.has(d.id))
+  const allPageSelected = byAll.length > 0 && byAll.every(d => selected.has(d.id))
 
   const clear = useCallback(() => setSelected(new Set()), [])
   const toggleOne = useCallback((id: string) => {
@@ -115,7 +116,8 @@ export function useSelection<T extends { id: string }>(filtered: T[], pageItems:
   function toggleAll() {
     setSelected(s => {
       const next = new Set(s)
-      for (const d of pageItems) if (allPageSelected) next.delete(d.id); else next.add(d.id)
+      if (allPageSelected) for (const d of pageItems) next.delete(d.id)
+      else for (const d of byAll) next.add(d.id)
       return next
     })
   }

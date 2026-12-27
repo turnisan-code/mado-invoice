@@ -17,6 +17,8 @@ interface Props {
   clients: Client[]
   catalogue: CatalogueItem[]
   document: Document & { items: Document['items']; payments: Payment[] }
+  // It is the template of a recurring schedule that isn't ended
+  futureInvoices: boolean
   total: number
   payments: Payment[]
   currency: Currency
@@ -28,7 +30,7 @@ interface Props {
 }
 
 export default function InvoicePageClient({
-  type, settings, clients, catalogue, document, total, payments, currency,
+  type, settings, clients, catalogue, document, futureInvoices, total, payments, currency,
   bookamatConfigured, bookamatBookingId, reminderSentAt, reminderLevel, reminderLog,
 }: Props) {
   const { t, lang } = useT()
@@ -46,6 +48,7 @@ export default function InvoicePageClient({
           clients={clients}
           catalogue={catalogue}
           document={document}
+          futureInvoices={futureInvoices}
         />
       </div>
       {document.number && (

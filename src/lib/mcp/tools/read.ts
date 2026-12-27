@@ -14,7 +14,7 @@ import { cataloguePrice, rateMap } from '@/lib/utils/catalogue'
 import { clientDisplayName, clientMatches } from '@/lib/utils/clients'
 import { calcTotals, lineAmount, roundCents, today } from '@/lib/utils/document'
 import { issueProblemMessage, issueProblems, type IssueCheckInput } from '@/lib/utils/issue-checks'
-import { notBilled, planNextPeriod } from '@/lib/utils/recurring'
+import { coveredPeriods, notBilled, planNextPeriod, scheduleState } from '@/lib/utils/recurring'
 import { makePeriod } from '@/app/(app)/reports/period'
 import {
   filterDocuments, getClientDetail, getDocumentDetail, getProjectDetail, invoiceShownStatus, listClients, listDocuments, listProjectRows,
@@ -156,7 +156,7 @@ const searchDocuments = defineTool({
 const getDocument = defineTool({
   name: 'get_document',
   title: 'Get document',
-  description: 'One invoice, quote or credit note in full: client, lines in order, display_status (as search_documents shows it), totals, payments and payment state, the total it was issued with, history (newest 50, with actor: claude_ai, claude_code or static when a Claude connection wrote the entry, which the owner\'s history in Mado marks “via Claude” or “via Claude Code”; null for the app and the daily jobs), reminders, deposits, credit-note settlement and Bookamat state. For a draft: the problems that block issuing and the number it would get if issued today. issued.payments_unconfirmed: true when Claude recorded, changed or removed a payment on the invoice (or a refund on the credit note) and the owner has not confirmed its payments in Mado since; until then automatic reminders and the automatic Bookamat sync skip it, no archive copy is made of it and its share link shows no payments, and prepare_send_email refuses to attach an invoice\'s e-invoice. recurring_template: the recurring schedule it is the template of (locked: true); whatever the schedule\'s mode, Claude cannot change the document and deleting it is approved in Mado: ask the owner to edit it there. app_url opens it in Mado; pdf_url (issued only) opens the stored PDF in the owner\'s browser, with a cancelled stamp (STORNIERT / CANCELLED, naming the Storno) over it when the document is cancelled; the stored copy itself stays as issued.',
+  description: 'One invoice, quote or credit note in full: client, lines in order, display_status (as search_documents shows it), totals, payments and payment state, the total it was issued with, history (newest 50, with actor: claude_ai, claude_code or static when a Claude connection wrote the entry, which the owner\'s history in Mado marks “via Claude” or “via Claude Code”; null for the app and the daily jobs), reminders, deposits, credit-note settlement and Bookamat state. For a draft: the problems that block issuing and the number it would get if issued today. issued.payments_unconfirmed: true when Claude recorded, changed or removed a payment on the invoice (or a refund on the credit note) and the owner has not confirmed its payments in Mado since; until then automatic reminders and the automatic Bookamat sync skip it, no archive copy is made of it and its share link shows no payments, and prepare_send_email refuses to attach an invoice\'s e-invoice. recurring_template: the recurring schedule it is the template of (locked: true); whatever the schedule\'s mode, Claude cannot change the document and deleting it is approved in Mado; its note says how a new price is set up. app_url opens it in Mado; pdf_url (issued only) opens the stored PDF in the owner\'s browser, with a cancelled stamp (STORNIERT / CANCELLED, naming the Storno) over it when the document is cancelled; the stored copy itself stays as issued.',
   scope: 'mado:read',
   inputSchema: z.object({ id: uuid('Document id') }),
   hints: READ,
@@ -276,15 +276,21 @@ async function documentExtras(ctx: ToolContext, detail: NonNullable<Awaited<Retu
   // The template of a recurring schedule: what the cron copies from it. Locked for Claude whatever
   // the schedule's mode (MI045, src/lib/mcp/recurring.ts).
   const { data: schedule, error: scheduleErr } = await supabase.from('recurring_schedules')
-    .select('id, name, mode, active, next_date, end_date').eq('source_document_id', doc.id).maybeSingle()
+    .select('id, name, mode, active, next_date, interval, anchor_day, in_advance, end_date').eq('source_document_id', doc.id).maybeSingle()
   if (scheduleErr) throw scheduleErr
-  const recurringTemplate = schedule && {
+  const plan = schedule && planNextPeriod(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [])
+  const recurringTemplate = schedule && plan && {
     schedule_id: schedule.id as string,
     name: schedule.name as string,
     mode: schedule.mode as string,
-    state: schedule.active ? 'active' : schedule.end_date && schedule.next_date > schedule.end_date ? 'ended' : 'paused',
+    state: scheduleState(schedule, plan),
+    next_invoice: plan.ended ? null : { date: plan.date, service_period: plan.period },
     locked: true,
-    note: 'Claude cannot change the template of a recurring schedule, whatever its mode, and deleting it is approved in Mado; ask the owner to edit it there.',
+    note: `Claude cannot change the template of a recurring schedule, whatever its mode, and deleting it is approved in Mado. A new price: ${plan.ended
+      ? 'this schedule has ended and creates no further invoice. duplicate_document its template and update_document the copy; then the owner makes the copy recurring in Mado.'
+      : doc.number
+        ? 'never in this issued invoice. duplicate_document it and update_document the copy; then the owner, in Mado, sets the last day at the old price as this schedule\'s end date and makes the copy recurring from the day after, with the same interval.'
+        : 'the owner changes it in this draft, in Mado; it applies from next_invoice on, to its whole service_period.'}`,
     app_url: appUrl('/recurring'),
   }
 
@@ -693,7 +699,7 @@ async function clientsChangedByClaude(supabase: SupabaseClient, templateIds: rea
 const listRecurring = defineTool({
   name: 'list_recurring',
   title: 'Recurring schedules',
-  description: "Recurring invoice schedules by next date: name, interval, next and end date, whether it creates drafts or issues them, active/paused/ended, the template invoice and the last generated one. next_invoice: the date and service period of the invoice the schedule creates next (null once ended), as the schedule list in Mado shows it: a period that overlaps one its invoices already cover is skipped, so no day is billed twice, and next_invoice can be later than next_date until the next run. not_covered: ranges of days that no invoice of the schedule covers, as the schedule list shows them: those just before next_invoice (after the owner changed its interval, next date or billing in advance, or deleted one of its invoices; the owner can bill them from the schedule's editor in Mado), and those a run skipped because invoices of the schedule already covered part of the period, e.g. an invoice whose service period was extended into the next one (shown until an invoice of the schedule covers them or the owner dismisses them in Mado; days that next_invoice or a later invoice of the schedule will bill are not listed). Claude cannot change the template of any schedule (template_locked: true), whatever its mode, active or paused: a schedule in 'issue' mode numbers what it copies from its template without an approval, and one in 'draft' mode can be switched to 'issue' in Mado. Deleting a template is approved in Mado; ask the owner to edit templates there. held_until_client_saved: true when Claude changed the template's client and the owner has not saved it in Mado since; until then the schedule creates drafts instead of issuing.",
+  description: "Recurring invoice schedules by next date: name, interval, next and end date, whether it creates drafts or issues them, active/paused/ended, the template invoice and the last generated one. end_date: whole periods are billed up to that day, in arrears (in_advance: false) those that are over by then, so the last invoice can be dated the day after end_date, in advance those that have started by then, in full. next_invoice: the date and service period of the invoice the schedule creates next (null once ended), as the schedule list in Mado shows it: a period that overlaps one its invoices already cover is skipped, so no day is billed twice, and next_invoice can be later than next_date until the next run. not_covered: ranges of days that no invoice of the schedule covers, as the schedule list shows them: those just before next_invoice (after the owner changed its interval, next date or billing in advance, or deleted one of its invoices; the owner can bill them from the schedule's editor in Mado), those a run skipped because invoices of the schedule already covered part of the period, e.g. an invoice whose service period was extended into the next one, and those of an unfinished period up to end_date when a run ended the schedule (both shown until an invoice of the schedule covers them or the owner dismisses them in Mado; days that next_invoice or a later invoice of the schedule will bill are not listed). Claude cannot change the template of any schedule (template_locked: true), whatever its mode, active or paused: a schedule in 'issue' mode numbers what it copies from its template without an approval, and one in 'draft' mode can be switched to 'issue' in Mado. Deleting a template is approved in Mado. How a new price is set up: recurring_template.note in get_document of the template. held_until_client_saved: true when Claude changed the template's client and the owner has not saved it in Mado since; until then the schedule creates drafts instead of issuing.",
   scope: 'mado:read',
   inputSchema: z.object({}),
   hints: READ,
@@ -704,12 +710,12 @@ const listRecurring = defineTool({
       summary: shown(rows.length, rows.length, 'recurring schedules'),
       data: {
         schedules: rows.map(s => {
-          const state = s.active ? 'active' : s.end_date && s.next_date > s.end_date ? 'ended' : 'paused'
           // What the generator creates next, past the periods its invoices cover, and the days none
           // covers (RecurringList shows the same).
           const plan = planNextPeriod(s, s.covered)
-          const open = state !== 'ended' && !plan.ended
-          const unbilled = notBilled(s.unbilled, s.covered, open ? plan.gap : null, open ? { def: s, plan } : null)
+          const state = scheduleState(s, plan)
+          const open = !plan.ended
+          const unbilled = notBilled(s.unbilled, s.covered, s, plan)
           return {
             id: s.id, name: s.name, interval: s.interval, anchor_day: s.anchor_day, next_date: s.next_date, end_date: s.end_date,
             mode: s.mode, in_advance: s.in_advance, template_locked: true,

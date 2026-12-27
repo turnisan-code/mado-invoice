@@ -57,15 +57,16 @@ export function PlainTh({ children, align = 'left' }: { children: React.ReactNod
 }
 
 // Checkbox-style toggle; `large` is the 44 px touch target of the mobile cards.
-export function SelectToggle({ checked, onToggle, label, large = false }: { checked: boolean; onToggle: () => void; label: string; large?: boolean }) {
+export function SelectToggle({ checked, onToggle, label, large = false, disabled = false }: { checked: boolean; onToggle: () => void; label: string; large?: boolean; disabled?: boolean }) {
   const size = large ? 16 : 14
   return (
     <button
       type="button"
       onClick={onToggle}
+      disabled={disabled}
       aria-pressed={checked}
       aria-label={label}
-      className={`${large ? 'shrink-0 h-11 w-11 -ml-3' : 'h-8 w-8'} -my-2 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors`}
+      className={`${large ? 'shrink-0 h-11 w-11 -ml-3' : 'h-8 w-8'} -my-2 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors disabled:opacity-40 disabled:pointer-events-none`}
     >
       {checked ? <CheckSquare size={size} className="text-blue-500" /> : <Square size={size} />}
     </button>
@@ -145,7 +146,7 @@ export function BulkButton({ tone = 'neutral', icon: Icon, onClick, disabled, bu
 
 // Fixed bar above the mobile tab bar while rows are selected; inert (not just invisible) when empty
 // so its buttons cannot be reached with Tab.
-export function BulkBar({ count, onClear, children }: { count: number; onClear: () => void; children: React.ReactNode }) {
+export function BulkBar({ count, note, onClear, children }: { count: number; note?: React.ReactNode; onClear: () => void; children: React.ReactNode }) {
   const { t } = useT()
   const open = count > 0
   return (
@@ -158,7 +159,7 @@ export function BulkBar({ count, onClear, children }: { count: number; onClear: 
     >
       <div className="max-w-5xl mx-auto px-4 pb-[4.5rem] md:pb-6">
         <div className="bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 flex-wrap">
-          <span className="text-sm font-medium shrink-0">{t('lists.selected', { count })}</span>
+          <span className="text-sm font-medium">{t('lists.selected', { count })}{note && <span className="font-normal"> · {note}</span>}</span>
           <div className="flex items-center gap-2 flex-1 flex-wrap">{children}</div>
           <button
             type="button"

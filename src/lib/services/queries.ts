@@ -7,7 +7,7 @@ import { calcTotals, orderItems, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { creditNoteSettled, displayStatus, isOverdue } from '@/lib/status'
 import type { CatalogueItem, Client, DocumentType, InvoiceKind, Payment, Project, ProjectExpense, RecurringSchedule, TimeEntry } from '@/types'
-import { coveredPeriods, type CoveredPeriod } from '@/lib/utils/recurring'
+import { coveredPeriods, ownPeriod, type CoveredPeriod } from '@/lib/utils/recurring'
 
 type ListItem = {
   line_type?: string | null
@@ -548,38 +548,56 @@ export async function listProjectRows(supabase: SupabaseClient): Promise<{ data:
 // ─── Recurring schedules ─────────────────────────────────────────────────────
 
 export interface RecurringRow extends RecurringSchedule {
+  // Whom its template bills
+  client_id: string | null
   source: { id: string; number: string | null; client: string } | null
   last: { id: string; number: string | null } | null
-  // The service periods its invoices already cover (planNextPeriod in src/lib/utils/recurring.ts).
+  // The service period its template bills itself (ownPeriod), and those its invoices already cover
+  // (planNextPeriod), both in src/lib/utils/recurring.ts.
+  own: CoveredPeriod[]
   covered: CoveredPeriod[]
 }
 
-type DocRef = { id: string; number: string | null; clients: { name: string; company: string | null } | null }
+type DocRef = { id: string; number: string | null; client_id: string; service_date: string | null; service_date_end: string | null; clients: { name: string; company: string | null } | null }
 
-// The recurring page: every schedule by next date, with its template, last generated document and
-// the periods its invoices cover (what the generator skips, so the page and Claude show the invoice
-// a schedule really creates next).
+// The recurring page, "Make recurring" and Claude's list_recurring: every schedule by next date, with
+// its template, last generated document and the periods its invoices cover (what the generator skips,
+// so they show the invoice a schedule really creates next). A failed read throws: an empty list would
+// say that nothing is recurring.
 export async function listRecurringSchedules(supabase: SupabaseClient): Promise<RecurringRow[]> {
-  const { data: schedules } = await supabase.from('recurring_schedules').select('*').order('next_date')
-  const list = (schedules ?? []) as RecurringSchedule[]
+  // Each schedule brings its newest invoice. last_document_id is empty once that one is deleted, and
+  // keeps the one before when the run that created it stopped short of its last step.
+  const { data: schedules, error } = await supabase
+    .from('recurring_schedules')
+    .select('*, documents!documents_recurring_schedule_id_fkey(id, number, created_at)')
+    .order('created_at', { referencedTable: 'documents', ascending: false })
+    .limit(1, { referencedTable: 'documents' })
+    .order('next_date')
+  if (error) throw error
+  const list = (schedules ?? []) as unknown as (RecurringSchedule & { documents: { id: string; number: string | null; created_at: string }[] })[]
 
-  const ids = Array.from(new Set(list.flatMap(s => [s.source_document_id, s.last_document_id]).filter((id): id is string => !!id)))
+  const ids = Array.from(new Set(list.map(s => s.source_document_id)))
   // Without generated DB types supabase-js types the to-one `clients` embed as an array.
   const [docs, covered] = await Promise.all([
     ids.length
-      ? supabase.from('documents').select('id, number, clients(name, company)').in('id', ids).then(r => (r.data ?? []) as unknown as DocRef[])
+      ? supabase.from('documents').select('id, number, client_id, service_date, service_date_end, clients(name, company)').in('id', ids).then(r => {
+          if (r.error) throw r.error
+          return (r.data ?? []) as unknown as DocRef[]
+        })
       : Promise.resolve([] as DocRef[]),
     coveredPeriods(supabase, list.map(s => s.id)),
   ])
   const byId = new Map(docs.map(d => [d.id, d]))
 
-  return list.map(s => {
+  return list.map(({ documents: [last], ...s }) => {
     const source = byId.get(s.source_document_id)
-    const last = s.last_document_id ? byId.get(s.last_document_id) : undefined
     return {
       ...s,
+      last_generated_at: last?.created_at ?? null,
+      client_id: source?.client_id ?? null,
       source: source ? { id: source.id, number: source.number, client: clientDisplayName(source.clients) || '—' } : null,
       last: last ? { id: last.id, number: last.number } : null,
+      own: source ? ownPeriod(source) : [],
       covered: covered.get(s.id) ?? [],
     }
   })
