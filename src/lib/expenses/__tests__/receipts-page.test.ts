@@ -39,6 +39,10 @@ describe('ReceiptForm', () => {
     assert.match(code, /\{view\.rate && \(view\.rate === 'ask' \|\| state\.pick != null \|\| \(fields && rates\.length <= 1\)\) && \(/)
     assert.doesNotMatch(code, /setAsked/)
   })
+  test('„Trinkgeld“ and „Bezahlt“ in cash: with the other fields for every bill in euros, as no debit shows a taxi’s tip later', () => {
+    assert.match(code, /const tips = view\.tips \|\| \(kind === 'cash' && fields && !foreign\)/)
+    for (const f of ['tip', 'paid']) assert.ok(code.includes(`{tips && amount('${f}'`), f)
+  })
   test('a day to come opens the date', () => {
     assert.match(code, /problems\.includes\('date'\) \|\| problems\.includes\('future'\) \|\|[^\n]+ setEditing\(true\)/)
   })
@@ -56,7 +60,7 @@ describe('ReceiptForm', () => {
     assert.equal(count(sheet, "t('receipts.state.uploading')"), 0)
   })
   test('„Passt“ is drawn by its timer itself: React’s own draws nothing any more once iOS ended Safari’s network process', () => {
-    assert.match(code, /setTimeout\(\(\) => flushSync\(\(\) => setNow\(Date\.now\(\)\)\), /)
+    assert.match(code, /setTimeout\(\(\) => flushSync\(\(\) => setNow\(Math\.max\(Date\.now\(\), seenAt \+ SETTLE_MS\)\)\), /)
   })
   test('amber and grey text has its dark colour', () => {
     for (const cls of code.match(/'[^']*text-(?:neutral|amber)-\d00[^']*'/g) ?? []) assert.match(cls, /dark:text-/, cls)
@@ -120,8 +124,8 @@ describe('ReceiptsPage', () => {
   test('one photo being saved or attached holds its own form only, and closes no other’s', () => {
     assert.match(hook, /const \[busy, setBusy\] = useState<ReadonlySet<string>>\(new Set\(\)\)/)
     assert.match(hook, /busy: busy\.has\(sheet\.path\)/)
-    assert.equal(count(hook, 'works(path, true)'), 2)
-    assert.equal(count(hook, 'works(path, false)'), 3)
+    assert.equal(count(hook, 'works(path, true)'), 4)
+    assert.equal(count(hook, 'works(path, false)'), 5)
     assert.match(hook, /if \(openPath\.current !== path\) return heard\(out\)/)
     const pick = hook.slice(hook.indexOf('async function pick('), hook.indexOf('function take('))
     assert.equal(count(pick, 'close()'), 1)
@@ -136,6 +140,8 @@ describe('ReceiptsPage', () => {
     assert.match(read('ReceiptSheet.tsx'), /notRead=\{notRead \?\? undefined\}/)
     assert.match(read('ReceiptForm.tsx'), /mode === 'unread' \? notRead \?\? t\('receipts\.state\.unread'\)/)
     assert.match(hook, /const expired = local\.some\(l => l\.upload === 'auth' \|\| l\.failed === 'auth'\) \|\| rows\.some\(r => reads\.state\(r\.path\) === 'auth'\)\n[\s\S]{0,140}if \(expired\) setSignedOut\(true\)/)
+    // … and where „bar buchen“ had no answer and the list, asked for in its place, is refused
+    assert.match(hook, /const list = await listInbox\(\)[\s\S]{0,120}if \(list === 'auth'\) setSignedOut\(true\)\n    if \(isFailed\(list\)\) \{/)
     // Also where the server only refused the list: the session on this device can look good still
     assert.match(hook, /const signedOut = over \|\| failed === 'auth'/)
     // What was typed is stored at the tap: Safari drops a write that begins as the page goes

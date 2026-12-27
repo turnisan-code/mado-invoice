@@ -80,9 +80,10 @@ function rowOf(line: StoredLine, now: number): DropRow | null {
 
 // Every debit from the switch-over date on, booked ones too (one the file names that has its Beleg or
 // booking is said, never passed over for another); no own transfer, no card issuer's settlement
-export async function dropCandidates(supabase: SupabaseClient, expensesFrom: string, now: number): Promise<DropRow[]> {
-  const { data: debits, error } = await supabase.from('bank_lines').select(LINE_COLUMNS)
-    .lt('amount', 0).gte('booked_on', expensesFrom).order('booked_on', { ascending: false }).order('id').limit(DROP_CANDIDATES)
+export async function dropCandidates(supabase: SupabaseClient, expensesFrom: string, now: number, until?: string): Promise<DropRow[]> {
+  const from = supabase.from('bank_lines').select(LINE_COLUMNS).lt('amount', 0).gte('booked_on', expensesFrom)
+  const { data: debits, error } = await (until ? from.lte('booked_on', until) : from)
+    .order('booked_on', { ascending: false }).order('id').limit(DROP_CANDIDATES)
   if (error) throw new BookamatError('database', error.message)
   return ((debits ?? []) as StoredLine[]).flatMap(line => rowOf(line, now) ?? []).filter(r => !ownTransfer(r.c.tx) && !cardSettlement(r.c.tx))
 }
@@ -136,7 +137,7 @@ export async function dropReceipt(
 
   const key = shaKey(sha256)
   const holder = await claimHolder(supabase, key)
-  if (req.card && holder && holder.bank_line_id === req.lineId) {
+  if (req.card && holder?.bank_line_id && holder.bank_line_id === req.lineId) {
     const label = holder.label || 'einer anderen Zeile'
     return await finished() ? { status: 'attached', line_id: holder.bank_line_id, label, on: 'card' } : { status: 'open', reason: 'duplicate', line: label, read: null, suggestions: [] }
   }

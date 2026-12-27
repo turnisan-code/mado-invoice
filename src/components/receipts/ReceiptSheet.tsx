@@ -1,9 +1,9 @@
 'use client'
 
-// One receipt under „Belege“ (Job 2), over the whole screen of a phone: its form, what the match says
-// of it („Zeile wählen“), the photo, and the two questions it can ask — „Verwerfen“, and which of two
-// entries counts when another device changed it. A Dialog of its own and no route: without network
-// another route would be an error page. What happens is the page's (useReceipts.tsx).
+// One receipt under „Belege“ (Job 2), over the whole screen of a phone: its form, or what became of „Bar“
+// (ReceiptCash.tsx), what the match says of it („Zeile wählen“), the photo, and two questions of its own —
+// „Verwerfen“, and which of two entries counts when another device changed it. A Dialog of its own and no
+// route: without network another route would be an error page. What happens is the page's (useReceipts.tsx).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { ChevronLeft, ImageIcon, Loader2, RotateCcw } from 'lucide-react'
@@ -12,9 +12,12 @@ import { Dialog } from '@/components/ui/ConfirmDialog'
 import { useT } from '@/lib/i18n/client'
 import { CANT_TAKE, type MatchAnswer } from '@/lib/expenses/photo-match'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
-import type { FormState } from '@/lib/expenses/receipt-form'
-import type { RowHint } from '@/lib/expenses/receipt-list'
+import { eur } from '@/lib/expenses/money'
+import { chargedIn, payBy, type FormState } from '@/lib/expenses/receipt-form'
+import { placeOf, type RowHint } from '@/lib/expenses/receipt-list'
+import type { CashView } from './cash'
 import { stored } from './page-items'
+import ReceiptCash, { type ReceiptCashProps } from './ReceiptCash'
 import ReceiptForm from './ReceiptForm'
 import { loadAccounts } from './requests'
 import type { LocalPhoto } from './saves'
@@ -47,6 +50,10 @@ export interface ReceiptSheetProps {
   onReadAgain?: () => void
   onRetry?: () => void
   onPick?: (lineId: string) => void
+  // Paid in cash: what stands in the form's place, how the last tap ended, and the taps in it
+  cash: CashView | null
+  said: string | null
+  onCash: Pick<ReceiptCashProps, 'onAnswer' | 'onCard' | 'onBack' | 'onLook' | 'onAgain' | 'onAttach' | 'onForget'>
 }
 
 // Its debit is there, or perhaps another shop's, but takes no photo as it is: named, with the way there
@@ -67,7 +74,7 @@ const covered = () => {
 }
 
 export default function ReceiptSheet({
-  path, back: page, form, onForm, item, local, reading, busy, hint, lineIds = NONE, near = NONE, lines = NO_LINES, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick,
+  path, back: page, form, onForm, item, local, reading, busy, hint: told, lineIds = NONE, near = NONE, lines = NO_LINES, changed, failed, notRead, signIn, conflict, onConflict, onSubmit, onClose, onDiscard, onUndo, onReadAgain, onRetry, onPick, cash: view, said, onCash,
 }: ReceiptSheetProps) {
   const { t } = useT()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -79,15 +86,24 @@ export default function ReceiptSheet({
 
   useEffect(() => () => { if (photo?.startsWith('blob:')) URL.revokeObjectURL(photo) }, [photo])
   useEffect(() => { if (asking) keep.current?.focus() }, [asking])
+  // With VoiceOver: what Mado asks is read out as it comes (ReceiptCash.tsx); how it ended otherwise, here
+  const ended = view && view.is !== 'running' && view.is !== 'ask' ? view.is : null
+  useEffect(() => { if (ended) heading.current?.focus() }, [ended])
 
   const saved = local ? local.upload === 'ok' : !!item
   const there = saved && !local?.gone
   const here = local && stored(local)
   const blob = local?.blob ?? null
+  // The form asks it beside the switch
+  const hint = told === 'cash' && item?.paid === 'cash' ? null : told
   const known = (ids: readonly string[]) => ids.filter(id => lines[id])
   const full = FULL.includes(hint) ? known(lineIds) : null
   const choices = known(full ? near : lineIds)
   const back = () => (asking ? setAsking(false) : onClose())
+  const cash = !!form.values.cash
+  const euros = chargedIn(form)
+  // Not known is never „noch nicht gebucht“; and no „Gespeichert ✓“ above an entry saved nowhere yet
+  const at = !view ? (cash && there && local && !local.safe ? 'open' : null) : view.is === 'running' ? 'running' : view.is === 'no_answer' ? 'unclear' : item?.cash ? placeOf(item.cash) : 'open'
 
   return (
     <Dialog
@@ -107,9 +123,10 @@ export default function ReceiptSheet({
         )}
       </div>
 
-      <h3 ref={heading} tabIndex={-1} className={`flex items-center gap-2 text-sm outline-none ${there && !here ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
+      <h3 ref={heading} tabIndex={-1} className={`flex items-center gap-2 text-sm outline-none ${at === 'running' ? 'text-neutral-600 dark:text-neutral-400' : at && at !== 'booked' ? 'font-medium text-amber-700 dark:text-amber-400' : there && !here ? 'font-medium text-green-700 dark:text-green-400' : 'text-neutral-600 dark:text-neutral-400'}`}>
         {local?.upload === 'running' && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
-        {item?.line ? t('receipts.state.attached', { line: item.line.label }) : local?.gone ? t('receipts.gone') : here ? t(`receipts.${here}`) : saved ? t('receipts.form.saved') : t('receipts.keep')}
+        {view?.is === 'running' && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
+        {item?.line ? t('receipts.state.attached', { line: item.line.label }) : local?.gone ? t('receipts.gone') : at ? t(`receipts.cash.state.${at}`) : cash && there && !here ? t('receipts.cash.saved') : here ? t(`receipts.${here}`) : saved ? t('receipts.form.saved') : t('receipts.keep')}
       </h3>
       {failed && (
         <div className="space-y-2">
@@ -123,7 +140,7 @@ export default function ReceiptSheet({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {photo && <img src={photo} alt={t('receipts.form.photo')} className="mx-auto max-h-[70dvh] w-full rounded-lg object-contain" />}
 
-      {hint && hint !== 'load_failed' && !conflict && !asking && (
+      {hint && hint !== 'load_failed' && !conflict && !asking && !view && (
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
           <p className={WARN}>{t(`receipts.hint.${hint}`)}</p>
           {full?.map(id => <p key={id} className="break-words text-sm">{lines[id].label}</p>)}
@@ -131,7 +148,7 @@ export default function ReceiptSheet({
           {choices.length > 0 && picker()}
         </div>
       )}
-      {!hint && choices.length > 0 && !conflict && !asking && picker()}
+      {!hint && choices.length > 0 && !conflict && !asking && !view && picker()}
 
       {asking && (
         <div role="alertdialog" aria-label={t('receipts.discardAsk')} className="space-y-4 py-6">
@@ -155,10 +172,14 @@ export default function ReceiptSheet({
           ))}
         </div>
       )}
+      {view && !conflict && <div hidden={asking}><ReceiptCash view={view} busy={busy} said={said} {...onCash} onDiscard={() => setAsking(true)} /></div>}
       {/* Hidden, not gone: what is open in it stays open */}
-      <div hidden={asking || !!conflict}>
+      <div hidden={asking || !!conflict || !!view}>
         <ReceiptForm
-          kind="card" submitLabel={t('receipts.form.ok')} state={form} onChange={onForm} item={item} reading={reading} busy={busy}
+          kind={cash ? 'cash' : 'card'} onKind={on => onForm(payBy(form, on))}
+          submitLabel={!cash ? t('receipts.form.ok') : euros == null ? t('receipts.cash.bookBare') : t('receipts.cash.book', { amount: eur(euros) })}
+          why={cash && reading ? t(here === 'stored' ? 'receipts.cash.waitNet' : 'receipts.cash.wait') : undefined}
+          said={said} state={form} onChange={onForm} item={item} reading={reading} busy={busy}
           uploaded={saved} notRead={notRead ?? undefined}
           loadAccounts={loadAccounts} onSubmit={onSubmit} onLater={onClose} onDiscard={() => setAsking(true)} onUndo={onUndo} onReadAgain={onReadAgain}
         />

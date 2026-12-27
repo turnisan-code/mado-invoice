@@ -1,7 +1,7 @@
 // Job 2: a photo of a Beleg too large for the reader (limits.ts PHOTO_MAX_BYTES) made smaller in the
 // browser, before the upload: drawn onto a canvas and sent as a JPEG. A phone's photo often is too
 // large. Everything else goes as it is, byte for byte: a PDF, a photo the reader takes, another image.
-// A card receipt photographed under „Belege“ is always redrawn (uprightPhoto): upright, a JPEG, and
+// A receipt photographed under „Belege“ is always redrawn (uprightPhoto): upright, a JPEG, and
 // small enough for a phone's network.
 //
 // DOM only: the page imports it (EL uploadReceipt, ReceiptDrop take). The image, the canvases and the

@@ -1,12 +1,13 @@
 'use client'
 
-// „Belege“ (Job 2): card receipts photographed on the phone. A photo is uploaded and read, the owner
-// says who was there and taps „Passt“, and once the statement has the debit the photo goes to it by
-// itself. The photos stand in two lists (lib/expenses/receipt-list.ts); one opens as its form
-// (ReceiptSheet.tsx). The list, the session and the form are useReceipts.tsx, which the phone's
-// dashboard shares.
+// „Belege“ (Job 2): receipts photographed on the phone. A photo is uploaded and read, and the owner says who
+// was there. One paid by card: „Passt“, and once the statement has the debit the photo goes to it by itself;
+// one paid in cash is booked from its form. The photos stand in three lists (lib/expenses/receipt-list.ts);
+// one opens as its form (ReceiptSheet.tsx). The list, the session and the form are useReceipts.tsx, which the
+// phone's dashboard shares.
 //
-// Nothing is matched or attached while a form is open, and nothing is booked here.
+// Nothing is matched or attached while a form is open. A card receipt is never booked here; one paid in
+// cash is, and only by the owner's tap in its form.
 import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { ChevronRight, Loader2, RotateCcw } from 'lucide-react'
@@ -17,7 +18,7 @@ import type { ListRow } from '@/lib/expenses/receipt-list'
 import { isKept, stored } from './page-items'
 import ReceiptCamera from './ReceiptCamera'
 import ReceiptSheet from './ReceiptSheet'
-import { attach, matchReceipts, photos } from './requests'
+import { attach, matchReceipts, photos, till } from './requests'
 import { isFailed, isLost, type LocalPhoto } from './saves'
 import { takenAt } from './taken-at'
 import { useReceipts } from './useReceipts'
@@ -73,9 +74,10 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     // What only this phone has comes before what the match says
     const hint = here ? null : r.hint
     const error = r.item || here ? null : uploadError(l)
-    const note = error ?? (hint === 'load_failed' ? t('receipts.loadFailed') : hint ? t(`receipts.hint.${hint}`) : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
-    const spins = r.local !== 'stored' && (r.state === 'uploading' || r.state === 'reading')
-    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : hint || (r.state === 'unread' && !here) ? WARN : r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
+    const cash = r.state === 'uploading' || r.state === 'reading' ? null : till.running(r.path) ? 'running' : r.cash === 'open' && till.lost(r.path) ? 'unclear' : r.cash
+    const note = error ?? (hint === 'load_failed' ? t('receipts.loadFailed') : hint ? t(`receipts.hint.${hint}`) : cash ? [t(`receipts.cash.state.${cash}`), here && t(`receipts.${here}`)].filter(Boolean).join(' · ') : here ? t(`receipts.${here}`) : (r.state === 'unread' ? notRead(r.path) : null) ?? t(`receipts.state.${r.state}`, { line: r.item?.line?.label ?? '' }))
+    const spins = cash === 'running' || (r.local !== 'stored' && (r.state === 'uploading' || r.state === 'reading'))
+    const tone = error ? 'text-sm text-red-600 dark:text-red-400' : hint || (cash ? cash !== 'booked' && cash !== 'running' : r.state === 'unread' && !here) ? WARN : cash === 'running' ? QUIET : cash || r.state === 'ready' ? 'text-sm text-green-700 dark:text-green-400' : QUIET
     const text = (
       <span className="min-w-0 flex-1">
         <span className="block break-words font-medium">{name}</span>
@@ -137,10 +139,11 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
         </div>
       )}
       {!data && !failed && <p className={`flex items-center gap-2 ${QUIET}`}><Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" /> {t('common.loading')}</p>}
-      {data && !groups.check.length && !groups.waiting.length && !gone.length && <p className={QUIET}>{t('receipts.empty')}</p>}
+      {data && !groups.check.length && !groups.waiting.length && !groups.booked.length && !gone.length && <p className={QUIET}>{t('receipts.empty')}</p>}
 
       {section(t('receipts.check'), [...gone.map(goneRow), ...groups.check.map(row)])}
       {section(t('receipts.waiting'), groups.waiting.map(row))}
+      {section(t('receipts.cash.list'), groups.booked.map(row))}
 
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('receipts.privacy')} {t('receipts.privacyPhone')}</p>
 

@@ -6,8 +6,9 @@
 // loaded and with time left to attach it; any other Beleg is attached after the post, as time allows.
 //
 // What is booked is described by data (BookableRow), so there is one set of queries. The module that
-// books it (lib/expenses/book.ts: statement lines) puts the steps together: underClaim, settleAttempt,
-// its own checks, postBooking. Whether it may be booked, and as what, is that module's to check.
+// books it (book.ts: statement lines; cash-book.ts: receipts paid in cash) puts the steps together:
+// underClaim, settleAttempt, its own checks, postBooking. Whether it may be booked, and as what, is that
+// module's to check.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLinePending } from '@/types'
 import { BookamatError, bookamatFetch, conflictBookingId, validId, type BookamatCredentials } from '@/lib/bookamat'
@@ -50,7 +51,9 @@ export type RowText = {
   inProgress: string
   // The booking is recorded on something else
   recordedElsewhere: (bookingId: string) => string
-  // Booked and recorded, but the row not marked (`why`: the database's words)
+  // Booked, but recorded nowhere yet (`why`: the database's words)
+  notRecorded: (bookingId: string, why: string) => string
+  // Booked and recorded, but the row not marked
   notMarked: (bookingId: string, why: string) => string
   // A refusal Bookamat names the cause of, not corrected and posted again (`heal: false`)
   notHealed: (said: string, corrections: readonly string[]) => string
@@ -82,8 +85,8 @@ export type LoadReceipt = (
 // it, and its Beleg as the loader takes it. The table keeps the claim, the journal and the status
 // as bookamat_claim, bookamat_pending and status.
 export type BookableRow = {
-  table: 'bank_lines'
-  column: 'bank_line_id'
+  table: 'bank_lines' | 'cash_receipts'
+  column: 'bank_line_id' | 'cash_receipt_id'
   id: string
   text: RowText
   receipt: Parameters<LoadReceipt>[0]
@@ -180,11 +183,11 @@ async function record(claim: Claim, pending: BankLinePending, bookingId: string)
   const { error: insertErr } = await supabase.from('bookamat_bookings').insert({
     [row.column]: row.id, year: pending.year, booking_id: bookingId, amount: pending.amount, kind: pending.kind, booked_on: pending.date,
   })
-  if (insertErr && insertErr.code !== '23505') throw new BookamatError('db_write', `In Bookamat gebucht (#${bookingId}), in Mado aber nicht vermerkt (${insertErr.message}) — erneut buchen vermerkt sie`)
+  if (insertErr && insertErr.code !== '23505') throw new BookamatError('db_write', row.text.notRecorded(bookingId, insertErr.message))
   if (insertErr) {
     // Recorded already: on this row it is done, on anything else it is not this row's booking
     const { data: same, error: sameErr } = await supabase.from('bookamat_bookings').select(row.column).eq('year', pending.year).eq('booking_id', bookingId)
-    if (sameErr) throw new BookamatError('database', sameErr.message)
+    if (sameErr) throw new BookamatError('db_write', row.text.notRecorded(bookingId, sameErr.message))
     if (!((same ?? []) as Record<string, string | null>[]).some(r => r[row.column] === row.id)) {
       // …and the attempt is not held to it: booked again, another is looked for, or it is discarded
       await saveJournal(claim, { ...pending, booking_id: null, before: [...(pending.before ?? []), Number(bookingId)] })
@@ -261,6 +264,18 @@ export async function settleAttempt(claim: Claim): Promise<Booked | NotBooked | 
   return null
 }
 
+/**
+ * A booking the owner says is this row's, made in Bookamat by hand: recorded as an attempt that had
+ * posted it would be. Nothing is posted; its Beleg is attachLater's.
+ */
+export async function adoptBooking(claim: Claim, of: Omit<BankLinePending, 'at' | 'before'> & { booking_id: string }): Promise<void> {
+  if (!claim.free) throw new Error('settleAttempt comes before adoptBooking')
+  claim.free = false
+  const journal: BankLinePending = { ...of, at: new Date().toISOString() }
+  if (!await saveJournal(claim, journal)) throw new BookamatError('in_progress', claim.row.text.inProgress, 409)
+  await record(claim, journal, of.booking_id)
+}
+
 // ─── The post ─────────────────────────────────────────────────────────────────
 
 // A Bookamat 400's body as adaptBookingPayload reads it
@@ -275,8 +290,8 @@ export type PreparedBooking = { payload: BookingPayload; year: number; kind: Ban
  * The booking posted, recorded on the row, and its Beleg attached (`receiptError`: why not); or why
  * nothing is booked. 'no_time': too little time left in this run, for the Beleg too where the
  * booking needs it. Throws what Bookamat refuses, 'in_progress' when the journal is not kept
- * (nothing was sent), and 'unconfirmed', 'db_write' or 'database' where Bookamat has or may have the
- * booking and the row is not marked: the next attempt settles it.
+ * (nothing was sent), and 'unconfirmed' or 'db_write' where Bookamat has or may have the booking and
+ * the row is not marked: the next attempt settles it.
  *
  * `aside`: the bookings the owner said are not this payment; `seen`: what Bookamat had before the
  * post. None of them is taken for the booking made here. `heal`: a booking Bookamat refuses for a
@@ -484,6 +499,20 @@ export async function attachLater(
 
 // ─── A booking forgotten, an attempt discarded ────────────────────────────────
 
+/** A recorded booking as Bookamat has it now: asked for by its number, whatever its day is. null: the owner deleted it there. */
+export async function liveBooking(creds: BookamatCredentials, b: { year: number; booking_id: string }, deadline?: number): Promise<object | null> {
+  try {
+    const live = await bookamatFetch<unknown>(creds, b.year, `bookings/${b.booking_id}/?format=json`, { deadline })
+    // Whatever else it answered: not that it is gone
+    const booking: { status?: unknown } = live && typeof live === 'object' ? live : {}
+    return String(booking.status ?? '1') === '3' ? null : booking
+  } catch (err) {
+    // Bookamat answers 404 for a booking it does not have (bookamatFetch calls any 404 year_missing)
+    if (err instanceof BookamatError && err.code === 'year_missing') return null
+    throw err
+  }
+}
+
 // A row's booking was deleted in Bookamat: forgotten in Mado, the row open again. Bookamat is asked
 // first: while it still has the booking, nothing is forgotten. A booked row without a booking (an
 // earlier forget that did not finish) is opened again.
@@ -498,13 +527,7 @@ export async function forgetBooking(supabase: SupabaseClient, creds: BookamatCre
     if (!reopened?.length) throw new BookamatError('forget_not_found', row.text.nothingToForget, 404)
     return { forgotten: null }
   }
-  try {
-    const live = await bookamatFetch<{ status?: unknown }>(creds, mine.year, `bookings/${mine.booking_id}/?format=json`)
-    if (String(live?.status ?? '1') !== '3') throw new BookamatError('forget_still_booked', `Bookamat hat Buchung #${mine.booking_id} noch — zuerst dort löschen, dann hier vergessen`, 409, { id: mine.booking_id, year: mine.year })
-  } catch (err) {
-    // Bookamat answers 404 for a booking it does not have (bookamatFetch calls any 404 year_missing)
-    if (!(err instanceof BookamatError && err.code === 'year_missing')) throw err
-  }
+  if (await liveBooking(creds, mine)) throw new BookamatError('forget_still_booked', `Bookamat hat Buchung #${mine.booking_id} noch — zuerst dort löschen, dann hier vergessen`, 409, { id: mine.booking_id, year: mine.year })
   const { error: delErr } = await supabase.from('bookamat_bookings').delete().eq(row.column, row.id).eq('booking_id', mine.booking_id)
   if (delErr) throw new BookamatError('database', delErr.message)
   const { error: updErr } = await supabase.from(row.table).update({ status: 'open' }).eq('id', row.id)

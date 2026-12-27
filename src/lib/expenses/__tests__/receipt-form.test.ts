@@ -204,6 +204,19 @@ describe('rates', () => {
     assert.deepEqual([view(at(-4), deposit).canConfirm, view(at(3), deposit).problems], [false, ['sum']])
     assert.deepEqual(view(edit(s, 'rates', [{ percent: 20, gross: 0, label: '' }]), deposit).problems, ['rate', 'sum'])
   })
+  test('bottles given back at 0 %: off the highest rate that holds them, and no rate is asked for', () => {
+    const at = (...vat_lines: ReturnType<typeof line>[]) => {
+      const i = item({ ...SHOP, bill: vat_lines.reduce((sum, l) => sum + Math.round(l.amount_gross * 100), 0) / 100, vat_lines })
+      const s = startForm(i, T)
+      return [view(s, i).problems, sent(s).rates?.map(r => [r.percent, r.gross, r.label])]
+    }
+    assert.deepEqual(at(line(10, 14.2, 'Getränke'), line(20, 7.8, 'Reinigung'), line(0, -0.5, 'Pfand retour')), [[], [[10, 14.2, 'Getränke'], [20, 7.3, 'Reinigung, Pfand retour']]])
+    assert.deepEqual(at(line(10, 14.2), line(20, 0.4), line(0, -0.5)), [[], [[10, 13.7, ''], [20, 0.4, '']]])
+    assert.deepEqual(at(line(20, 30), line(0, -10, 'Gutschein')), [[], [[20, 20, 'Gutschein']]])
+    // Below zero at another rate, or more given back than bought: still the owner's to look at
+    assert.deepEqual(at(line(10, 14.2), line(20, -2))[0], ['rate'])
+    assert.deepEqual(at(line(20, 1), line(0, -3)).at(0), ['total', 'rate'])
+  })
   test('no rate read: grey, then all of the bill; the one rate follows the bill', () => {
     const none = item({ ...SHOP, vat_lines: [] })
     const s = startForm(none, T)

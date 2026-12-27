@@ -100,6 +100,8 @@ describe('the dashboard', () => {
   test('„Gespeichert ✓“ only for what the server has: not for one it refused or that another tab discarded', () => {
     assert.match(part, /const there = \(path: string\) => \{ const l = photos\.find\(path\); return !!l && l\.upload === 'ok' && !l\.sending \}/)
     assert.match(part, /if \(before\.length && !here && !form && before\.every\(there\) && !refused\) toast\.success\(/)
+    // Nor „noch nicht gebucht“ of one being booked: its own toast says how that ended
+    assert.match(part, /waited\.current = here && !form \? here\.paths\.filter\(p => !till\.running\(p\)\) : \[\]/)
     assert.match(hook, /\.then\(out => \{ if \(isDone\(out\) && alive\.current\) onSaved\?\.\(\); return out \}\)/)
   })
   test('… and never in place of an error still to be read: „Nicht gelöscht“ stays when what was typed goes up right after it', () => {

@@ -7,6 +7,7 @@ import type { TFn } from '@/lib/i18n'
 import { failText } from '@/components/bank/drop-text'
 import type { DropResponse } from '@/lib/expenses/drop-match'
 import type { MatchAnswer } from '@/lib/expenses/photo-match'
+import type { CashAnswer, CashRequest } from '@/lib/expenses/cash-receipt'
 import { openPhotoStore } from '@/lib/expenses/photo-store'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
 import { accountChoices, type AccountChoice } from '@/lib/expenses/receipt-form'
@@ -14,6 +15,7 @@ import { prepareReceiptFile, uprightPhoto } from '@/lib/expenses/receipt-image'
 import { createReadQueue, type Failed, type ReadAnswer } from '@/lib/expenses/receipt-queue'
 import { asUser, sessionUser, sha256Hex, uploadPhoto, type Sent } from '@/lib/expenses/receipt-upload'
 import { createClient } from '@/lib/supabase/client'
+import { createCash, watchToasts } from './cash'
 import type { Reading } from './page-items'
 import { createSaves, type LocalPhoto, type Saved, type SaveRequest } from './saves'
 
@@ -175,6 +177,20 @@ export async function attach(path: string, lineId: string, card: boolean): Promi
   const out = await call<DropResponse>('/api/bank-lines/drop', { path, line_id: lineId, ...(card ? { card } : {}) })
   return out.ok ? out.body : out.failed
 }
+
+// ─── Paid in cash ───────────────────────────────────────────────────────────────
+
+/** `look`: whether Bookamat has it; `photo`: into the booking; `forget`: once it is deleted in Bookamat. */
+export async function cashRequest(body: { do: 'look' | 'photo' | 'forget'; path: string } | ({ do: 'book' } & CashRequest)): Promise<CashAnswer | Failed> {
+  const out = await call<CashAnswer>('/api/receipts/cash', body)
+  return out.ok ? out.body : out.failed
+}
+/** „bar buchen“ (cash.ts): goes on while another page of Mado is shown. */
+export const till = createCash({
+  save: (path, tap) => photos.save(path, tap.entry, { base: tap.base, sha256: tap.sha256 }),
+  ask: req => cashRequest({ do: 'book', ...req }), changed, wait: pause, now: Date.now,
+})
+export const stillUp = watchToasts(Date.now)
 
 const accounts = new Map<number, AccountChoice[]>()
 export async function loadAccounts(year: number): Promise<AccountChoice[] | null> {

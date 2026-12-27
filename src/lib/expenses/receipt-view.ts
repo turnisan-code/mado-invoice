@@ -6,6 +6,7 @@
 // or download. Only read: the line through RLS, the link under the bucket's select policy
 // („receipts owner select“, 20261117_expenses.sql).
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { cashPhoto, cashWith } from './cash-rows'
 import { receiptPathOk } from './input'
 
 const BUCKET = 'receipts'
@@ -29,8 +30,13 @@ export async function receiptView(supabase: SupabaseClient, lineId: string): Pro
   return signed(supabase, path)
 }
 
-// A photo under „Belege“, still in the inbox (the route has checked its path: drop-match.ts isCardPhoto)
-export const inboxPhotoView = (supabase: SupabaseClient, path: string): Promise<ReceiptView> => signed(supabase, path)
+// A photo under „Belege“, still in the inbox (the route has checked its path: drop-match.ts isCardPhoto),
+// or that lay there until it was booked as paid in cash
+export async function inboxPhotoView(supabase: SupabaseClient, path: string): Promise<ReceiptView> {
+  const view = await signed(supabase, path)
+  const row = !view.ok && view.status === 404 ? await cashWith(supabase, 'path', path) : null
+  return row ? signed(supabase, cashPhoto(row.id)) : view
+}
 
 async function signed(supabase: SupabaseClient, path: string): Promise<ReceiptView> {
   const { data: link, error: signError } = await supabase.storage.from(BUCKET).createSignedUrl(path, RECEIPT_VIEW_SECONDS)

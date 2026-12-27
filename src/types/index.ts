@@ -531,7 +531,7 @@ export interface PhotoRead {
   vat_lines: { label: string; vat_percent: number; amount_gross: number }[]
   vat_unread: boolean            // a line's rate or amount was not readable: `vat_lines` lacks it
 }
-// What the owner entered for a card receipt on the phone (Job 2), before its debit is on the
+// What the owner entered for a receipt on the phone (Job 2), before its debit is on the
 // statement (lib/expenses/receipt-data.ts). Amounts in `currency`. null: not entered — the reading
 // counts then, unless the amounts were seen
 export interface ReceiptEntry {
@@ -548,6 +548,9 @@ export interface ReceiptEntry {
   account: string                // the Steuerkonto's title; '': none chosen
   ba_amount: number; ba_tax: number
   rental: boolean                // „War ein Mietwagen“
+  // Paid in cash: booked from the phone, never matched with a debit. In another currency `paid` is the
+  // euros it cost, the only amount kept
+  cash?: true
 }
 // What travels with a Beleg besides its read (Job 2): the lines it was removed from, which it never
 // goes back to by itself, and what the owner entered on the phone. Beside its file in the inbox

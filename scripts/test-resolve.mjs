@@ -17,6 +17,8 @@ function findFile(base) {
 
 export async function resolve(specifier, context, next) {
   if (specifier === 'server-only') return { url: 'data:text/javascript,export {}', shortCircuit: true }
+  if (specifier === '@/lib/supabase/server') return { url: pathToFileURL(path.join(SRC, 'lib/expenses/__tests__/cash-client.ts')).href, shortCircuit: true }
+  if (specifier === 'next/server') return next('next/server.js', context)
   let base = null
   if (specifier.startsWith('@/')) base = path.join(SRC, specifier.slice(2))
   else if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:')) {

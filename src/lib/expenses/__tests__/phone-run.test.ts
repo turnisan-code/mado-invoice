@@ -75,6 +75,15 @@ describe('the run over the phone’s card receipts', () => {
     await run(w)
     assert.deepEqual(w.log.filter(x => x.startsWith('read ')), [])
   })
+  test('one booked as paid in cash is neither read nor matched, and takes no reading from the others', async () => {
+    const cash = (path: string) => inbox(path, { read: null, cash: { state: 'booked' } as InboxPhoto['cash'] })
+    const only = world([cash('a')], [])
+    assert.deepEqual(await run(only), { attached: [], count: 0, waiting: [], changed: false, error: null })
+    assert.deepEqual(only.log, ['list', '[reading]'])
+    const w = world([...Array.from({ length: PHONE_READS_MAX }, (_, i) => cash(`c${i}`)), fresh('b')], [['b', 'l-1']])
+    assert.equal((await run(w)).count, 1)
+    assert.deepEqual(w.log.filter(x => x.startsWith('read ')), ['read b'])
+  })
   test('what is left of a photo its line has is cleared first, and not counted; with nothing else no match is asked', async () => {
     const both = world([onLine('d', 'l-9'), inbox('a')], [['a', 'l-1']])
     assert.deepEqual(await run(both), { attached: ['l-9', 'l-1'], count: 1, waiting: [], changed: true, error: null })

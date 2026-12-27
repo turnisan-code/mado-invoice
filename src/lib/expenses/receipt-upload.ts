@@ -1,4 +1,4 @@
-// A card receipt photographed on the phone on its way into the private bucket (Job 2). It says how
+// A receipt photographed on the phone on its way into the private bucket (Job 2). It says how
 // that ended, so the page keeps the photo until it is there: signed out (sign in, then again), no
 // network (again later), or why. A second try goes to the same path, and a file already there is this
 // photo: the first try's answer was lost.

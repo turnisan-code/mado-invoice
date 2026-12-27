@@ -171,7 +171,7 @@ export const dropPathOk = (p: unknown): p is string =>
 // Its name as the page shows it
 export const inboxName = (path: string): string => path.replace(/^inbox\/[0-9a-f]{16}-/i, '')
 
-// Job 2: a card receipt photographed under „Belege“, by the name it is uploaded under
+// Job 2: a receipt photographed under „Belege“, by the name it is uploaded under
 export const CARD_PHOTO_NAME = 'foto-karte.jpg'
 export const isCardPhoto = (path: string): boolean => /-foto-karte\.jpg$/i.test(path)
 

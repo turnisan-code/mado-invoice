@@ -89,6 +89,7 @@ const LINE_ROW: Omit<BookableRow, 'id' | 'receipt'> = {
   column: 'bank_line_id',
   text: {
     ...LINE_TEXT,
+    notRecorded: (id, why) => `In Bookamat gebucht (#${id}), in Mado aber nicht vermerkt (${why}) — erneut buchen vermerkt sie`,
     notMarked: (id, why) => `In Bookamat gebucht (#${id}) und vermerkt, die Zeile aber nicht als gebucht markiert (${why}) — erneut buchen markiert sie`,
     nothingToAttach: 'Diese Zeile hat keine Buchung mit Beleg zum Anhängen',
     nothingToForget: 'Diese Zeile hat keine Buchung zum Vergessen',

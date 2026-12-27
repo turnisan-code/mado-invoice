@@ -327,8 +327,8 @@ const MULTIPLE_ITEMS = 'Mehrere Gegenstände, je höchstens 1.000 €? Dann GWG.
 // to „Geringwertige WG (Betriebsausgabe)“ (§ 13 EStG; the owner's books: 9 bookings there,
 // none on an asset account); software is asked instead (an Abo is no asset). Over the
 // limit the account stays and the note asks for the Anlagenverzeichnis. The GWG account
-// itself over the limit is asked.
-export function assetVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts): Verdict | null {
+// itself over the limit is asked. `applied`: as in carVerdict; else the note asks for the switch.
+export function assetVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerFacts, applied = true): Verdict | null {
   const cost = costOf(s, lists)
   if (!cost || isPrivateGuess(s, cost.name)) return null
   const gwg = gwgExpenseAccount(lists.cost_accounts)
@@ -366,7 +366,7 @@ export function assetVerdict(s: AiSuggestion, lists: GuardLists, facts: Vorsteue
   // must allow the row's Vorsteuerkonto (or link none)
   const links = gwg?.purchasetaxaccounts ?? []
   const linked = !!gwg && (!s.purchasetax_account_id || !links.length || links.some(a => Number(a.id) === Number(s.purchasetax_account_id)))
-  if (gwg && linked) {
+  if (gwg && linked && applied) {
     // The business share stays; a 0 % share (the model copying the asset lock) becomes 100 %
     const share = Number(s.deductibility_amount_percent) > 0 ? Number(s.deductibility_amount_percent) : 100
     return {
@@ -375,7 +375,7 @@ export function assetVerdict(s: AiSuggestion, lists: GuardLists, facts: Vorsteue
       patch: { cost_account_id: gwg.id, deductibility_amount_percent: share, deductible_share: round2(share / 100) },
     }
   }
-  return { kind: 'asset', wrong: true, note: `⚠ „${cost.name}“ ist ein Anlagenkonto (bookamat setzt dort nichts sofort ab) — Anschaffungskosten ${amount}, bis 1.000 € sofort absetzbar: das Steuerkonto für geringwertige Wirtschaftsgüter (Betriebsausgabe) wählen.`, ...keep }
+  return { kind: 'asset', wrong: true, note: `⚠ „${cost.name}“ ist ein Anlagenkonto (bookamat setzt dort nichts sofort ab) — Anschaffungskosten ${amount}, bis 1.000 € sofort absetzbar: ${gwg && linked ? `„${gwg.name}“ wählen. Verbrauchsmaterial oder Abo? Dann ein anderes Steuerkonto.` : 'das Steuerkonto für geringwertige Wirtschaftsgüter (Betriebsausgabe) wählen.'}`, ...keep }
 }
 
 // ── (c) A purchase through a payment processor guessed as its fee ────────────
@@ -558,7 +558,7 @@ export function carVerdict(s: AiSuggestion, lists: GuardLists, facts: VorsteuerF
   return {
     kind: 'car', wrong: !already,
     // From an unknown Steuerkonto (none, or an id bookamat lacks) only where it goes
-    note: carRentalNote(supplierRegionOf(s) !== 'AT') + (moved ? ` Steuerkonto ${cost ? `„${cost.name}“ ` : ''}→ „${target!.name}“.` : ''),
+    note: carRentalNote(supplierRegionOf(s) !== 'AT') + (!moved ? '' : applied ? ` Steuerkonto ${cost ? `„${cost.name}“ ` : ''}→ „${target!.name}“.` : ` Steuerkonto „${target!.name}“ wählen.`),
     ...(already ? {} : { patch: { ...(moved ? { cost_account_id: target!.id } : {}), ...toNoVat(kv) } }),
   }
 }

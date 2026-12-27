@@ -1,4 +1,4 @@
-// What this device still has to bring to Mado for the card receipts under „Belege“ (Job 2): a photo on
+// What this device still has to bring to Mado for the receipts under „Belege“ (Job 2): a photo on
 // its way up, what the owner entered for one, and „Verwerfen“. A photo or an entry stays here until the
 // server has it, and says how its last try ended; nothing of the owner's is let go unsaid.
 //

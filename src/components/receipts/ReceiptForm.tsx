@@ -23,7 +23,10 @@ import { formatMoney } from '@/lib/utils/document'
 
 export interface ReceiptFormProps {
   kind: 'card' | 'cash'
+  onKind: (cash: boolean) => void // „Karte“ or „Bar“
   submitLabel: string
+  why?: string                    // why the button is grey, where nothing on the bill is
+  said?: string | null            // how the last tap on it ended
   state: FormState
   onChange: (s: FormState) => void
   item: InboxPhoto | null         // null: not on the server yet
@@ -49,10 +52,11 @@ const ROW = 'flex min-h-11 items-center justify-between gap-3'
 // The field left: „Fertig“ on the phone's keyboard puts it away
 const doneOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }
 
-export default function ReceiptForm({ kind, submitLabel, state, onChange, item, reading, uploaded, notRead, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
+export default function ReceiptForm({ kind, onKind, submitLabel, why, said, state, onChange, item, reading, uploaded, notRead, busy, loadAccounts, onSubmit, onLater, onDiscard, onUndo, onReadAgain }: ReceiptFormProps) {
   const { t, lang } = useT()
   const id = useId()
   const top = useRef<HTMLDivElement>(null)
+  const reason = useRef<HTMLParagraphElement>(null)
   const [now, setNow] = useState(() => Date.now())
   const [editing, setEditing] = useState(false)
   const [searching, setSearching] = useState(false)
@@ -67,12 +71,16 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
 
   // „Passt“ comes alive a second after the amounts did. Drawn within the timer itself: once iOS has ended
   // Safari's network process, React draws nothing any more that a timer sets, and „Passt“ stayed grey
+  // It is over then, also where the phone's clock was set back meanwhile
   const { seenAt } = state
   useEffect(() => {
     if (seenAt == null) return
-    const timer = setTimeout(() => flushSync(() => setNow(Date.now())), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
+    const timer = setTimeout(() => flushSync(() => setNow(Math.max(Date.now(), seenAt + SETTLE_MS))), Math.max(0, seenAt + SETTLE_MS - Date.now()) + 20)
     return () => clearTimeout(timer)
   }, [seenAt])
+
+  // After „Wird gebucht …“ the form comes back at its top, and why it is not booked stands at its end
+  useEffect(() => { if (said) reason.current?.scrollIntoView({ block: 'center' }) }, [said])
 
   // What is missing opens its fields, once: closing them again as soon as the first digit fits would
   // take the field away while it is typed in
@@ -81,7 +89,7 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
   // What the rates leave of the bill: „Welcher Satz?“ asks for that
   const rest = values.bill != null && rates.length > 0 ? cents(values.bill) - sum : 0
   const off = Math.abs(rest) > 2 && view.rate !== 'ask'
-  if (seen && !running && !editing && (problems.includes('date') || problems.includes('future') || problems.includes('total') || off)) setEditing(true)
+  if (seen && !running && !editing && (problems.includes('date') || problems.includes('future') || problems.includes('total') || problems.includes('merchant') || off)) setEditing(true)
   const fields = !running && (editing || mode === 'unread')
 
   const year = Number((values.date ?? '').slice(0, 4)) || new Date(now).getFullYear()
@@ -97,6 +105,8 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
   const deductible = (p: number) => t('receipts.form.deductible', { percent: p })
   const day = values.date && new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'de-AT', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${values.date}T00:00:00Z`))
   const foreign = isForeignCurrency(values.currency)
+  // A taxi's tip isn't on its receipt either: by card the debit shows it, in cash nothing does
+  const tips = view.tips || (kind === 'cash' && fields && !foreign)
   const chosen = state.pick?.percent ?? (rates.length === 1 && rest <= 2 ? rates[0].percent : null)
   const locked = busy || !view.settled
 
@@ -131,12 +141,25 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
 
   const status = mode === 'reading' ? (uploaded ? t('receipts.state.reading') : '') : mode === 'unread' ? notRead ?? t('receipts.state.unread')
     : running ? t('receipts.form.car') : mode === 'slip' ? t('receipts.form.slip')
-    : foreign ? t('receipts.form.foreign') : mode === 'foreign' ? t('receipts.form.abroad') : ''
+    : foreign ? t(kind === 'cash' ? 'receipts.cash.foreign' : 'receipts.form.foreign') : mode === 'foreign' ? t('receipts.form.abroad') : ''
   // A rate chosen before the total has nothing on it yet: only the total is missing
   const missing = running ? [] : problems.filter(p => !(p === 'rate' && chosen != null && problems.includes('total'))).map(p => t(`receipts.form.need.${p}`))
 
   return (
     <div ref={top} className="space-y-4">
+      {/* First, so that it stays where it is when the reading comes */}
+      <div role="group" aria-labelledby={`${id}-kind`} className="space-y-1.5">
+        <div className={ROW}>
+          <p id={`${id}-kind`} className={LABEL}>{t('receipts.cash.how')}</p>
+          <span className="flex gap-2">
+            {(['card', 'cash'] as const).map(k => (
+              <Button key={k} type="button" variant={kind === k ? 'default' : 'outline'} aria-pressed={kind === k} className={`${FIELD} min-w-20`} disabled={busy} onClick={() => onKind(k === 'cash')}>{t(`receipts.cash.${k}`)}</Button>
+            ))}
+          </span>
+        </div>
+        {item?.paid && item.paid !== kind && <p className={WARN}>{t(`receipts.cash.says.${item.paid}`)}</p>}
+      </div>
+
       <div className={status || mode === 'reading' ? 'flex min-h-5 flex-wrap items-center justify-between gap-2' : 'sr-only'}>
         <p aria-live="polite" className={`flex items-center gap-2 ${mode === 'reading' ? QUIET : WARN}`}>
           {mode === 'reading' && uploaded && <Loader2 size={14} aria-hidden className="shrink-0 animate-spin motion-reduce:animate-none" />}
@@ -166,19 +189,20 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
       {!running && (
         <div className="space-y-1 empty:hidden">
           {foreign && item?.read?.foreign_total != null && figure('foreign', t('receipts.form.bill'), amountIn(item.read.foreign_total, values.currency ?? ''))}
+          {foreign && kind === 'cash' && amount('euros', t('receipts.cash.euros'), values.paid, v => set('paid', v))}
           {!foreign && fields && amount('bill', t('receipts.form.bill'), values.bill, v => set('bill', v))}
           {!foreign && !values.rental && (fields && rates.length > 1
             ? rates.map((r, i) => amount(`rate-${i}`, `${r.label || t('receipts.form.bill')} ${percent(r.percent)}`, r.gross, v => set('rates', rates.map((x, k) => (k === i ? { ...x, gross: v ?? 0 } : x)))))
             : !fields && rates.map((r, i) => figure(`rate-${i}`, `${r.label || t(view.tips || rates.length > 1 || rest > 2 ? 'receipts.form.bill' : 'receipts.form.paid')} ${percent(r.percent)}`, formatMoney(r.gross))))}
           {!foreign && !fields && values.bill != null && (rates.length !== 1 || rest > 2 || values.rental) && figure('total', t('receipts.form.bill'), formatMoney(values.bill))}
-          {view.tips && amount('tip', t('receipts.form.tip'), values.tip, v => set('tip', v))}
-          {view.tips && amount('paid', t('receipts.form.paid'), values.paid, v => set('paid', v))}
+          {tips && amount('tip', t('receipts.form.tip'), values.tip, v => set('tip', v))}
+          {tips && amount('paid', t('receipts.form.paid'), values.paid, v => set('paid', v))}
           {view.tips && state.tipOffer != null && (
             <Button type="button" variant="outline" className={`${FIELD} w-full`} disabled={locked} onClick={() => set('tip', state.tipOffer)}>
               {t('receipts.form.takeTip', { amount: formatMoney(state.tipOffer) })}
             </Button>
           )}
-          {view.tips && seen && kind === 'card' && values.tip == null && values.paid == null && state.tipOffer == null && <p className={QUIET}>{t('receipts.form.paidMore')}</p>}
+          {view.tips && seen && values.tip == null && values.paid == null && state.tipOffer == null && <p className={QUIET}>{t(kind === 'cash' ? 'receipts.cash.paidMore' : 'receipts.form.paidMore')}</p>}
         </div>
       )}
 
@@ -253,8 +277,9 @@ export default function ReceiptForm({ kind, submitLabel, state, onChange, item, 
       )}
 
       <div className="space-y-2">
-        {missing.length > 0 && <p id={`${id}-missing`} className={WARN}>{missing.join(' · ')}</p>}
-        <Button type="button" className="h-12 w-full text-base" disabled={busy || !view.canConfirm} aria-describedby={missing.length ? `${id}-missing` : undefined} onClick={onSubmit}>
+        {said && <p ref={reason} role="alert" className={`break-words ${WARN}`}>{said}</p>}
+        {(missing.length > 0 || why) && <p id={`${id}-missing`} className={missing.length ? WARN : QUIET}>{missing.join(' · ') || why}</p>}
+        <Button type="button" className="h-12 w-full text-base" disabled={busy || !view.canConfirm} aria-describedby={missing.length || why ? `${id}-missing` : undefined} onClick={onSubmit}>
           {busy && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />} {submitLabel}
         </Button>
         <div className="flex flex-wrap items-center justify-between gap-x-1">

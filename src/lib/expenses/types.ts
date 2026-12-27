@@ -256,6 +256,8 @@ export interface DuplicateInfo {
   elsewhere?: true
   // Only when true: it may be the booking of a line of this amount the owner skipped; never certain
   skipped?: true
+  // Only when true: a receipt the owner booked as paid in cash („Belege“); never certain
+  cash?: true
 }
 
 // One booking line within a multi-line expense (e.g. Speisen 10% / Getränke 20%

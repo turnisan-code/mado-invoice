@@ -14,6 +14,7 @@ import { blockingProblems } from './booking-validation'
 import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
+import { eur } from './money'
 import type { PhotoSplit } from './photo-split'
 import type { Prepared } from './receipt-data'
 import { canonical, OUT_OF_TIME_CODES } from './statement-page'
@@ -38,10 +39,10 @@ export function say(t: (key: Key, vars?: Record<string, string | number>) => str
   return t(x.key, vars)
 }
 
-// A booking found, in the words of `key`, and why Mado only asks: it is on another account, or a line was skipped already
+// A booking found, in the words of `key`, and why Mado only asks: the owner booked it as paid in cash, it is on another account, or a line was skipped already
 export function foundText(key: 'expenses.todo.dup' | 'expenses.duplicateCertain' | 'expenses.duplicatePossible', d: DuplicateInfo, day: (iso: string) => string): Text {
-  const why = d.elsewhere && d.skipped ? 'both' : d.elsewhere ? 'elsewhere' : d.skipped ? 'skipped' : null
-  return { key, params: { title: d.title, date: day(d.date), id: d.id, why: why ? { key: `expenses.dupWhy.${why}`, params: { bank: d.bank ?? '' } } : '' } }
+  const why = d.cash ? 'cash' : d.elsewhere && d.skipped ? 'both' : d.elsewhere ? 'elsewhere' : d.skipped ? 'skipped' : null
+  return { key, params: { title: d.title, date: day(d.date), id: d.id, why: why ? { key: `expenses.dupWhy.${why}`, params: { bank: d.bank ?? '', amount: eur(d.total) } } : '' } }
 }
 
 // A server text's own head: up to its first „ — “ (its advice after it is the open row's)

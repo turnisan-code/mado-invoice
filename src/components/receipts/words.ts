@@ -14,6 +14,8 @@ const shortDay = (iso: string, lang: UiLang, now: number): string => new Intl.Da
 
 type Entry = EntryBody | ReceiptEntry
 const amountOf = (e: Entry | null, item: InboxPhoto | null): string | null => {
+  // Paid in cash in another currency: the euros it cost
+  if (e?.cash && isForeignCurrency(e.currency) && e.paid != null) return formatMoney(e.paid)
   const currency = e?.currency ?? (e?.amounts_seen ? null : item?.read?.currency ?? null)
   if (isForeignCurrency(currency)) return item?.read?.foreign_total != null ? amountIn(item.read.foreign_total, currency!) : null
   const { charged } = receiptFigures(e, item?.photo ?? null)

@@ -376,6 +376,18 @@ test('a line skipped as booked already leaves its booking a question for its twi
   assert.deepEqual(await held([twin('l-a', { status: 'skipped' }), twin('l-b')]), [7005, false, 'skipped'])
 })
 
+test('a cash booking of the amount near by is not a skipped line\'s: its twin is asked about the one on their account', async () => {
+  const on = (id: number, title: string, day: string, name: string) => { const b = booking(id, title, '700.00', '2', `2026-06-${day}`); return { ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id: 41, name } })) } }
+  // The rent, booked by hand under another title than its rule's, and another payee's debit of that day
+  const lines = [bankLine('l-a', RENT_TEXT, -700, { status: 'skipped' }), bankLine('l-b', 'Abbuchung Lastschrift|Musterladen Wien', -700)]
+  const own = on(7001, 'Miete Juni', '15', 'Geschäftskonto - Easybank'), cash = on(7002, 'Studio Miete 06/2026', '13', 'Barzahlung')
+  for (const window of [[own], [own, cash]]) {
+    const [r] = await book(setup({ lines, window }), ['l-b'])
+    assert.deepEqual(r.status === 'duplicate' && [r.existing.id, r.existing.certain, r.existing.skipped], [7001, false, true], `${window.length} booking(s)`)
+  }
+  assert.equal(posted.length, 0)
+})
+
 test('a line said not to be one booking, then skipped as another: a line of that amount is asked about it, never „bereits gebucht“', async () => {
   const shop = (id: string, day: string, o: Partial<BankLine> = {}) => { const l = bankLine(id, 'Abbuchung Lastschrift|Musterladen Wien', -18, o); return { ...l, booked_on: `2026-06-${day}`, cells: [...l.cells.slice(0, 2), `${day}.06.2026`, `${day}.06.2026`, ...l.cells.slice(4)] } }
   const window = [booking(7001, 'Musterladen', '18.00'), booking(7002, 'Anders', '18.00', '2', '2026-06-14')]

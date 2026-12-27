@@ -169,7 +169,8 @@ const LOAD = [
   `GET at/2026/preferences/bankaccounts/?format=json&limit=100 (20 s)`,
   `bank_lines.select('${COLUMNS}').eq('status', 'open').gte('booked_on', '2026-05-01').lte('booked_on', '2026-07-25').order('booked_on').order('id').limit(3000)`,
   `bank_lines.select('${COLUMNS}').eq('status', 'skipped').gte('booked_on', '2026-05-01').lte('booked_on', '2026-07-25').order('booked_on').order('id').limit(3000)`,
-  `GET at/2026/bookings/?date_from=2026-06-10&date_until=2026-06-15&limit=500&ordering=date,id&format=json (19 s)`,
+  `GET at/2026/bookings/?date_from=2026-06-10&date_until=2026-06-15&limit=500&ordering=date,id&format=json (20 s)`,
+  `cash_receipts.select('id, sha256, path, paid_on, total, status, read, data, bookamat_claim, bookamat_pending, created_at, bookamat_bookings(booking_id, year, amount, booked_on, pdf_attached_at)').gte('paid_on', '2026-06-07').lte('paid_on', '2026-06-15').order('created_at').order('id').limit(1000)`,
   `bookamat_bookings.select('id, year, booking_id, bank_line_id, document_id, payment_id').in('year', [ 2026 ]).order('id').range(0, 999)`,
 ]
 // The step that ends it, for bookings of whatever years
@@ -505,7 +506,7 @@ describe('a line without a Beleg', () => {
     [insert, TWICE], [whose, { data: [{ bank_line_id: null }] }], [journal(-300, { before: [9001] }), LOST], release, failed('db_write', ELSEWHERE),
   ]))
   test('its number is recorded already, on which line cannot be read: said, not marked', t => book(t, RENT, [
-    claim, ledger, journal(2), post(), number(2), [insert, TWICE], [whose, LOST], release, failed('database', 'connection lost'),
+    claim, ledger, journal(2), post(), number(2), [insert, TWICE], [whose, LOST], release, failed('db_write', 'In Bookamat gebucht (#9001), in Mado aber nicht vermerkt (connection lost) — erneut buchen vermerkt sie'),
   ]))
   // '': the database was not reached; '57014': it took too long
   for (const code of ['', '57014']) test(`the ledger does not take it${code && ` (${code})`}: said, not marked, the journal stays with its number`, t => book(t, RENT, [
@@ -761,8 +762,8 @@ describe('„Buchung vergessen“', () => {
   for (const [name, said] of [['has it not', gone], ['has deleted it', { status: 200, body: { id: 9001, status: '3' } }]] as const) {
     test(`Bookamat ${name}: forgotten, the line open again`, t => run(t, [[ledger, recorded], [ask, said], remove, reopen, `= { forgotten: '9001' }`]))
   }
-  test('Bookamat has it: nothing forgotten', t => run(t, [
-    [ledger, recorded], [ask, { status: 200, body: { id: 9001, status: '1' } }],
+  for (const body of [{ id: 9001, status: '1' }, false, 0, '']) test(`Bookamat has it, or answers something odd (${JSON.stringify(body)}): nothing forgotten`, t => run(t, [
+    [ledger, recorded], [ask, { status: 200, body }],
     throws('forget_still_booked', 'Bookamat hat Buchung #9001 noch — zuerst dort löschen, dann hier vergessen', 409, { detail: { id: '9001', year: 2026 } }),
   ]))
   test('Bookamat cannot be asked: nothing forgotten', t => run(t, [

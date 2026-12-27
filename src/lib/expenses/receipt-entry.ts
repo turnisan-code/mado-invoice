@@ -1,4 +1,4 @@
-// What the owner enters for a card receipt on the phone (Job 2, „Belege“), saved with its photo: beside
+// What the owner enters for a receipt on the phone (Job 2, „Belege“), saved with its photo: beside
 // it in the inbox (`<path>.data.json`), and on the statement line once one has the photo
 // (receipt_search.hand.data). The photo can move while the entry is on its way — attached to its
 // line, taken off it again, also from another device —, and the storage has no lock. So nothing is
@@ -20,6 +20,7 @@ import { CLAIM_TTL_MS } from './book'
 import { isCardPhoto, withSidecars } from './drop-match'
 import { keptData, sidecarOf, sixAtATime, type InboxStorage } from './inbox-files'
 import { lineTransaction } from './lines'
+import { cashStateOf, cashWith, entryOfCash } from './cash-rows'
 import { rowLabel, shaKey } from './receipt-match'
 import { handReadOf } from './receipt-state'
 import { claimHolder, loadLine, searchWithHand, setLineReceipt, ReceiptError, type HandReadDeps } from './receipts'
@@ -112,6 +113,21 @@ async function pathInInbox(sha256: string, inbox: InboxStorage): Promise<string 
 // Looks for a photo that moves meanwhile: at most so many
 const TRIES = 4
 
+// Who has the photo with these bytes: a statement line, or a cash receipt's booking that has this very
+// entry (`at`). Another entry it takes no more: what is booked stays as it was confirmed, also while it is
+// being booked or nobody knows. (A row a request left behind before it sent anything holds nothing.)
+async function holderOf(supabase: SupabaseClient, sha256: string, entry: ReceiptEntry | EntryBody, now: number): Promise<{ lineId: string } | { at: string } | null> {
+  const holder = await claimHolder(supabase, shaKey(sha256))
+  if (!holder || holder.bank_line_id) return holder?.bank_line_id ? { lineId: holder.bank_line_id } : null
+  const cash = await cashWith(supabase, 'sha256', sha256)
+  const state = cash ? cashStateOf(cash, now) : 'left'
+  if (!cash || state === 'left') return null
+  const kept = entryOfCash(cash)
+  if (kept && same(kept, entry)) return { at: kept.at }
+  if (state === 'booked') throw new ReceiptError('line_booked', ENTRY_TEXT.booked, 409)
+  throw new ReceiptError('line_busy', ENTRY_TEXT.busy, 409)
+}
+
 /**
  * The owner's entry for a card photo, saved where the photo is: in the inbox under `path`, on the
  * line that has it, or in the inbox under another name (the answer has it then: `path`). `sha256`:
@@ -143,12 +159,13 @@ async function save(supabase: SupabaseClient, req: SaveRequest, deps: EntryDeps,
   for (let n = 0; n < TRIES; n++) {
     const here = await shaInInbox(path, deps)
     if (!here) {
-      const holder = sha256 ? await claimHolder(supabase, shaKey(sha256)) : null
+      const holder = sha256 ? await holderOf(supabase, sha256, req.carried ?? req.entry, now()) : null
+      if (holder && 'at' in holder) return holder
       if (holder && sha256) {
         const at = req.carried
-          ? await saveEntryOnLine(supabase, holder.bank_line_id, sha256, req.carried, 'newer', now)
-          : await saveEntryOnLine(supabase, holder.bank_line_id, sha256, { ...req.entry, at: after(now(), req.base_at) }, { at: req.base_at }, now)
-        if (at) return { at, line_id: holder.bank_line_id }
+          ? await saveEntryOnLine(supabase, holder.lineId, sha256, req.carried, 'newer', now)
+          : await saveEntryOnLine(supabase, holder.lineId, sha256, { ...req.entry, at: after(now(), req.base_at) }, { at: req.base_at }, now)
+        if (at) return { at, line_id: holder.lineId }
       }
       const other = sha256 ? await pathInInbox(sha256, deps.inbox) : null
       if (other) path = other
@@ -170,12 +187,12 @@ async function save(supabase: SupabaseClient, req: SaveRequest, deps: EntryDeps,
       await deps.inbox.saveJson(dataPath, data)
     }
     // An attach that read the entry before this one was there has claimed the photo by now
-    const holder = await claimHolder(supabase, shaKey(sha256))
-    const at = holder ? await saveEntryOnLine(supabase, holder.bank_line_id, sha256, entry, 'newer', now) : null
+    const holder = await holderOf(supabase, sha256, entry, now())
+    const at = holder && 'lineId' in holder ? await saveEntryOnLine(supabase, holder.lineId, sha256, entry, 'newer', now) : null
     const still = await deps.inbox.stat(path)
     // The photo is gone, its entry would stay alone
     if (!still) await deps.inbox.remove([dataPath])
-    if (at) return { at, line_id: holder!.bank_line_id, ...moved() }
+    if (at) return { at, line_id: (holder as { lineId: string }).lineId, ...moved() }
     if (!still) continue
     // „Beleg entfernen“ and a second device write there too: this one is saved only if it is there now
     const there = await deps.inbox.loadText(dataPath, { strict: true }).then(json => keptData(json, here)?.entry ?? null, () => entry)

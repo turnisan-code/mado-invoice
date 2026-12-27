@@ -6,6 +6,7 @@
 // numbers: drop-match.ts.)
 //
 // Pure and client-safe.
+import type { PhotoRead } from '@/types'
 import type { DropCandidate } from './drop-match'
 import type { InboxPhoto } from './receipt-data'
 import { cardAbroad, cardAtNight, cardDay, cardForeignAmount, realIso, viennaDate } from './booking-dates'
@@ -31,6 +32,20 @@ const dayNo = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_
 
 // Paid in cash, by the words that say how: „Bar“, „Barzahlung“, never „bargeldlos“ or „Barista“
 const CASH = /(?<![a-zäöüß])(?:bar(?:zahlung|geld|verkauf|bezahlt)?|cash)(?![a-zäöüß])/i
+// … and by card, never „Speisekarte“ or „Kundenkarte“
+const CARD = /(?<![a-zäöüß])(?:(?:bankomat|kredit|debit|giro|ec-?)?karten?(?:zahlung)?|bankomat|visa|master ?card|debit|credit|maestro|amex|american express|diners|v ?pay|apple ?pay|google ?pay|kontaktlos|contactless|card)(?![a-zäöüß])/i
+
+/**
+ * How a receipt says it was paid. Tills name both („Kreditkarte / Bar“): then only the change or what was
+ * handed over proves cash. null: it says nothing. A hint and a question, never a decision.
+ */
+export function paidBy(photo: PhotoRead | null | undefined): 'cash' | 'card' | null {
+  if (!photo) return null
+  const words = photo.payment_words ?? ''
+  if (photo.cash_given != null || photo.change != null) return 'cash'
+  if (photo.card_slip_only || CARD.test(words)) return 'card'
+  return CASH.test(words) ? 'cash' : null
+}
 
 // Words two different merchants share: no proof that a restaurant's debit is this bill
 const GENERAL = new Set([
@@ -97,7 +112,8 @@ type Dated = Facts & { date: string }
  * The photos under „Belege“ and the debits they may belong to: the pairs Mado attaches by itself, and
  * of every other photo why it doesn't, with the free lines to offer (`booked`, `has_beleg`, `skipped`:
  * the ones that can't take it), the nearest day first. `debits`: every one of the statement's a card can
- * have paid, those with a Beleg, booked or skipped too. A photo a line has already (`line`) takes no part.
+ * have paid, those with a Beleg, booked or skipped too. A photo a line has already (`line`) takes no part,
+ * nor does one the owner paid in cash: it leaves its equal debit to the others.
  *
  * First the debits that are to the cent what was charged, then a restaurant's with a tip. A photo
  * nobody read is never attached, but may be the one a debit belongs to: by its date and amount typed,
@@ -107,7 +123,7 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
   pairs: { path: string; lineId: string; on: 'card' | 'tip' }[]
   open: { path: string; why: OpenWhy; lineIds: string[] }[]
 } {
-  const all = photos.filter(p => !p.line).map(factsOf)
+  const all = photos.filter(p => !p.line && !entryOf(p)?.cash).map(factsOf)
   const card = new Map(debits.map(d => [d.id, cardDay(d.tx)]))
   // Days from the receipt to the payment: the card's, else (no stamp) the bank's
   const gap = (f: Dated, d: DropCandidate) => dayNo(card.get(d.id) ?? d.tx.date) - dayNo(f.date)
