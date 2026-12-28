@@ -108,7 +108,7 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
       assert.ok(found.every(d => !d.number), 'an issued invoice is deleted')
       for (const d of found) tables.document_items = tables.document_items.filter(l => l.document_id !== d.id)
       tables[op.table] = rows.filter(row => !found.includes(row))
-      return {}
+      return { data: op.returning ? selected({ ...op, columns: op.returning }, found) : null }
     }
     if (op.action === 'update') {
       assert.ok(op.filters.some(([name, column]) => name === 'eq' && column === 'id'), 'an update of every row')
@@ -523,6 +523,50 @@ test('two runs at once, the daily one and „Jetzt erstellen“: each period is 
   }
 })
 
+test('two runs at once that date the invoice differently: each period is billed once all the same', async () => {
+  for (const [name, day, other, change] of [
+    ['midnight between them', '2026-10-05', '2026-10-06', () => {}],
+    ['midnight between them, the first one on the period’s own day', '2026-10-01', '2026-10-02', () => {}],
+    ['Claude changes the client in between', '2026-10-05', '2026-10-05', w => w.clientFromClaude()],
+    ['issuing refused, the date given back', '2026-10-05', '2026-10-05', w => w.refuseIssuing()],
+  ] as [string, string, string, (w: ReturnType<typeof world>) => void][]) {
+    await eachRequest(async (k, on) => {
+      const w = world({ mode: 'issue' }, [], project)
+      await w.run(day, false, on(async (n, land) => {
+        if (n === k) { change(w); await w.run(other, true) }
+        return land()
+      }))
+      await w.daily(shiftDays(other, 1), '2026-11-01')
+      assert.deepEqual([w.covered(), w.lines()], [[september, october], [copied, copied]], `${name}, the other one before request ${k}`)
+    })
+  }
+})
+
+test('a draft someone saves while a run is at it is never removed, and stays the only one of its period', async () => {
+  // As the editor and Claude save it: the header first, then the lines
+  const save = (w: ReturnType<typeof world>) => w.invoices().map(d => { d.notes_internal = null; return d.id })
+  for (const [name, mishap] of mishaps) {
+    await eachRequest(async (k, on) => {
+      const w = world({}, [], project)
+      let saved: unknown[] = []
+      const hook = mishap(k)
+      await w.run('2026-10-01', false, on((n, land) => { if (n === k) saved = save(w); return hook(n, land) }))
+      await w.daily('2026-10-02', '2026-11-01')
+      assert.deepEqual(w.billed(), [sep, oct], `before request ${k}, which ${name}`)
+      assert.ok(saved.every(id => w.invoices().some(d => d.id === id)), `before request ${k}, which ${name}`)
+    })
+  }
+  // One left without its lines, opened and saved just as the next run looks at it
+  await eachRequest(async (k, on) => {
+    const w = await cutOff({}, '')
+    const [left] = w.invoices()
+    let kept = false
+    await w.run('2026-10-02', false, on((n, land) => { if (n === k && w.invoices().includes(left)) { save(w); kept = true } return land() }))
+    await w.daily('2026-10-03', '2026-11-01')
+    assert.deepEqual([w.billed(), w.invoices()[0] === left], [[sep, oct], kept], `before request ${k}`)
+  })
+})
+
 test('an invoice left without its lines is made anew, unless its run is still at it or someone wanted it so', async () => {
   // „Jetzt erstellen“ two minutes later leaves it to that run and the schedule where it is, ten minutes later it doesn't
   const w = await cutOff({}, '')
@@ -566,6 +610,35 @@ test('an invoice left without its lines is made anew, unless its run is still at
   await other.run('2026-10-01')
   other.set({ next_date: '2026-10-15', anchor_day: 15 })
   assert.deepEqual((await other.run('2026-10-01', true, undefined, 2)).skipped.map(s => s.skipped), ['overlaps'])
+})
+
+test('an invoice left without its lines: the list, the editor and Claude still name its period as the next one', async () => {
+  const w = await cutOff({}, '')
+  const [listed] = await listRecurringSchedules(w.client)
+  const { schedules: [told] } = await toolsOn(w.client)<{ schedules: { next_invoice: { date: string } }[] }>('list_recurring')
+  assert.deepEqual([listed.covered, planNextPeriod(listed, listed.covered).date, told.next_invoice.date], [[], '2026-10-01', '2026-10-01'])
+  // Renamed in the editor before the next run: the period isn't passed over
+  const saved = await saveScheduleEdit(w.client, listed, { ...listed, name: 'Wartung' }, listed.covered)
+  assert.equal(saved.ok, true)
+  await w.daily('2026-10-02', '2026-11-01')
+  assert.deepEqual([w.billed(), w.lines(), w.row().name], [[sep, oct], [copied, copied], 'Wartung'])
+  // Nor by a run that skips what is billed: October left without its lines, the next date set back to September's
+  let back: ReturnType<typeof world> | undefined
+  await eachRequest(async (k, on) => {
+    const w = world({}, [], project)
+    await w.run('2026-10-01')
+    await w.run('2026-11-01', false, on(mishaps[2][1](k)))
+    if (w.lines()[1] === '') back ??= w
+  })
+  back!.set({ next_date: '2026-10-01' })
+  await back!.run('2026-11-02')
+  assert.deepEqual([back!.billed(), back!.lines()], [[sep, oct], [copied, copied]])
+  // Saved or cancelled since, it counts
+  for (const over of [{ notes_internal: null }, { status: 'cancelled' }]) {
+    const own = await cutOff({}, '')
+    Object.assign(own.invoices()[0], over)
+    assert.deepEqual((await listRecurringSchedules(own.client))[0].covered, [september])
+  }
 })
 
 test('in „Ausstellen“, whatever goes wrong: each period is billed once, and issued, or the run says that it stayed a draft', async () => {

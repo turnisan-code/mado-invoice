@@ -169,20 +169,27 @@ function joinRanges(ranges: readonly CoveredPeriod[]): CoveredPeriod[] {
 const COVERED_PAGE = 1000
 const COVERED_IDS = 100
 
+// An invoice as a run wrote it, which nobody has saved since (insertPeriodInvoice), and one whose lines
+// that run didn't get to.
+type RunState = { status: string; notes_internal: string | null }
+const unsaved = (d: RunState) => d.status === 'draft' && d.notes_internal === ''
+const unfinished = (d: RunState & { document_items: unknown[] }) => unsaved(d) && !d.document_items.length
+
 // The service periods the invoices of these schedules cover, by schedule (every invoice generated
-// for a schedule counts, drafts and cancelled ones included). Everything that creates or names a
-// schedule's next invoice reads them here.
+// for a schedule counts, drafts and cancelled ones included, but not an unfinished one: the next run
+// makes it anew). Everything that creates or names a schedule's next invoice reads them here.
 export async function coveredPeriods(supabase: SupabaseClient, scheduleIds: readonly string[]): Promise<Map<string, CoveredPeriod[]>> {
   const out = new Map<string, CoveredPeriod[]>(scheduleIds.map(id => [id, []]))
   for (let i = 0; i < scheduleIds.length; i += COVERED_IDS) {
     const ids = scheduleIds.slice(i, i + COVERED_IDS)
     for (let from = 0; ; from += COVERED_PAGE) {
-      const { data, error } = await supabase.from('documents').select('recurring_schedule_id, service_date, service_date_end')
+      const { data, error } = await supabase.from('documents').select('recurring_schedule_id, service_date, service_date_end, status, notes_internal, document_items(id)')
         .in('recurring_schedule_id', ids).not('service_date', 'is', null).not('service_date_end', 'is', null)
+        .limit(1, { referencedTable: 'document_items' })
         .order('service_date_end').order('id').range(from, from + COVERED_PAGE - 1)
       if (error) throw new Error(error.message)
-      const rows = (data ?? []) as { recurring_schedule_id: string; service_date: string; service_date_end: string }[]
-      for (const d of rows) out.get(d.recurring_schedule_id)?.push({ start: d.service_date, end: d.service_date_end })
+      const rows = (data ?? []) as (RunState & { recurring_schedule_id: string; service_date: string; service_date_end: string; document_items: unknown[] })[]
+      for (const d of rows) if (!unfinished(d)) out.get(d.recurring_schedule_id)?.push({ start: d.service_date, end: d.service_date_end })
       if (rows.length < COVERED_PAGE) break
     }
   }
@@ -497,9 +504,8 @@ const RUN_MS = 5 * 60_000
 type PeriodInvoice = { id: string; date: string }
 
 // An invoice of the schedule that covers a day of a period (createPeriodInvoice).
-type PeriodHolder = {
-  id: string; created_at: string | null; status: string; notes_internal: string | null
-  service_date: string; service_date_end: string; document_items: { id: string }[]
+type PeriodHolder = RunState & {
+  id: string; created_at: string | null; service_date: string; service_date_end: string; document_items: { id: string }[]
 }
 
 type PeriodOutcome =
@@ -523,26 +529,30 @@ type PeriodOutcome =
 //
 // An invoice without its lines bills nothing, so it must not hold its period: left behind by a run
 // that was cut off between its two writes, it is removed and the period created afresh. Only as that
-// run wrote it (`notes_internal`, see insertPeriodInvoice): a draft saved or cancelled since counts,
-// with lines or without. One that is younger than a run lasts is left to the run making it, and so
-// is one of this very period that has its lines: that run may still have to issue it, or remove it.
+// run wrote it (`unfinished`): a draft saved or cancelled since counts, with lines or without. One that
+// is younger than a run lasts is left to the run making it, and so is one of this very period that has
+// its lines: that run may still have to issue it, or remove it.
 async function createPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, defaultPaymentDays: number | null, issueDate: string | null): Promise<PeriodOutcome> {
   const period = periodOn(schedule, date)
   const paymentDays = paymentDaysOf(source, defaultPaymentDays)
 
-  const { data: holders, error: lookupErr } = await supabase.from('documents')
-    .select('id, created_at, status, notes_internal, service_date, service_date_end, document_items(id)')
-    .eq('recurring_schedule_id', schedule.id).lte('service_date', period.end).gte('service_date_end', period.start)
+  const holders = async () => {
+    const { data, error } = await supabase.from('documents')
+      .select('id, created_at, status, notes_internal, service_date, service_date_end, document_items(id)')
+      .eq('recurring_schedule_id', schedule.id).lte('service_date', period.end).gte('service_date_end', period.start)
+    return { data: (data ?? []) as PeriodHolder[], error }
+  }
+  const { data: found, error: lookupErr } = await holders()
   if (lookupErr) throw new Error(lookupErr.message)
   const isSame = (h: Pick<PeriodHolder, 'service_date' | 'service_date_end'>) => h.service_date === period.start && h.service_date_end === period.end
   const rows: PeriodHolder[] = []
-  for (const h of (holders ?? []) as PeriodHolder[]) {
-    const untouched = h.status === 'draft' && h.notes_internal === ''
-    const unfinished = untouched && !h.document_items.length && linesToCopy(source).length > 0
-    if ((unfinished || (untouched && isSame(h))) && Date.now() - Date.parse(h.created_at ?? '') < RUN_MS) return { busy: true }
-    if (!unfinished) { rows.push(h); continue }
-    const { error } = await deleteUnnumbered(supabase, h.id)
+  for (const h of found) {
+    if ((unfinished(h) || (unsaved(h) && isSame(h))) && Date.now() - Date.parse(h.created_at ?? '') < RUN_MS) return { busy: true }
+    if (!unfinished(h)) { rows.push(h); continue }
+    const { data: removed, error } = await removeUnsaved(supabase, h.id)
     if (error) throw new Error(error.message)
+    // Saved since it was read, or removed by another run
+    if (!removed?.length) return { busy: true }
   }
   const same = rows.find(isSame)
   if (same) return { exists: same }
@@ -550,7 +560,13 @@ async function createPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
 
   for (const day of issueDate ? [issueDate, ...datesFor(date)] : datesFor(date)) {
     const created = await insertPeriodInvoice(supabase, schedule, source, day, shiftDays(day, paymentDays), period)
-    if (created !== 'taken') return { created }
+    if (created !== 'taken') {
+      // The date keeps two runs apart only while both choose the same one: around midnight, or with the
+      // client changed in between, they don't. Each looks again, so at least one of them gives way.
+      if ((await holders()).data.every(h => h.id === created.id)) return { created }
+      await takeBack(supabase, created.id)
+      return { busy: true }
+    }
     const { data: holder, error: holderErr } = await supabase.from('documents').select('service_date, service_date_end')
       .eq('recurring_schedule_id', schedule.id).eq('date', day).limit(1).maybeSingle()
     if (holderErr) throw new Error(holderErr.message)
@@ -561,10 +577,15 @@ async function createPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
   throw new Error(`no free date for the invoice of ${period.start} to ${period.end}`)
 }
 
-// A deduction line belongs to an invoice that the template deducts.
-const linesToCopy = (source: SourceDocument) => (source.document_items ?? []).filter(item => item.line_type !== 'deduction')
+// Removes an invoice only as a run wrote it (`unsaved`): what someone saves, cancels or issues at that very
+// moment stays.
+const removeUnsaved = (supabase: SupabaseClient, id: string) =>
+  supabase.from('documents').delete().eq('id', id).eq('status', 'draft').eq('notes_internal', '').is('number', null).select('id')
 
-const deleteUnnumbered = (supabase: SupabaseClient, id: string) => supabase.from('documents').delete().eq('id', id).is('number', null)
+async function takeBack(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await removeUnsaved(supabase, id)
+  if (error) console.error(`[recurring] unfinished invoice ${id} not removed:`, error.message)
+}
 
 // 'taken' when another invoice of the schedule already has `date`. What is copied from the template
 // here is what a Claude session may not change on the template of any recurring schedule
@@ -575,11 +596,15 @@ const deleteUnnumbered = (supabase: SupabaseClient, id: string) => supabase.from
 async function insertPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, dueDate: string, period: { start: string; end: string }): Promise<PeriodInvoice | 'taken'> {
   // The id is chosen here, so that the invoice is found also when the insert's answer is lost
   const id = crypto.randomUUID()
-  const takeBack = async (message: string) => {
-    const { error } = await deleteUnnumbered(supabase, id)
-    if (error) console.error(`[recurring] unfinished invoice ${id} not removed:`, error.message)
-    return new Error(message)
-  }
+  // The service dates of the template's lines (one made from a project has them on every line) are
+  // the template's own; this invoice bills the period in its header. A deduction line belongs to an
+  // invoice that the template deducts.
+  const items = (source.document_items ?? []).filter(item => item.line_type !== 'deduction').map(item => {
+    const copy: Record<string, unknown> = { ...item, document_id: id, service_date: null, service_date_end: null }
+    delete copy.id
+    delete copy.created_at
+    return copy
+  })
   const { error } = await supabase.from('documents').insert({
     id,
     type: 'invoice',
@@ -600,9 +625,9 @@ async function insertPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
     exchange_rate: 1,
     tax_treatment: source.tax_treatment,
     notes: source.notes ?? null,
-    // Every save writes null or a text here (docFields): '' says that nobody has saved the invoice
-    // since a run made it (createPeriodInvoice).
-    notes_internal: '',
+    // Every save writes null or a text here (docFields): '' says that lines belong to it and nobody has
+    // saved it since a run made it (unsaved, unfinished).
+    notes_internal: items.length ? '' : null,
     discount_type: source.discount_type ?? null,
     discount_value: source.discount_value ?? null,
     skonto_percent: source.skonto_percent ?? null,
@@ -611,20 +636,15 @@ async function insertPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
 
   if (error) {
     if (error.code === '23505') return 'taken'
-    throw await takeBack(error.message)
+    await takeBack(supabase, id)
+    throw new Error(error.message)
   }
-
-  // The service dates of the template's lines (one made from a project has them on every line) are
-  // the template's own; this invoice bills the period in its header.
-  const items = linesToCopy(source).map(item => {
-    const copy: Record<string, unknown> = { ...item, document_id: id, service_date: null, service_date_end: null }
-    delete copy.id
-    delete copy.created_at
-    return copy
-  })
   if (items.length > 0) {
     const { error: itemsErr } = await supabase.from('document_items').insert(items)
-    if (itemsErr) throw await takeBack(itemsErr.message)
+    if (itemsErr) {
+      await takeBack(supabase, id)
+      throw new Error(itemsErr.message)
+    }
   }
   return { id, date }
 }
