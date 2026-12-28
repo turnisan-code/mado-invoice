@@ -272,12 +272,14 @@ export function definitionStartingOn(def: Pick<PeriodDefinition, 'interval' | 'i
   return { next_date: def.in_advance ? start : advanceDate(start, def.interval, anchor), anchor_day: anchor }
 }
 
-// The anchor day an edited next date gets: the one the editor set (definitionStartingOn), the
-// schedule's own while the date is unchanged, else the day of the new date.
+// The anchor day an edited next date gets: the one the editor set (definitionStartingOn) or the
+// schedule's own while the date is unchanged, but only where it falls on that very date (31 also on
+// 30 November); else the day of the date. A weekly schedule moves on by days, so its anchor is the
+// day it started with: changed to months, its first period would be a few days or almost two months.
 export function anchorDayFor(stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, nextDate: string, explicit?: number | null): number {
-  if (explicit) return explicit
-  if (stored && stored.next_date === nextDate) return stored.anchor_day
-  return dayOfMonth(nextDate)
+  const [y, m, d] = parse(nextDate)
+  const anchor = explicit || (stored?.next_date === nextDate ? stored.anchor_day : d)
+  return Math.min(anchor, daysInMonth(y, m)) === d ? anchor : d
 }
 
 // ─── Days a run left unbilled ────────────────────────────────────────────────

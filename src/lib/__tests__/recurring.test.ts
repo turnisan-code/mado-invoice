@@ -619,6 +619,29 @@ test('the form keeps the day of the month: the schedule’s own while its date s
   assert.equal(formDefinition(form(definitionStartingOn({ interval: 'monthly', in_advance: false }, '2027-01-31')), null).anchor_day, 31)
 })
 
+test('a weekly schedule changed to months bills whole periods', async () => {
+  // Weekly since 28 December, its next invoice is dated 1 February
+  const stored = { next_date: '2027-02-01', anchor_day: 28 }
+  const from = definitionStartingOn({ interval: 'weekly', in_advance: false }, '2027-01-25')
+  assert.equal(from.next_date, stored.next_date)
+  for (const [interval, start, end] of [['monthly', '2027-01-01', '2027-02-28'], ['quarterly', '2026-11-01', '2027-04-30'], ['half_yearly', '2026-08-01', '2027-07-31'], ['yearly', '2026-02-01', '2028-01-31']] as const) {
+    // Its date left alone, or set by „Ab 25. Jänner verrechnen“ while it was still weekly
+    for (const [values, of] of [[{ next_date: stored.next_date }, stored], [from, null], [from, stored]] as const) {
+      const period = (in_advance: boolean) => planNextPeriod(formDefinition(form({ ...values, interval, in_advance }), of), []).period
+      assert.deepEqual([period(false), period(true)], [{ start, end: '2027-01-31' }, { start: '2027-02-01', end }], interval)
+    }
+  }
+  // Saved in the editor after four weeks: January is billed up to the 24th, so the first whole month is February
+  const w = world({ interval: 'weekly', next_date: '2027-01-04', anchor_day: 28 })
+  await w.daily('2027-01-04', '2027-01-31')
+  assert.equal(w.row().next_date, stored.next_date)
+  const seen = { ...w.row() }
+  const saved = await saveScheduleEdit(w.client, seen, { ...seen, ...formDefinition(form({ interval: 'monthly', next_date: seen.next_date }), seen) }, w.covered())
+  assert.deepEqual(saved.ok && saved.plan.gap, { start: '2027-01-25', end: '2027-01-31' })
+  await w.daily('2027-02-01', '2027-04-01')
+  assert.deepEqual(w.billed().slice(3), ['2027-01-25: 2027-01-18 – 2027-01-24', '2027-03-01: 2027-02-01 – 2027-02-28', '2027-04-01: 2027-03-01 – 2027-03-31'])
+})
+
 test('a new schedule starts after the period its issued template bills itself, wherever that lies', async () => {
   const own = (service_date: string | null, service_date_end: string | null, number: string | null = 'R-9') => ownPeriod({ number, service_date, service_date_end })
   const december = own('2026-12-01', '2026-12-31')
