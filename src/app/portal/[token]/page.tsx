@@ -2,7 +2,7 @@ import React, { cache } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { Clock, Download } from 'lucide-react'
-import QuoteActions from './QuoteActions'
+import QuoteActions, { QuoteBadge } from './QuoteActions'
 import CopyButton from './CopyButton'
 import PortalEffects from './PortalEffects'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -194,7 +194,9 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
           )}
           {expired
             ? <StatusBadge status="expired" label={t('lifecycle.portal.expired')} className="inline-block" />
-            : statusShown && <StatusBadge status={doc.status} label={statusLabel(t, doc.status)} className="inline-block" />}
+            : doc.type === 'quote' && doc.status === 'sent'
+              ? <QuoteBadge lang={lang} />
+              : statusShown && <StatusBadge status={doc.status} label={statusLabel(t, doc.status)} className="inline-block" />}
           {doc.status === 'cancelled' && storno && (
             <div className="text-xs text-red-700">{t('pdfPortal.cancelStamp.storno', { number: storno.number, date: formatDate(storno.date, lang) })}</div>
           )}

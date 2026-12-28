@@ -1,12 +1,27 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CheckCircle, XCircle, Loader2, Info } from 'lucide-react'
+import { StatusBadge } from '@/components/lists/StatusBadge'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { makeT } from '@/lib/i18n'
 import type { Language } from '@/types'
 
 type Action = 'accepted' | 'rejected'
+
+const ANSWERED = 'mado:quote-answered'
+
+// The badge of a quote that waits for an answer: it changes with the answer given below, not only on
+// the next visit.
+export function QuoteBadge({ lang }: { lang: Language }) {
+  const [status, setStatus] = useState<'sent' | Action>('sent')
+  useEffect(() => {
+    const answered = (e: Event) => setStatus((e as CustomEvent<Action>).detail)
+    window.addEventListener(ANSWERED, answered)
+    return () => window.removeEventListener(ANSWERED, answered)
+  }, [])
+  return <StatusBadge status={status} label={makeT(lang)(`status.${status}`)} className="inline-block" />
+}
 
 // Speaks the quote's language, not the visitor's or the owner's.
 export default function QuoteActions({ token, lang }: { token: string; lang: Language }) {
@@ -31,7 +46,10 @@ export default function QuoteActions({ token, lang }: { token: string; lang: Lan
       const data = await res.json().catch(() => ({})) as { error?: unknown; code?: unknown }
       // 'expired' and 'answered' come worded in the quote's language.
       const message = typeof data.error === 'string' && data.error ? data.error : null
-      if (res.ok) setAnswer(action)
+      if (res.ok) {
+        setAnswer(action)
+        window.dispatchEvent(new CustomEvent<Action>(ANSWERED, { detail: action }))
+      }
       else if (res.status === 410 && data.code === 'link_expired') setFinal(t('pdfPortal.portal.expiredTitle'))
       else if (res.status === 409 && data.code === 'expired') setFinal(message ?? t('lifecycle.portal.expiredHint'))
       else if (res.status === 409 && data.code === 'answered') setFinal(message ?? t('lifecycle.portal.answered'))
