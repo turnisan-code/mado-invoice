@@ -133,4 +133,8 @@ test('every PDF prints through this Text, and nothing else is respelled: emails 
   assert.deepEqual(having(/import \{[^}]*\bText\b[^}]*\} from '@react-pdf\/renderer'/), ['components/pdf/text.ts'])
   // The invoice asks how many lines a row prints, so that a long one goes on over the page and is not cut off.
   assert.deepEqual(having(/\bprintable\(/), ['components/pdf/InvoiceDocument.tsx', 'components/pdf/text.ts', 'lib/pdf/printable.ts'])
+  // Without it a PDF after the first one lost letters („wner“ for „Owner“): whatever renders one waits for the fonts
+  const renders = having(/\b(?:renderToBuffer|pdf)\(\s*(?:createElement\(|<)/)
+  assert.deepEqual(renders, ['app/api/clients/[id]/statement/route.ts', 'components/forms/DocumentBuilder.tsx', 'lib/pdf/reminder.ts', 'lib/pdf/render.ts'])
+  for (const file of renders) assert.match(readFileSync(join(src, file), 'utf8'), /await preparePdfFonts\(\)\s+(?:const \w+ = await|return) (?:renderToBuffer|pdf)\(/, file)
 })
