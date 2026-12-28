@@ -14,7 +14,7 @@ import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-
 import { logEvent } from '@/lib/events'
 import { flushPendingEdits } from '@/lib/issued-pdf'
 import { addDays, calcTotals, formatMoney, today } from '@/lib/utils/document'
-import { displayStatus, statusLabelKey, statusMenuTargets } from '@/lib/status'
+import { asksForDecember, displayStatus, statusLabelKey, statusMenuTargets } from '@/lib/status'
 import { setDocumentStatus } from '@/lib/services/lifecycle'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey } from '@/lib/i18n'
@@ -314,6 +314,7 @@ export default function DocumentStatusBar({ document: doc, display }: Props) {
     return parts.join(' ')
   }
 
+  const december = asksForDecember(paidDate, todayStr)
   const paymentFields = (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div className="space-y-1">
@@ -325,11 +326,12 @@ export default function DocumentStatusBar({ document: doc, display }: Props) {
           max={todayStr}
           required
           aria-invalid={paidDateInvalid || undefined}
-          aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : undefined}
+          aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : december ? `${uid}-december` : undefined}
           onChange={e => { setPaidDate(e.target.value); setPaidDateInvalid(false) }}
           className={fieldClass}
         />
       </div>
+      {december && <p id={`${uid}-december`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
       <div className="space-y-1">
         <label htmlFor={`${uid}-paid-method`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentMethod')}</label>
         <Select id={`${uid}-paid-method`} value={paidMethod} onChange={e => setPaidMethod(e.target.value as PaymentMethod)}>

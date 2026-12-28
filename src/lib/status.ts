@@ -75,6 +75,13 @@ export function paymentDateIssue(date: string, today: string): 'required' | 'fut
   return date > today ? 'future' : null
 }
 
+// A payment's date decides its year and VAT quarter, and the date fields start with today: from 1 to 15
+// January, while money of December is still being entered, they ask until a day of last year is in them.
+export function asksForDecember(date: string, today: string): boolean {
+  const year = today.slice(0, 4)
+  return today <= `${year}-01-15` && !(date && date < `${year}-01-01`)
+}
+
 type PaymentRow = { amount: number; kind?: PaymentKind | string | null }
 
 const sum = (rows: PaymentRow[]) => Math.round(rows.reduce((s, p) => s + p.amount, 0) * 100) / 100

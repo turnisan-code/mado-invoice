@@ -905,6 +905,9 @@ neu hochladen“ (the page without a file shows debits only: a credit needs its 
 noch nicht“, and the old year's payments are booked as before. „Mit Bookamat abgleichen“ (Einstellungen
 → Integrationen) checks what Mado booked of invoices and credit notes, not the expenses.
 
+From 1 to 15 January the date of a payment or refund entered by hand asks for December („Schon im Dezember
+eingegangen?“): it starts with today, and it decides the year and the VAT quarter.
+
 ## Crons
 
 `vercel.json` schedules two daily runs (the Vercel Hobby plan allows two, once a day each):

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents, today } from '@/lib/utils/document'
-import { creditNoteOpen, creditNoteSettled, paymentDateIssue } from '@/lib/status'
+import { asksForDecember, creditNoteOpen, creditNoteSettled, paymentDateIssue } from '@/lib/status'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import {
   BOOKING_COLUMNS, bookamatErrorMessage, bookamatState, bookingOfRow, duplicateCandidates, formatBookings, planBookings, requestBookamatAdopt,
@@ -60,6 +60,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
   const [pendingRemove, setPendingRemove] = useState<Refund | null>(null)
   const router = useRouter()
   const supabase = createClient()
+  const uid = useId()
   const { t, lang } = useT()
 
   const appliedSum = roundCents(applied.reduce((s, r) => s + r.amount, 0))
@@ -69,6 +70,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
   const canApply = issued && !applied.length && !!invoice && invoice.open > 0.005 && open > 0.005
   const applyAmount = invoice ? roundCents(Math.min(open, invoice.open)) : 0
   const invoiceLabel = invoice?.number ?? t('common.draft')
+  const december = asksForDecember(date, today())
 
   // The corrected invoice is an advance invoice an issued final invoice deducts with the money
   // received on it: refunds would change that money, so none is recorded or removed (MI022).
@@ -403,6 +405,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               max={today()}
               aria-label={t('lifecycle.credit.refundDate')}
               aria-invalid={dateIssue ? true : undefined}
+              aria-describedby={december ? `${uid}-december` : undefined}
               value={date}
               onChange={e => { setDate(e.target.value); setDateIssue(null) }}
               className="flex-1 min-w-0"
@@ -415,6 +418,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               className="flex-1 min-w-0"
             />
           </div>
+          {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('lifecycle.credit.refundInDecember')}</p>}
           <div className="flex gap-2">
             <Select
               aria-label={t('payments.paymentMethod')}

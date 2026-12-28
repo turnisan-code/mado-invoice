@@ -16,7 +16,7 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { StatusBadge } from './StatusBadge'
-import { statusLabelKey } from '@/lib/status'
+import { asksForDecember, statusLabelKey } from '@/lib/status'
 import {
   invoiceBalance as docBalance, invoiceListStatus as listStatus, invoiceShownStatus as shownStatus,
   invoiceTotal as docTotal, invoiceTotals as docTotals, isOpenInvoice as isOpen,
@@ -145,6 +145,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   )
 
   const todayStr = today()
+  const december = asksForDecember(paidDate, todayStr)
   const latest = useMemo(() => latestIssued(invoices), [invoices])
 
   const clientOptions = useMemo(() => {
@@ -543,11 +544,12 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 max={todayStr}
                 required
                 aria-invalid={paidDateInvalid || undefined}
-                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : undefined}
+                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : december ? `${uid}-december` : undefined}
                 onChange={e => { setPaidDate(e.target.value); setPaidDateInvalid(false) }}
                 className={fieldClass}
               />
             </div>
+            {december && <p id={`${uid}-december`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
             <div className="space-y-1">
               <label htmlFor={`${uid}-paid-method`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentMethod')}</label>
               <Select id={`${uid}-paid-method`} value={paidMethod} onChange={e => setPaidMethod(e.target.value as PaymentMethod)}>
