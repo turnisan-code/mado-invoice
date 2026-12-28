@@ -136,7 +136,7 @@ export default async function DashboardPage() {
       {unapplied.length > 0 && (
         <div className="flex items-start gap-3 px-4 py-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl text-sm text-amber-800 dark:text-amber-300 flex-wrap sm:flex-nowrap">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
-          <span className="flex-1 min-w-0">
+          <span className="flex-1 basis-60 min-w-0">
             <strong>{n(unapplied.length, t('lifecycle.credit.unappliedOne', { count: unapplied.length }), t('lifecycle.credit.unappliedOther', { count: unapplied.length }))}</strong>
             {' '}{t('lifecycle.credit.unappliedHint')}
           </span>
