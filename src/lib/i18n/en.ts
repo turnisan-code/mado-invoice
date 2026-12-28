@@ -166,7 +166,7 @@ export const en = {
       invalid_request: 'The request was incomplete. Reload the page and try again.',
       not_found: 'Not found — it may have been deleted in the meantime. Reload the page.',
       settings_missing: 'Your settings could not be loaded. Open Settings and save your company details.',
-      database: 'The change could not be saved. Try again in a moment.',
+      database: 'The database did not answer as expected. Try again in a moment.',
       incomplete: 'This cannot be issued yet because details are missing.',
       issue_failed: 'The document could not be issued. Try again in a moment.',
       not_issued: 'Issue the document first.',

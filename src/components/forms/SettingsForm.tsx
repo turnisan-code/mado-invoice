@@ -994,12 +994,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setUploadingLogo(true)
     const path = `logo.${ext}`
     const { error } = await supabase.storage.from('logos').upload(path, file, { upsert: true, contentType: file.type })
-    if (error) { toast.error(t('messages.api.database')); setUploadingLogo(false); return }
+    if (error) { toast.error(t(error.name === 'StorageUnknownError' ? 'messages.network' : 'messages.generic')); setUploadingLogo(false); return }
     const { data } = supabase.storage.from('logos').getPublicUrl(path)
     const url = `${data.publicUrl}?t=${Date.now()}`
     const { error: saveError } = await supabase.from('settings').update({ logo_url: url }).eq('id', settings.id)
     setUploadingLogo(false)
-    if (saveError) { toast.error(t('messages.api.database')); return }
+    if (saveError) { saveFailed(saveError); return }
     setLogoUrl(url)
     toast.success(t('settings.company.logoUploaded'))
   }

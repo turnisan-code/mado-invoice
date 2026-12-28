@@ -149,6 +149,11 @@ test('what Claude prepared counts as changed only when the books say so, not whe
   for (const err of [new McpToolError('not_found'), new McpToolError('state_changed'), { code: 'MI031', message: 'nothing' }, new BookamatError('not_issued', '')]) assert.equal(readFailed(err, t), false)
 })
 
+test('an error of the database is worded for a list that could not be read as well as for a change that could not be saved', () => {
+  assert.equal(makeT('de')('messages.api.database'), 'Die Datenbank hat nicht wie erwartet geantwortet. Gleich noch einmal versuchen.')
+  assert.equal(makeT('en')('messages.api.database'), 'The database did not answer as expected. Try again in a moment.')
+})
+
 test('the catalogue for Claude: whichever of its three reads fails, the answer says so and nothing is left over', async t => {
   t.mock.method(console, 'error', () => {})
   const tool = READ_TOOLS.find(r => r.name === 'list_catalogue') ?? assert.fail('the tool is gone')

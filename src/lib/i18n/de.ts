@@ -168,7 +168,7 @@ export const de = {
       invalid_request: 'Die Anfrage war unvollständig. Seite neu laden und noch einmal versuchen.',
       not_found: 'Nicht gefunden — vielleicht wurde es inzwischen gelöscht. Seite neu laden.',
       settings_missing: 'Die Einstellungen konnten nicht geladen werden. In den Einstellungen die Firmendaten speichern.',
-      database: 'Die Änderung konnte nicht gespeichert werden. Gleich noch einmal versuchen.',
+      database: 'Die Datenbank hat nicht wie erwartet geantwortet. Gleich noch einmal versuchen.',
       incomplete: 'Das kann noch nicht ausgestellt werden, weil Angaben fehlen.',
       issue_failed: 'Der Beleg konnte nicht ausgestellt werden. Gleich noch einmal versuchen.',
       not_issued: 'Den Beleg zuerst ausstellen.',
