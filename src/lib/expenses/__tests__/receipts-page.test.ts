@@ -309,8 +309,7 @@ describe('what waits on the phone', () => {
   })
   test('renewing the session has a limit, and no other request gets it', () => {
     const client = readFileSync(join(import.meta.dirname, '..', '..', 'supabase', 'client.ts'), 'utf8')
-    assert.match(client, /String\(input\)\.includes\('\/auth\/v1\/token\?grant_type=refresh_token'\) \? \{ \.\.\.init, signal: AbortSignal\.timeout\(RENEW_MS\) \} : init\)/)
-    assert.match(client, /global: \{ fetch: limited \}/)
+    // That it is kept, and by no other request: browser-client.test.ts
     // auth-js asks once more only if less than 30 s went by
     const ms = Number(client.match(/const RENEW_MS = ([\d_]+)\n/)![1].replaceAll('_', ''))
     assert.ok(ms >= 20_000 && ms < 30_000, `${ms}`)

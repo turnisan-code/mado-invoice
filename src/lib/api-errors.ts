@@ -62,14 +62,16 @@ export function requestErrorMessage(t: TFn, err: unknown): string {
   return err instanceof TypeError ? t('messages.network') : t('messages.generic')
 }
 
-// A failed upload: no answer at all, or a storage that is down (5xx), is no connection; a refusal is its own text
-export function uploadErrorMessage(t: TFn, error: { name?: string; message: string; status?: number }): string {
-  return error.name === 'StorageUnknownError' || (error.status ?? 0) >= 500 ? t('messages.network') : error.message
+// A failed upload: no answer at all, or a storage that is down (5xx), is no connection; without a session it is
+// not even asked (supabase/client.ts, which names a code); a refusal is its own text
+export function uploadErrorMessage(t: TFn, error: { name?: string; message: string; status?: number; statusCode?: string }): string {
+  if (error.name === 'StorageUnknownError' || (error.status ?? 0) >= 500) return t('messages.network')
+  return knownApiError(t, { code: error.statusCode }) ?? error.message
 }
 
 // A Supabase call from the browser. Offline it does not throw: it answers with an error without a
 // code whose text is the failed fetch's ("TypeError: Failed to fetch"), worded as no connection.
 export function dbErrorMessage(t: TFn, error: { code?: string | null; message: string; details?: string | null }): string {
   if (!error.code && /^(TypeError|FetchError|AbortError):/.test(error.message)) return t('messages.network')
-  return lifecycleErrorMessage(error, t)
+  return knownApiError(t, error) ?? lifecycleErrorMessage(error, t)
 }
