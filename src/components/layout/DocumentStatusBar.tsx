@@ -11,14 +11,17 @@ import { Select } from '@/components/ui/select'
 import { fieldClass } from '@/components/ui/control'
 import { toastApiError } from '@/lib/google/toast'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
+import { discountOf } from '@/lib/deposits'
 import { logEvent } from '@/lib/events'
 import { flushPendingEdits } from '@/lib/issued-pdf'
+import { clientDisplayName } from '@/lib/utils/clients'
 import { addDays, calcTotals, formatDate, formatMoney, today } from '@/lib/utils/document'
+import { clientUidMissing } from '@/lib/utils/issue-checks'
 import { asksForDecember, displayStatus, paidBeforeInvoice, statusLabelKey, statusMenuTargets } from '@/lib/status'
 import { setDocumentStatus } from '@/lib/services/lifecycle'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey } from '@/lib/i18n'
-import type { DisplayStatus, DocumentStatus, DocumentType, IssueProblem, PaymentKind, PaymentMethod, Settings } from '@/types'
+import type { Client, DisplayStatus, DocumentStatus, DocumentType, IssueProblem, PaymentKind, PaymentMethod, Settings } from '@/types'
 import { IssueDialog } from '@/components/forms/builder/IssueDialog'
 import ProjectLinkWarning from '@/components/projects/ProjectLinkWarning'
 import { isIssueProblems } from '@/components/forms/builder/IssueProblems'
@@ -41,6 +44,7 @@ type IssuePrep = {
   latestIssued: { number: string; date: string } | null
   numbering: Partial<NumberingSettings>
   zeroTotal: string | null
+  uidMissing: string | null
   problems: IssueProblem[] | null
 }
 
@@ -150,7 +154,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       const numberingColumns = `${type}_number_format, ${type}_prefix, next_${type}_number, ${type}_counter_year, ${type}_number_reset_yearly`
       const [draft, settings, latest] = await Promise.all([
         supabase.from('documents')
-          .select('date, due_date, currency, tax_treatment, discount_type, discount_value, clients(payment_days), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)')
+          .select('date, due_date, currency, tax_treatment, discount_type, discount_value, clients(name, company, uid_number, payment_days), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)')
           .eq('id', doc.id).single(),
         supabase.from('settings').select(`${numberingColumns}, default_payment_days, default_quote_validity_days`).maybeSingle(),
         supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null).neq('id', doc.id)
@@ -163,13 +167,10 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       const d = draft.data
       const s = (settings.data ?? {}) as Partial<NumberingSettings & Pick<Settings, 'default_payment_days' | 'default_quote_validity_days'>>
       // Many-to-one: PostgREST returns the client as an object, the untyped client infers an array.
-      const client = d.clients as unknown as { payment_days: number | null } | null
-      const total = calcTotals(
-        d.document_items ?? [],
-        [],
-        d.discount_type && d.discount_value ? { type: d.discount_type as 'percent' | 'fixed', value: d.discount_value } : null,
-        d.tax_treatment,
-      ).total
+      const client = d.clients as unknown as Pick<Client, 'name' | 'company' | 'uid_number' | 'payment_days'> | null
+      const items = d.document_items ?? []
+      const discount = discountOf(d)
+      const total = calcTotals(items, [], discount, d.tax_treatment).total
       setIssue({
         status: newStatus,
         draftDate: d.date,
@@ -179,6 +180,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         latestIssued: latest.data?.number ? { number: latest.data.number, date: latest.data.date } : null,
         numbering: s,
         zeroTotal: total === 0 ? formatMoney(0, d.currency ?? 'EUR') : null,
+        uidMissing: clientUidMissing({ type, items, discount, taxTreatment: d.tax_treatment, client }) ? clientDisplayName(client) : null,
         problems: null,
       })
     } catch (err) {
@@ -434,6 +436,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         latestIssued={issue?.latestIssued ?? null}
         numberFor={d => (issue ? expectedNumber(issue.numbering, type, d) : '')}
         zeroTotal={issue?.zeroTotal ?? null}
+        uidMissing={issue?.uidMissing ?? null}
         problems={issue?.problems}
         onConfirm={useToday => void confirmIssue(useToday)}
         onCancel={() => setIssue(null)}

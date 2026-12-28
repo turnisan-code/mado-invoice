@@ -122,6 +122,22 @@ export function dueBeforeDate(type: DocumentType, date: string | null, dueDate: 
   return type !== 'credit_note' && !!date && !!dueDate && dueDate < date
 }
 
+// Likewise the UID of a business on an invoice of more than 10,000 € with Austrian VAT (§ 11 UStG): not
+// every client with a company name has one. The total the invoice states counts, VAT included (UStR 2000
+// Rz 1554): on a final invoice that of the whole service, before what it deducts, or a large job billed in
+// smaller invoices would never be asked about. Reverse charge always needs the UID (issueProblems).
+export function clientUidMissing({ type, items, discount, taxTreatment, client }: {
+  type: DocumentType
+  items: readonly Parameters<typeof calcTotals>[0][number][]
+  discount: Parameters<typeof calcTotals>[2]
+  taxTreatment: string | null | undefined
+  client: { company: string | null; uid_number?: string | null } | null | undefined
+}): boolean {
+  return type === 'invoice' && (!taxTreatment || taxTreatment === 'at_vat')
+    && !!client && !blank(client.company) && blank(client.uid_number)
+    && calcTotals(items.filter(i => !isDeductionLine(i)), [], discount, taxTreatment).total > 10_000
+}
+
 // Time entries and expenses billed on an invoice whose line is gone (a link lost before line ids
 // were kept): the invoice may bill less than their projects show as billed, so issuing warns.
 export function unlinkedEntries<T extends { document_item_id: string | null }>(billed: readonly T[], lineIds: readonly string[]): T[] {

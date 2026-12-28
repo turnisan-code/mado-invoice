@@ -6,12 +6,13 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkIssuable } from '@/lib/pdf/issue'
 import { issueBulkDraft, lostEntries, startBulkIssue, type BulkDraft, type BulkIssue, type MovedDates } from '@/lib/pdf/bulk'
+import { discountOf } from '@/lib/deposits'
 import { todayIsPeriodDate } from '@/lib/utils/recurring'
 import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
-import { dueBeforeDate } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate } from '@/lib/utils/issue-checks'
 import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType, IssueProblem, Settings } from '@/types'
@@ -272,6 +273,8 @@ export interface IssuePreviewDoc {
   zero_total: boolean
   // Due, or valid until, a day before the date it is issued with.
   due_before_date: boolean
+  // An invoice that should show the UID of its client, a business, which has none in Mado (§ 11 UStG).
+  client_uid_missing: boolean
   // A credit note takes its amount off this invoice's open balance when issued.
   credits: { id: string; number: string | null } | null
   // A client a Claude session created or changed and the owner has not saved in Mado since
@@ -383,6 +386,7 @@ export async function issuePreview(
       unlinked: d.type === 'invoice' ? await lostEntries(supabase, d.id) : null,
       zero_total: gross === 0,
       due_before_date: dueBeforeDate(d.type, plan.date, plan.due),
+      client_uid_missing: clientUidMissing({ type: d.type, items: d.document_items ?? [], discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }),
       credits,
       claude_client: claudeClient ? printedRecipient(claudeClient) : null,
       claude_buyer_reference: claudeClient && d.buyer_reference == null ? await fetchBuyerReference(supabase, d, claudeClient) : null,

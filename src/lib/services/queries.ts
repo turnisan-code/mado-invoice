@@ -68,7 +68,7 @@ export const creditNoteShownStatus = (d: Totaled & Paid & { status: string; appl
 const ITEM_COLUMNS = 'document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)'
 
 export const DOCUMENT_LIST_COLUMNS: Record<DocumentType, string> = {
-  invoice: `id, number, status, invoice_kind, date, due_date, currency, client_id, tax_treatment, discount_type, discount_value, pdf_path, bookamat_error, bookamat_booking_id, clients(name, company), ${ITEM_COLUMNS}, payments(id, date, amount, kind), bookamat_bookings(year, booking_id, amount, kind, payment_id)`,
+  invoice: `id, number, status, invoice_kind, date, due_date, currency, client_id, tax_treatment, discount_type, discount_value, pdf_path, bookamat_error, bookamat_booking_id, clients(name, company, uid_number), ${ITEM_COLUMNS}, payments(id, date, amount, kind), bookamat_bookings(year, booking_id, amount, kind, payment_id)`,
   quote: `id, number, status, date, due_date, currency, client_id, tax_treatment, discount_type, discount_value, clients(name, company), ${ITEM_COLUMNS}`,
   credit_note: `id, number, status, date, currency, client_id, tax_treatment, discount_type, discount_value, clients(name, company), ${ITEM_COLUMNS}, payments(amount, kind)`,
 }

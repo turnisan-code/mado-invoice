@@ -56,7 +56,7 @@ export interface Invoice {
   due_date: string | null
   currency: string | null
   client_id: string | null
-  clients: { name: string; company: string | null } | null
+  clients: { name: string; company: string | null; uid_number?: string | null } | null
   tax_treatment?: string | null
   discount_type?: string | null
   discount_value?: number | null

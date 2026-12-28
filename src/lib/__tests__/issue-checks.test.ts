@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
-import { dueBeforeDate } from '@/lib/utils/issue-checks'
+import { DOCUMENT_LIST_COLUMNS } from '@/lib/services/queries'
+import { clientUidMissing, dueBeforeDate, issueProblems } from '@/lib/utils/issue-checks'
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8')
 
@@ -47,5 +48,60 @@ test('it is said wherever issuing asks, about the dates the document gets', () =
     '„Gültig bis 11.01.2026“ liegt vor dem Angebotsdatum. Trotzdem ausstellen?',
     'Fälligkeitsdatum vor dem Rechnungsdatum: Beispiel GmbH',
     'RE-2026-0043: Das Fälligkeitsdatum 11.01.2026 liegt vor dem Rechnungsdatum 28.12.2026.',
+  ])
+})
+
+const line = (unit_price: number, over: object = {}) => ({
+  line_type: 'item', sort_order: 0, description: 'Musikproduktion', quantity: 1, unit_price, vat_rate: 20 as const, service_date: null, ...over,
+})
+const business = { name: 'Anna Beispiel', company: 'Beispiel GmbH', uid_number: null, country: 'AT' }
+
+test('a business without its UID is pointed out on an invoice of more than 10,000 € with Austrian VAT, and nothing is refused', () => {
+  // An advance invoice was billed before: the final invoice states the whole service and deducts it
+  const final = (whole: number, billed: number) => [line(whole), line(-billed, { line_type: 'deduction', sort_order: 1 })]
+  for (const [name, over, missing] of [
+    ['14,400 €', {}, true],
+    ['a client from before the tax treatment was kept', { taxTreatment: null }, true],
+    ['a UID of blanks', { client: { ...business, uid_number: '  ' } }, true],
+    ['one cent above 10,000 €', { items: [line(8333.34)] }, true],
+    ['10,000 € to the cent', { items: [line(8333.33)] }, false],
+    ['an ordinary invoice', { items: [line(100)] }, false],
+    ['a discount takes it below', { discount: { type: 'percent', value: 40 } }, false],
+    ['a final invoice of 18,000 € with 8,400 € left to pay', { items: final(15000, 8000) }, true],
+    ['the same with a discount: 9,000 € for the whole service', { items: final(15000, 2000), discount: { type: 'percent', value: 50 } }, false],
+    ['a final invoice of 9,600 €', { items: final(8000, 4000) }, false],
+    ['the UID is there', { client: { ...business, uid_number: 'ATU87654321' } }, false],
+    ['a private client', { client: { ...business, company: null } }, false],
+    ['no client yet', { client: undefined }, false],
+    ['reverse charge: refused without one', { taxTreatment: 'eu_reverse_charge' }, false],
+    ['outside the EU', { taxTreatment: 'non_eu' }, false],
+    ['a quote', { type: 'quote' }, false],
+    ['a credit note', { type: 'credit_note' }, false],
+  ] as const) assert.equal(clientUidMissing({ type: 'invoice', items: [line(12000)], discount: null, taxTreatment: 'at_vat', client: business, ...over }), missing, name)
+
+  assert.deepEqual(issueProblems({
+    type: 'invoice', currency: 'EUR', taxTreatment: 'at_vat', serviceDate: '2026-12-20', serviceDateEnd: null, isStorno: false, client: business, items: [line(12000)],
+    settings: { company_name: 'Studio Muster', address_line1: 'Gasse 1', zip: '1010', city: 'Wien', uid_number: 'ATU12345678', iban: 'AT611904300234573201' },
+  }), [])
+})
+
+test('the missing UID is said wherever issuing asks, with the client it belongs to', () => {
+  assert.match(read('components/forms/builder/IssueDialog.tsx'), /\{uidMissing && \(\s*<p role="alert"[^>]*>\{t\('issueChecks\.clientUid', \{ clients: uidMissing \}\)\}/)
+  assert.match(read('components/forms/DocumentBuilder.tsx'), /uidMissing=\{clientUidMissing\(\{ type, items: lines, discount: documentDiscount\(form\), taxTreatment, client \}\) \? clientDisplayName\(client\) : null\}/)
+  const menu = read('components/layout/DocumentStatusBar.tsx')
+  assert.match(menu, /uidMissing: clientUidMissing\(\{ type, items, discount, taxTreatment: d\.tax_treatment, client \}\) \? clientDisplayName\(client\) : null,/)
+  assert.match(menu, /uidMissing=\{issue\?\.uidMissing \?\? null\}/)
+  // The rows and the draft the rule reads carry the client's UID: one that is not read would look like one that is missing
+  assert.match(menu, /clients\(name, company, uid_number, payment_days\)/)
+  assert.match(DOCUMENT_LIST_COLUMNS.invoice, /clients\(name, company, uid_number\)/)
+  const bulk = read('components/lists/BulkIssue.tsx')
+  assert.match(bulk, /uidMissing = drafts\.filter\(d => clientUidMissing\(\{ type, items: d\.document_items, discount: discountOf\(d\), taxTreatment: d\.tax_treatment, client: d\.clients \}\)\)/)
+  assert.match(bulk, /\{uidMissing\.length > 0 && \(\s*<p role="alert"[^>]*>\{t\('issueChecks\.clientUid', \{ clients: clientsOf\(uidMissing\) \}\)\}/)
+  assert.match(read('lib/services/issue.ts'), /client_uid_missing: clientUidMissing\(\{ type: d\.type, items: d\.document_items \?\? \[\], discount: discountOf\(d\), taxTreatment: d\.tax_treatment, client: d\.clients \}\)/)
+  assert.match(read('lib/mcp/actions/issue.ts'), /if \(d\.client_uid_missing\) out\.push\(notice\('mcp\.approve\.notices\.clientUid', /)
+  // A company name does not make a client a business with a UID: an association or a small business may have none
+  assert.deepEqual([makeT('de')('issueChecks.clientUid', { clients: 'Beispiel GmbH' }), makeT('de')('mcp.approve.notices.clientUid', { number: 'RE-2026-0043', client: 'Beispiel GmbH' })], [
+    'Über 10.000 € Gesamtbetrag gehört die UID-Nummer des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: Beispiel GmbH',
+    'RE-2026-0043: Über 10.000 € Gesamtbetrag gehört die UID-Nr. des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: Beispiel GmbH',
   ])
 })
