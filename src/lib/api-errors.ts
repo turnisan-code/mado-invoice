@@ -57,9 +57,10 @@ export function apiErrorMessage(t: TFn, payload: unknown, fallback?: string): st
   return knownApiError(t, payload) ?? fallback ?? t('messages.generic')
 }
 
-// A thrown fetch (offline, DNS, CORS) or a body that is not JSON.
+// A thrown fetch (offline, DNS, CORS, ended for want of an answer: some browsers say AbortError whatever the reason)
+// or a body that is not JSON.
 export function requestErrorMessage(t: TFn, err: unknown): string {
-  return err instanceof TypeError ? t('messages.network') : t('messages.generic')
+  return err instanceof TypeError || (err instanceof DOMException && /^(Timeout|Abort)Error$/.test(err.name)) ? t('messages.network') : t('messages.generic')
 }
 
 // A failed upload: no answer at all is no connection, a 5xx the storage itself; without a session it is not even

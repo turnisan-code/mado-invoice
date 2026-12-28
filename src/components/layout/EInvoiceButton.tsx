@@ -13,6 +13,7 @@ import { archiveErrorMessage, flushPendingEdits } from '@/lib/issued-pdf'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { applyBuyerReferenceInEditor } from '@/components/forms/builder/events'
 import { EINVOICE_ERROR_CODES, vatEndpoint } from '@/lib/einvoice/common'
+import { ANSWER_MS } from '@/lib/utils/button-lock'
 import { normalizeVatId } from '@/lib/utils/validation'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { calcTotals, formatMoney } from '@/lib/utils/document'
@@ -116,7 +117,7 @@ export default function EInvoiceButton({ documentId, compact = false }: { docume
         applyBuyerReferenceInEditor(documentId, stored)
         refresh = true
       }
-      const res = await fetch(`/api/documents/${documentId}/einvoice?format=${format}`)
+      const res = await fetch(`/api/documents/${documentId}/einvoice?format=${format}`, { signal: AbortSignal.timeout(ANSWER_MS) })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         const code = EINVOICE_ERROR_CODES.find(c => c === data.code)

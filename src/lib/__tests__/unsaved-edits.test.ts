@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { FLUSH_EDITS_EVENT, flushPendingEdits, type FlushEditsDetail } from '../issued-pdf'
+import { ANSWER_MS } from '../utils/button-lock'
 
 const READS = {
   'components/layout/DuplicateDocumentButton.tsx': 'await duplicateDocument(',
@@ -20,4 +22,23 @@ test('a document is copied, turned into another or exported only with the last e
     assert.match(code.slice(saved).split(read)[0], /\breturn\b/, `${file}: and stops there`)
     assert.ok(code.indexOf(read) > saved, `${file}: before it reads`)
   }
+})
+
+test('a save that never ends is waited for no longer than any other answer: the button is locked meanwhile', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const page = Object.assign(globalThis, { window: new EventTarget() }).window
+  let pending: Promise<unknown> = Promise.resolve()
+  page.addEventListener(FLUSH_EDITS_EVENT, e => (e as CustomEvent<FlushEditsDetail>).detail.waitUntil(pending))
+  assert.equal(await flushPendingEdits('d1'), true)
+  pending = Promise.reject(new Error('Pending edits not saved'))
+  assert.equal(await flushPendingEdits('d1'), false)
+  pending = new Promise(() => {})
+  let answer: boolean | undefined
+  void flushPendingEdits('d1').then(saved => { answer = saved })
+  t.mock.timers.tick(ANSWER_MS - 1)
+  await new Promise(setImmediate)
+  assert.equal(answer, undefined)
+  t.mock.timers.tick(1)
+  await new Promise(setImmediate)
+  assert.equal(answer, false)
 })
