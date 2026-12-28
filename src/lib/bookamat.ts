@@ -1173,6 +1173,7 @@ export async function autoSyncBookamat(
     .in('status', ['sent', 'overdue', 'paid', 'cancelled'])
     .is('bookamat_booking_id', null)
     .order('date')
+    .order('number')
   if (error) throw new Error(error.message)
 
   const t = settingsT(settings)

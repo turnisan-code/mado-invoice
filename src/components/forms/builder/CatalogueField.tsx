@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { formatMoney } from '@/lib/utils/document'
-import { catalogueName, cataloguePrice, type RateMap } from '@/lib/utils/catalogue'
+import { catalogueName, cataloguePrice, nextSortOrder, type RateMap } from '@/lib/utils/catalogue'
 import { useT } from '@/lib/i18n/client'
 import { dbErrorMessage } from '@/lib/api-errors'
 import type { DictKey } from '@/lib/i18n'
@@ -85,7 +85,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
       unit: draft.unit,
       vat_rate: draft.vat_rate,
       category: draft.category || null,
-      sort_order: items.length * 10,
+      sort_order: nextSortOrder(items),
       active: true,
     }
     const { data, error } = await createClient().from('catalogue_items').insert(payload).select().single()

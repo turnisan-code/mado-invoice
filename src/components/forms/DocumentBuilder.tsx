@@ -367,7 +367,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   async function loadLatestIssued() {
     let q = supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null)
     if (docIdRef.current) q = q.neq('id', docIdRef.current)
-    const { data } = await q.order('date', { ascending: false }).limit(1).maybeSingle()
+    const { data } = await q.order('date', { ascending: false }).order('number', { ascending: false }).limit(1).maybeSingle()
     if (data?.number) setLatestIssued({ number: data.number, date: data.date })
   }
 

@@ -3,7 +3,7 @@
 // only; the pages and the statement route word and render them. A failed read throws: counted as
 // nothing, it would show too little money or too little VAT without a word.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { calcTotals, roundCents } from '@/lib/utils/document'
+import { calcTotals, compareNumbers, roundCents } from '@/lib/utils/document'
 import { creditNoteOpen, isOverdue } from '@/lib/status'
 import { unappliedCreditNotes, type UnappliedCredit } from '@/lib/credits'
 import { selectStatementRows, statementRows, statementSums, type StatementDoc, type StatementRow, type StatementSum } from '@/lib/statement'
@@ -107,7 +107,8 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .order('id', { ascending: false })
       .limit(40)
       .throwOnError(),
-    supabase.from('documents').select('id, number, date, due_date, clients(name, company)').eq('type', 'quote').eq('status', 'sent').order('date', { ascending: false }).limit(5).throwOnError(),
+    supabase.from('documents').select('id, number, date, due_date, clients(name, company)').eq('type', 'quote').eq('status', 'sent')
+      .order('date', { ascending: false }).order('number', { ascending: false }).order('id').limit(5).throwOnError(),
     // Client answers in the portal stay here until the owner opens the quote.
     supabase
       .from('document_events')
@@ -115,6 +116,7 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .eq('type', 'portal_responded')
       .is('read_at', null)
       .order('created_at', { ascending: false })
+      .order('id')
       .limit(10)
       .throwOnError(),
     // Credit notes that should already have reduced their invoice's balance.
@@ -130,6 +132,7 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .not('number', 'is', null)
       .is('pdf_path', null)
       .order('date', { ascending: false })
+      .order('number', { ascending: false })
       .limit(5)
       .throwOnError(),
   ])
@@ -257,6 +260,7 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .gte('date', period.start)
       .lte('date', period.end)
       .order('date')
+      .order('id')
       .throwOnError(),
     // Every credit note applied to its invoice (rows on the invoice): a credit before the period
     // changes how the period's payments split, and the open ones below need all of them.
@@ -266,6 +270,7 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .eq('documents.type', 'invoice')
       .eq('kind', 'credit')
       .order('date')
+      .order('id')
       .throwOnError(),
     // Money paid back on credit notes in the period.
     supabase
@@ -276,6 +281,7 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .gte('date', period.start)
       .lte('date', period.end)
       .order('date')
+      .order('id')
       .throwOnError(),
     // Issued credit notes up to the period end, to point out the ones not settled yet.
     supabase
@@ -286,6 +292,7 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .not('number', 'is', null)
       .lte('date', period.end)
       .order('date')
+      .order('number')
       .throwOnError(),
     fetchZmRows(supabase, period.start, period.end),
     supabase
@@ -315,6 +322,9 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
     invoiceIds.add(d.id)
     countedPayments.push({ id: p.id, date: p.date, amount: p.amount, method: p.method, doc: d })
   }
+  // Of one day in the order of the documents' numbers: a payment's own id is random
+  const byDay = (a: { date: string; doc: ReportDoc }, b: { date: string; doc: ReportDoc }) => a.date.localeCompare(b.date) || compareNumbers(a.doc.number, b.doc.number)
+  countedPayments.sort(byDay)
   const inPeriod = (date: string) => date >= period.start && date <= period.end
   const periodCredits = creditRows.filter(r => inPeriod(r.date))
   // Invoices the period touches (a payment or a credit in it) need their history: credits up to
@@ -366,7 +376,7 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
   const countedCredits = [
     ...applied.map(a => ({ key: `a-${a.id}`, doc: a.creditNote, date: a.date, amount: a.amount, appliedTo: a.invoice.number ?? '' })),
     ...refunded.map(r => ({ key: `r-${r.id}`, doc: r.creditNote, date: r.date, amount: r.amount, appliedTo: null })),
-  ].sort((a, b) => a.date.localeCompare(b.date))
+  ].sort(byDay)
   const creditNoteCount = new Set(countedCredits.map(c => c.doc.id)).size
   // Only refunds take turnover off; an applied credit moves no money.
   const deductedCount = new Set(refunded.map(r => r.creditNote.id)).size
@@ -459,7 +469,8 @@ export async function loadClientStatement(
       .in('type', ['invoice', 'credit_note'])
       .not('number', 'is', null)
       .lte('date', period.to)
-      .order('date'),
+      .order('date')
+      .order('number'),
   ])
   if (clientErr || docsErr) throw new Error((clientErr ?? docsErr)!.message)
   if (!client) return null

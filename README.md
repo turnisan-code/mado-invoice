@@ -70,6 +70,9 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   loaded and offers „Erneut versuchen“. Taken as "no rows", a failed read said „Nicht gefunden“ for an
   invoice that is there, or left VAT out of the report. `page-reads.test.ts` holds every loader and
   page to it.
+- A sorted read ends in a column that never ties (`id`, or an issued document's `number`). Rows that
+  tie come back in any order, so invoices of one date swapped places from one load to the next.
+  `list-order.test.ts` holds every read to it.
 
 ## Supabase Auth
 

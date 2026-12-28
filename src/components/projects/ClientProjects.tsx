@@ -20,6 +20,7 @@ export default async function ClientProjects({ client }: { client: ClientOption 
     .select('*, time_entries(minutes, rate, billed_rate, billable, invoiced_document_id), project_expenses(net_amount, markup_percent, billable, invoiced_document_id)')
     .eq('client_id', client.id)
     .order('created_at', { ascending: false })
+    .order('id')
     .throwOnError()
 
   const projects: ClientProjectRow[] = (data as unknown as ProjectWithRows[])

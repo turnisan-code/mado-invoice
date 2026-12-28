@@ -805,7 +805,7 @@ export async function generateDueSchedules(
   let query = supabase.from('recurring_schedules').select('*').eq('active', true)
   if (opts.scheduleId) query = query.eq('id', opts.scheduleId)
   if (!opts.force) query = query.lte('next_date', asOf)
-  const { data: schedules, error } = await query.order('next_date')
+  const { data: schedules, error } = await query.order('next_date').order('id')
   if (error) {
     result.errors.push({ scheduleId: opts.scheduleId ?? '*', message: opts.t ? opts.t('messages.api.generate_failed') : error.message, detail: error.message })
     return result

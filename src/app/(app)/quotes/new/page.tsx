@@ -11,8 +11,8 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
 
   const [{ data: settings }, { data: clients }, { data: catalogue }] = await Promise.all([
     supabase.from('settings').select('*').maybeSingle().throwOnError(),
-    supabase.from('clients').select('*').order('name').throwOnError(),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
   ])
 
   if (!settings) return <SettingsMissing />

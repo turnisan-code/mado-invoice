@@ -15,6 +15,9 @@ export function catalogueLineText(item: LineSource, lang: Language): string {
   return description ? `${name}\n${description}` : name
 }
 
+// The place of a new item: after every other one. Their number says nothing, as some were deleted or began at 10.
+export const nextSortOrder = (items: readonly Pick<CatalogueItem, 'sort_order'>[]): number => Math.max(-10, ...items.map(i => i.sort_order)) + 10
+
 // A client's rate card: catalogue item id → the client's own price for it.
 export type RateMap = Record<string, number>
 

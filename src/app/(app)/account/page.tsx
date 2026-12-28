@@ -21,9 +21,9 @@ export default async function AccountPage() {
   const now = new Date().toISOString()
   const [{ data: grants }, { count: pending }, { data: callRows }, { data: settings }] = await Promise.all([
     supabase.from('mcp_grants').select('id, client_name, client_kind, redirect_uri, scopes, created_at, last_used_at, expires_at')
-      .is('revoked_at', null).gt('expires_at', now).gt('idle_expires_at', now).order('created_at', { ascending: false }),
+      .is('revoked_at', null).gt('expires_at', now).gt('idle_expires_at', now).order('created_at', { ascending: false }).order('id'),
     supabase.from('mcp_actions').select('id', { count: 'exact', head: true }).eq('status', 'pending').gt('expires_at', now),
-    supabase.from('mcp_calls').select('id, grant_id, tool, ok, error_code, ms, created_at').order('created_at', { ascending: false }).limit(50),
+    supabase.from('mcp_calls').select('id, grant_id, tool, ok, error_code, ms, created_at').order('created_at', { ascending: false }).order('id').limit(50),
     supabase.from('settings').select('mcp_confirm_policy, mcp_approval_totp').maybeSingle(),
   ])
   const calls = (callRows ?? []) as CallRow[]

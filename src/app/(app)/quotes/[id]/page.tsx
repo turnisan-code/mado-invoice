@@ -26,8 +26,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }, { count: unreadResponses }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'quote').maybeSingle().throwOnError(),
     supabase.from('settings').select('*').maybeSingle().throwOnError(),
-    supabase.from('clients').select('*').order('name').throwOnError(),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
     supabase.from('document_events').select('id', { count: 'exact', head: true }).eq('document_id', id).eq('type', 'portal_responded').is('read_at', null).throwOnError(),
   ])
 

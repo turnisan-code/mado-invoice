@@ -86,6 +86,7 @@ export async function ownerEmailed(ctx: ServiceContext, clientId: string): Promi
     .in('type', ['emailed', 'reminder_sent'])
     .is('actor', null)
     .order('created_at', { ascending: false })
+    .order('id')
     .limit(EMAILED_HISTORY_ROWS)
   if (error) throw error
   const out = new Set<string>()

@@ -14,6 +14,10 @@ type CalcItem = {
   discount_value?: number | null
 }
 
+const natural = new Intl.Collator('de', { numeric: true })
+// Document numbers as they count: R-2026-9 before R-2026-11. The database compares them as text.
+export const compareNumbers = (a: string | null, b: string | null): number => natural.compare(a ?? '', b ?? '')
+
 // PostgREST returns embedded rows in storage order, which drifts from sort_order once
 // items are rewritten; section math and rendering depend on the real order.
 export function orderItems<T>(items: T[]): T[] {

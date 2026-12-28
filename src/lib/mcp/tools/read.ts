@@ -434,7 +434,7 @@ const listCatalogue = defineTool({
   hints: READ,
   async run(args, ctx) {
     const [items, usage, rates] = await Promise.all([
-      ctx.supabase.from('catalogue_items').select('*').order('sort_order').throwOnError(),
+      ctx.supabase.from('catalogue_items').select('*').order('sort_order').order('id').throwOnError(),
       ctx.supabase.rpc('catalogue_usage').throwOnError(),
       args.client_id
         ? ctx.supabase.from('client_rates').select('catalogue_item_id, price').eq('client_id', args.client_id).throwOnError()

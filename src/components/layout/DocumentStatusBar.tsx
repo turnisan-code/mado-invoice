@@ -150,7 +150,7 @@ export default function DocumentStatusBar({ document: doc, display }: Props) {
           .eq('id', doc.id).single(),
         supabase.from('settings').select(`${numberingColumns}, default_payment_days, default_quote_validity_days`).maybeSingle(),
         supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null).neq('id', doc.id)
-          .order('date', { ascending: false }).limit(1).maybeSingle(),
+          .order('date', { ascending: false }).order('number', { ascending: false }).limit(1).maybeSingle(),
       ])
       // All three or nothing: without the settings the new due date would be wrong, without the newest
       // issued document its warning would be missing.

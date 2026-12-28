@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
 
   const [{ data: settingsRow, error: settingsErr }, { data: bookings, error: bookingsErr }] = await Promise.all([
     supabase.from('settings').select(BOOKAMAT_SETTINGS_COLUMNS).single(),
-    supabase.from('bookamat_bookings').select('year, booking_id, pdf_attached_at').eq('document_id', documentId).order('year'),
+    supabase.from('bookamat_bookings').select('year, booking_id, pdf_attached_at').eq('document_id', documentId).order('year').order('id'),
   ])
   if (settingsErr || !settingsRow) return settingsUnavailable(settingsErr)
   if (bookingsErr) return databaseError(bookingsErr)

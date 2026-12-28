@@ -5,7 +5,7 @@
 // say something about the books that nobody read. Pure helpers stay importable from client
 // components: the lists word their statuses with the same functions.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { calcTotals, orderItems, roundCents } from '@/lib/utils/document'
+import { calcTotals, compareNumbers, orderItems, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { creditNoteSettled, displayStatus, isOverdue } from '@/lib/status'
 import type { CatalogueItem, Client, DocumentType, InvoiceKind, Payment, Project, ProjectExpense, RecurringSchedule, TimeEntry } from '@/types'
@@ -91,10 +91,22 @@ export interface ListedDocument extends Totaled, Paid {
   applied?: number
 }
 
-// Every document of a type, newest first, as its list page shows them.
+// Rows that tie in the order asked for come back in any order, another one from one load to the next. So
+// every list ends in a column that never ties; list-order.test.ts holds the reads to it.
+interface Ordered<Q> { order(column: string, options?: { ascending?: boolean }): Q }
+
+// Documents, newest first. Of one day the drafts, which have no number yet, then the highest number.
+const newestFirst = <Q extends Ordered<Q>>(query: Q): Q => query
+  .order('date', { ascending: false }).order('number', { ascending: false }).order('created_at', { ascending: false }).order('id')
+
+// … and as read: numbers without leading zeros the database puts in another order (compareNumbers).
+const inNumberOrder = <D extends { date: string | null; number: string | null }>(docs: D[]): D[] => docs.sort((a, b) =>
+  (b.date ?? '').localeCompare(a.date ?? '') || Number(!!a.number) - Number(!!b.number) || compareNumbers(b.number, a.number))
+
+// Every document of a type, as its list page shows them.
 export async function listDocuments(supabase: SupabaseClient, type: DocumentType): Promise<ListedDocument[]> {
-  const docs = supabase.from('documents').select(DOCUMENT_LIST_COLUMNS[type]).eq('type', type).order('date', { ascending: false }).throwOnError()
-  if (type !== 'credit_note') return (await docs).data as unknown as ListedDocument[]
+  const docs = newestFirst(supabase.from('documents').select(DOCUMENT_LIST_COLUMNS[type]).eq('type', type)).throwOnError()
+  if (type !== 'credit_note') return inNumberOrder((await docs).data as unknown as ListedDocument[])
   // A credit note is settled by refunds (its own payments) and by 'credit' rows on the invoice
   // it was applied to, which only point back through credit_note_id.
   const [{ data }, { data: credits }] = await Promise.all([
@@ -105,7 +117,7 @@ export async function listDocuments(supabase: SupabaseClient, type: DocumentType
   for (const row of credits) {
     if (row.credit_note_id) applied.set(row.credit_note_id, (applied.get(row.credit_note_id) ?? 0) + Number(row.amount))
   }
-  return (data as unknown as ListedDocument[]).map(d => ({ ...d, applied: applied.get(d.id) ?? 0 }))
+  return inNumberOrder(data as unknown as ListedDocument[]).map(d => ({ ...d, applied: applied.get(d.id) ?? 0 }))
 }
 
 export type DocumentView = 'open' | 'overdue' | 'partially_paid' | 'written_off' | 'expired' | 'settled'
@@ -251,9 +263,9 @@ export interface DocumentDetail {
 export async function getDocumentDetail(supabase: SupabaseClient, id: string): Promise<DocumentDetail | null> {
   const [{ data, error }, { data: events, error: eventsError }, { data: reminders, error: remindersError }, { data: bookings, error: bookingsError }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), payments(*), clients(*)').eq('id', id).maybeSingle(),
-    supabase.from('document_events').select('id, created_at, type, detail, actor').eq('document_id', id).order('created_at', { ascending: false }).limit(200),
-    supabase.from('reminder_log').select('level, sent_at, to_email, subject').eq('document_id', id).order('sent_at', { ascending: false }),
-    supabase.from('bookamat_bookings').select('year, booking_id, amount, kind, booked_on, payment_id').eq('document_id', id).order('year'),
+    supabase.from('document_events').select('id, created_at, type, detail, actor').eq('document_id', id).order('created_at', { ascending: false }).order('id').limit(200),
+    supabase.from('reminder_log').select('level, sent_at, to_email, subject').eq('document_id', id).order('sent_at', { ascending: false }).order('id'),
+    supabase.from('bookamat_bookings').select('year, booking_id, amount, kind, booked_on, payment_id').eq('document_id', id).order('year').order('id'),
   ])
   const failed = error ?? eventsError ?? remindersError ?? bookingsError
   if (failed) throw failed
@@ -323,6 +335,7 @@ export async function listClients(supabase: SupabaseClient): Promise<{ rows: Cli
       .order('date', { referencedTable: 'documents', ascending: false })
       .limit(1, { referencedTable: 'documents' })
       .order('name')
+      .order('id')
       .throwOnError(),
     supabase
       .from('documents')
@@ -401,9 +414,9 @@ export async function getClientDetail<S = Record<string, unknown>>(
 
   // The history list shows the 50 latest documents; the stats aggregate every invoice.
   const documentQuery = documentsPage
-    ? supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id)
-      .order('date', { ascending: false }).order('id').range(documentsPage.offset, documentsPage.offset + documentsPage.limit - 1).throwOnError()
-    : supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS).eq('client_id', id).order('date', { ascending: false }).limit(50).throwOnError()
+    ? newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id))
+      .range(documentsPage.offset, documentsPage.offset + documentsPage.limit - 1).throwOnError()
+    : newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS).eq('client_id', id)).limit(50).throwOnError()
   const [{ data: documents, count: documentCount }, { data: invoices }, { data: settings }, { data: refunds }, { data: catalogue }, { data: rates }] = await Promise.all([
     documentQuery,
     supabase
@@ -415,11 +428,11 @@ export async function getClientDetail<S = Record<string, unknown>>(
     supabase.from('settings').select(settingsColumns).maybeSingle().throwOnError(),
     // Money paid back to the client on credit notes.
     supabase.from('payments').select('amount, documents!inner(client_id)').eq('kind', 'refund').eq('documents.client_id', id).throwOnError(),
-    supabase.from('catalogue_items').select('*').order('sort_order').throwOnError(),
+    supabase.from('catalogue_items').select('*').order('sort_order').order('id').throwOnError(),
     supabase.from('client_rates').select('id, client_id, catalogue_item_id, price, note').eq('client_id', id).throwOnError(),
   ])
 
-  const allDocs = documents as unknown as ClientDocRow[]
+  const allDocs = inNumberOrder(documents as unknown as ClientDocRow[])
   const allInvoices = invoices as unknown as (Totaled & { status: string; payments: { amount: number; kind?: string | null }[] | null })[]
   const docTotals = (d: { document_items: ListItem[] | null; payments: { amount: number; kind?: string | null }[] | null; discount_type?: string | null; discount_value?: number | null; tax_treatment?: string | null }) => calcTotals(
     d.document_items ?? [],
@@ -506,7 +519,7 @@ export async function getProjectDetail(supabase: SupabaseClient, id: string): Pr
       .order('date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
     loadAll<ProjectExpense>((from, to) => supabase.from('project_expenses').select('*').eq('project_id', id)
       .order('date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
-    supabase.from('clients').select('id, name, company').order('name').throwOnError(),
+    supabase.from('clients').select('id, name, company').order('name').order('id').throwOnError(),
     supabase.from('settings').select('default_vat_rate').maybeSingle().throwOnError(),
   ])
   if (!project) return null
@@ -515,9 +528,8 @@ export async function getProjectDetail(supabase: SupabaseClient, id: string): Pr
   const invoiceIds = [...new Set([...timeRows, ...expenseRows].map(r => r.invoiced_document_id).filter((v): v is string => !!v))]
   const slices: string[][] = []
   for (let i = 0; i < invoiceIds.length; i += 100) slices.push(invoiceIds.slice(i, i + 100))
-  const invoices = (await Promise.all(slices.map(slice => supabase.from('documents').select('id, number, status, date').in('id', slice).throwOnError())))
-    .flatMap(r => r.data as LinkedInvoiceRow[])
-    .sort((x, y) => y.date.localeCompare(x.date))
+  const invoices = inNumberOrder((await Promise.all(slices.map(slice => newestFirst(supabase.from('documents').select('id, number, status, date').in('id', slice)).throwOnError())))
+    .flatMap(r => r.data as LinkedInvoiceRow[]))
 
   return {
     project: project as Project,
@@ -541,6 +553,7 @@ export async function listProjectRows(supabase: SupabaseClient): Promise<Project
     .from('projects')
     .select('*, clients(name, company), time_entries(minutes, rate, billed_rate, billable, invoiced_document_id), project_expenses(net_amount, markup_percent, billable, invoiced_document_id)')
     .order('created_at', { ascending: false })
+    .order('id')
     .throwOnError()
   return data as unknown as ProjectListRow[]
 }
@@ -573,6 +586,8 @@ export async function listRecurringSchedules(supabase: SupabaseClient): Promise<
     .order('created_at', { referencedTable: 'documents', ascending: false })
     .limit(1, { referencedTable: 'documents' })
     .order('next_date')
+    .order('name')
+    .order('id')
   if (error) throw error
   const list = (schedules ?? []) as unknown as (RecurringSchedule & { documents: { id: string; number: string | null; created_at: string }[] })[]
 

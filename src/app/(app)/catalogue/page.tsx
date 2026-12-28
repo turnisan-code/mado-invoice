@@ -7,7 +7,7 @@ export default async function CataloguePage() {
   const supabase = await createClient()
   const { t } = await getT()
   const [{ data: items }, { data: usageRows }] = await Promise.all([
-    supabase.from('catalogue_items').select('*').order('sort_order').throwOnError(),
+    supabase.from('catalogue_items').select('*').order('sort_order').order('id').throwOnError(),
     supabase.rpc('catalogue_usage').throwOnError(),
   ])
   const usage: Record<string, CatalogueUsage> = Object.fromEntries(

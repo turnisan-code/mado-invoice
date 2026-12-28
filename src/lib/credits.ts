@@ -110,7 +110,9 @@ export async function unappliedCreditNotes(supabase: SupabaseClient): Promise<Un
       .eq('type', 'credit_note')
       .eq('status', 'sent')
       .not('number', 'is', null)
-      .not('converted_from_id', 'is', null),
+      .not('converted_from_id', 'is', null)
+      .order('date')
+      .order('number'),
     supabase.from('payments').select('credit_note_id').eq('kind', 'credit'),
   ])
   if (error) throw new Error(error.message)

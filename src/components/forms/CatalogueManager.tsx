@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Plus, Trash2, GripVertical, Check, X, Eye, EyeOff, Copy, Pencil, ChevronRight, ChevronUp, ChevronDown, Search } from 'lucide-react'
 import { formatDate, formatMoney } from '@/lib/utils/document'
+import { nextSortOrder } from '@/lib/utils/catalogue'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -209,7 +210,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
 
   async function duplicateItem(item: CatalogueItem) {
     const suffix = t('catalogue.copySuffix')
-    const payload = { name_de: item.name_de + suffix, name_en: item.name_en + suffix, description_de: item.description_de, description_en: item.description_en, default_price: item.default_price, unit: item.unit, vat_rate: item.vat_rate, category: item.category, sort_order: items.length * 10, active: item.active }
+    const payload = { name_de: item.name_de + suffix, name_en: item.name_en + suffix, description_de: item.description_de, description_en: item.description_en, default_price: item.default_price, unit: item.unit, vat_rate: item.vat_rate, category: item.category, sort_order: nextSortOrder(items), active: item.active }
     const { data, error } = await supabase.from('catalogue_items').insert(payload).select().single()
     if (error) { failed(error); return }
     setItems([...items, data])
@@ -219,7 +220,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
   async function addItem() {
     const names = draftNames(addDraft)
     if (!names) { setFormError(t('catalogue.nameRequired')); return }
-    const payload = { ...editableFields(addDraft, names), sort_order: items.length * 10, active: true }
+    const payload = { ...editableFields(addDraft, names), sort_order: nextSortOrder(items), active: true }
     const { data, error } = await supabase.from('catalogue_items').insert(payload).select().single()
     if (error) { failed(error); return }
     setItems([...items, data])

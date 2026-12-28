@@ -32,9 +32,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }, { data: reminderLog }, { data: scheduleRow }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'invoice').maybeSingle().throwOnError(),
     supabase.from('settings').select('*').maybeSingle().throwOnError(),
-    supabase.from('clients').select('*').order('name').throwOnError(),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
-    supabase.from('reminder_log').select('*').eq('document_id', id).order('sent_at', { ascending: false }).throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
+    supabase.from('reminder_log').select('*').eq('document_id', id).order('sent_at', { ascending: false }).order('id').throwOnError(),
     supabase.from('recurring_schedules').select('*').eq('source_document_id', id).maybeSingle().throwOnError(),
   ])
 

@@ -9,7 +9,7 @@ export default async function ProjectsPage() {
   const supabase = await createClient()
   const [projects, { data: clients }] = await Promise.all([
     listProjectRows(supabase),
-    supabase.from('clients').select('id, name, company').neq('status', 'inactive').order('name').throwOnError(),
+    supabase.from('clients').select('id, name, company').neq('status', 'inactive').order('name').order('id').throwOnError(),
   ])
 
   const rows: ProjectRow[] = projects.map(p => {

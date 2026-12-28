@@ -29,8 +29,8 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'credit_note').maybeSingle().throwOnError(),
     supabase.from('settings').select('*').maybeSingle().throwOnError(),
-    supabase.from('clients').select('*').order('name').throwOnError(),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
   ])
 
   if (!doc) notFound()

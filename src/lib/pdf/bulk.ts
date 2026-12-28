@@ -32,7 +32,7 @@ export interface BulkIssue {
 export async function startBulkIssue(supabase: SupabaseClient, type: DocumentType, redate: boolean, today: string): Promise<{ batch: BulkIssue } | { error: DbError }> {
   const [latest, settings] = await Promise.all([
     supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null)
-      .order('date', { ascending: false }).limit(1).maybeSingle(),
+      .order('date', { ascending: false }).order('number', { ascending: false }).limit(1).maybeSingle(),
     supabase.from('settings').select('default_payment_days, default_quote_validity_days').maybeSingle(),
   ])
   if (latest.error) return { error: latest.error }

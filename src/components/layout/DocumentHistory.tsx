@@ -219,6 +219,7 @@ export default async function DocumentHistory({ documentId, currency }: { docume
       .select('id, document_id, created_at, type, detail, actor')
       .eq('document_id', documentId)
       .order('created_at', { ascending: false })
+      .order('id')
       .limit(200)
       .throwOnError(),
   ])
