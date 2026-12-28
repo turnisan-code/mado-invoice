@@ -76,6 +76,7 @@ export function GmailDialog({ preview, setPreview, sending, driveConfigured, onC
                       id={`${uid}-${field}`}
                       type="text"
                       inputMode="email"
+                      autoCapitalize="none"
                       autoComplete="off"
                       value={preview[field]}
                       onChange={e => edit({ [field]: e.target.value })}

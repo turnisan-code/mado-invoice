@@ -13,6 +13,7 @@ import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { SearchInput } from '@/components/ui/SearchInput'
 import type { CatalogueItem, CatalogueUsage, Unit, VatRate } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
@@ -351,8 +352,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 dark:text-neutral-400 pointer-events-none" />
-          <input
-            type="search"
+          <SearchInput
             aria-label={t('catalogue.searchLabel')}
             value={search}
             onChange={e => setSearch(e.target.value)}

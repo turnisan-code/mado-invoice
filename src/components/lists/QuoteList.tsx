@@ -20,6 +20,7 @@ import {
   searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bulk-issue'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 
@@ -193,7 +194,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       </ListHeader>
 
       <div className="flex gap-3 flex-wrap">
-        <input type="search" aria-label={t('quotes.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
+        <SearchInput aria-label={t('quotes.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
         <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
           <option value="">{t('status.allStatuses')}</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}

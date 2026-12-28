@@ -25,6 +25,7 @@ import InvoiceUnbilledDialog from './InvoiceUnbilledDialog'
 import ProjectTimer, { clearProjectTimer } from './ProjectTimer'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { budgetBarColor, cardClass, iconButtonClass, inputClass, projectStatusColor } from './ui'
 
 export type LinkedInvoice = { id: string; number: string | null; status: string; date: string }
@@ -302,7 +303,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
             <Select value={filters.billing} onChange={e => setFilters(f => ({ ...f, billing: e.target.value as Billing }))} aria-label={t('projects.filters.label')} className="sm:w-auto">
               {(['all', 'unbilled', 'billed', 'nonBillable'] as const).map(b => <option key={b} value={b}>{t(`projects.filters.${b}`)}</option>)}
             </Select>
-            <input type="search" value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} placeholder={t('projects.filters.search')} aria-label={t('projects.filters.search')} className={`${inputClass} sm:w-56`} />
+            <SearchInput value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} placeholder={t('projects.filters.search')} aria-label={t('projects.filters.search')} className={`${inputClass} sm:w-56`} />
             <label className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
               <span className="shrink-0">{t('projects.filters.from')}</span>
               <input type="date" value={filters.from} onChange={e => setFilters(f => ({ ...f, from: e.target.value }))} className={`${inputClass} sm:w-auto min-w-0`} />

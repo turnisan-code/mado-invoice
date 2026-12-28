@@ -244,7 +244,7 @@ export default function ShareLinkButton({ documentId, number, kind, invoiceKind,
             readOnly
             aria-label={t('share.urlLabel')}
             value={portalUrl ?? ''}
-            className={cn(fieldClass, 'flex-1 text-xs md:text-xs font-mono truncate bg-neutral-50 dark:bg-neutral-800', expired ? 'text-neutral-400 dark:text-neutral-500 line-through' : 'text-neutral-700 dark:text-neutral-300')}
+            className={cn(fieldClass, 'flex-1 md:text-xs font-mono truncate bg-neutral-50 dark:bg-neutral-800', expired ? 'text-neutral-400 dark:text-neutral-500 line-through' : 'text-neutral-700 dark:text-neutral-300')}
           />
           <Button type="button" onClick={copyLink} className="shrink-0 text-xs">
             {copied && <Check size={12} aria-hidden="true" />}

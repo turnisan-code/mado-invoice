@@ -17,6 +17,7 @@ import {
   searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 
 const STATUSES = ['active', 'inactive', 'lead'] as const
 
@@ -169,7 +170,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
 
       <div className="space-y-3">
         <div className="flex gap-3 flex-wrap">
-          <input type="search" aria-label={t('clients.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('views.clients.searchPlaceholder')} className={searchClass} />
+          <SearchInput aria-label={t('clients.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('views.clients.searchPlaceholder')} className={searchClass} />
           <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
             <option value="">{t('status.allStatuses')}</option>
             {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}

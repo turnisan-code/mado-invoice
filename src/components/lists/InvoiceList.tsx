@@ -12,6 +12,7 @@ import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { fieldClass } from '@/components/ui/control'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
@@ -382,7 +383,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
       </ListHeader>
 
       <div className="flex gap-3 flex-wrap items-center">
-        <input type="search" aria-label={t('invoices.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
+        <SearchInput aria-label={t('invoices.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
         <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
           <option value="">{t('status.allStatuses')}</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}

@@ -225,7 +225,7 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
                   return (
                     <div key={field} className="space-y-1 min-w-0">
                       <label htmlFor={`${uid}-${field}`} className={labelCls}>{t(`dunning.${field}`)}</label>
-                      <input id={`${uid}-${field}`} type="text" inputMode="email" autoComplete="off" value={fields[field]}
+                      <input id={`${uid}-${field}`} type="text" inputMode="email" autoCapitalize="none" autoComplete="off" value={fields[field]}
                         onChange={e => setFields(f => ({ ...f, [field]: e.target.value }))}
                         aria-invalid={invalid.length > 0 || undefined} aria-describedby={`${uid}-${field}-hint`} className={inputCls} />
                       <p id={`${uid}-${field}-hint`} className={`text-xs ${invalid.length ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-400'}`}>

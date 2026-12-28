@@ -236,7 +236,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
       <Field id={id('cc_emails')} label={t('dunning.clientCc')} error={errorOf('cc_emails')} hint={t('dunning.clientCcHint')}>
-        <Input id={id('cc_emails')} inputMode="email" autoComplete="off" {...register('cc_emails')} aria-invalid={!!errors.cc_emails || undefined} aria-describedby={messageId('cc_emails', true)} />
+        <Input id={id('cc_emails')} inputMode="email" autoCapitalize="none" autoComplete="off" {...register('cc_emails')} aria-invalid={!!errors.cc_emails || undefined} aria-describedby={messageId('cc_emails', true)} />
       </Field>
       <Field id={id('uid_number')} label={t('clients.form.uid')} error={errorOf('uid_number')}>
         <Input
