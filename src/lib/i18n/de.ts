@@ -2868,7 +2868,7 @@ export const de = {
     to: 'An',
     subject: 'Betreff',
     body: 'Text',
-    pdfAttached: 'PDF angehängt: {filename}',
+    pdfAttached: 'PDF angehängt:',
     archivedToDrive: 'Beim Ausstellen in Google Drive archiviert.',
     alsoDrive: 'Auch in Google Drive speichern',
     issueTitle: {

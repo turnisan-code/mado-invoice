@@ -2865,7 +2865,7 @@ export const en = {
     to: 'To',
     subject: 'Subject',
     body: 'Body',
-    pdfAttached: 'PDF attached: {filename}',
+    pdfAttached: 'PDF attached:',
     archivedToDrive: 'Archived to Google Drive when issued.',
     alsoDrive: 'Also save to Google Drive',
     issueTitle: {
