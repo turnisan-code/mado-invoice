@@ -601,8 +601,10 @@ async function insertPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
     throw await takeBack(error.message)
   }
 
+  // The service dates of the template's lines (one made from a project has them on every line) are
+  // the template's own; this invoice bills the period in its header.
   const items = linesToCopy(source).map(item => {
-    const copy: Record<string, unknown> = { ...item, document_id: id }
+    const copy: Record<string, unknown> = { ...item, document_id: id, service_date: null, service_date_end: null }
     delete copy.id
     delete copy.created_at
     return copy

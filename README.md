@@ -956,7 +956,8 @@ lines could not be written holds no period: the run removes it again, or the nex
 period is created afresh (a draft the owner saved without lines stays). An invoice of a schedule that
 issues them stays a draft when issuing fails twice or its run is cut off before it. No later run issues
 it, as the owner may have changed it or left it so: “Generate now” and the cron log say that it is a
-draft, and the schedule list shows it as the last invoice.
+draft, and the schedule list shows it as the last invoice. A generated invoice names only its own
+period: the service dates of the template's lines are not copied, and a duplicate keeps none either.
 
 A schedule bills whole periods up to its end date. In arrears those are the periods that are over by
 then, each billed by an invoice dated the day after it: with 31 December as the end date the last

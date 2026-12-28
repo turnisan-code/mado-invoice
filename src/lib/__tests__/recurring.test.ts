@@ -7,13 +7,18 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecurringSchedule } from '@/types'
+import { buildEInvoice } from '@/lib/einvoice/common'
+import { toEbInterface } from '@/lib/einvoice/ebinterface'
+import { toUbl } from '@/lib/einvoice/ubl'
 import { makeT } from '@/lib/i18n'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
 import { READ_TOOLS } from '@/lib/mcp/tools/read'
 import type { ToolContext } from '@/lib/mcp/types'
-import { draftPayload, saveDraft } from '@/lib/services/drafts'
+import { buildInvoiceLines } from '@/lib/projects'
+import { draftPayload, duplicateDocument, saveDraft } from '@/lib/services/drafts'
 import { listRecurringSchedules } from '@/lib/services/queries'
 import { today } from '@/lib/utils/document'
+import { issueProblems } from '@/lib/utils/issue-checks'
 import {
   defaultNextDate, definitionStartingOn, dismissUnbilled, generateDueSchedules, isUpcomingPeriodDate, notBilled, ownPeriod, pastEnd, planNextPeriod, rangeText, saveScheduleEdit, scheduleState, shiftDays, todayIsPeriodDate,
   type CoveredPeriod, type GenerateResult,
@@ -155,6 +160,7 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
     editDuringRuns: (over: Partial<RecurringSchedule>) => { meanwhile = () => { Object.assign(tables.recurring_schedules[0], over) } },
     billed: () => own().map(d => `${d.date}: ${d.service_date} – ${d.service_date_end}`),
     invoices: own,
+    linesOf,
     lines: () => own().map(d => linesOf(d.id).map(l => l.description).join(', ')),
     failOnce: (at: (op: Op) => boolean) => { failing = at },
     refuseIssuing: () => { refused = true },
@@ -564,6 +570,37 @@ test('an invoice left a draft in „Ausstellen“ is not issued by a later run: 
     held.clientFromClaude()
     const { errors } = await held.run(day)
     assert.deepEqual([held.billed(), held.issued, errors.map(e => e.message)], [[sep], [], [makeT('de')('views.recurring.clientChanged', { date: '2026-10-01' })]])
+  }
+})
+
+test('an invoice of a schedule names its own period only, not the days of its template’s lines; a duplicate names none', async () => {
+  const client = { name: 'Anna Beispiel', company: null, address_line1: 'Musterweg 1', zip: '1010', city: 'Wien', country: 'AT', uid_number: null, peppol_scheme: '0088', peppol_id: '0000000000000' }
+  const settings = { company_name: 'Muster e.U.', owner_name: 'Max Muster', address_line1: 'Testgasse 2', zip: '1020', city: 'Wien', country: 'AT', uid_number: 'ATU00000000', iban: 'x' }
+  const entries = [['t1', '2026-08-03', 'Betreuung'], ['t2', '2026-08-20', 'Betreuung'], ['t3', '2026-08-21', 'Hosting']].map(([id, date, description]) => ({ id, date, description, minutes: 60, rate: 100 }))
+  const expense = { id: 'x1', date: '2026-08-31', description: 'Domain', net_amount: 20, vat_rate: 20, markup_percent: 0 } as const
+  // Each line of a template made from a project has its days, however its hours are put together
+  for (const grouping of ['entry', 'description', 'day'] as const) {
+    const lines = buildInvoiceLines({ name: 'Website', hourly_rate: 100 }, entries, [expense], grouping, 20)
+    const days = lines.map(l => [l.service_date, l.service_date_end])
+    assert.ok(lines.every(l => l.line_type === 'heading' || l.service_date))
+    const w = world({}, [], lines.map(({ line_type, description, quantity, unit, unit_price, vat_rate, service_date, service_date_end }) => ({ line_type, description, quantity, unit, unit_price, vat_rate, service_date, service_date_end })))
+    await w.daily('2026-10-01', '2026-11-01')
+    const datesOf = (id: unknown) => w.linesOf(id).map(l => [l.service_date, l.service_date_end])
+    const none = days.map(() => [null, null])
+    assert.deepEqual([w.billed(), w.invoices().map(d => datesOf(d.id))], [[sep, oct], [none, none]])
+    // What the PDF prints below the lines, the e-invoice carries on them, and widens its period by
+    const doc = w.invoices()[1]
+    const invoice = buildEInvoice({ doc: { ...doc, number: 'R-2' }, items: w.linesOf(doc.id), payments: [], client, settings, reference: null, buyerReference: 'X-1', t: makeT('de') } as never)
+    for (const xml of [toUbl(invoice), toEbInterface(invoice)]) {
+      assert.deepEqual([...xml.matchAll(/<(?:cbc:)?(?:Start|End|From|To)?Date>(\d{4}-\d\d-\d\d)</g)].map(m => m[1]), ['2026-10-01', '2026-10-31'])
+    }
+    // „Als Entwurf duplizieren“, Claude's duplicate_document too: the service is still to be dated, and issuing asks for it
+    const copy = await duplicateDocument(w.client, 'template')
+    const made = (await w.client.from('documents').select('service_date, service_date_end, tax_treatment').eq('id', copy.id!).single()).data!
+    assert.deepEqual([made.service_date ?? null, made.service_date_end ?? null, datesOf(copy.id)], [null, null, none])
+    const problems = issueProblems({ type: 'invoice', currency: 'EUR', taxTreatment: 'at_vat', serviceDate: null, serviceDateEnd: null, isStorno: false, client, items: w.linesOf(copy.id), settings, deposit: null } as never)
+    assert.deepEqual(problems.map(p => p.code), ['noServiceDate'])
+    assert.deepEqual(datesOf('template'), days)
   }
 })
 

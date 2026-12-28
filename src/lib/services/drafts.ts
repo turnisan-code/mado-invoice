@@ -124,8 +124,10 @@ export type DuplicateResult =
   | { id: null; type: null; error: { stage: 'load' | 'copy'; cause: PostgrestError | null } }
 
 // A copy is a new document: dated today, due and with Skonto as the client's terms say, EUR, its
-// lines with new ids but without a final invoice's deduction lines. A copy that could not get its
-// lines is removed again.
+// lines with new ids but without a final invoice's deduction lines. It bills the service anew, so
+// neither it nor its lines keep a service date: the lines' old ones would be printed, and an invoice
+// with a date on every line is never asked for its own. A copy that could not get its lines is
+// removed again.
 export async function duplicateDocument(supabase: SupabaseClient, id: string): Promise<DuplicateResult> {
   const [{ data: doc, error }, { data: settings, error: settingsErr }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), clients(payment_days, skonto_percent, skonto_days)').eq('id', id).single(),
@@ -173,7 +175,7 @@ export async function duplicateDocument(supabase: SupabaseClient, id: string): P
       const rest = { ...item }
       delete rest.id
       delete rest.created_at
-      return { ...rest, document_id: newDoc.id }
+      return { ...rest, document_id: newDoc.id, service_date: null, service_date_end: null }
     })
 
   if (items.length > 0) {
