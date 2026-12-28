@@ -165,9 +165,10 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
     .sort((a, b) => Math.abs(gap(f, a)) - Math.abs(gap(f, b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, OFFERED).map(d => d.id)
   const done = (f: Facts) => open.has(f.p.path) || pairs.some(x => x.path === f.p.path)
 
-  // The bill alone is exactly one debit, but the bank names its merchant at another, with a tip
-  const withItsTip = (f: Dated, d: DropCandidate) => (shareName(f.words, d.tx) ? []
-    : debits.filter(x => x.id !== d.id && !f.not.has(x.id) && sameDay(f, x) && withTip(f, x)))
+  // The bill alone is exactly one debit, but the bank names its merchant at another: with a tip, or just
+  // like it with its Beleg (or skipped) — the same receipt photographed twice, as likely as this shop's
+  const itsOwn = (f: Dated, d: DropCandidate) => (shareName(f.words, d.tx) ? []
+    : debits.filter(x => x.id !== d.id && !f.not.has(x.id) && sameDay(f, x) && (withTip(f, x) || (exact(f, x) && shareName(f.words, x.tx)))))
 
   const run = (on: 'card' | 'tip', fits: (f: Facts, d: DropCandidate) => boolean) => {
     // Every debit it fits that has no Beleg yet, also a booked one: the photo may be that one's
@@ -180,7 +181,7 @@ export function matchPhotos(photos: readonly InboxPhoto[], debits: readonly Drop
     for (const { f, ds } of hits) {
       if (!ds.length || !f.read) continue
       const [d] = ds
-      const own = on === 'card' && ds.length === 1 ? withItsTip(f, d) : []
+      const own = on === 'card' && ds.length === 1 ? itsOwn(f, d) : []
       for (const x of own) meant.add(x.id)
       const either = [...ds, ...own.filter(x => !x.beleg)]
       if (ds.length === 1 && d.state === 'free' && wanted.get(d.id) === 1 && !contested.has(d.id) && !unclear(d) && !own.length && !otherMerchantAbroad(d.tx, f.seller)) {

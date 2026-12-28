@@ -651,8 +651,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - It is attached by itself only while nothing else can be meant: the card was used on the
       receipt's day or before six the next morning, the amount is what you confirmed (in a restaurant
       a tip up to 25 % more, at the same merchant), and there is no second such debit or photo. Nor
-      when the bank names the restaurant at another debit that fits with a tip, or when an Austrian
-      bill meets another merchant's debit abroad. Else it is offered.
+      when the bank names the restaurant at another debit that fits with a tip, or the merchant at an
+      equal one that has its Beleg (a receipt photographed twice), or when an Austrian bill meets
+      another merchant's debit abroad. Else it is offered.
     - What you enter goes with the photo wherever it is: also while it is being attached or removed.
       An entry changed on another device in the meantime is shown, never overwritten. A line that is
       booked or being booked doesn't change any more.
