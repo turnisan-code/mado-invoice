@@ -188,8 +188,8 @@ export async function loadBooking(
   }
   const listsOf = (year: number) => lists.get(year) ?? null
 
-  // The duplicate check the page showed: over every open line, read once
-  const open = [...byId.values()].filter(l => l.status === 'open').flatMap(l => {
+  // The duplicate check the page showed: over every open line but those credits, read once
+  const open = [...byId.values()].filter(l => l.status === 'open' && !(lineKind(l) === 'bank_income' && invoicePaid.has(l.line_key))).flatMap(l => {
     try {
       const l2 = listsOf(yearOf(l, lineTransaction(l)))
       return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2, ai) }]

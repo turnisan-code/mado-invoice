@@ -739,7 +739,9 @@ about, never taken for certain, when it is of neither the bank date, the day of 
 Buchungsdatum the owner set, when it has another title than the debit gets from its Buchungsregel
 or the owner, when it is on another Zahlungsmittelkonto, when the owner has said of another one
 that it is not this payment, or when it may be another line's: the credit a Mado document was paid
-with, or one they skipped (unless another certain booking is left for this line). After „Trotzdem
+with, one they skipped, or one the statement import recorded on an invoice while Mado knows no booking
+of it (unless another certain booking is left for this line). A credit recorded that way takes no
+booking from another line. After „Trotzdem
 buchen“ a line is asked about the next booking it may be, also one another line is put away for, and
 is free only when there is none; no other line loses its booking by it. After an „Überspringen“ an
 equal line of the days before may come back with a question about its own booking, and after its
