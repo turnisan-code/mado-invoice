@@ -2409,6 +2409,7 @@ export const de = {
       duplicate: 'Bereits gebucht: Bookamat hat „{title}“ vom {date} über {amount} (#{id}) — auf „Kontoauszug“ prüfen',
       possible: 'Möglicherweise gebucht: Bookamat hat „{title}“ vom {date} über {amount} (#{id}) — auf „Kontoauszug“ prüfen und dort entscheiden',
       aiSuggestion: 'KI-Vorschlag — nur du hakst ihn ab, auf „Kontoauszug“',
+      photoWaits: 'Unter „Belege“ wartet ein Foto, das zu dieser Abbuchung gehören kann — auf „Kontoauszug“ ansehen',
       fifteen: 'Gehört vielleicht noch ins Jahr {year} (15-Tage-Regel) — auf „Kontoauszug“ beantworten',
       phoneHold: 'Am Handy vorbereitet, aber noch zu prüfen: {hold} — auf „Kontoauszug“ ansehen',
       notReady: '„{state}“ — Claude bereitet nur „Bereit“-Zeilen vor: diese Zeile auf „Kontoauszug“ bearbeiten',

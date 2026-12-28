@@ -51,6 +51,17 @@ export function fakeSupabase(answer: (op: Op) => Answer | undefined) {
   return { client: { from } as unknown as SupabaseClient, ops }
 }
 
+// supabase-js's storage with these files in the bucket (each a JSON value, by its path), read only;
+// `down`: it answers nothing
+export const fakeStorage = (files: Record<string, unknown> = {}, down = false) => {
+  const no = { data: null, error: { message: down ? 'storage down' : 'Object not found', statusCode: down ? '503' : '404' } }
+  return { from: () => ({
+    list: async (dir: string, o: { offset?: number }) => (down ? no
+      : { data: o.offset ? [] : Object.keys(files).filter(p => p.startsWith(`${dir}/`)).map(p => ({ name: p.slice(dir.length + 1), created_at: null })), error: null }),
+    download: async (path: string) => (!down && path in files ? { data: new Blob([JSON.stringify(files[path])]), error: null } : no),
+  }) }
+}
+
 // Whether an op has the filter `name` on `column` (with `value`, when given).
 export const hasFilter = (op: Op, name: string, column: string, value?: unknown) =>
   op.filters.some(f => f[0] === name && f[1] === column && (value === undefined || f[2] === value))

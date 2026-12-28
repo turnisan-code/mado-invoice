@@ -9,7 +9,7 @@ import '@/lib/expenses/__tests__/owner'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fakeSupabase, hasFilter, selected, type Op } from '@/lib/__tests__/fake-supabase'
+import { fakeStorage, fakeSupabase, hasFilter, selected, type Op } from '@/lib/__tests__/fake-supabase'
 import { resetGate } from '@/lib/bookamat-gate'
 import { LINE_TEXT, type LineSettings } from '@/lib/expenses/book'
 import { MAX_BOOK } from '@/lib/expenses/limits'
@@ -146,6 +146,7 @@ function setup(world: World) {
     if (op.action === 'select') return { data: [] }
     return { error: null }
   })
+  Object.assign(db.client, { storage: fakeStorage() })
   const posts = [...(world.posts ?? [])]
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET'

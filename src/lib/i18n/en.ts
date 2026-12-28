@@ -2407,6 +2407,7 @@ export const en = {
       duplicate: 'Already booked: Bookamat has „{title}“ of {date} for {amount} (#{id}) — check it on „Kontoauszug“',
       possible: 'Possibly booked: Bookamat has „{title}“ of {date} for {amount} (#{id}) — check it on „Kontoauszug“ and decide there',
       aiSuggestion: 'An AI suggestion — only you tick it, on „Kontoauszug“',
+      photoWaits: 'A photo under „Belege“ may belong to this debit — see „Kontoauszug“',
       fifteen: 'It may still belong to {year} (the 15-day rule) — answer it on „Kontoauszug“',
       phoneHold: 'Prepared on the phone but still to check: {hold} — see „Kontoauszug“',
       notReady: '„{state}“ — Claude prepares „Ready“ lines only: edit this line on „Kontoauszug“',

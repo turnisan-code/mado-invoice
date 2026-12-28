@@ -10,15 +10,16 @@ import '@/lib/expenses/__tests__/owner'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
+import { fakeStorage, fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
 import { resetGate } from '@/lib/bookamat-gate'
 import { prepareBatch } from '@/lib/expenses/batch'
 import type { LineSettings } from '@/lib/expenses/book'
+import { linesWithPhoto } from '@/lib/expenses/receipt-inbox'
 import { aiInputsHash, lineAiInputs } from '@/lib/expenses/ai-answer'
 import { makeT } from '@/lib/i18n'
 import { en } from '@/lib/i18n/en'
 import { de } from '@/lib/i18n/de'
-import { answerLine, ANSWER_ACCOUNTS, STATEMENT_PATH, type CardLine } from '@/lib/mcp/actions/book-expenses'
+import { answerLine, ANSWER_ACCOUNTS, bookExpensesAction, STATEMENT_PATH, type CardLine } from '@/lib/mcp/actions/book-expenses'
 import { appUrl, approveUrl, MAX_RESULT_CHARS, MCP_SCOPES, STATEMENT_SCOPE, type McpScope } from '@/lib/mcp/config'
 import { McpToolError, toToolError } from '@/lib/mcp/errors'
 import { protectedResourceMetadata, authorizationServerMetadata } from '@/lib/mcp/oauth/metadata'
@@ -156,6 +157,8 @@ type World = {
   noYear?: boolean
   // Batches waiting for the owner, as mcp_actions stores their args
   pending?: unknown[]
+  // What waits under „Belege“, by its path; null: the storage does not answer
+  inbox?: Record<string, unknown> | null
 }
 
 let sent: string[] = []
@@ -189,6 +192,7 @@ function setup(world: World) {
     return { data: [] }
   })
   const client = Object.assign(db.client, {
+    storage: fakeStorage(world.inbox ?? {}, world.inbox === null),
     rpc: async (fn: string, params: Record<string, unknown>) => {
       rpcs.push({ fn, params })
       return { data: [{ id: ACTION_ID, approval: 'app', expires_at: '2026-12-15T12:15:00Z' }], error: null }
@@ -477,6 +481,74 @@ describe('Job 2: a receipt prepared on the phone in Claude’s tools', () => {
     assert.deepEqual([card.source, card.title], [{ kind: 'phone' }, `Besprechungskosten - ${GUEST} – Juni 2026`])
     await assert.rejects((await prepare({ lines: [ready, tip] }, [ready.id, tip.id])).run, (e: unknown) => e instanceof McpToolError && !JSON.stringify([e.message, e]).includes(GUEST))
   })
+  // A garage's receipt of 12,00 € on the phone, and its debit under a Buchungsregel that needs none
+  const GARAGE = bankLine(uuid(0xf1), 'Bezahlung Karte MC/000000700|POS 2900 D002 14.06. 20:15|MUSTERGARAGE\\\\WIEN\\1020', -12)
+  const GARAGE_RULES = [...RULES, rule({ id: 'r-garage', name: 'Garage', match_strings: ['MUSTERGARAGE'] })]
+  const PHOTO = `inbox/${'a'.repeat(16)}-foto-karte.jpg`
+  const waiting = (merchant: string, amount: number, payment_words = 'Visa') => ({
+    [PHOTO]: 'the picture',
+    [`${PHOTO}.read.json`]: {
+      v: 1, sha256: 'b'.repeat(64), name: 'foto-karte.jpg', at: '2026-06-14T21:00:00Z', pages: null, text: merchant, unread: null,
+      read: { amount, amount_due: null, currency: 'EUR', foreign_total: null, invoice_number: null, date: '2026-06-14', vatin: null, document_type: 'receipt' },
+      photo: {
+        merchant, country: 'AT', is_restaurant: false, car_cost: null, bill: amount, tip: null, paid_total: null, cash_given: null, change: null,
+        payment_words, card_slip_only: false, vat_lines: [], vat_unread: false,
+      },
+    },
+  })
+
+  test('a debit whose photo waits under „Belege“ is no more ready for Claude than on the page: said with its reason, and in no batch', async () => {
+    const world = { lines: [GARAGE, NET], rules: GARAGE_RULES, inbox: waiting('Mustergarage', 12) }
+    // „Ohne Beleg buchen“, tapped before the photo was taken, is no different
+    for (const garage of [GARAGE, { ...GARAGE, review: { no_receipt: true } }]) {
+      const { data } = await list({ ...world, lines: [garage, NET] })
+      const held = byId(data).get(GARAGE.id)
+      const reason = 'Unter „Belege“ wartet ein Foto, das zu dieser Abbuchung gehören kann — auf „Kontoauszug“ ansehen'
+      assert.deepEqual([held?.state, held?.may_prepare, held?.not_preparable], ['review', false, { code: 'photo_waits', reason }])
+      assert.equal(byId(data).get(NET.id)?.may_prepare, true)
+      const db = setup({ ...world, lines: [garage, NET] })
+      await assert.rejects(prepareExpenseBooking.run({ line_ids: [GARAGE.id, NET.id] }, tool(db)), err => {
+        assert.deepEqual((toToolError(err, t).details as { lines: unknown[] }).lines, [{ id: GARAGE.id, code: 'photo_waits', reason, state: 'review' }])
+        return true
+      })
+      assert.deepEqual(db.rpcs, [])
+    }
+    // No photo, another purchase's, one paid in cash, or the line has its Beleg: as ever
+    const withIts = { ...GARAGE, receipt_path: `${GARAGE.id}/Rechnung.pdf`, receipt_name: 'Rechnung.pdf', receipt_search: SOFT_BELEG.receipt_search }
+    for (const w of [{ ...world, inbox: {} }, { ...world, inbox: waiting('Musterbäckerei', 3.2) }, { ...world, inbox: waiting('Mustergarage', 12, 'Bar') }, { ...world, lines: [withIts, NET] }]) {
+      const { data } = await list(w)
+      assert.deepEqual(data.lines.map(l => [l.state, l.may_prepare]), [['ready', true], ['ready', true]])
+      const db = setup(w)
+      await prepareExpenseBooking.run({ line_ids: [GARAGE.id, NET.id] }, tool(db))
+      assert.equal(db.rpcs.length, 1)
+    }
+  })
+
+  test('… and what waits there not read: the list is shown, a batch is not prepared', async () => {
+    const world = { lines: [GARAGE], rules: GARAGE_RULES, inbox: null }
+    assert.equal((await list(world)).data.lines[0].state, 'ready')
+    const db = setup(world)
+    await assert.rejects(prepareExpenseBooking.run({ line_ids: [GARAGE.id] }, tool(db)))
+    assert.deepEqual(db.rpcs, [])
+    // No photo there: nothing else is read for it
+    const none = setup({ ...world, inbox: {} })
+    assert.deepEqual([[...await linesWithPhoto(none.client, SETTINGS)], none.ops], [[], []])
+  })
+
+  test('… and one taken after the batch was prepared stops it at the approval: once booked, the line takes no photo', async () => {
+    const world = { lines: [GARAGE, NET], rules: GARAGE_RULES }
+    const batch = async (...ids: string[]) => {
+      const db = setup(world)
+      await prepareExpenseBooking.run({ line_ids: ids }, tool(db))
+      const { p_args, p_fingerprint } = db.rpcs[0].params as { p_args: Parameters<typeof bookExpensesAction.fingerprint>[1]; p_fingerprint: string }
+      return async (inbox: World['inbox']) => await bookExpensesAction.fingerprint(tool(setup({ ...world, inbox })), p_args) === p_fingerprint
+    }
+    const both = await batch(GARAGE.id, NET.id), other = await batch(NET.id), its = waiting('Mustergarage', 12)
+    await assert.rejects(both(its), { code: 'state_changed' })
+    // None, another purchase's, the storage gives no answer, or the debit is in no batch: it runs as prepared
+    assert.deepEqual([await both({}), await both(waiting('Musterbäckerei', 3.2)), await both(null), await other(its)], [true, true, true, true])
+  })
+
   test('the approval card words it, in both languages', () => {
     const view = readFileSync(new URL('../../../app/mcp/approve/ActionView.tsx', import.meta.url), 'utf8')
     assert.match(view, /case 'phone':\n\s+return t\('mcp\.approve\.expenses\.sourcePhone'\)/)

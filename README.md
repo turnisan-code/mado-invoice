@@ -373,13 +373,14 @@ only: its lines are stored in Mado (`bank_lines`, one row per line, keyed by the
 wrote it), so a line not booked today is still there tomorrow without the file, and what the owner
 sets on a line is saved as it changes. Only the owner books them: from this page, or by approving in
 Mado a batch Claude prepared (9d). Claude may prepare batches of up to 25 lines the page ticks by
-itself („Bereit“: never a KI-Vorschlag, never a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“);
-the owner checks each batch in Mado and approves it with a current authenticator code, or rejects
-it, and Mado books it with this page's own code (`bookLines`), each line only as approved and
-without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In
-the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
-its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
-stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
+itself („Bereit“: never a KI-Vorschlag, never a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“,
+never one without a Beleg that a photo under „Belege“ may belong to, also one taken before the
+approval); the owner checks each batch in Mado and approves it with a current authenticator code, or
+rejects it, and Mado books it with this page's own code (`bookLines`), each line only as approved and
+without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In the chat Claude reads
+the open debits with `list_statement_lines` (each line as the page shows it, its state and whether it
+can be batched, without IBANs, the bank's cells, receipt texts or Claude's stored answers) and
+prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
 Both need the connection's permission „Kontoauszug“ (`mado:statement`), the second also
 „Endgültige Aktionen vorbereiten“ (`mado:irreversible`); a connection made before has it once
 Claude is connected again and the owner keeps it ticked on the consent page. There is no daily
@@ -643,7 +644,7 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       as well: a line booked before takes no photo any more.
     - A line a photo may belong to that didn't go there — two debits fit, or you had the line open —
       is not ticked by itself: „Foto wartet unter „Belege““. Assign it there, or tick the line and
-      book it without the photo. Claude's batches don't know of such a photo.
+      book it without the photo. Claude's batches leave it out.
     - A tick you gave goes when a photo comes; a line you took out stays out. Nothing is booked
       before you tap „Buchen“.
     - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is

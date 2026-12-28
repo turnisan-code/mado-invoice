@@ -25,6 +25,12 @@ export type MatchAnswer = ReturnType<typeof matchPhotos> & {
   lines: Record<string, { label: string; amount: number; booked_on: string }>
   near: Record<string, string[]>
 }
+// A photo left to the owner may be this line's: not one paid in cash or taken off it, nor where the
+// debit can't take one
+const MAY_BE_ITS: ReadonlySet<OpenWhy> = new Set<OpenWhy>(['several', 'no_stamp', 'none'])
+/** The lines a photo not on one yet may belong to, also the one it goes to by itself (line-state.ts heldForPhoto). */
+export const photoLines = ({ pairs, open }: Pick<MatchAnswer, 'pairs' | 'open'>): Set<string> =>
+  new Set([...pairs.map(p => p.lineId), ...open.flatMap(o => (MAY_BE_ITS.has(o.why) ? o.lineIds : []))])
 
 // Lines offered at most
 const OFFERED = 5

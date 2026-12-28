@@ -5,7 +5,7 @@
 // search and no question. Nothing is booked here.
 //
 // Pure and client-safe: the page passes its requests, the tests stand-ins.
-import type { MatchAnswer, OpenWhy } from './photo-match'
+import { photoLines, type MatchAnswer } from './photo-match'
 import { neverRead, type InboxPhoto } from './receipt-data'
 
 // 'waiting': nothing said yet — most visits find no photo; 'reading': photos are there
@@ -48,9 +48,6 @@ export type PhoneRunResult = {
 
 // Taken, gone or booked meanwhile: no error, the next visit tries again
 const passedOver = (err: unknown): boolean => err instanceof PhoneRequestError && (err.status === 404 || err.status === 409)
-// A photo left to the owner may be this line's: not one paid in cash or taken off it, nor where the
-// debit can't take one
-const MAY_BE_ITS: ReadonlySet<OpenWhy> = new Set<OpenWhy>(['several', 'no_stamp', 'none'])
 
 async function runOnce(io: PhoneRunIo, before: PhoneRunResult): Promise<PhoneRunResult> {
   const out: PhoneRunResult = { ...before, attached: [...before.attached] }
@@ -72,9 +69,9 @@ async function runOnce(io: PhoneRunIo, before: PhoneRunResult): Promise<PhoneRun
     // What is left of a photo a line has already, then the photos that belong to one
     const jobs = photos.flatMap(p => (p.line ? [{ path: p.path, lineId: p.line.id, fresh: false }] : []))
     if (photos.some(p => !p.line && !p.load_failed && !p.cash)) {
-      const { pairs, open } = await io.match()
-      for (const { path, lineId } of pairs) { jobs.push({ path, lineId, fresh: true }); waits.add(lineId) }
-      for (const o of open) if (MAY_BE_ITS.has(o.why)) for (const id of o.lineIds) waits.add(id)
+      const match = await io.match()
+      for (const { path, lineId } of match.pairs) jobs.push({ path, lineId, fresh: true })
+      for (const id of photoLines(match)) waits.add(id)
     }
     if (!jobs.length) return out
     await io.idle()

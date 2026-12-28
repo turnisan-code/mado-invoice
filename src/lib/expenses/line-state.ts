@@ -171,9 +171,10 @@ const asksForYear = (payload: Pick<BookingPayload, 'amounts'>, nameOf: ((id: num
   payload.amounts.some(a => { const name = nameOf?.(Number(a.costaccount) || 0); return !!name && !isPrivateAccountName(name) && !isMealAccount(name) })
 
 /**
- * A „Bereit“ line without a Beleg that a photo under „Belege“ may belong to (`waits`: phone-run.ts):
- * booked now, it would go without the photo and what the owner entered for it, and a booked debit
- * takes none. So the page doesn't tick it by itself; the owner's own tick counts.
+ * A „Bereit“ line without a Beleg that a photo under „Belege“ may belong to (`waits`: photo-match.ts
+ * photoLines): booked now, it would go without the photo and what the owner entered for it, and a
+ * booked debit takes none. So the page doesn't tick it by itself, nor does a batch of Claude's take
+ * it; the owner's own tick counts.
  */
 export function heldForPhoto<P extends { v: { line: { id: string; receipt_path: string | null } }; pill: LinePill; ready: boolean; photoWaits: boolean; ticked: boolean }>(p: P, waits: ReadonlySet<string>): P {
   return p.ready && !p.v.line.receipt_path && waits.has(p.v.line.id) ? { ...p, pill: 'review', photoWaits: true, ticked: false } : p

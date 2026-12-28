@@ -12,9 +12,10 @@
 // Refused besides what the dry run refuses: a booking Bookamat has of it, certain or possible,
 // that the dry run only reports; a line booked, skipped or Mado's money; a credit (debits only, as
 // the page lists them without a file); an open attempt, a booking claim younger than three minutes,
-// an ask to Claude in progress (none of which the dry run checks); and a line in another batch
-// waiting for the owner (the caller reads those: `inOtherBatch`). Each refusal comes with its
-// German reason (de.ts expenses.batch, and the booking's own words, LINE_TEXT).
+// an ask to Claude in progress (none of which the dry run checks); a line in another batch waiting
+// for the owner, and one without a Beleg that a photo under „Belege“ may belong to (the caller reads
+// both: `inOtherBatch`, `withPhoto`). Each refusal comes with its German reason (de.ts
+// expenses.batch, and the booking's own words, LINE_TEXT).
 //
 // Server only.
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -28,7 +29,7 @@ import {
 import { lineKind, lineRow, lineTransaction } from './lines'
 import { vendorsOf } from './rules'
 import { lineViewOf } from './statement'
-import { lineOnPage, type LinePill, type PageLineInput } from './line-state'
+import { heldForPhoto, lineOnPage, type LinePill, type PageLineInput } from './line-state'
 import { aiSuggestionOf } from './ai-page'
 import { AI_CLAIM_TTL_MS } from './classify'
 import { madoDocumentText, namedDocument } from './mado-numbers'
@@ -151,12 +152,12 @@ export const dupText = (d: Pick<DuplicateInfo, 'id' | 'title' | 'date' | 'total'
  * Why the page would not tick the line by itself (`p`: the line as lineOnPage built it), or null:
  * it is „Bereit“ and bookable. A booking Bookamat has of it, certain or possible; Mado's money, the
  * switch-over, another account or currency („Nicht hier buchen“); a check that failed; Claude's
- * suggestion (only the owner ticks it, Q2); a payment of 1.–15. January the owner has yet to say the
- * year of (line-state.ts `fifteen`); the booking's own problems; a review that cannot be stored; a
- * Beleg D15 (1) asks for; else the state it shows („Beleg fehlt“, „Regel wählen“, „Prüfen“, „Nicht
- * erkannt“).
+ * suggestion (only the owner ticks it, Q2); a photo that may be its Beleg (line-state.ts
+ * `photoWaits`); a payment of 1.–15. January the owner has yet to say the year of (`fifteen`); the
+ * booking's own problems; a review that cannot be stored; a Beleg D15 (1) asks for; else the state it
+ * shows („Beleg fehlt“, „Regel wählen“, „Prüfen“, „Nicht erkannt“).
  */
-export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net' | 'prepared' | 'fifteen' | 'ready'>): BatchRefusal | null {
+export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'pill' | 'ticked' | 'dup' | 'refund' | 'problems' | 'invalid' | 'net' | 'prepared' | 'photoWaits' | 'fifteen' | 'ready'>): BatchRefusal | null {
   if (p.ticked) return null
   const { pill } = p
   if (pill === 'booked') return refusal('booked', 'Bereits gebucht', pill)
@@ -168,6 +169,7 @@ export function pageHold(p: Pick<ReturnType<typeof lineOnPage>, 'v' | 'row' | 'p
   // Before Claude's answer, which such a line may show too: what is to check is what the phone says
   if (pill === 'review' && p.prepared?.holds.length) return refusal('not_ready', de('expenses.batch.phoneHold', { hold: p.prepared.holds[0].text }), pill)
   if (aiSuggestionOf(p.row)) return refusal('ai_suggestion', de('expenses.batch.aiSuggestion'), pill)
+  if (p.photoWaits) return refusal('photo_waits', de('expenses.batch.photoWaits'), pill)
   if (p.ready && p.fifteen) return refusal('not_ready', de('expenses.batch.fifteen', { year: Number(p.fifteen.paid.slice(0, 4)) - 1 }), pill)
   const blocking = blockingProblems(p.problems)
   if (pill === 'ready' && blocking.length) return refusal('problems', `Nicht gebucht — ${problemText(blocking)}`, pill)
@@ -248,7 +250,7 @@ export function cutIbans(text: string): string {
 
 // The page's view of a line from the booking's loading (lib/expenses/statement.ts lineViewOf: as
 // analyseStored builds it for the page)
-function viewOf(load: BookingLoad, line: LoadedLine): PageLineInput {
+function viewOf(load: BookingLoad, line: LoadedLine): PageLineInput & { line: { id: string } } {
   const tx = lineTransaction(line)
   const kind = lineKind(line)
   const year = load.yearOf(line, tx)
@@ -318,7 +320,7 @@ const ruleStamps = (rules: readonly Pick<BookingRule, 'id' | 'updated_at'>[]): R
 
 // One line of a batch: what holds it, the dry run's refusals, a booking Bookamat has of it, the
 // page's tick — or its fingerprint and preview
-function prepareOne(load: BookingLoad, id: string, now: number, inOtherBatch: ReadonlySet<string> | undefined): BatchLine {
+function prepareOne(load: BookingLoad, id: string, now: number, inOtherBatch: ReadonlySet<string> | undefined, withPhoto: ReadonlySet<string>): BatchLine {
   const line = load.lines.get(id)
   if (!line) return { id, ok: false, ...refusal('not_found', 'Kontozeile nicht gefunden') }
   const held = lineHold(line, now, inOtherBatch)
@@ -344,7 +346,7 @@ function prepareOne(load: BookingLoad, id: string, now: number, inOtherBatch: Re
   }
 
   // The page's tick: „Bereit“ and bookable, as the page shows the line as stored
-  const page = lineOnPage(viewOf(load, line), line.review ?? {}, load.listsOf, year => LINE_TEXT.accounts(year))
+  const page = heldForPhoto(lineOnPage(viewOf(load, line), line.review ?? {}, load.listsOf, year => LINE_TEXT.accounts(year)), withPhoto)
   const hold = pageHold(page)
   if (hold) return { id, ok: false, ...hold }
   // The fingerprint „N buchen“ sends is the page's; the booking compares it with its own
@@ -357,17 +359,18 @@ function prepareOne(load: BookingLoad, id: string, now: number, inOtherBatch: Re
  * A batch of 1–MAX_BOOK different statement lines, checked as „N buchen“ checks them and as the
  * page ticks them: per line its booking's fingerprint and preview, or why it is refused. Nothing is
  * written. `now`: the clock the claims are read against; `inOtherBatch`: the lines another batch
- * waiting for the owner holds (the caller reads them). Too many or repeated ids: EntryError.
+ * waiting for the owner holds, `withPhoto`: those a photo may belong to (receipt-inbox.ts
+ * linesWithPhoto; the caller reads both). Too many or repeated ids: EntryError.
  */
 export async function prepareBatch(
   supabase: SupabaseClient, settings: LineSettings, ids: readonly string[],
-  opts: { deadline?: number; now?: number; inOtherBatch?: ReadonlySet<string> } = {},
+  opts: { deadline?: number; now?: number; inOtherBatch?: ReadonlySet<string>; withPhoto?: ReadonlySet<string> } = {},
 ): Promise<Batch> {
   // As a pinned booking takes them: each line once, at most MAX_BOOK
   checkLineIds(ids)
   const load = await loadBooking(supabase, settings, ids, { deadline: opts.deadline })
   const now = opts.now ?? Date.now()
-  const lines = ids.map(id => prepareOne(load, id, now, opts.inOtherBatch))
+  const lines = ids.map(id => prepareOne(load, id, now, opts.inOtherBatch, opts.withPhoto ?? new Set()))
   const codes = lines.flatMap(l => (l.ok ? [] : [l.code]))
   return {
     ready: lines.every(l => l.ok),
