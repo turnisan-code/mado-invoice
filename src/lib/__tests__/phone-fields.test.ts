@@ -1,5 +1,6 @@
 // Fields on the iPhone: a list's search says „Suchen“ and closes the keyboard, a list of addresses doesn't start with a
-// capital, and no field has letters under 16 px, at which Safari zooms the page when it is tapped.
+// capital, no field has letters under 16 px, at which Safari zooms the page when it is tapped, and an amount or a
+// percentage takes a comma, which a field of the type „number“ throws away.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -25,4 +26,8 @@ test('no field is given letters under 16 px on a phone', () => {
   for (const [f, code] of sources) for (const line of code.split('\n')) {
     if (/\b(fieldClass|controlClass|inputClass|fieldCls|inputCls|searchClass)\b/.test(line)) assert.doesNotMatch(line, /[ '"`]text-(xs|sm)\b/, `${f}: ${line.trim().slice(0, 120)}`)
   }
+})
+
+test('no field for an amount or a percentage is one of the type number', () => {
+  assert.deepEqual(sources.filter(([, code]) => /type(=|: )["']number["']/.test(code)).map(([f]) => f), [])
 })

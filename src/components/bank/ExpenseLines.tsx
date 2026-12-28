@@ -36,6 +36,7 @@ import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
@@ -1470,7 +1471,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         {fieldLabel(label, unsure && locked === null)}
         {locked !== null
           ? <p className="text-sm text-neutral-700 dark:text-neutral-200 py-2">{t('expenses.locked', { value: locked })}</p>
-          : <Input type="number" min={0} max={100} step="0.01" value={String(value)} disabled={disabled} onChange={e => onChange(e.target.value)} />}
+          : <MoneyInput value={value} disabled={disabled} onValueChange={v => onChange(v === null ? '' : String(v))} />}
       </label>
     )
   }
@@ -1957,7 +1958,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                       <div className="col-span-3 sm:col-span-1">{textField(t('expenses.splitLabel'), s.label, value => setSplits(splits.map((x, k) => (k === i ? { ...x, label: value } : x))), locked)}</div>
                       <label className="block text-xs space-y-1">
                         <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
-                        <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
+                        <MoneyInput value={s.amount_gross} disabled={locked} onValueChange={value => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: value ?? 0 } : x)))} />
                       </label>
                       {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? lineAtRate(x, Number(value), lists, Number(payload.amounts[0]?.costaccount) || 0) : x))), t('expenses.rate'), accountsLocked)}
                       <button type="button" aria-label={t('common.remove')} disabled={locked} onClick={() => setSplits(splits.length > 2 ? splits.filter((_, k) => k !== i) : [])} className="h-9 w-9 flex items-center justify-center rounded-md text-neutral-500 hover:text-red-600 disabled:opacity-40">

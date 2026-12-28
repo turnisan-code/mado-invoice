@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -141,11 +142,18 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
       </label>
     )
   }
-  const field = (label: string, value: string | number | null, onChange: (v: string) => void, opts: { type?: string; hint?: string } = {}) => (
+  const field = (label: string, value: string | number | null, onChange: (v: string) => void, opts: { hint?: string } = {}) => (
     <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
       <span className="block font-medium">{label}</span>
-      <Input type={opts.type ?? 'text'} value={value ?? ''} onChange={e => onChange(e.target.value)} />
+      <Input value={value ?? ''} onChange={e => onChange(e.target.value)} />
       {opts.hint && <span className="block text-[11px] text-neutral-400">{opts.hint}</span>}
+    </label>
+  )
+  const numberField = (label: string, value: number | null, onChange: (v: number | null) => void, hint?: string) => (
+    <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <span className="block font-medium">{label}</span>
+      <MoneyInput value={value} onValueChange={onChange} />
+      {hint && <span className="block text-[11px] text-neutral-400">{hint}</span>}
     </label>
   )
 
@@ -153,7 +161,6 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     const cost = lists?.cost_accounts?.find(a => a.name === d.cost_account)
     const pool = cost ? purchasePool(lists?.purchasetax_accounts, cost.purchasetaxaccounts) : purchaseSide
     const issues = ruleAccountIssues(d, lists)
-    const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')))
     return (
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-blue-200 dark:border-blue-900 p-4 sm:p-6 space-y-4">
         <h2 className="text-sm font-semibold">{d.id ? t('bookingRules.editTitle') : t('bookingRules.newTitle')}</h2>
@@ -181,8 +188,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
               {[...AT_VAT_RATES, 0].map(r => <option key={r} value={r}>{r} %</option>)}
             </Select>
           </label>
-          {field(t('expenses.baAmount'), d.ba_amount, v => set('ba_amount', num(v) ?? 0), { type: 'number' })}
-          {field(t('expenses.baTax'), d.ba_tax, v => set('ba_tax', num(v) ?? 0), { type: 'number', hint: t('bookingRules.baTaxHint') })}
+          {numberField(t('expenses.baAmount'), d.ba_amount, v => set('ba_amount', v ?? 0))}
+          {numberField(t('expenses.baTax'), d.ba_tax, v => set('ba_tax', v ?? 0), t('bookingRules.baTaxHint'))}
           {field(t('expenses.country'), d.country, v => set('country', v))}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -190,8 +197,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
           {field(t('bookingRules.titleTemplate'), d.title_template, v => set('title_template', v), { hint: t('bookingRules.titleHint') })}
           {field(t('bookingRules.notesTemplate'), d.notes_template, v => set('notes_template', v))}
           <div className="grid grid-cols-2 gap-3">
-            {field(t('bookingRules.amountMin'), d.amount_min, v => set('amount_min', num(v)), { type: 'number' })}
-            {field(t('bookingRules.amountMax'), d.amount_max, v => set('amount_max', num(v)), { type: 'number' })}
+            {numberField(t('bookingRules.amountMin'), d.amount_min, v => set('amount_min', v))}
+            {numberField(t('bookingRules.amountMax'), d.amount_max, v => set('amount_max', v))}
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
