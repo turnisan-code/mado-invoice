@@ -45,3 +45,16 @@ test('the dashboard\'s chart is no scaled drawing: on a phone its months and amo
   assert.match(code, /text-\[11px\][^"]*">\{m\.label\}/)
   assert.match(code, /const BARS = 'h-\[max\(7rem,20cqw\)\]'/)
 })
+
+test('the client\'s web page: every amount stands at the right edge, with a subtotal and with a long web address', () => {
+  const code = readFileSync(join(import.meta.dirname, '../../app/portal/[token]/page.tsx'), 'utf8')
+  // A label over the columns a phone hides would open them again there
+  const spans = code.split('\n').filter(l => l.includes('colSpan={columns - 1}'))
+  assert.equal(spans.length, 1)
+  assert.match(spans[0], /className=\{`hidden sm:table-cell /)
+  assert.equal(code.match(/\{sumLabel\(/g)?.length, 3)
+  // break-words leaves a table's column as wide as its longest word
+  const descriptions = code.split('\n').filter(l => l.includes('{item.description}<'))
+  assert.equal(descriptions.length, 3)
+  for (const l of descriptions) assert.match(l, / wrap-anywhere"/)
+})

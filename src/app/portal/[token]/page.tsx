@@ -140,6 +140,14 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
   // As on the PDF: the net per rate only where it differs from the net amount.
   const netPerRate = (!deduction && totals.discount_amount > 0) || totals.vat_groups.length > 1
   const columns = showVatColumn ? 5 : 4
+  // A phone shows only the first and the last column: a label that spanned the hidden ones there would
+  // push its amount to the right of all the others
+  const sumLabel = (look: string, label: string) => (
+    <>
+      <td className={`sm:hidden px-4 text-right text-xs text-neutral-500 ${look}`}>{label}</td>
+      <td colSpan={columns - 1} className={`hidden sm:table-cell px-4 text-right text-xs text-neutral-500 ${look}`}>{label}</td>
+    </>
+  )
 
   const issuer = issuerBlocks(settings, t, lang)
   const docPeriod = servicePeriod(doc.service_date, doc.service_date_end, lang)
@@ -258,14 +266,14 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
               if (lt === 'heading') {
                 return (
                   <tr key={i} className="border-b border-neutral-100">
-                    <td colSpan={columns} className="px-4 py-2.5 font-semibold text-neutral-900 whitespace-pre-line break-words">{item.description}</td>
+                    <td colSpan={columns} className="px-4 py-2.5 font-semibold text-neutral-900 whitespace-pre-line wrap-anywhere">{item.description}</td>
                   </tr>
                 )
               }
               if (lt === 'text') {
                 return (
                   <tr key={i} className="border-b border-neutral-100">
-                    <td colSpan={columns} className="px-4 py-2 text-neutral-500 text-xs whitespace-pre-line break-words">{item.description}</td>
+                    <td colSpan={columns} className="px-4 py-2 text-neutral-500 text-xs whitespace-pre-line wrap-anywhere">{item.description}</td>
                   </tr>
                 )
               }
@@ -274,19 +282,17 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
                 return (
                   <React.Fragment key={i}>
                     <tr className="border-b border-neutral-100 bg-neutral-50">
-                      <td colSpan={columns - 1} className="px-4 py-2 text-right text-xs text-neutral-500 uppercase tracking-wide font-medium">{t('pdfPortal.section.subtotal')}</td>
+                      {sumLabel('py-2 uppercase tracking-wide font-medium', t('pdfPortal.section.subtotal'))}
                       <td className={`px-4 py-2 text-right font-semibold whitespace-nowrap ${sec.discount > 0 ? 'line-through text-neutral-500' : 'text-neutral-900'}`}>{money(sec.gross)}</td>
                     </tr>
                     {sec.discount > 0 && (
                       <>
                         <tr className="border-b border-neutral-100 bg-neutral-50">
-                          <td colSpan={columns - 1} className="px-4 py-1.5 text-right text-xs text-neutral-500">
-                            {sec.percent != null ? t('pdfPortal.section.discountPercent', { percent: pct(sec.percent) }) : t('pdfPortal.section.discount')}
-                          </td>
+                          {sumLabel('py-1.5', sec.percent != null ? t('pdfPortal.section.discountPercent', { percent: pct(sec.percent) }) : t('pdfPortal.section.discount'))}
                           <td className="px-4 py-1.5 text-right text-xs text-neutral-500 whitespace-nowrap">{money(-sec.discount)}</td>
                         </tr>
                         <tr className="border-b border-neutral-200 bg-neutral-50">
-                          <td colSpan={columns - 1} className="px-4 py-2 text-right text-xs text-neutral-500 uppercase tracking-wide font-semibold">{t('pdfPortal.section.net')}</td>
+                          {sumLabel('py-2 uppercase tracking-wide font-semibold', t('pdfPortal.section.net'))}
                           <td className="px-4 py-2 text-right font-bold text-neutral-900 whitespace-nowrap">{money(sec.net)}</td>
                         </tr>
                       </>
@@ -305,7 +311,7 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
               return (
                 <tr key={i} className="border-b border-neutral-100">
                   <td className="px-4 py-3 align-top">
-                    <div className="text-neutral-900 whitespace-pre-line break-words">{item.description}</div>
+                    <div className="text-neutral-900 whitespace-pre-line wrap-anywhere">{item.description}</div>
                     {period && <div className="text-xs text-neutral-500 mt-0.5">{period.text}</div>}
                     {lineOff > 0 && (
                       <div className="text-xs text-neutral-500 mt-0.5">
