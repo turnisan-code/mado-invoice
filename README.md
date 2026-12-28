@@ -124,7 +124,7 @@ Issuing stores the document's PDF once, in the `documents` bucket (the archive c
 copy is that file: the download in Mado, emails and reminders, the client portal, the Drive copy, the Bookamat
 attachment, the PDF inside a Peppol e-invoice and the ZIP of a period's PDFs under Reports.
 Before that the issue dialogs and what Claude prepares point out, and never refuse, a due date before the
-document's own date and a business without its UID on an invoice of more than €10,000 with Austrian VAT
+document's own date or already over, and a business without its UID on an invoice of more than €10,000 with Austrian VAT
 (§ 11 UStG; a final invoice counts with the whole service, before its deductions).
 
 A cancelled document (an invoice cancelled by its Storno credit note, a cancelled quote) is shown

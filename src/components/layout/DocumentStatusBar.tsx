@@ -436,6 +436,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         staleDate={issue?.staleDate ?? null}
         draftDate={issue?.draftDate ?? todayStr}
         draftDue={issue?.draftDue ?? null}
+        closed={!!issue && issue.status !== 'sent'}
         todayDue={type === 'invoice' && issue ? issue.todayDue : null}
         latestIssued={issue?.latestIssued ?? null}
         numberFor={d => (issue ? expectedNumber(issue.numbering, type, d) : '')}

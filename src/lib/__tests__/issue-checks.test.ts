@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
 import { DOCUMENT_LIST_COLUMNS } from '@/lib/services/queries'
-import { clientUidMissing, dueBeforeDate, issueProblems } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate, dueOver, issueProblems } from '@/lib/utils/issue-checks'
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8')
 
@@ -23,6 +23,44 @@ test('a due date before the document\'s own date is pointed out', () => {
     ['an ordinary quote', 'quote', '2026-12-28', '2027-01-27', false],
     ['a credit note has none', 'credit_note', '2026-12-28', '2026-01-11', false],
   ] as const) assert.equal(dueBeforeDate(type, date, due), early, name)
+})
+
+test('an old draft that keeps its date and is due a day that is over by now is pointed out as well, once', () => {
+  const today = '2026-12-28'
+  for (const [name, type, date, due, over] of [
+    ['four weeks old, due after two', 'invoice', '2026-12-01', '2026-12-15', true],
+    ['due yesterday', 'invoice', '2026-12-13', '2026-12-27', true],
+    ['due today', 'invoice', '2026-12-14', '2026-12-28', false],
+    ['still two days', 'invoice', '2026-12-16', '2026-12-30', false],
+    ['of today with an ordinary one', 'invoice', '2026-12-28', '2027-01-11', false],
+    ['before its own date: that is said already', 'invoice', '2026-12-28', '2026-01-11', false],
+    ['none typed: the terms fill it in', 'invoice', '2026-12-01', null, false],
+    ['a quote valid until last week', 'quote', '2026-11-20', '2026-12-20', true],
+    ['a credit note has none', 'credit_note', '2026-12-01', '2026-12-15', false],
+  ] as const) {
+    assert.equal(dueOver(type, date, due, today), over, name)
+    assert.ok(!(over && dueBeforeDate(type, date, due)), name)
+  }
+
+  const dialog = read('components/forms/builder/IssueDialog.tsx')
+  assert.match(dialog, /pastDue = !redated && !closed && dueOver\(type, draftDate, draftDue, today\(\)\) \? draftDue : null/)
+  assert.match(dialog, /\{pastDue && \(\s*<p role="alert"[^>]*>\s*\{t\(type === 'quote' \? 'issueChecks\.validOver' : 'issueChecks\.dueOver'/)
+  // Not when it is paid, accepted or rejected in the same step
+  assert.match(read('components/layout/DocumentStatusBar.tsx'), /closed=\{!!issue && issue\.status !== 'sent'\}/)
+  const bulk = read('components/lists/BulkIssue.tsx')
+  assert.match(bulk, /over = paidDate === undefined \? drafts\.filter\(d => issuedOn\(d\) === d\.date && dueOver\(type, d\.date, d\.due_date, today\)\) : \[\]/)
+  assert.match(bulk, /\{over\.length > 0 && \(\s*<p role="alert"/)
+  assert.match(read('components/lists/InvoiceList.tsx'), /<BulkIssueNotice type="invoice" [^>]*paidDate=\{bulkConfirm === 'paid' \? paidDate : undefined\}/)
+  assert.match(read('lib/services/issue.ts'), /due_over: dueOver\(d\.type, plan\.date, plan\.due, today\)/)
+  assert.match(read('lib/mcp/actions/issue.ts'), /if \(d\.due_over && d\.due_date\) out\.push\(notice\(d\.type === 'quote' \? 'mcp\.approve\.notices\.validOver' : 'mcp\.approve\.notices\.dueOver'/)
+
+  const t = makeT('de'), vars = { number: 'RE-2026-0043', due: '15.12.2026', clients: 'Beispiel GmbH' }
+  assert.deepEqual([t('issueChecks.dueOver', vars), t('issueChecks.validOver', vars), t('views.bulkIssue.dueOver', vars), t('mcp.approve.notices.dueOver', vars)], [
+    'Das Fälligkeitsdatum 15.12.2026 ist schon vorbei: Die Rechnung ist sofort überfällig.',
+    '„Gültig bis 15.12.2026“ ist schon vorbei: Das Angebot ist sofort abgelaufen.',
+    'Fälligkeitsdatum schon vorbei, also sofort überfällig: Beispiel GmbH',
+    'RE-2026-0043: Das Fälligkeitsdatum 15.12.2026 ist schon vorbei, die Rechnung ist sofort überfällig.',
+  ])
 })
 
 test('it is said wherever issuing asks, about the dates the document gets', () => {

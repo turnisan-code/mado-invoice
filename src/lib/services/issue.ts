@@ -12,7 +12,7 @@ import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIss
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
-import { clientUidMissing, dueBeforeDate } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate, dueOver } from '@/lib/utils/issue-checks'
 import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType, IssueProblem, Settings } from '@/types'
@@ -273,6 +273,8 @@ export interface IssuePreviewDoc {
   zero_total: boolean
   // Due, or valid until, a day before the date it is issued with.
   due_before_date: boolean
+  // … or a day that is over: a draft that keeps its old date.
+  due_over: boolean
   // An invoice that should show the UID of its client, a business, which has none in Mado (§ 11 UStG).
   client_uid_missing: boolean
   // A credit note takes its amount off this invoice's open balance when issued.
@@ -386,6 +388,7 @@ export async function issuePreview(
       unlinked: d.type === 'invoice' ? await lostEntries(supabase, d.id) : null,
       zero_total: gross === 0,
       due_before_date: dueBeforeDate(d.type, plan.date, plan.due),
+      due_over: dueOver(d.type, plan.date, plan.due, today),
       client_uid_missing: clientUidMissing({ type: d.type, items: d.document_items ?? [], discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }),
       credits,
       claude_client: claudeClient ? printedRecipient(claudeClient) : null,

@@ -12,7 +12,7 @@ import { entriesLabel } from '@/lib/projects'
 import { paidBeforeInvoice } from '@/lib/status'
 import { beforeLatest, hasIssueProblem, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
 import { clientDisplayName, type NamedClient } from '@/lib/utils/clients'
-import { clientUidMissing, dueBeforeDate } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate, dueOver } from '@/lib/utils/issue-checks'
 
 export type BulkDraftInfo = {
   id: string
@@ -28,7 +28,7 @@ export type BulkDraftInfo = {
 
 // The confirm dialog's part for the drafts a bulk action issues, as the issue dialog asks for one:
 // today's date for drafts dated earlier (on by default), an order the numbers would no longer
-// follow, a due date before the document's own, a business without its UID, zero totals, and for
+// follow, a due date before the document's own or over by now, a business without its UID, zero totals, and for
 // "Mark paid" a payment dated before its invoice.
 export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate, paidDate, currency = 'EUR' }: {
   type: 'invoice' | 'quote'
@@ -47,6 +47,7 @@ export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate,
   const earlier = drafts.some(d => beforeLatest(issuedOn(d), latest))
   const paidBefore = !!paidDate && drafts.some(d => paidBeforeInvoice(paidDate, issuedOn(d)))
   const dueBefore = drafts.filter(d => issuedOn(d) === d.date && dueBeforeDate(type, d.date, d.due_date))
+  const over = paidDate === undefined ? drafts.filter(d => issuedOn(d) === d.date && dueOver(type, d.date, d.due_date, today)) : []
   const uidMissing = drafts.filter(d => clientUidMissing({ type, items: d.document_items, discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }))
   // A draft has no number yet to name it by.
   const clientsOf = (ds: BulkDraftInfo[]) => [...new Set(ds.map(d => clientDisplayName(d.clients)))].join(', ')
@@ -75,6 +76,11 @@ export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate,
       {dueBefore.length > 0 && (
         <p role="alert" className="text-amber-700 dark:text-amber-300">
           {t(type === 'quote' ? 'views.bulkIssue.validBefore' : 'views.bulkIssue.dueBefore', { clients: clientsOf(dueBefore) })}
+        </p>
+      )}
+      {over.length > 0 && (
+        <p role="alert" className="text-amber-700 dark:text-amber-300">
+          {t(type === 'quote' ? 'views.bulkIssue.validOver' : 'views.bulkIssue.dueOver', { clients: clientsOf(over) })}
         </p>
       )}
       {uidMissing.length > 0 && (

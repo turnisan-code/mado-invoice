@@ -3,7 +3,7 @@
 import { useId, useState } from 'react'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { formatDate, today } from '@/lib/utils/document'
-import { dueBeforeDate } from '@/lib/utils/issue-checks'
+import { dueBeforeDate, dueOver } from '@/lib/utils/issue-checks'
 import { useT } from '@/lib/i18n/client'
 import type { DocumentType, IssueProblem } from '@/types'
 import { IssueProblemList } from './IssueProblems'
@@ -21,6 +21,8 @@ export interface IssueDialogProps {
   draftDate: string
   // … and its due date (a quote's "valid until").
   draftDue: string | null
+  // Paid, accepted or rejected in the same step: no due date is waited for.
+  closed?: boolean
   // Invoices: the due date that follows from today's date.
   todayDue: string | null
   latestIssued: { number: string; date: string } | null
@@ -39,7 +41,7 @@ export interface IssueDialogProps {
 
 // The one confirmation before a number is taken, for the editor and the status menu alike.
 export function IssueDialog({
-  open, type, title, description, confirmLabel, busy, staleDate, draftDate, draftDue, todayDue, latestIssued,
+  open, type, title, description, confirmLabel, busy, staleDate, draftDate, draftDue, closed, todayDue, latestIssued,
   numberFor, zeroTotal, uidMissing, problems, onConfirm, onCancel, children,
 }: IssueDialogProps) {
   const { t, lang } = useT()
@@ -54,6 +56,7 @@ export function IssueDialog({
   const issueDate = redated ? today() : draftDate
   // Today's date brings a due date of its own.
   const earlyDue = !redated && dueBeforeDate(type, draftDate, draftDue) ? draftDue : null
+  const pastDue = !redated && !closed && dueOver(type, draftDate, draftDue, today()) ? draftDue : null
   const number = numberFor(issueDate)
 
   return (
@@ -90,6 +93,11 @@ export function IssueDialog({
         {earlyDue && (
           <p role="alert" className="text-amber-700 dark:text-amber-300">
             {t(type === 'quote' ? 'issueChecks.validBeforeDate' : 'issueChecks.dueBeforeDate', { due: formatDate(earlyDue, lang) })}
+          </p>
+        )}
+        {pastDue && (
+          <p role="alert" className="text-amber-700 dark:text-amber-300">
+            {t(type === 'quote' ? 'issueChecks.validOver' : 'issueChecks.dueOver', { due: formatDate(pastDue, lang) })}
           </p>
         )}
         {uidMissing && (

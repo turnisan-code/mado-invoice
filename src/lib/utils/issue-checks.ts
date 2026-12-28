@@ -122,6 +122,12 @@ export function dueBeforeDate(type: DocumentType, date: string | null, dueDate: 
   return type !== 'credit_note' && !!date && !!dueDate && dueDate < date
 }
 
+// An old draft that keeps its date can be due, or valid until, a day that is over by now: the same at
+// once, and the client may get the automatic reminder the day after the invoice.
+export function dueOver(type: DocumentType, date: string | null, dueDate: string | null | undefined, today: string): boolean {
+  return type !== 'credit_note' && !!dueDate && dueDate < today && !dueBeforeDate(type, date, dueDate)
+}
+
 // Likewise the UID of a business on an invoice of more than 10,000 € with Austrian VAT (§ 11 UStG): not
 // every client with a company name has one. The total the invoice states counts, VAT included (UStR 2000
 // Rz 1554): on a final invoice that of the whole service, before what it deducts, or a large job billed in
