@@ -135,6 +135,11 @@ e-invoice. The stamp is laid over the stored copy each time the PDF goes out
 ZIP export stay exactly as issued. Should stamping fail, the PDF goes out unstamped and the server
 log says so.
 
+The PDFs print in Noto Sans, which has Latin, Greek and Cyrillic letters. A sign it lacks is spelled
+with signs it has (`→` as `->`, `≤` as `<=`, `✓` as `[x]`), an emoji is left out, and anything else
+(Hebrew, Chinese, `∞`) shows as `�`, in the editor's preview as in the issued PDF. Emails and
+e-invoices keep the text as typed.
+
 The PDF footer (Settings → PDF Footer) takes the variables of the document's email plus
 `{{vat}}`. On a credit note the amounts (`{{total}}`, `{{subtotal}}`, `{{balance_due}}`,
 `{{vat}}`) print with a minus, as the credit note's own totals do; the credit note email keeps them

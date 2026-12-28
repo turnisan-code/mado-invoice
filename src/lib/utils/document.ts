@@ -196,7 +196,7 @@ export function calcTotals(
   return { subtotal: roundCents(net + deducted), discount_amount, vat_groups, total_vat, total, total_paid, balance_due: roundCents(total - total_paid) }
 }
 
-type TaxNoteSettings = Pick<Settings, 'tax_note_reverse_charge_de' | 'tax_note_reverse_charge_en' | 'tax_note_non_eu_de' | 'tax_note_non_eu_en'>
+type TaxNoteSettings = Partial<Pick<Settings, 'tax_note_reverse_charge_de' | 'tax_note_reverse_charge_en' | 'tax_note_non_eu_de' | 'tax_note_non_eu_en'>>
 
 // The owner's note in the document's language, else the built-in one (print.taxNote).
 export function getTaxNote(taxTreatment: string, lang: 'de' | 'en', settings?: TaxNoteSettings | null): string | null {
