@@ -96,7 +96,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
       <div className={card}>
         <div className={`${cardHead} flex items-start justify-between gap-4 flex-wrap`}>
-          <div className="min-w-0 flex-1">
+          <div className="flex-1">
             <h2 className="font-medium text-sm">{t('exports.zm.title')}</h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('exports.zm.hint')}</p>
           </div>

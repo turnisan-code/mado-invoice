@@ -84,7 +84,7 @@ export default async function StatementRoute() {
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-6">
       <div className="relative">
-        <div className="flex items-start gap-3 pr-44 sm:pr-56">
+        <div className="flex items-start gap-3 min-[360px]:pr-44 sm:pr-56">
           <Link href="/invoices" aria-label={t('bankImport.backToInvoices')} className="h-11 w-11 -m-3.5 mt-[-0.5rem] inline-flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors shrink-0">
             <ArrowLeft size={16} />
           </Link>
@@ -92,9 +92,10 @@ export default async function StatementRoute() {
             <h1 className="text-xl sm:text-2xl font-semibold">{t('statement.title')}</h1>
           </div>
         </div>
-        {/* „Wie funktioniert das?“: on the right of the title; open, a card under the header */}
+        {/* „Wie funktioniert das?“: on the right of the title, below it on the narrowest phones; open,
+            a card under the header */}
         <details className="group">
-          <summary className="absolute right-0 top-1 list-none cursor-pointer inline-flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 underline underline-offset-4 hover:text-neutral-700 dark:hover:text-neutral-200 group-open:text-neutral-700 dark:group-open:text-neutral-200 [&::-webkit-details-marker]:hidden">
+          <summary className="absolute right-0 top-1 max-[359px]:static max-[359px]:mt-3 list-none cursor-pointer inline-flex items-center gap-1.5 text-sm text-neutral-500 dark:text-neutral-400 underline underline-offset-4 hover:text-neutral-700 dark:hover:text-neutral-200 group-open:text-neutral-700 dark:group-open:text-neutral-200 [&::-webkit-details-marker]:hidden">
             <CircleHelp size={16} aria-hidden /> {t('statement.howLink')}
           </summary>
           <div className="mt-4 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 text-sm">

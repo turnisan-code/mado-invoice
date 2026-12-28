@@ -3,6 +3,13 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Wide enough for a document line in one row (its columns need 568 px, and the description some more): below
+   the sidebar's width (md) from 46rem on, beside the sidebar from 60rem. A phone held sideways is narrower */
+@custom-variant linerow {
+  @media (min-width: 46rem) and (max-width: 47.99rem), (min-width: 60rem) {
+    @slot;
+  }
+}
 
 @theme inline {
   --color-background: var(--background);

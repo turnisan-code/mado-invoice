@@ -7,6 +7,7 @@ import { ArrowLeft, FileText, Pencil, Plus, Receipt, Trash2, Undo2 } from 'lucid
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { listCardClass, listCardsClass, listTableClass } from '@/components/lists/ListParts'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
@@ -215,7 +216,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </Link>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-xl font-semibold leading-tight break-words">{project.name}</h1>
+            <h1 className="min-w-0 text-xl font-semibold leading-tight break-words">{project.name}</h1>
             <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${projectStatusColor[project.status]}`}>{t(`projects.statuses.${project.status}`)}</span>
           </div>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
@@ -275,7 +276,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       {project.notes && <p className="text-sm text-neutral-600 dark:text-neutral-300 whitespace-pre-line">{project.notes}</p>}
 
       {/* Entries */}
-      <div className={`${cardClass} overflow-hidden`}>
+      <div className={listCardClass}>
         <div className="flex border-b border-neutral-100 dark:border-neutral-800" role="tablist">
           {TABS.map(key => (
             <button
@@ -319,8 +320,8 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
 
           {tab === 'time' ? (
             <>
-              {/* Mobile cards */}
-              <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+              {/* Cards, with every button in view, wherever the table does not fit */}
+              <div className={listCardsClass}>
                 {shownEntries.length === 0 && emptyRows(t('projects.entries.emptyTime'))}
                 {shownEntries.map(e => (
                   <div key={e.id} className="px-4 py-3 space-y-1.5">
@@ -339,8 +340,8 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                   </div>
                 ))}
               </div>
-              {/* Desktop table */}
-              <table className="hidden sm:table w-full text-sm">
+              {/* Table */}
+              <table className={listTableClass}>
                 <thead className="border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800">
                   <tr>
                     <th className={th}>{t('projects.entries.date')}</th>
@@ -358,7 +359,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                     <tr key={e.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
                       <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{formatDate(e.date, lang)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums">{formatDuration(e.minutes)}</td>
-                      <td className="px-4 py-2.5 max-w-xs break-words">{description(e.description)}</td>
+                      <td className="px-4 py-2.5 max-w-xs wrap-anywhere">{description(e.description)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{billingOf(e) === 'nonBillable' ? '—' : formatMoney(entryRate(e, project))}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{billingOf(e) === 'nonBillable' ? '—' : formatMoney(entryAmount(e, project))}</td>
                       <td className="px-4 py-2.5">{billingBadge(e)}</td>
@@ -375,7 +376,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
             </>
           ) : (
             <>
-              <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+              <div className={listCardsClass}>
                 {shownExpenses.length === 0 && emptyRows(t('projects.entries.emptyExpenses'))}
                 {shownExpenses.map(x => (
                   <div key={x.id} className="px-4 py-3 space-y-1.5">
@@ -394,7 +395,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                   </div>
                 ))}
               </div>
-              <table className="hidden sm:table w-full text-sm">
+              <table className={listTableClass}>
                 <thead className="border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800">
                   <tr>
                     <th className={th}>{t('projects.entries.date')}</th>
@@ -412,10 +413,10 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                   {shownExpenses.map(x => (
                     <tr key={x.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
                       <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{formatDate(x.date, lang)}</td>
-                      <td className="px-4 py-2.5 max-w-xs break-words">{x.description}</td>
+                      <td className="px-4 py-2.5 max-w-xs wrap-anywhere">{x.description}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{formatMoney(x.net_amount)}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-neutral-500 dark:text-neutral-400">{x.vat_rate} %</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-neutral-500 dark:text-neutral-400">{x.markup_percent ? `${num(x.markup_percent)} %` : '—'}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{x.vat_rate} %</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{x.markup_percent ? `${num(x.markup_percent)} %` : '—'}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{formatMoney(expensePrice(x))}</td>
                       <td className="px-4 py-2.5">{billingBadge(x)}</td>
                       <td className="px-2 py-1.5 text-right">{rowActions(x, { kind: 'expense', id: x.id }, () => setExpenseDialog({ expense: x }))}</td>

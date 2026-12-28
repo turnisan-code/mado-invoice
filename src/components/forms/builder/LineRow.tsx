@@ -25,7 +25,7 @@ const NARROW_SELECT = { className: 'pl-1.5 pr-5', style: { backgroundPosition: '
 const iconBtn = 'flex items-center justify-center rounded-md transition-colors shrink-0'
 const mutedBtn = 'text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300'
 
-// The desktop grid: handle, description, quantity, unit, price, [VAT], discount, date, delete.
+// The columns of the grid: handle, description, quantity, unit, price, [VAT], discount, date, delete.
 export function itemColumns(vatApplies: boolean) {
   return `16px 1fr 70px 80px 90px ${vatApplies ? '60px ' : ''}24px 24px 32px`
 }
@@ -50,8 +50,8 @@ interface Props {
   reorder: ReturnType<typeof useReorder>
 }
 
-// One line of the document, the same markup on every screen: a card with move buttons on a
-// phone, a grid row with a drag handle (Alt+↑/↓ moves it too) from the sm breakpoint.
+// One line of the document, the same markup on every screen: a grid row with a drag handle (Alt+↑/↓
+// moves it too) where its columns fit (linerow, globals.css), else a card with move buttons.
 export function LineRow({ line, index, count, lines, currency, language, vatApplies, issues, catalogue, clientRates, onCatalogueItemCreated, update, remove, move, reorder }: Props) {
   const { t, lang } = useT()
   const uid = useId()
@@ -66,13 +66,13 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
       {...reorder.handleProps(line.id)}
       aria-label={t('editor.reorder.handle', { position, count })}
       title={t('editor.reorder.hint')}
-      className={`hidden sm:flex h-9 w-4 ${iconBtn} cursor-grab active:cursor-grabbing text-neutral-300 dark:text-neutral-600 hover:text-neutral-500 dark:hover:text-neutral-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400`}
+      className={`hidden linerow:flex h-9 w-4 ${iconBtn} cursor-grab active:cursor-grabbing text-neutral-300 dark:text-neutral-600 hover:text-neutral-500 dark:hover:text-neutral-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400`}
     >
       <GripVertical size={14} aria-hidden="true" />
     </span>
   )
   const moveButtons = (
-    <div className="flex sm:hidden shrink-0">
+    <div className="flex linerow:hidden shrink-0">
       <button type="button" data-move onClick={() => move(-1)} disabled={index === 0} aria-label={t('editor.reorder.up', { position })}
         className={`h-11 w-9 ${iconBtn} ${mutedBtn} disabled:opacity-30`}>
         <ChevronUp size={16} />
@@ -85,7 +85,7 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
   )
   const deleteBtn = (className = '') => (
     <button type="button" onClick={remove} aria-label={t('builder.removeLine')}
-      className={`h-11 w-11 sm:h-9 sm:w-8 ${iconBtn} text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 ${className}`}>
+      className={`h-11 w-11 linerow:h-9 linerow:w-8 ${iconBtn} text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 ${className}`}>
       <Trash2 size={14} />
     </button>
   )
@@ -135,10 +135,10 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
     const setDiscount = (kind: DiscountKind, value: number) =>
       update({ discount_type: kind, discount_value: clampDiscount(kind, value, gross) })
     return (
-      <div {...reorder.rowProps(line.id)} className={`flex items-start gap-2 py-1 sm:py-1.5 ${rowCls}`}>
+      <div {...reorder.rowProps(line.id)} className={`flex items-start gap-2 py-1 linerow:py-1.5 ${rowCls}`}>
         {handle}
         <div className="flex-1 space-y-1.5 pr-1 min-w-0">
-          <div className="flex justify-end items-center gap-3 min-h-9 sm:min-h-0">
+          <div className="flex flex-wrap justify-end items-center gap-x-3 min-h-9 linerow:min-h-0">
             <span className="text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">{t('builder.subtotal')}</span>
             <span className={`text-sm font-medium ${discount > 0 ? 'line-through text-neutral-500 dark:text-neutral-400' : ''}`}>{formatMoney(gross, currency)}</span>
           </div>
@@ -161,7 +161,7 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
           ) : (
             <div className="flex justify-end">
               <button type="button" onClick={() => update({ discount_type: 'percent', discount_value: 0 })}
-                className="text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 border border-dashed border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 rounded px-2 py-1 sm:py-0.5 transition-colors">
+                className="text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 border border-dashed border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 rounded px-2 py-1 linerow:py-0.5 transition-colors">
                 + {t('builder.discount')}
               </button>
             </div>
@@ -189,16 +189,16 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
     setPopover(p => (p?.kind === kind ? null : { kind, anchor }))
   }
   const toolBtn = (active: boolean, invalid: boolean) =>
-    `h-11 w-11 border sm:h-9 sm:w-6 sm:border-0 ${iconBtn} ${invalid ? `${INVALID_CLS} text-red-500` : active ? 'border-blue-300 dark:border-blue-700 text-blue-500' : `border-neutral-200 dark:border-neutral-700 ${mutedBtn}`}`
+    `h-11 w-11 border linerow:h-9 linerow:w-6 linerow:border-0 ${iconBtn} ${invalid ? `${INVALID_CLS} text-red-500` : active ? 'border-blue-300 dark:border-blue-700 text-blue-500' : `border-neutral-200 dark:border-neutral-700 ${mutedBtn}`}`
 
   return (
     <div
       {...reorder.rowProps(line.id)}
-      className={`rounded-xl border border-neutral-200 dark:border-neutral-700 p-3 mb-2 space-y-3 sm:mb-0 sm:space-y-0 sm:grid sm:gap-2 sm:items-start sm:rounded-none sm:border-0 sm:p-0 ${rowCls}`}
+      className={`rounded-xl border border-neutral-200 dark:border-neutral-700 p-3 mb-2 space-y-3 linerow:mb-0 linerow:space-y-0 linerow:grid linerow:gap-2 linerow:items-start linerow:rounded-none linerow:border-0 linerow:p-0 ${rowCls}`}
       style={{ gridTemplateColumns: itemColumns(vatApplies) }}
     >
       {handle}
-      <div className="flex items-start gap-2 sm:contents">
+      <div className="flex items-start gap-2 linerow:contents">
         <div className="flex-1 min-w-0 space-y-0.5">
           <CatalogueField
             value={line.description}
@@ -220,36 +220,36 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
           {hasClientRate(line, clientRates) && <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400">{t('rates.clientRate')}</p>}
           {discountLabel && <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400">{t('editor.lineDiscountNote', { discount: discountLabel })}</p>}
         </div>
-        {deleteBtn('sm:order-last')}
+        {deleteBtn('linerow:order-last')}
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:contents">
-        <div className="space-y-1 sm:space-y-0 sm:contents">
-          <label htmlFor={`${uid}-qty`} className="block text-xs text-neutral-500 dark:text-neutral-400 sm:sr-only">{t('builder.qtyUnit')}</label>
-          <div className="flex gap-1.5 sm:contents">
+      <div className="grid grid-cols-2 gap-3 linerow:contents">
+        <div className="space-y-1 linerow:space-y-0 linerow:contents">
+          <label htmlFor={`${uid}-qty`} className="block text-xs text-neutral-500 dark:text-neutral-400 linerow:sr-only">{t('builder.qtyUnit')}</label>
+          <div className="flex gap-1.5 linerow:contents">
             <MoneyInput id={`${uid}-qty`} value={line.quantity} decimals={4} aria-invalid={issues.quantity || undefined}
-              onValueChange={n => update({ quantity: n ?? 0 })} className="w-16 shrink-0 sm:w-full" />
+              onValueChange={n => update({ quantity: n ?? 0 })} className="w-16 shrink-0 linerow:w-full" />
             <Select value={line.unit} onChange={e => update({ unit: e.target.value as Unit })} aria-label={t('builder.unit')}
               {...NARROW_SELECT} className={`${NARROW_SELECT.className} flex-1`}>
               {UNITS.map(u => <option key={u} value={u}>{t(`units.${u}`)}</option>)}
             </Select>
           </div>
         </div>
-        <div className="space-y-1 sm:space-y-0 sm:contents">
-          <label htmlFor={`${uid}-price`} className="block text-xs text-neutral-500 dark:text-neutral-400 sm:sr-only">{t('builder.unitPrice')}</label>
+        <div className="space-y-1 linerow:space-y-0 linerow:contents">
+          <label htmlFor={`${uid}-price`} className="block text-xs text-neutral-500 dark:text-neutral-400 linerow:sr-only">{t('builder.unitPrice')}</label>
           <MoneyInput id={`${uid}-price`} value={line.unit_price} aria-invalid={issues.price || undefined}
             onValueChange={n => update({ unit_price: n ?? 0 })} className="w-full" />
         </div>
       </div>
-      <div className="flex items-end gap-2 sm:contents">
+      <div className="flex items-end gap-2 linerow:contents">
         {vatApplies ? (
-          <div className="space-y-1 sm:space-y-0 flex-1 min-w-0 sm:contents">
-            <label htmlFor={`${uid}-vat`} className="block text-xs text-neutral-500 dark:text-neutral-400 sm:sr-only">{t('builder.vatRate')}</label>
+          <div className="space-y-1 linerow:space-y-0 flex-1 min-w-0 linerow:contents">
+            <label htmlFor={`${uid}-vat`} className="block text-xs text-neutral-500 dark:text-neutral-400 linerow:sr-only">{t('builder.vatRate')}</label>
             <Select id={`${uid}-vat`} value={line.vat_rate} onChange={e => update({ vat_rate: parseInt(e.target.value) as VatRate })}
               {...NARROW_SELECT}>
               {VAT_RATES.map(r => <option key={r} value={r}>{r}%</option>)}
             </Select>
           </div>
-        ) : <div className="flex-1 sm:hidden" />}
+        ) : <div className="flex-1 linerow:hidden" />}
         <button type="button" onClick={open('discount', 170)} title={t('editor.lineDiscount')} aria-label={discountLabel ? t('editor.lineDiscountNote', { discount: discountLabel }) : t('editor.lineDiscount')}
           aria-expanded={popover?.kind === 'discount'} className={toolBtn(!!discountLabel, issues.discount)}>
           <Percent size={14} />

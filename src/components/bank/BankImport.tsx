@@ -9,6 +9,7 @@ import { formatDate, formatMoney, roundCents } from '@/lib/utils/document'
 import { applyMapping } from '@/lib/bank/parse'
 import { matchTransactions, preTicked, toggledSelection, type MatchRow, type OpenInvoice } from '@/lib/bank/match'
 import type { BankTransaction, CsvMapping, ParsedStatement } from '@/lib/bank/types'
+import { listCardClass } from '@/components/lists/ListParts'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -363,6 +364,10 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     )
   }
 
+  const allCheckbox = (
+    <input type="checkbox" className={CHECKBOX_CLS} checked={allChecked} disabled={!bulk.length} aria-label={t('bankImport.selectAll')} onChange={e => toggleAll(e.target.checked)} />
+  )
+
   function rowCheckbox(r: MatchRow) {
     return (
       <input
@@ -451,7 +456,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
       {/* Step 2: review */}
       {parsed && (
         <>
-          <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-hidden">
+          <section className={listCardClass}>
             <div className="p-4 sm:p-6 pb-3 sm:pb-3">
               <h2 className="text-sm font-semibold">{t('bankImport.reviewTitle')}</h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bankImport.reviewHint')}</p>
@@ -464,8 +469,12 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
               <p className="px-4 sm:px-6 pb-4 text-sm text-neutral-500 dark:text-neutral-400">{t('bankImport.noCredits')}</p>
             ) : (
               <>
-                {/* Mobile cards */}
-                <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800 border-t border-neutral-100 dark:border-neutral-800">
+                {/* Cards wherever the table would leave the invoice choice no room to read */}
+                <div className="xl:hidden divide-y divide-neutral-100 dark:divide-neutral-800 border-t border-neutral-100 dark:border-neutral-800">
+                  <label className="hidden sm:flex items-center gap-3 px-4 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-500 dark:text-neutral-400 cursor-pointer">
+                    <span className="h-11 w-11 -ml-3 flex items-center justify-center shrink-0">{allCheckbox}</span>
+                    {t('bankImport.selectAll')}
+                  </label>
                   {credits.map(r => (
                     <div key={r.transaction.id} className={`px-4 py-3 space-y-2 ${isChecked(r) ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''}`}>
                       <div className="flex items-start gap-3">
@@ -493,12 +502,12 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
                   ))}
                 </div>
 
-                {/* Desktop table */}
-                <table className="hidden sm:table w-full text-sm">
+                {/* Table */}
+                <table className="hidden xl:table w-full text-sm">
                   <thead className="border-y border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
                     <tr>
                       <th className="pl-4 py-3 w-8">
-                        <input type="checkbox" className={CHECKBOX_CLS} checked={allChecked} disabled={!bulk.length} aria-label={t('bankImport.selectAll')} onChange={e => toggleAll(e.target.checked)} />
+                        {allCheckbox}
                       </th>
                       <th className="px-3 py-3 text-left font-medium">{t('bankImport.thDate')}</th>
                       <th className="px-3 py-3 text-left font-medium">{t('bankImport.thCounterparty')}</th>

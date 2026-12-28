@@ -14,8 +14,8 @@ import { creditNoteShownStatus as shownStatus, linesTotal as docTotal } from '@/
 import { StatusBadge } from './StatusBadge'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
 import {
-  SortableTh, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton,
-  searchClass, primaryLinkClass, listCardClass, theadClass, rowStateClass, listDate,
+  TableHead, CardsHead, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton, ListHeader,
+  searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
 
@@ -119,17 +119,27 @@ export default function CreditNoteList({ docs }: { docs: CreditNote[] }) {
     />
   )
 
+  const head: ListHeadProps<SortKey> = {
+    columns: [
+      { col: 'number', label: t('common.number') },
+      { col: 'client', label: t('common.client') },
+      { col: 'date', label: t('common.date') },
+      { col: 'total', label: t('common.total'), align: 'right' },
+      { col: 'status', label: t('common.status') },
+    ],
+    sort,
+    onSort: list.toggleSort,
+    all: { checked: selection.allPageSelected, onToggle: selection.toggleAll },
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('creditNotes.title')}</h1>
-        <div className="flex items-center gap-2">
-          <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered, false)} />
-          <Link href="/credit-notes/new" className={primaryLinkClass}>
-            <Plus size={14} /> {t('creditNotes.new')}
-          </Link>
-        </div>
-      </div>
+      <ListHeader title={t('creditNotes.title')}>
+        <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered, false)} />
+        <Link href="/credit-notes/new" className={primaryLinkClass}>
+          <Plus size={14} /> {t('creditNotes.new')}
+        </Link>
+      </ListHeader>
 
       <div className="flex gap-3 flex-wrap">
         <input type="search" aria-label={t('creditNotes.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
@@ -140,8 +150,9 @@ export default function CreditNoteList({ docs }: { docs: CreditNote[] }) {
       </div>
 
       <div className={listCardClass}>
-        {/* Mobile cards */}
-        <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+        {/* Cards */}
+        <div className={listCardsClass}>
+          <CardsHead {...head} />
           {filtered.length === 0 && empty}
           {pageItems.map(doc => {
             const selected = selection.isSelected(doc.id)
@@ -166,20 +177,9 @@ export default function CreditNoteList({ docs }: { docs: CreditNote[] }) {
           })}
         </div>
 
-        {/* Desktop table */}
-        <table className="hidden sm:table w-full text-sm">
-          <thead className={theadClass}>
-            <tr>
-              <th className="pl-4 py-3 w-8">
-                <SelectToggle checked={selection.allPageSelected} onToggle={selection.toggleAll} label={t('lists.selectAll')} />
-              </th>
-              <SortableTh col="number" label={t('common.number')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="client" label={t('common.client')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="date" label={t('common.date')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="total" label={t('common.total')} sort={sort} onSort={list.toggleSort} align="right" />
-              <SortableTh col="status" label={t('common.status')} sort={sort} onSort={list.toggleSort} />
-            </tr>
-          </thead>
+        {/* Table */}
+        <table className={listTableClass}>
+          <TableHead {...head} />
           <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
             {filtered.length === 0 && <tr><td colSpan={6}>{empty}</td></tr>}
             {pageItems.map(doc => (

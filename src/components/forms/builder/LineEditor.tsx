@@ -19,7 +19,7 @@ const SPECIAL_LINES: [LineType, 'builder.heading' | 'builder.note' | 'builder.di
   ['page_break', 'builder.pageBreak'],
 ]
 
-// The document's lines, reordered by drag and drop, Alt+↑/↓ on a handle or the arrows on a phone.
+// The document's lines, reordered by drag and drop, Alt+↑/↓ on a handle or a card's arrows.
 export function LineEditor({ lines, setLines, updateLine, settings, currency, language, vatApplies, lineIssues, error, catalogue, clientRates, onCatalogueItemCreated }: {
   lines: LineItem[]
   setLines: (fn: (lines: LineItem[]) => LineItem[]) => void
@@ -74,15 +74,15 @@ export function LineEditor({ lines, setLines, updateLine, settings, currency, la
     <div className="space-y-1.5">
       <p id={`${uid}-caption`} className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider mb-3">{t('builder.lineItems')}</p>
       <p aria-live="polite" className="sr-only">{reorder.announcement}</p>
-      <div className="sm:overflow-x-auto sm:-mx-1 sm:px-1">
-        <div className="sm:min-w-[560px]">
-          <div className="hidden sm:grid gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400 px-1" style={{ gridTemplateColumns: itemColumns(vatApplies) }}>
+      <div className="linerow:overflow-x-auto linerow:-mx-1 linerow:px-1">
+        <div className="linerow:min-w-[560px]">
+          <div className="hidden linerow:grid gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400 px-1" style={{ gridTemplateColumns: itemColumns(vatApplies) }}>
             <span /><span>{t('builder.description')}</span><span>{t('builder.qty')}</span><span>{t('builder.unit')}</span><span>{t('builder.price')}</span>
             {vatApplies && <span>{t('builder.vat')}</span>}
             <span /><span /><span />
           </div>
           {/* aria-invalid is not defined for a group or a button, so the message is tied in by aria-describedby */}
-          <div ref={listRef} role="group" aria-labelledby={`${uid}-caption`} aria-describedby={error ? `${uid}-error` : undefined} className="sm:space-y-1">
+          <div ref={listRef} role="group" aria-labelledby={`${uid}-caption`} aria-describedby={error ? `${uid}-error` : undefined} className="linerow:space-y-1">
             {lines.map((line, idx) => (
               <div key={line.id} data-line={line.id}>
                 <LineRow

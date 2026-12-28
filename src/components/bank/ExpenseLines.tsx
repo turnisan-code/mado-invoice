@@ -1612,8 +1612,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // Gmail search — unless „Zu tun › Beleg“ holds those; „Ohne Beleg buchen“ once per row
     const hasReceiptItem = todo.some(x => x.kind === 'receipt')
     const upload = !locked && !v.line.receipt_path && (
-      // as the Buttons beside it: merged by cn (buttonVariants alone keeps its transparent border, which
-      // wins over the outline's: no border in light mode), and its data-slot and data-size, so a phone wraps it as them
+      // as the Buttons beside it: cn adds the focus ring of the input inside, and its data-slot and data-size,
+      // so a phone wraps it as them
       <label data-slot="button" data-size="sm" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50')}>
         <Upload size={12} aria-hidden /> {t('expenses.receiptUpload')}
         <input type="file" accept=".pdf,.jpg,.jpeg,.png,.gif,application/pdf,image/*" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) void uploadReceipt(p, f); e.target.value = '' }} />

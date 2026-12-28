@@ -291,8 +291,7 @@ describe('the open row (redesign 3/5)', () => {
   })
 
   test('„Beleg hochladen“ looks like the buttons beside it, in both themes', () => {
-    // buttonVariants alone keeps its border-transparent, which wins over the outline's border-border
-    // (no border in light mode): merged by cn, as Button merges it
+    // merged by cn, as Button merges its classes
     assert.match(page, /import \{ cn \} from '@\/lib\/utils'/)
     assert.match(page, /<label data-slot="button" data-size="sm" className=\{cn\(buttonVariants\(\{ variant: 'outline', size: 'sm' \}\), 'cursor-pointer focus-within:border-ring /)
     assert.doesNotMatch(page, /\$\{buttonVariants\(/)
