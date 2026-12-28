@@ -346,7 +346,7 @@ export const de = {
       paidBefore: 'Das Zahlungsdatum {date} liegt vor dem Rechnungsdatum mancher dieser Entwürfe.',
     },
     recurring: {
-      dateTaken: '{date}: als Entwurf erstellt, nicht ausgestellt – das heutige Datum ist für eine andere Rechnung dieses Zeitplans vorgesehen. Auf der Rechnungsseite mit ihrem eigenen Datum ausstellen.',
+      dateTaken: '{date}: als Entwurf erstellt, nicht ausgestellt – das heutige Datum ist für eine andere Rechnung dieses Zeitplans vorgesehen. Auf der Rechnungsseite mit einem anderen Datum ausstellen.',
       dateHeld: '{date}: Eine andere Rechnung dieses Zeitplans hat schon dieses Datum. Die Rechnung für diesen Zeitraum wurde deshalb als Entwurf mit Datum {draftDate} erstellt. Bitte prüfen und auf der Rechnungsseite ausstellen.',
       clientChanged: '{date}: als Entwurf erstellt, nicht ausgestellt – die Kundendaten wurden über eine Claude-Verbindung geändert. Den Kunden prüfen und in Mado speichern, dann die Rechnung auf ihrer Seite ausstellen.',
       clientChangedIssued: '{date}: ausgestellt, aber ohne Archivkopie – die Kundendaten wurden während des Ausstellens über eine Claude-Verbindung geändert. Den Kunden prüfen und in Mado speichern, dann die Archivkopie auf der Rechnungsseite erstellen.',
