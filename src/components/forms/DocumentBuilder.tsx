@@ -549,7 +549,10 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       const content = await emailContent.current(issued, signal)
       const blob = await issuedPdf(issued, signal)
       if (!content || !blob) { afterIssue(issued, blob !== undefined); return }
-      triggerDownload(blob, `${issued.number}.pdf`)
+      const filename = `${issued.number}.pdf`
+      triggerDownload(blob, filename)
+      // A mail link carries no attachment
+      toast.info(t('builder.attachByHand', { filename }), { duration: 8000 })
       const cc = parseEmailList(client.cc_emails).emails
       Object.assign(document.createElement('a'), {
         href: `mailto:${client.email}?${cc.length ? `cc=${encodeURIComponent(cc.join(','))}&` : ''}subject=${encodeURIComponent(content.subject)}&body=${encodeURIComponent(content.body)}`,

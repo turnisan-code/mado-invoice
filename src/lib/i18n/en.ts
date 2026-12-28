@@ -2835,6 +2835,7 @@ export const en = {
     clientNoEmail: 'Client has no email address.',
     emailFailed: 'Failed to send email.',
     emailSent: 'Email sent via Gmail.',
+    attachByHand: '{filename} downloaded — please attach it in your email app.',
     issued: 'Issued {number}.',
     notSavedToast: 'Not saved: {error}',
     removeLine: 'Remove line',

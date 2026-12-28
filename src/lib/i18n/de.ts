@@ -2838,6 +2838,7 @@ export const de = {
     clientNoEmail: 'Der Kunde hat keine E-Mail-Adresse.',
     emailFailed: 'E-Mail konnte nicht gesendet werden.',
     emailSent: 'E-Mail über Gmail gesendet.',
+    attachByHand: '{filename} geladen — bitte im E-Mail-Programm anhängen.',
     issued: '{number} ausgestellt.',
     notSavedToast: 'Nicht gespeichert: {error}',
     removeLine: 'Position entfernen',
