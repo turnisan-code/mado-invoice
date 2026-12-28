@@ -198,8 +198,9 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
               {[...AT_VAT_RATES, 0].map(r => <option key={r} value={r}>{r} %</option>)}
             </Select>
           </label>
-          {numberField(t('expenses.baAmount'), d.ba_amount, v => set('ba_amount', v ?? 0))}
-          {numberField(t('expenses.baTax'), d.ba_tax, v => set('ba_tax', v ?? 0), t('bookingRules.baTaxHint'))}
+          {/* Emptied, a percentage keeps its value: 0 would book every debit of the rule as not deductible */}
+          {numberField(t('expenses.baAmount'), d.ba_amount, v => { if (v !== null) set('ba_amount', v) })}
+          {numberField(t('expenses.baTax'), d.ba_tax, v => { if (v !== null) set('ba_tax', v) }, t('bookingRules.baTaxHint'))}
           {field(t('expenses.country'), d.country, v => set('country', v))}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

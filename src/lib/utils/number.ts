@@ -2,12 +2,14 @@
 
 // Accepts Austrian and English notation: "1.234,56", "12,5", "12.5", "1,234.56".
 // With both separators present the last one is the decimal separator; a separator that
-// occurs more than once on its own is a thousands separator.
+// occurs more than once on its own is a thousands separator. With more than one of them the
+// digits stand in groups of three, else it is a slip of the finger ("12,,50", "12,50,"): no number.
 export function parseLocaleNumber(raw: string): number | null {
   const s = raw.replace(/[\s€$£%]/g, '')
   if (!s) return null
   const commas = (s.match(/,/g) ?? []).length
   const dots = (s.match(/\./g) ?? []).length
+  if (commas + dots > 1 && !/^-?\d{1,3}([.,])\d{3}(\1\d{3})*((?!\1)[.,]\d*)?$/.test(s)) return null
   let normalized: string
   if (commas && dots) {
     const commaIsDecimal = s.lastIndexOf(',') > s.lastIndexOf('.')
@@ -17,9 +19,9 @@ export function parseLocaleNumber(raw: string): number | null {
   } else if (commas) {
     normalized = commas === 1 ? s.replace(',', '.') : s.replace(/,/g, '')
   } else {
-    // A lone dot followed by exactly three digits is the Austrian thousands dot ("1.500" = 1500);
-    // a comma stays the decimal separator ("1,500" = 1.5).
-    const thousandsDot = dots === 1 && /^-?\d+\.\d{3}$/.test(s)
+    // A lone dot followed by exactly three digits is the Austrian thousands dot ("1.500" = 1500),
+    // but not after a zero ("0.250"); a comma stays the decimal separator ("1,500" = 1.5).
+    const thousandsDot = dots === 1 && /^-?[1-9]\d{0,2}\.\d{3}$/.test(s)
     normalized = dots === 1 && !thousandsDot ? s : s.replace(/\./g, '')
   }
   if (!/^-?(\d+\.?\d*|\.\d+)$/.test(normalized)) return null
