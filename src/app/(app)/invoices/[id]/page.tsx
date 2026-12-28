@@ -11,8 +11,7 @@ import ConvertDocumentButton from '@/components/layout/ConvertDocumentButton'
 import MakeRecurringDialog from '@/components/recurring/MakeRecurringDialog'
 import ClaudePaymentsNotice from '@/components/layout/ClaudePaymentsNotice'
 import ClaudeClientNotice from '@/components/layout/ClaudeClientNotice'
-import { calcTotals, formatDate, orderItems } from '@/lib/utils/document'
-import { clientDisplayName } from '@/lib/utils/clients'
+import { calcTotals, formatDate } from '@/lib/utils/document'
 import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import Link from 'next/link'
@@ -20,7 +19,7 @@ import { ArrowLeft, Info, Repeat } from 'lucide-react'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import type { RecurringSchedule } from '@/types'
-import { coveredPeriods, planNextPeriod } from '@/lib/utils/recurring'
+import { coveredPeriods, planNextPeriod, scheduleState } from '@/lib/utils/recurring'
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -49,14 +48,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
     : null
 
   const schedule = (scheduleRow ?? null) as RecurringSchedule | null
-  // The date of the invoice the schedule really creates next: past periods its invoices already cover.
-  // None when the next free period starts after the end date: the schedule is shown as ended, as the
-  // schedule list, its editor and list_recurring say (the next run switches it off).
-  const schedulePlan = schedule?.active
-    ? planNextPeriod(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [])
-    : null
-  const scheduleNext = schedulePlan && !schedulePlan.ended ? schedulePlan.date : null
-  const scheduleEnded = !!schedulePlan?.ended || !!(schedule?.end_date && schedule.next_date > schedule.end_date)
+  // The invoice the schedule really creates next (past periods its invoices already cover) and its
+  // state, as the schedule list, its editor and list_recurring say.
+  const schedulePlan = schedule && planNextPeriod(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [])
+  const scheduleStatus = schedule && schedulePlan && scheduleState(schedule, schedulePlan)
   const publicSettings = toPublicSettings(settings)
   const payments = doc.payments ?? []
   const docWithItems = { ...doc, items: doc.document_items ?? [], payments }
@@ -68,8 +63,6 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   )
 
   const client = (clients ?? []).find(c => c.id === doc.client_id)
-  const firstItem = orderItems<{ line_type?: string | null; description?: string | null }>(doc.document_items ?? []).find(i => (i.line_type ?? 'item') === 'item')
-  const recurringName = [clientDisplayName(client), firstItem?.description].filter(Boolean).join(' – ').slice(0, 60)
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
@@ -81,23 +74,27 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</h1>
             {doc.issued_at && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.issued', { date: formatDate(doc.issued_at, lang) })}</p>}
-            {schedule && (
+            {schedule && schedulePlan && (
               <Link href="/recurring" className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
-                <Repeat size={12} />
-                {scheduleNext
-                  ? t('recurring.templateBanner', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), date: formatDate(scheduleNext, lang) })
-                  : t('recurring.templateBannerInactive', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), status: t(scheduleEnded ? 'recurring.statuses.ended' : 'recurring.statuses.paused') })}
+                <Repeat size={12} className="shrink-0" />
+                {scheduleStatus === 'active'
+                  ? <>
+                      {t('recurring.templateBanner', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), date: formatDate(schedulePlan.date, lang) })}
+                      {/* A price changed in this draft applies to that whole period */}
+                      {!doc.number && `, ${t('recurring.nextFor', { start: formatDate(schedulePlan.period.start, lang), end: formatDate(schedulePlan.period.end, lang) })}`}
+                    </>
+                  : t('recurring.templateBannerInactive', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), status: t(`recurring.statuses.${scheduleStatus}` as DictKey) })}
               </Link>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2 pl-7 sm:pl-0">
+        <div className="flex flex-wrap justify-end sm:flex-nowrap sm:justify-start items-center gap-2 pl-7 sm:pl-0">
           <DocumentStatusBar document={doc} />
           {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
           <div className="flex-1 sm:hidden" />
           {doc.number && <ShareLinkButton documentId={doc.id} number={doc.number} kind="invoice" invoiceKind={doc.invoice_kind} language={doc.language} initialToken={doc.share_token ?? null} driveReady={publicSettings.drive_configured} />}
           {doc.number && doc.status !== 'cancelled' && !deductedOn && <ConvertDocumentButton kind="credit_note" sourceId={doc.id} />}
-          {doc.status !== 'cancelled' && !schedule && <MakeRecurringDialog invoiceId={doc.id} defaultName={recurringName} />}
+          {doc.status !== 'cancelled' && !schedule && <MakeRecurringDialog invoiceId={doc.id} />}
           <DuplicateDocumentButton docId={doc.id} docType="invoice" backTo="/invoices" />
           <DeleteDocumentButton id={doc.id} backTo="/invoices" docNumber={doc.number} docType="invoice" isTemplate={!!schedule} />
         </div>
@@ -125,6 +122,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         clients={clients ?? []}
         catalogue={catalogue ?? []}
         document={docWithItems}
+        futureInvoices={doc.status !== 'cancelled' && !!schedule && scheduleStatus !== 'ended'}
         total={totals.total}
         payments={payments}
         currency={doc.currency ?? 'EUR'}

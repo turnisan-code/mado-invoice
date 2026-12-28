@@ -2,6 +2,7 @@ import type { BookamatAccount, BookingPayload, MatchedIncomeTransaction, Matched
 import { lineDefaults, resolveExpenseDefaults, resolveIncomeDefaults, type AccountLookup } from './row-defaults'
 import { csvBankAccountId } from './bank-account'
 import { bookingDateOf, isReverseChargeAccount } from './booking-dates'
+import { titleForMonth } from './rule-match'
 import { keineVorsteuerOf, type TaxAccountLike } from './tax-accounts'
 
 // ─── Build bookamat booking payload from matched transaction ──────────────────
@@ -83,10 +84,15 @@ export function buildExpenseBookingPayload(
   const ov = override || {}
   const ai = matched.ai_suggested
 
+  // The Buchungsdatum the row shows and lets the owner change; without one, the day of
+  // payment when it lies in an earlier month (lib/booking-dates.ts): a 30.12. card
+  // payment posted 04.01. is booked on 30.12.; so is a transfer valued 31.12.
+  const date = bookingDateOf(matched.transaction, ov, 'expense')
   // The title the row shows (matched.title — the rule's template, or the AI's title,
   // kept in step when a receipt re-classifies the row); the AI's only if it is empty.
-  // A draft saved before that showed one title and booked another.
-  const defaultTitle = matched.title || ai?.title || matched.transaction.counterparty
+  // A draft saved before that showed one title and booked another. Its month is the
+  // Buchungsdatum's (rule-match.ts titleForMonth)
+  const defaultTitle = titleForMonth(matched.title || ai?.title || matched.transaction.counterparty, matched.transaction.date, date, !matched.vendor)
   const defaultDescription = matched.transaction.reference ? matched.transaction.reference.slice(0, 500) : ''
 
   // The same resolver the review row uses (lib/row-defaults.ts), so what the row
@@ -139,10 +145,6 @@ export function buildExpenseBookingPayload(
       })
     : [single]
 
-  // The Buchungsdatum the row shows and lets the owner change; without one, the day of
-  // payment when it lies in an earlier month (lib/booking-dates.ts): a 30.12. card
-  // payment posted 04.01. is booked on 30.12.; so is a transfer valued 31.12.
-  const date = bookingDateOf(matched.transaction, ov, 'expense')
   // The row carries its receipt's date as the page resolved it (rowInvoiceDate)
   const dateInvoice = rowInvoiceDate(ov['date_invoice'], matched.extracted_invoice_date, null, false)
   // D24: Bookamat asks a reverse-charge Vorsteuerkonto (IG / Drittland Erwerb, on any amount) for
@@ -176,15 +178,17 @@ export function buildIncomeBookingPayload(
   // The same resolver the income row uses (lib/row-defaults.ts): a field the owner
   // cleared stays cleared; the bank account is the CSV's own.
   const d = resolveIncomeDefaults(matched, ov, ctx.csvBankId ?? 0, ctx.revenueAccount)
+  // A credit valued in the month before the posting keeps that day (lib/booking-dates.ts)
+  const date = bookingDateOf(matched.transaction, ov, 'income')
 
   return {
     // Use the same title the review row / preview shows (matched.title — the
     // established "RN_<Nr> - <Name>" format). matched.title already falls back to
     // the AI title when there's no invoice number, so ai.title must NOT jump the
     // queue here: doing so booked a different, unformatted title than the preview.
-    title: (ov['title'] || matched.title || matched.transaction.counterparty).slice(0, 50),
-    // A credit valued in the month before the posting keeps that day (lib/booking-dates.ts)
-    date: bookingDateOf(matched.transaction, ov, 'income'),
+    // Its month is the Buchungsdatum's (rule-match.ts titleForMonth)
+    title: (ov['title'] || titleForMonth(matched.title || matched.transaction.counterparty, matched.transaction.date, date, matched.ai_suggested?.source !== 'rule')).slice(0, 50),
+    date,
     date_invoice: ov['date_invoice'] || matched.extracted_invoice_date || null,
     amounts: [
       {

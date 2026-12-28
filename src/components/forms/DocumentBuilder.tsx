@@ -64,6 +64,8 @@ interface Props {
   document?: EditorDocument
   defaultClientId?: string
   reference?: DocReference | null
+  // The invoice is the template of a recurring schedule that isn't ended
+  futureInvoices?: boolean
 }
 
 
@@ -90,7 +92,7 @@ function documentDiscount(f: Pick<FormState, 'discountType' | 'discountValue'>) 
   return f.discountType && f.discountValue > 0 ? { type: f.discountType, value: f.discountValue } : null
 }
 
-export default function DocumentBuilder({ type, settings, clients: clientList, catalogue, document: doc, defaultClientId, reference }: Props) {
+export default function DocumentBuilder({ type, settings, clients: clientList, catalogue, document: doc, defaultClientId, reference, futureInvoices }: Props) {
   const router = useRouter()
   const supabase = createClient()
   const { t, lang } = useT()
@@ -689,7 +691,11 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       {issuedTotalChanged && (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           <strong>{t('print.issuedTotal.changed', { issued: formatMoney(issuedTotal, currency), current: formatMoney(totals.total, currency) })}</strong>{' '}
-          {t(type === 'quote' ? 'print.issuedTotal.changedHintQuote' : 'print.issuedTotal.changedHint')}{type === 'invoice' && ` ${t('print.issuedTotal.stornoHint')}`}
+          {t(type === 'quote' ? 'print.issuedTotal.changedHintQuote' : 'print.issuedTotal.changedHint')}{' '}
+          {/* No Storno of a template for a new price: its schedule would stop */}
+          {futureInvoices
+            ? <>{t('print.issuedTotal.templateHint')} <Link href="/recurring" className="underline underline-offset-2">{t('print.issuedTotal.toSchedule')}</Link></>
+            : type === 'invoice' && t('print.issuedTotal.stornoHint')}
         </div>
       )}
 

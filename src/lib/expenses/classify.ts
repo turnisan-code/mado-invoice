@@ -33,6 +33,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankLineAiAnswer, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, credentialsOf, type BookamatCredentials } from '@/lib/bookamat'
+import { makeT } from '@/lib/i18n'
 import { readExpenseAccounts } from './accounts'
 import { vendorsOf } from './rules'
 import { engineKind, lineKind, lineRow, lineTransaction, LINE_COLUMNS, type StoredLine } from './lines'
@@ -95,7 +96,8 @@ export const CLASSIFY_TEXT = {
   failedTooOften: 'Die KI-Anfrage ist mehrmals nacheinander fehlgeschlagen — nur „Erneut fragen“ fragt nochmals',
   inProgress: 'Die KI wird zu dieser Zeile gerade gefragt — die Antwort abwarten, dann die Seite neu laden',
   uidMissing: 'Deine UID-Nummer fehlt in den Einstellungen (Firmendaten) — die KI braucht sie, damit deine eigene UID nie als die eines Lieferanten oder Kunden gilt: nichts gefragt',
-  accounts: (year: number, detail: string) => `Konten von Bookamat ${year} nicht ladbar — nichts gefragt (${detail.slice(0, 200)})`,
+  accounts: (year: number, err: unknown) => (err instanceof BookamatError && err.code === 'year_missing'
+    ? makeT('de')('expenses.yearMissing', { year }) : `Konten von Bookamat ${year} nicht ladbar — nichts gefragt (${(err instanceof Error ? err.message : String(err)).slice(0, 200)})`),
   noTime: 'Keine Zeit mehr für die KI in dieser Anfrage — nichts gefragt, erneut fragen',
   timeout: 'Zeit aufgebraucht — kein KI-Vorschlag erhalten: erneut fragen oder Konten selbst wählen',
   changed: 'Die Zeile hat sich inzwischen geändert (gebucht, übersprungen, ein Buchungsversuch läuft oder eine neuere KI-Antwort ist da) — nichts gespeichert, Seite neu laden',
@@ -382,7 +384,7 @@ export async function classifyLine(
   try {
     lists = await reusedRead(listsKey(creds, year), now, () => readExpenseAccounts(creds, year, readsUntil))
   } catch (err) {
-    throw refuse('accounts', CLASSIFY_TEXT.accounts(year, err instanceof Error ? err.message : String(err)), 502)
+    throw refuse('accounts', CLASSIFY_TEXT.accounts(year, err), 502)
   }
   // A business account, in euro (as the booking checks it): no other line goes to Claude
   const gate = accountGate(settings, tx, lists)

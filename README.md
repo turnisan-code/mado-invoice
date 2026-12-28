@@ -187,7 +187,7 @@ is set to, these are always approved in Mado:
 - deleting the template of a recurring schedule. Claude cannot change what the template of any
   schedule bills (issuing automatically or creating drafts, active or paused alike: a schedule that
   creates drafts can be switched to issue them without the template being opened again); the
-  owner edits recurring templates in Mado;
+  owner sets up a new price in Mado (see “Crons”);
 - a batch of bank statement lines to book (`prepare_expense_booking`, 9d): it is not among the
   kinds that can be switched, and it asks for a current authenticator code also with the approval
   code off (`20261215_mcp_expenses.sql`).
@@ -761,6 +761,37 @@ is blocked before it is sent.
   it. Any other account Bookamat asks one of is still
   healed with the Buchungsdatum („Lieferdatum fehlte …“). A batch Claude prepared before this
   change is refused for such a line („Die Zeile hat sich … geändert“), never booked otherwise.
+- **A payment of 1.–15. January is asked for its year:** a regular payment made within 15 days of New
+  Year counts for income tax in the year it belongs to (§ 19 EStG). A debit paid then is not ticked
+  by itself when its invoice is one of December, or when a Buchungsregel books it without Austrian
+  Vorsteuer and its invoice has no date or one of January up to the payment (billed afterwards, as
+  Google does): the line says „Noch für 2026?“, and „Zu tun“ offers „Auf 31.12.2026 setzen“ and „Beim
+  04.01.2027 lassen“. Either sets the Buchungsdatum, which ends the question (cleared, it is asked
+  again, and a tick given meanwhile is gone). Until then „Passt — ankreuzen“ is off and „Trotzdem
+  buchen“ doesn't tick the line; only its own box does. With Austrian Vorsteuer a December invoice is
+  asked about too, but the line is never moved: the Vorsteuer stays in the month of payment. A batch
+  of Claude's leaves such a line to the owner. Not asked about: a private payment, a restaurant's
+  bill, a receipt prepared on the phone, a credit. Such a bill may be in Bookamat already, booked by
+  hand on 31.12.: a booking of that day and amount is asked about („Möglicherweise gebucht“), however
+  late the bank posted the payment, and never taken for certain. Where two debits have that amount,
+  one set to 31.12. is asked about it even where the booking is the other's.
+- **A Buchungsdatum of another year:** the line is read again with that year's accounts. Until it is,
+  it keeps its own, says „Konten von Bookamat 2026 werden geladen …“ and can't be booked; the page
+  reads once for all that are set meanwhile. Where that fails, or the date can't be saved, the date
+  goes back, and with it the question; the line's tick is gone, and it isn't ticked by itself again
+  until a date is set. A Buchungsdatum almost a year from the bank's day has its year mistyped: the
+  line is held („Jahr im Buchungsdatum prüfen“), also where Bookamat has no such year. So it is for a
+  Rechnungsdatum that long after the payment, or typed as the year 26; one a year before it is only
+  noted.
+- **The month in a title is the month it is booked in:** a rule's title, Claude's and a
+  Privateinlage's name the month of the posting; where the Buchungsdatum lies in the month before (a
+  card payment of 30.12. posted on 04.01., a bill set to 31.12.), „Januar 2027“ becomes „Dezember
+  2026“ — „12/2026“ where the longer name would pass Bookamat's 50 characters. In Claude's words only
+  a month written out changes, and none where they name a day, or another month as well: „Rechnung
+  01/2027“ is a number, „Dezember 2026 – Januar 2027“ a period. A title you typed stays. A booking of
+  the title made with the posting's month is still found. The row shows the bank's day; booked in
+  another month, it says „Buchungsdatum 31.12.2026“ in grey, ready or booked, the Ergebnis card lists
+  it by that day, and Claude's list and batches have it as `books_on`.
 - **A Beleg that does not load is tried again, and its error said (D24):** Mado's copy of a Beleg
   (the booking, „Beleg anhängen“, Claude's batches, „Beleg lesen“, „Belege ablegen“) is loaded
   once more half a second after the storage failed it, never more often, and never in the time a
@@ -843,6 +874,25 @@ routes answer 503, the documents and the statement page say so (the limit with i
 and so does Claude; the daily job stops until its next run. Every 429 is logged (`[bookamat] 429 …`,
 with its Retry-After and any rate-limit headers).
 
+## Bookamat: a new year
+
+Each year's books have their own accounts with their own ids. Settings keep the chosen ids with the
+year they are of (`bookamat_accounts_year`), and a booking of another year goes to the accounts of the
+same title there, so nothing has to be chosen again in January. Loaded again in a new year („Konten
+laden“), each picker holds the account of the same title in that year; where there is none it is empty
+and says so („In 2027 nicht gefunden …“). While the old year's lists can't be read nothing is loaded,
+and what is chosen stays. „Verbindung testen“ looks for each account in the year it is of and, once
+that is over, in this one: it names the year all were found in, or what is missing — also a bank or an
+income account that isn't chosen, because without them no invoice is booked and the statement page lists
+nothing to book.
+
+Create the new year in Bookamat before its first booking. Until then nothing dated in it is booked: the
+statement page and Claude's list say „Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug
+neu hochladen“ (the page without a file shows debits only: a credit needs its statement),
+„Buchungsregeln“, a receipt's form and a document's sync „In Bookamat gibt es das Wirtschaftsjahr 2027
+noch nicht“, and the old year's payments are booked as before. „Mit Bookamat abgleichen“ (Einstellungen
+→ Integrationen) checks what Mado booked of invoices and credit notes, not the expenses.
+
 ## Crons
 
 `vercel.json` schedules two daily runs (the Vercel Hobby plan allows two, once a day each):
@@ -869,12 +919,34 @@ edit in place. The same skip happens when a generated invoice's service period i
 next period (in the invoice editor or by Claude's `update_document`): the whole next period is
 skipped, so no day is billed twice. The days such a run leaves unbilled are recorded on the
 schedule (`recurring_schedules.unbilled`, `20261107_recurring.sql`): the schedule list
-(“Not billed: …”) and `list_recurring` (`not_covered`) show them until an invoice of the
+(“Not billed by this schedule: …”) and `list_recurring` (`not_covered`) show them until an invoice of the
 schedule covers them or the owner clicks “Dismiss” in the list; bill them with a separate invoice
 if needed. Days the schedule's next invoice, or a later one, will bill (after “Bill from” in the
 editor, for example) are not shown. A run creates at most 12 invoices per schedule; a longer backlog follows with the next
 runs, as the editor says. “Generate now” while another run is creating the same upcoming period
 creates nothing (“this period already exists”) rather than the period after it.
+
+A schedule bills whole periods up to its end date. In arrears those are the periods that are over by
+then, each billed by an invoice dated the day after it: with 31 December as the end date the last
+invoice is dated 1 January and bills December. In advance they are the periods that have started by
+then, billed in full. The editor names the last invoice, the days of an unfinished period that stay
+unbilled and the days after the end date that are billed all the same; the run that ends the schedule
+keeps the unbilled ones, up to the end date as it stands now, on the schedule list until they are
+dismissed. Past its last invoice a schedule is ended; an existing one can also be ended with what it has
+billed so far, by an end date before its next period is over (in advance: before it starts). Whether an
+invoice still comes is decided in one place, `pastEnd` in `src/lib/utils/recurring.ts`.
+
+A new price: a template that is still a draft is edited, and the next invoice has the new price. An
+issued template stays as it is, because editing it changes that invoice's own amount in Mado: end its
+schedule with the last day at the old price, duplicate it, change the price in the copy and make the
+copy recurring from the day after (“Edit schedule” says so). The dialog opens with the interval and
+the billing in advance of the client's newest schedule of the same name; issuing automatically is
+chosen anew. It names every other schedule of the client that bills days of the first period too, or
+that stopped up to three months before it and leaves days unbilled, and offers to start right after
+it (“Bill from”), unless that one goes on without an end date. Invoices that belong to no schedule it
+doesn't know, so it asks to check for one before such days are billed. The service period in the
+header of an issued template (from–to) is not billed by its new schedule again: that one starts after
+it. “Select all” in the invoice list leaves template drafts out.
 
 ## Checks
 

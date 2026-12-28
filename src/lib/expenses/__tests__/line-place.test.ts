@@ -632,11 +632,11 @@ describe('needsOf, okayOf, warnNotes, problemField, shortProblem', () => {
   })
 
   test('problemField: every code, both kinds', () => {
-    const codes: ProblemCode[] = ['vatin_missing', 'cost_account_missing', 'tax_account_missing', 'account_gone', 'rate', 'ba', 'ba_tax', 'split_sum', 'year', 'invoice_date_missing']
+    const codes: ProblemCode[] = ['vatin_missing', 'cost_account_missing', 'tax_account_missing', 'account_gone', 'rate', 'ba', 'ba_tax', 'split_sum', 'year', 'invoice_date_missing', 'invoice_year']
     assert.deepEqual(codes.map(c => problemField(c, 'expense')), [
-      'vatin', 'cost_account_id', 'purchasetax_account_id', null, 'tax_percent', 'deductibility_amount_percent', 'deductibility_tax_percent', 'split', 'date', 'date_invoice',
+      'vatin', 'cost_account_id', 'purchasetax_account_id', null, 'tax_percent', 'deductibility_amount_percent', 'deductibility_tax_percent', 'split', 'date', 'date_invoice', 'date_invoice',
     ])
-    assert.deepEqual(codes.map(c => problemField(c, 'bank_income')), [null, 'revenue_account_id', 'vat_account_id', null, 'vat_percent', null, null, null, 'date', null])
+    assert.deepEqual(codes.map(c => problemField(c, 'bank_income')), [null, 'revenue_account_id', 'vat_account_id', null, 'vat_percent', null, null, null, 'date', null, 'date_invoice'])
     assert.equal(problemField(undefined, 'expense'), null)
   })
 
@@ -788,7 +788,7 @@ describe('invariants', () => {
     }
     for (const code of ['receipt_unavailable', 'receipt_load_failed', 'timeout']) texts.push(['reason', rowReason(err('a', code), 'expense', 2026)])
     for (const certain of [true, false]) texts.push(['reason', rowReason({ id: 'a', status: 'duplicate', existing: { ...dupOf(900105, certain) } }, 'expense', 2026)])
-    const codes: ProblemCode[] = ['vatin_missing', 'cost_account_missing', 'tax_account_missing', 'account_gone', 'rate', 'ba', 'ba_tax', 'split_sum', 'year', 'invoice_date_missing']
+    const codes: ProblemCode[] = ['vatin_missing', 'cost_account_missing', 'tax_account_missing', 'account_gone', 'rate', 'ba', 'ba_tax', 'split_sum', 'year', 'invoice_date_missing', 'invoice_year']
     for (const code of codes) texts.push(['problem', shortProblem({ message: 'x', blocking: true, code }, 'expense', 2026)], ['problem', shortProblem({ message: 'x', blocking: true, code, line: 2 }, 'expense', 2026)])
     const seen = new Set<string>()
     for (const [name, x] of texts) {

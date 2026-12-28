@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays } from '@/lib/utils/document'
 import { unlinkedEntries } from '@/lib/utils/issue-checks'
 import { beforeLatest, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
-import { isUpcomingPeriodDate, type ScheduleDates } from '@/lib/utils/recurring'
+import { todayIsPeriodDate } from '@/lib/utils/recurring'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType } from '@/types'
 import { issueDocument, type IssueOutcome } from './issue'
@@ -68,18 +68,6 @@ export async function lostEntries(supabase: SupabaseClient, documentId: string):
   const lineIds = (items.data ?? []).map(i => i.id as string)
   const lost = { time: unlinkedEntries(time.data ?? [], lineIds).length, expenses: unlinkedEntries(expenses.data ?? [], lineIds).length }
   return lost.time + lost.expenses > 0 ? lost : null
-}
-
-// documents_recurring_period_key allows one invoice per schedule and date: a recurring draft keeps
-// its date when today belongs to a period its schedule has still to generate, or the daily run
-// would find the day taken. When the schedule cannot be read, the date is kept as well.
-export async function todayIsPeriodDate(supabase: SupabaseClient, scheduleId: string, today: string): Promise<boolean> {
-  const { data, error } = await supabase.from('recurring_schedules').select('next_date, interval, anchor_day, end_date').eq('id', scheduleId).maybeSingle()
-  if (error) {
-    console.error(`[bulk] recurring schedule ${scheduleId} not read:`, error.message)
-    return true
-  }
-  return !!data && isUpcomingPeriodDate(data as ScheduleDates, today)
 }
 
 // The dates issueBulkDraft gave a draft just before issuing it (moved to today).

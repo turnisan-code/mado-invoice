@@ -2,7 +2,7 @@
 import type { Client, Currency, Document, DocumentItem, DocumentType, InvoiceKind, Language, LineType, Settings, TaxTreatment, Unit, VatRate } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
 import { addDays, clampPercent, orderItems, today } from '@/lib/utils/document'
-import { formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
+import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 
 export type DiscountKind = 'percent' | 'fixed'
 
@@ -267,11 +267,14 @@ type NumberingKey<T extends DocumentType> =
   `${T}_number_format` | `${T}_prefix` | `next_${T}_number` | `${T}_counter_year` | `${T}_number_reset_yearly`
 export type NumberingSettings = Pick<Settings, NumberingKey<DocumentType>>
 
-// The number issue_document would assign if nothing else is issued first (it skips taken numbers).
+// The number issue_document would assign if nothing else is issued first (it skips taken numbers); none for a
+// date it refuses because its year is closed.
 export function expectedNumber(settings: Partial<NumberingSettings>, type: DocumentType, isoDate: string): string {
   const fmt = settings[`${type}_number_format`]
   if (!fmt) return ''
-  const counter = nextCounter(settings[`next_${type}_number`] ?? 1, settings[`${type}_counter_year`] ?? null, !!settings[`${type}_number_reset_yearly`], fmt, Number(isoDate.slice(0, 4)))
+  const counterYear = settings[`${type}_counter_year`] ?? null, resetYearly = !!settings[`${type}_number_reset_yearly`], year = Number(isoDate.slice(0, 4))
+  if (closedYear(counterYear, resetYearly, fmt, year)) return ''
+  const counter = nextCounter(settings[`next_${type}_number`] ?? 1, counterYear, resetYearly, fmt, year)
   return formatDocumentNumber(fmt, settings[`${type}_prefix`] ?? '', counter, isoDate)
 }
 

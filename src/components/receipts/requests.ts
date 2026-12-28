@@ -10,7 +10,7 @@ import type { MatchAnswer } from '@/lib/expenses/photo-match'
 import type { CashAnswer, CashRequest } from '@/lib/expenses/cash-receipt'
 import { openPhotoStore } from '@/lib/expenses/photo-store'
 import type { InboxPhoto } from '@/lib/expenses/receipt-data'
-import { accountChoices, type AccountChoice } from '@/lib/expenses/receipt-form'
+import { accountChoices, type AccountChoice, type AccountsRead } from '@/lib/expenses/receipt-form'
 import { prepareReceiptFile, uprightPhoto } from '@/lib/expenses/receipt-image'
 import { createReadQueue, type Failed, type ReadAnswer } from '@/lib/expenses/receipt-queue'
 import { asUser, sessionUser, sha256Hex, uploadPhoto, type Sent } from '@/lib/expenses/receipt-upload'
@@ -193,11 +193,11 @@ export const till = createCash({
 export const stillUp = watchToasts(Date.now)
 
 const accounts = new Map<number, AccountChoice[]>()
-export async function loadAccounts(year: number): Promise<AccountChoice[] | null> {
+export async function loadAccounts(year: number): Promise<AccountsRead> {
   const kept = accounts.get(year)
   if (kept) return kept
   const out = await call<BookamatAccounts>(`/api/expenses/accounts?year=${year}&list=cost`)
-  if (!out.ok) return null
+  if (!out.ok) return out.code === 'year_missing' ? out.code : null
   const list = accountChoices(out.body)
   accounts.set(year, list)
   return list

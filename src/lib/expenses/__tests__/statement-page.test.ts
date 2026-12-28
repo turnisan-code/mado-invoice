@@ -48,6 +48,16 @@ describe('a tick counts only under the Claude answer and the photo it was given 
     }
     assert.equal(tickOf({ on: true, ai: null, photo: first }, null, first), true)
   })
+  test('a line that asks „Noch für 2026?“ again: a tick given while it didn’t is gone, one given beside the question counts, an untick stays', () => {
+    const tick = (on: boolean, asked?: boolean) => ({ on, ai: null, photo: none, asked })
+    for (const before of [false, undefined]) {
+      assert.equal(tickOf(tick(true, before), null, none, true), undefined)
+      assert.equal(tickOf(tick(true, before), null, none), true)
+      assert.equal(tickOf(tick(false, before), null, none, true), false)
+    }
+    // Its own box, ticked with the question open: also once that is answered
+    for (const now of [true, false]) assert.equal(tickOf(tick(true, true), null, none, now), true)
+  })
 })
 
 describe('the owner’s copy of a line’s review, until the lines come back as saved', () => {

@@ -185,7 +185,11 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   }, [invoices, q, status, client, bookamat, bookamatConfigured, from, to, sort, todayStr])
 
   const { page, pageCount, pageItems } = paginate(filtered, list.page)
-  const selection = useSelection(filtered, pageItems)
+  // "Select all" leaves out the drafts that are a schedule's template, and the bar says so: they aren't
+  // there to be issued
+  const selectable = pageItems.filter(d => d.number || !recurring.has(d.id))
+  const selection = useSelection(filtered, pageItems, selectable)
+  const templatesLeft = selection.allPageSelected && pageItems.some(d => !selection.isSelected(d.id))
 
   const statusBadge = (d: Invoice) => {
     const shown = shownStatus(d, todayStr)
@@ -446,7 +450,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
           <thead className={theadClass}>
             <tr>
               <th className="pl-4 py-3 w-8">
-                <SelectToggle checked={selection.allPageSelected} onToggle={selection.toggleAll} label={t('lists.selectAll')} />
+                <SelectToggle checked={selection.allPageSelected} onToggle={selection.toggleAll} disabled={!selectable.length} label={t('lists.selectAll')} />
               </th>
               <SortableTh col="number" label={t('common.number')} sort={sort} onSort={list.toggleSort} />
               <SortableTh col="client" label={t('common.client')} sort={sort} onSort={list.toggleSort} />
@@ -506,7 +510,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
         <Pagination page={page} pageCount={pageCount} onPage={list.setPage} />
       </div>
 
-      <BulkBar count={selectedCount} onClear={selection.clear}>
+      <BulkBar count={selectedCount} note={templatesLeft && t('lists.templatesLeft')} onClear={selection.clear}>
         <BulkButton tone="blue" icon={Send} onClick={() => askBulk('sent')} busy={bulkLoading && bulkConfirm === 'sent'} disabled={bulkLoading}>{t('lists.markSent')}</BulkButton>
         <BulkButton tone="green" icon={CheckCircle} onClick={() => askBulk('paid')} busy={bulkLoading && bulkConfirm === 'paid'} disabled={bulkLoading}>{t('lists.markPaid')}</BulkButton>
         {bookamatConfigured && <BulkButton icon={BookCheck} onClick={openBulkSync} disabled={bulkLoading}>{t('books.sync.bulk')}</BulkButton>}

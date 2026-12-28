@@ -15,6 +15,7 @@ import { openUnsure, UNSURE_FIELDS, type lineOnPage } from './line-state'
 import { amazonWaiting, askCapped, noteKind, noteParts, receiptAttached, type NoteKind } from './ai-page'
 import { isGmailSearchNote, receiptDoubt } from './receipt-match'
 import { eur } from './money'
+import type { FifteenDay } from './booking-dates'
 import type { PhotoSplit } from './photo-split'
 import type { Prepared } from './receipt-data'
 import { canonical, OUT_OF_TIME_CODES } from './statement-page'
@@ -61,6 +62,7 @@ const PROBLEM_KEY: Record<ProblemCode, Key> = {
   split_sum: 'expenses.problem.split_sum',
   year: 'expenses.problem.year',
   invoice_date_missing: 'expenses.problem.invoice_date_missing',
+  invoice_year: 'expenses.problem.invoice_year',
 }
 // Worded for a debit only („Steuerkonto“, „Vorsteuerkonto“, „UID des Lieferanten“): a credit's
 // says its server text
@@ -78,7 +80,7 @@ export function problemField(code: ProblemCode | undefined, kind: LineView['kind
   if (!code) return null
   if (kind === 'bank_income') {
     return code === 'cost_account_missing' ? 'revenue_account_id' : code === 'tax_account_missing' ? 'vat_account_id'
-      : code === 'rate' ? 'vat_percent' : code === 'year' ? 'date' : null
+      : code === 'rate' ? 'vat_percent' : code === 'year' ? 'date' : code === 'invoice_year' ? 'date_invoice' : null
   }
   switch (code) {
     case 'vatin_missing': return 'vatin'
@@ -88,7 +90,7 @@ export function problemField(code: ProblemCode | undefined, kind: LineView['kind
     case 'ba': return 'deductibility_amount_percent'
     case 'ba_tax': return 'deductibility_tax_percent'
     case 'year': return 'date'
-    case 'invoice_date_missing': return 'date_invoice'
+    case 'invoice_date_missing': case 'invoice_year': return 'date_invoice'
     case 'split_sum': return 'split'
     case 'account_gone': return null
   }
@@ -107,7 +109,7 @@ export function shortProblem(pr: BookingProblem, kind: LineView['kind'], year: n
 
 export type Shown = ReturnType<typeof lineOnPage<LineView>>
 export type PlaceLine = Pick<Shown,
-  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'lists' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'photoWaits' | 'ticked'>
+  'v' | 'typed' | 'review' | 'prepared' | 'row' | 'year' | 'rereads' | 'lists' | 'payload' | 'problems' | 'dup' | 'refund' | 'choice' | 'pill' | 'bookable' | 'pendingLine' | 'invalid' | 'ai' | 'askable' | 'net' | 'photoSplit' | 'fifteen' | 'ready' | 'photoWaits' | 'ticked'>
 
 export type Group = 'needs' | 'ready' | 'done'
 export type NeedsKind =
@@ -131,7 +133,8 @@ export const GROUP_ORDER: readonly Group[] = ['needs', 'ready', 'done']
 export type ChipTone = LinePillTone | 'done' | 'doneBooked'
 type LinePillTone = Shown['pill']
 export type Chip = { text: Text; tone: ChipTone; title?: Text }
-export type HintPart = { text: Text; tone: 'warn' | 'error' }
+// 'info': nothing to do
+export type HintPart = { text: Text; tone: 'warn' | 'error' | 'info' }
 
 export type Place = {
   id: string
@@ -172,7 +175,7 @@ export type PlaceCtx = {
 // What ExpenseLines reports for the tab badge
 export type LineCounts = { needs: number; ready: number; done: number; booked: number }
 // A booked or failed line as the Ergebnis card lists it (book() keeps one per line)
-export type ResultLabel = { date: string; amount: number; title: string }
+export type ResultLabel = { date: string; booked: string; amount: number; title: string }
 
 const PILL_KEY: Record<Shown['pill'], Key> = {
   ready: 'expenses.pill.ready', receipt: 'expenses.pill.receipt', choice: 'expenses.pill.choice', review: 'expenses.pill.review',
@@ -234,6 +237,9 @@ export function unsureParts(p: Pick<PlaceLine, 'v' | 'row' | 'typed' | 'review' 
   return PART_ORDER.filter(x => parts.has(x))
 }
 
+// The year the 15-day question asks about
+const yearBefore = (q: FifteenDay): number => Number(q.paid.slice(0, 4)) - 1
+
 const hasRuleFact = (note: string | null | undefined): boolean => noteParts(note).some(x => noteKind(x) === 'ruleFact')
 
 // Job 2: what the photo of the line's Beleg asks comes before what else its hint would say
@@ -244,9 +250,11 @@ const photoHint = (p: Pick<PlaceLine, 'photoSplit'>): Key | null =>
 // only its problems are said (as the field rings and „Hinweise“ say them)
 export const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
 
-// The first blocking problem, short, red — as the hint's second part (§3.1 notes)
-function withProblem(p: PlaceLine, parts: HintPart[], kind: NeedsKind): HintPart[] {
-  if (!booksHere(p)) return parts
+// Before the rest of the hint, „Noch für 2026?“ where a tick on the closed row would book it into January
+// (or nothing else is open); after it the first blocking problem, short, red (§3.1 notes)
+function withProblem(p: PlaceLine, said: HintPart[], kind: NeedsKind): HintPart[] {
+  if (!booksHere(p)) return said
+  const parts = p.fifteen && (p.bookable || p.ready) ? [warn('expenses.hint.fifteen', { year: yearBefore(p.fifteen) }), ...(p.ready && !p.photoWaits ? [] : said)] : said
   const first = blockingProblems(p.problems).find(pr => !(kind === 'unknown' && !!pr.code && ACCOUNTS_MISSING.has(pr.code)))
   return first ? [...parts, { text: shortProblem(first, p.v.kind, p.year), tone: 'error' }] : parts
 }
@@ -269,11 +277,15 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
   }
   const pillChip: Chip = { text: { key: PILL_KEY[pill] }, tone: pill }
   const bookedAs: Text = v.booking ? { key: 'expenses.pill.bookedAs', params: { id: v.booking.booking_id } } : { key: 'expenses.pill.booked' }
+  // The row shows the bank's day: what is booked in another month than that says so (a card payment of 30.12.
+  // posted on 04.01., a bill set to 31.12.)
+  const bookedOn = (day: string | null | undefined): HintPart[] => (day && day.slice(0, 7) !== String(line.booked_on).slice(0, 7)
+    ? [{ text: { key: 'expenses.hint.bookingDate', params: { date: ctx.day(day) } }, tone: 'info' }] : [])
   const dupTitle = (d: DuplicateInfo): Text => foundText(d.certain ? 'expenses.duplicateCertain' : 'expenses.duplicatePossible', d, ctx.day)
 
   // 1–3
   if (attachLaterDue(v)) return at('needs', 'attachLater', { text: bookedAs, tone: 'booked' }, [warn('expenses.hint.attachLater')])
-  if (line.status === 'booked') return at('done', 'booked', { text: bookedAs, tone: 'doneBooked' })
+  if (line.status === 'booked') return at('done', 'booked', { text: bookedAs, tone: 'doneBooked' }, bookedOn(v.booking?.booked_on))
   if (line.status === 'skipped') return at('done', 'skipped', { text: { key: 'expenses.pill.skipped' }, tone: 'done' })
   // 4
   if (p.pendingLine) return at('needs', 'pending', pillChip, withProblem(p, [warn('expenses.hint.pending')], 'pending'))
@@ -306,7 +318,7 @@ export function placeOf(p: PlaceLine, ctx: PlaceCtx): Place {
     return at('needs', 'choice', pillChip, withProblem(p, [warn('expenses.hint.choice', { count })], 'choice'))
   }
   // 14–15
-  if (pill === 'ready' && p.bookable) return at('ready', 'ready', pillChip)
+  if (pill === 'ready' && p.bookable) return at('ready', 'ready', pillChip, bookedOn(p.payload.date))
   if (pill === 'ready') {
     const first = blockingProblems(p.problems)[0]
     return at('needs', 'blocking', pillChip, first ? [{ text: shortProblem(first, v.kind, p.year), tone: 'error' }]
@@ -592,6 +604,9 @@ export type TodoItem =
   | { kind: 'phone'; holds: Prepared['holds'] }
   // A photo under „Belege“ may be this line's (line-state.ts heldForPhoto)
   | { kind: 'photoWaits' }
+  // Paid 1.–15. January, perhaps December's (line-state.ts `fifteen`): `moveTo` its 31.12., where it can be
+  // moved there
+  | { kind: 'fifteen'; text: Text; moveTo: string | null }
   // the last booking's error (worded by ExpenseLines resultError)
   | { kind: 'notBooked'; result: Extract<LineResult, { status: 'error' }> }
   | { kind: 'pending' }
@@ -630,6 +645,11 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   if (p.photoSplit && booksHere(p)) out.push({ kind: 'photoSplit', split: p.photoSplit })
   if (p.prepared?.holds.length && booksHere(p)) out.push({ kind: 'phone', holds: p.prepared.holds })
   if (p.photoWaits && booksHere(p)) out.push({ kind: 'photoWaits' })
+  if (p.fifteen) {
+    const { paid, invoice, december, moveTo } = p.fifteen
+    const key: Key = !moveTo ? 'expenses.fifteen.vat' : december ? 'expenses.fifteen.december' : 'expenses.fifteen.regular'
+    out.push({ kind: 'fifteen', text: { key, params: { paid: ctx.day(paid), year: yearBefore(p.fifteen), ...(invoice ? { invoice: ctx.day(invoice) } : {}) } }, moveTo })
+  }
   const last: ErrorOrDuplicate | null = lastResultOf(p, ctx)
   if (last?.status === 'error') out.push({ kind: 'notBooked', result: last })
   if (p.pendingLine) out.push({ kind: 'pending' })
@@ -650,8 +670,9 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
       && !(row as MatchedTransaction).gmail_candidates?.length
     out.push({ kind: 'receipt', box, tickWithout: !box && p.bookable && !receiptAttached(v), amazon, unsure: openUnsure(p).receipt, gmail, none })
   }
-  // A line Mado does not book (another currency, an attempt before the switch-over) asks for no field
-  for (const pr of booksHere(p) ? blockingProblems(p.problems) : []) {
+  // A line Mado does not book (another currency, an attempt before the switch-over) asks for no field, nor
+  // does one being read again for another year: its row says so
+  for (const pr of booksHere(p) && !p.rereads ? blockingProblems(p.problems) : []) {
     if (pill === 'unknown' && pr.code && ACCOUNTS_MISSING.has(pr.code)) continue
     out.push({ kind: 'problem', problem: pr, short: shortProblem(pr, v.kind, p.year), field: pr.line != null ? 'split' : problemField(pr.code, v.kind) })
   }

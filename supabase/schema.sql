@@ -622,6 +622,8 @@ create table recurring_schedules (
   -- drifting to the 28th for good.
   anchor_day         smallint not null,
   next_date          date not null,
+  -- Whole periods are billed up to this day. In arrears the last invoice is dated the day after its
+  -- period, so possibly the day after this one (pastEnd in src/lib/utils/recurring.ts).
   end_date           date,
   active             boolean not null default true,
   -- true: the service period is the interval STARTING on the invoice date; false: the interval

@@ -67,7 +67,8 @@ const TEXT = {
   notBack: 'Steht nicht in Bookamat. Der Speicher ist gerade nicht erreichbar — später erneut versuchen',
   onLine: (label: string) => `Das Foto hängt schon an ${label}`,
   notSwitched: 'Zuerst unter Buchungsregeln das Umstellungsdatum setzen',
-  beforeSwitch: (from: string) => `Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
+  // A receipt of January read with last year's date ends here too, before anything asks about the year
+  beforeSwitch: (day: string, from: string) => `Bezahlt am ${deDate(day)}? Wenn nicht, unter „Ändern“ richtigstellen. Belege vor dem ${deDate(from)} bitte von Hand in Bookamat buchen`,
   future: 'Das Datum liegt in der Zukunft',
   noKassa: (name: string | null | undefined, year: number | string) => (name
     ? `Kein Konto „${name}“ in Bookamat ${year} — in den Einstellungen die Kassa wählen` : `Die gewählte Kassa fehlt in Bookamat ${year} — in den Einstellungen neu wählen`),
@@ -112,7 +113,7 @@ function bookable(data: ReceiptData | null, at: string, settings: LineSettings, 
   if (!e || e.at !== at) throw new EntryChanged(e ?? null)
   if (!e.cash || !e.confirmed || !e.amounts_seen || !e.date || entryProblems(e).length) throw refuse('cash_incomplete', ENTRY_TEXT.incomplete)
   if (!settings.expenses_from) throw refuse('not_switched', TEXT.notSwitched)
-  if (e.date < settings.expenses_from) throw refuse('before_switch', TEXT.beforeSwitch(settings.expenses_from))
+  if (e.date < settings.expenses_from) throw refuse('before_switch', TEXT.beforeSwitch(e.date, settings.expenses_from))
   if (e.date > viennaDate(new Date(now))) throw refuse('future', TEXT.future)
   return { ...e, date: e.date }
 }

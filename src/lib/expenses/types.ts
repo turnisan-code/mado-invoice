@@ -254,6 +254,9 @@ export interface DuplicateInfo {
   viaTip?: true
   // Only when true: the booking is on another Zahlungsmittelkonto than the line's; never certain
   elsewhere?: true
+  // Only when true: of 31.12., further back than a debit's own booking lies, or another line is asked
+  // about it as well; never certain, nor a document's booking of this very line
+  onlyAsked?: true
   // Only when true: it may be the booking of a line of this amount the owner skipped; never certain
   skipped?: true
   // Only when true: a receipt the owner booked as paid in cash („Belege“); never certain

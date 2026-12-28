@@ -9,8 +9,9 @@ import { createClient } from '@/lib/supabase/client'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { formatDate, today } from '@/lib/utils/document'
-import { dismissUnbilled, notBilled, planNextPeriod, saveScheduleEdit, type CoveredPeriod } from '@/lib/utils/recurring'
-import { ScheduleFormFields, formDefinition, validateSchedule, type ScheduleFormValues } from '@/components/recurring/MakeRecurringDialog'
+import { dismissUnbilled, notBilled, planNextPeriod, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
+import { ScheduleFormFields } from '@/components/recurring/MakeRecurringDialog'
+import { formDefinition, validateSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { ClickableRow } from '@/components/lists/ListParts'
 import { useT } from '@/lib/i18n/client'
@@ -23,15 +24,6 @@ export interface ScheduleRow extends RecurringSchedule {
   last: { id: string; number: string | null } | null
   // The service periods its invoices already cover (listRecurringSchedules).
   covered: CoveredPeriod[]
-}
-
-type ScheduleStatus = 'active' | 'paused' | 'ended'
-
-// The generator switches a schedule off once its next date passes the end date ("ended");
-// any other inactive schedule was paused by hand.
-function scheduleStatus(s: ScheduleRow): ScheduleStatus {
-  if (s.active) return 'active'
-  return s.end_date && s.next_date > s.end_date ? 'ended' : 'paused'
 }
 
 const actionClass = 'h-11 w-11 sm:h-8 sm:w-8 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors disabled:opacity-40 disabled:pointer-events-none'
@@ -50,7 +42,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
 
   const intervalLabel = (s: ScheduleRow) => t(`recurring.intervals.${s.interval}` as DictKey)
   const modeLabel = (s: ScheduleRow) => t(`recurring.modes.${s.mode}` as DictKey)
-  const statusLabel = (status: ScheduleStatus) => t(`recurring.statuses.${status}` as DictKey)
+  const statusLabel = (status: ScheduleState) => t(`recurring.statuses.${status}` as DictKey)
   const docLabel = (d: { number: string | null }) => d.number ?? t('common.draft')
   const scheduleCount = (count: number) => n(count, t('recurring.countOne', { count }), t('recurring.countOther', { count }))
 
@@ -106,9 +98,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   // re-anchors the day of month, and an ended schedule whose end moved out again resumes.
   async function saveEdit() {
     if (!editing || !form) return
-    const invalid = validateSchedule(form)
+    const invalid = validateSchedule(form, editing)
     if (invalid) { toast.error(t(invalid)); return }
     setSaving(true)
+    const before = stateOf(editing)
     const result = await saveScheduleEdit(supabase, editing, { name: form.name.trim(), mode: form.mode, ...formDefinition(form, editing) }, editing.covered)
     setSaving(false)
     if (!result.ok) {
@@ -116,7 +109,8 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       if (result.changed) { setEditing(null); router.refresh() }
       return
     }
-    toast.success(t('recurring.saved'))
+    const after = scheduleState(result, result.plan)
+    toast.success(t(after === before ? 'recurring.saved' : after === 'ended' ? 'recurring.savedEnded' : 'recurring.savedActive'))
     setEditing(null)
     router.refresh()
   }
@@ -137,10 +131,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   // invoice of the schedule nor one it still creates covers (notBilled).
   const asOf = today()
   const plans = new Map(schedules.map(s => [s.id, planNextPeriod(s, s.covered, asOf)]))
-  // null: the schedule creates no further invoice, as its editor says ("No further invoice") and
-  // list_recurring (next_invoice: null). That is one the generator switched off (its next date is
-  // past the end date) and one whose next free period starts after the end date: the next run
-  // switches it off, e.g. when an invoice's service period was extended over the last period.
+  // From the row itself: the one in the editor may be gone from the list
+  const stateOf = (s: ScheduleRow) => scheduleState(s, planNextPeriod(s, s.covered))
+  // null: the schedule creates no further invoice (ended), as its editor and list_recurring
+  // (next_invoice: null) say.
   const nextDate = (s: ScheduleRow) => {
     const plan = plans.get(s.id)!
     return plan.ended ? null : plan.date
@@ -148,14 +142,14 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   function planNote(s: ScheduleRow) {
     const plan = plans.get(s.id)!
     const open = !plan.ended
-    const unbilled = notBilled(s.unbilled, s.covered, open ? plan.gap : null, open ? { def: s, plan } : null)
+    const unbilled = notBilled(s.unbilled, s.covered, s, plan)
     if (!open && !unbilled.ranges.length) return null
     return (
       <>
         {open && <span className="block">{t('recurring.nextFor', { start: formatDate(plan.period.start, lang), end: formatDate(plan.period.end, lang) })}</span>}
         {unbilled.ranges.length > 0 && (
           <span className="block text-amber-700 dark:text-amber-400">
-            {t('recurring.notCovered', { ranges: unbilled.ranges.map(r => `${formatDate(r.start, lang)} – ${formatDate(r.end, lang)}`).join(', ') })}
+            {t('recurring.notCovered', { ranges: unbilled.ranges.map(r => rangeText(r, d => formatDate(d, lang))).join(', ') })}
             {unbilled.dismissable && (
               <>
                 {' '}
@@ -182,7 +176,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   }
 
   function renderActions(s: ScheduleRow) {
-    const status = scheduleStatus(s)
+    const status = stateOf(s)
     const busy = busyId === s.id
     return (
       <div className="flex items-center gap-0.5">
@@ -217,12 +211,12 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
 
   return (
     <div className="space-y-4">
-      <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-hidden">
+      <div className="relative bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-x-auto">
         {/* Mobile cards */}
         <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
           {schedules.length === 0 && emptyState}
           {schedules.map(s => {
-            const status = scheduleStatus(s)
+            const status = stateOf(s)
             const note = planNote(s)
             const next = nextDate(s)
             return (
@@ -253,19 +247,20 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
           })}
         </div>
 
-        {/* Desktop table */}
+        {/* Desktop table: nine columns, so narrower cells than the other lists; a longer name or a narrow
+            window scrolls it, with the buttons at its end */}
         <table className="hidden sm:table w-full text-sm">
           <thead className="border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800">
             <tr className="text-left">
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.name')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.client')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.interval')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.next')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.until')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.mode')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.status')}</th>
-              <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.lastInvoice')}</th>
-              <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.name')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.client')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.interval')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.next')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.until')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.mode')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.status')}</th>
+              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.lastInvoice')}</th>
+              <th className="px-3 py-3"><span className="sr-only">{t('common.actions')}</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
@@ -273,11 +268,11 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
               <tr><td colSpan={9}>{emptyState}</td></tr>
             )}
             {schedules.map(s => {
-              const status = scheduleStatus(s)
+              const status = stateOf(s)
               const next = nextDate(s)
               const cells = (
                 <>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3">
                     <p className="font-medium">{s.name}</p>
                     {s.source && (
                       <Link href={`/invoices/${s.source.id}`} className={`text-xs text-neutral-500 dark:text-neutral-400 ${linkClass}`}>
@@ -285,18 +280,18 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
                       </Link>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{s.source?.client ?? '—'}</td>
-                  <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{intervalLabel(s)}</td>
-                  <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400">
-                    <span className="whitespace-nowrap">{next ? formatDate(next, lang) : t('recurring.noFurtherInvoice')}</span>
+                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{s.source?.client ?? '—'}</td>
+                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{intervalLabel(s)}</td>
+                  <td className="px-3 py-3 text-neutral-500 dark:text-neutral-400">
+                    {next ? <span className="whitespace-nowrap">{formatDate(next, lang)}</span> : t('recurring.noFurtherInvoice')}
                     <span className="block text-xs">{planNote(s)}</span>
                   </td>
-                  <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{s.end_date ? formatDate(s.end_date, lang) : '—'}</td>
-                  <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{modeLabel(s)}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{s.end_date ? formatDate(s.end_date, lang) : '—'}</td>
+                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{modeLabel(s)}</td>
+                  <td className="px-3 py-3">
                     <StatusBadge status={status} label={statusLabel(status)} />
                   </td>
-                  <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">
+                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">
                     {s.last ? <Link href={`/invoices/${s.last.id}`} className={`font-medium ${linkClass}`}>{docLabel(s.last)}</Link> : <span className="text-neutral-500 dark:text-neutral-500">{t('recurring.noLastInvoice')}</span>}
                   </td>
                   <td data-row-ignore className="px-2 py-2 text-right">{renderActions(s)}</td>
@@ -313,10 +308,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
 
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{scheduleCount(schedules.length)}</p>
 
-      <Dialog open={!!editing && !!form} onClose={() => setEditing(null)} title={t('recurring.editTitle')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <Dialog open={!!editing && !!form} onClose={() => setEditing(null)} title={t('recurring.editTitle')} description={editing && stateOf(editing) !== 'ended' && t(editing.source?.number ? 'recurring.newPrice' : 'recurring.newPriceDraft')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {form && (
           <form onSubmit={e => { e.preventDefault(); void saveEdit() }} className="space-y-4">
-            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} paused={!!editing && scheduleStatus(editing) === 'paused'} />
+            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} paused={!!editing && stateOf(editing) === 'paused'} />
             <div className="flex gap-2 justify-end">
               <Button type="button" variant="outline" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</Button>
@@ -328,7 +323,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       <ConfirmDialog
         open={!!deleting}
         title={t('recurring.deleteTitle')}
-        description={t('recurring.deleteDesc')}
+        description={<>{t('recurring.deleteDesc')}{deleting && stateOf(deleting) !== 'ended' && ` ${t('recurring.deleteReplace')}`}</>}
         confirmLabel={saving ? t('common.deleting') : t('common.delete')}
         destructive
         busy={saving}

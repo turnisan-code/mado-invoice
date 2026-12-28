@@ -30,7 +30,8 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
   // `book-result-{kind}`: what the page scrolls to after a booking; its head `{id}-head` takes the focus
   id: string
   items: LineResult[]
-  // Each line booked as it was then: its date, amount and title (a booked line may leave the list)
+  // Each line booked as it was then: its date at the bank, its Buchungsdatum, amount and title (a booked line may
+  // leave the list)
   labels: Record<string, ResultLabel>
   // A booking's error as the page words it (ExpenseLines resultError)
   worded: (r: ErrorResult) => string
@@ -62,7 +63,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
   const range = bookedRange(items)
 
   // „02.12.“ as the rows write it („02.12.26“ when the lines span two years)
-  const twoYears = new Set(Object.values(labels).map(l => String(l.date).slice(0, 4))).size > 1
+  const twoYears = new Set(Object.values(labels).flatMap(l => [l.date, l.booked].map(d => String(d).slice(0, 4)))).size > 1
   const day = (iso: string) => {
     const [y, m, d] = String(iso).slice(0, 10).split('-')
     return lang === 'de' ? `${d}.${m}.${twoYears ? y.slice(2) : ''}` : `${d}/${m}${twoYears ? `/${y.slice(2)}` : ''}`
@@ -209,7 +210,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
                 <li key={r.id}>
                   <p className="break-words">
                     {/* the amount in one piece („-€ 1.234,56“ never breaks after its minus) */}
-                    {l ? <>{day(l.date)} · {l.title} · <span className="whitespace-nowrap">{money(l.amount)}</span></> : r.title}{' — '}
+                    {l ? <>{day(l.booked)} · {l.title} · <span className="whitespace-nowrap">{money(l.amount)}</span></> : r.title}{' — '}
                     <span className="text-green-700 dark:text-green-400">{t('expenses.resultBooked', { id: r.bookingId })}</span>
                   </p>
                   {[...r.corrections, ...(r.receiptError ? [r.receiptError] : [])].map((note, i) => (

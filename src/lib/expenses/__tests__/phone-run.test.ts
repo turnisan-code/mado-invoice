@@ -229,7 +229,7 @@ describe('the page', () => {
     const at = started.indexOf('setPhotoWaits(new Set(waiting))')
     assert.ok(at > 0 && at < started.indexOf("setPhoneRun('done')"))
     assert.ok(at < started.indexOf('if (!changed) return'))
-    assert.match(page, /const isChecked = [^\n]+ \?\? p\.ticked\)\n/)
+    assert.match(page, /const isChecked = [^\n]+ \?\? \(p\.ticked && !wentBack\[p\.v\.line\.id\]\)\)\n/)
     assert.match(page, /case 'photoWaits': return \([\s\S]{0,160}?<Link href="\/receipts"/)
   })
   test('the fields show what was prepared, and save only the owner’s edits', () => {
@@ -237,7 +237,7 @@ describe('the page', () => {
     for (const key of ['vatin', 'country', 'title', 'date', 'date_invoice', 'description']) assert.match(editor, new RegExp(`shownText\\('${key}', `))
     assert.match(editor, /const shownText = \(key: string, value: string\) => own\[key\] \?\? ov\[key\] \?\? value\n/)
     assert.doesNotMatch(page, /setReview\([^\n]*p\.review/)
-    assert.match(editor, /rateSelect\(d\.taxPercent, [^\n]+ locked \|\| phoneLines, /)
+    assert.match(editor, /rateSelect\(d\.taxPercent, [^\n]+ accountsLocked \|\| phoneLines, /)
     assert.match(page, /setReview\([^\n]+\{ \.\.\.p\.typed, rule_id/)
   })
   test('„Als Buchungsregel speichern“ goes by what the line books: a meal split on the phone makes no rule, nor does a rate still open', () => {

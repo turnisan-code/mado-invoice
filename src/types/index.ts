@@ -695,6 +695,7 @@ export interface RecurringSchedule {
   interval: RecurringInterval
   anchor_day: number
   next_date: string
+  // Whole periods are billed up to this day (pastEnd in src/lib/utils/recurring.ts)
   end_date: string | null
   active: boolean
   in_advance: boolean

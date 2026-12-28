@@ -14,7 +14,14 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { memory } from './cash-db'
 
 export const OWN = 'AT611904300234573201'
+// The tests' day. The routes read the clock themselves (a receipt of last year is asked about): it starts
+// here in every test that uses this world, and runs on
 export const TODAY = Date.parse('2026-12-26T12:00:00Z')
+const Clock = Date, ahead = TODAY - Date.now()
+globalThis.Date = class extends Clock {
+  constructor(...at: unknown[]) { super(...((at.length ? at : [Clock.now() + ahead]) as [number])) }
+  static now() { return Clock.now() + ahead }
+} as DateConstructor
 export const SETTINGS = {
   id: '00000000-0000-4000-8000-000000000001', ui_language: 'de', bookamat_username: 'synthetic', bookamat_api_key: 'not-a-key', bookamat_country: 'at',
   bookamat_bank_account_id: 41, bookamat_cash_account_id: 44, bookamat_accounts_year: 2026, bookamat_auto_sync: false,

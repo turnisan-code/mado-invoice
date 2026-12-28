@@ -4,7 +4,8 @@
 // that can be booked), then one toggle for the whole row — its title with ✦ (Claude's suggestion)
 // and 📎 (a Beleg), the chip, the date and the amount; under the title, in „Braucht dich“, the short
 // hint (amber, a red part when something blocks), replaced while Gmail, Claude or a Beleg read works
-// on the line. Layout only: what the row says is ExpenseLines' (lib/expenses/line-place.ts).
+// on the line; elsewhere, grey, its Buchungsdatum where that lies in another month. Layout only: what
+// the row says is ExpenseLines' (lib/expenses/line-place.ts).
 // A phone puts the amount right with the date under it, and in „Braucht dich“ the chip at the start of
 // the hint line; „Erledigt“ rows show an icon there instead of the chip.
 import { Check, ChevronDown, ChevronRight, Loader2, Minus, Paperclip, Sparkles } from 'lucide-react'
@@ -13,12 +14,13 @@ import { n } from '@/lib/i18n'
 import type { Group } from '@/lib/expenses/line-place'
 
 export type RowChip = { text: string; title?: string; cls: string }
-export type RowHint = { text: string; tone: 'warn' | 'error' }
+export type RowHint = { text: string; tone: 'warn' | 'error' | 'info' }
 
 const CHIP_CLS = 'inline-block max-w-48 truncate align-middle text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap'
 const HINT_CLS: Record<RowHint['tone'], string> = {
   warn: 'text-amber-700 dark:text-amber-400',
   error: 'text-red-600 dark:text-red-400',
+  info: 'text-neutral-500 dark:text-neutral-400',
 }
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
 const DONE_ICON_CLS = { booked: 'text-green-600 dark:text-green-400', found: 'text-neutral-500 dark:text-neutral-400', other: 'text-neutral-500 dark:text-neutral-400' }

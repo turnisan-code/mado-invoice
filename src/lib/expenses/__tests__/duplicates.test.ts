@@ -305,6 +305,40 @@ describe('the day of payment: card date and Valutadatum (PR 4b)', () => {
   })
 })
 
+describe('a debit paid 1.–15. January, and a booking on 31.12. (the 15-day rule)', () => {
+  const paid = (date: string, o: Partial<PaymentRow> = {}): PaymentRow => ({ date, amount: -12.5, income: false, direction: 'back', title: 'Wolke Muster – Januar 2027', bank: 'Geschäftskonto', ...o })
+  const on = (date: string, o: Partial<BookingLite> = {}): BookingLite => ({ id: 1, title: 'Wolke, von Hand', date, total: 12.5, income: false, zeroTax: 0, bank: 'Geschäftskonto', ...o })
+  const found = (row: PaymentRow, b: BookingLite) => { const m = assignDuplicates([row], [b])[0]; return m && m.certain }
+  test('asked about, however late the bank posts it; never certain, also by the same title', () => {
+    for (const row of [paid('2027-01-07'), paid('2027-01-15'), paid('2027-01-18', { payDate: '2027-01-15' })]) {
+      assert.equal(found(row, on('2026-12-31')), false, row.date)
+      assert.equal(found(row, on('2026-12-31', { title: row.title! })), false, row.date)
+    }
+  })
+  test('that day only, for that amount, on the same account, and for a debit of those days only', () => {
+    for (const b of [on('2026-12-30'), on('2027-01-01'), on('2026-12-31', { total: 12.8 }), on('2026-12-31', { income: true }), on('2026-12-31', { bank: 'Barzahlung' })]) {
+      assert.equal(found(paid('2027-01-12'), b), null, `${b.date} ${b.total} ${b.bank}`)
+    }
+    assert.equal(found(paid('2027-01-16'), on('2026-12-31')), null)
+    assert.equal(found(paid('2027-01-18', { payDate: '2027-01-16' }), on('2026-12-31')), null)
+    assert.equal(found(paid('2027-02-03'), on('2026-12-31')), null)
+    // Within the five days of every debit another account is asked about, as before
+    assert.equal(found(paid('2027-01-04'), on('2026-12-31', { bank: 'Barzahlung' })), false)
+    // A credit and a receipt look at their own days
+    assert.equal(found(paid('2027-01-12', { income: true, amount: 12.5 }), on('2026-12-31', { income: true })), null)
+    assert.equal(found(paid('2027-01-02', { direction: 'forward', amount: 12.5 }), on('2026-12-31')), null)
+  })
+  test('one booking stands for one debit; its own day comes first', () => {
+    const [a, b] = assignDuplicates([paid('2027-01-07'), paid('2027-01-08')], [on('2026-12-31'), on('2027-01-08', { id: 2, title: 'Wolke Muster – Januar 2027' })])
+    assert.deepEqual([[a?.id, a?.certain], [b?.id, b?.certain]], [[1, false], [2, true]])
+  })
+  test('Bookamat is read from that day on', () => {
+    const from = (date: string, o: Partial<PaymentRow> = {}) => windowFor([{ date, income: false, direction: 'back', ...o }])!.from
+    assert.deepEqual([from('2027-01-14'), from('2027-01-18', { payDate: '2027-01-15' }), from('2027-01-03'), from('2027-01-16'), from('2027-01-14', { income: true }), from('2027-01-14', { direction: 'forward' })],
+      ['2026-12-31', '2026-12-31', '2026-12-29', '2027-01-11', '2027-01-14', '2027-01-14'])
+  })
+})
+
 describe('bankRows — the one row builder (CD-F3)', () => {
   // Synthetic rows (spec P4 S2 and S11): zero IBANs, made-up merchants and amounts
   const s2 = 'Bezahlung Karte                              MC/900002087|E-COMM        21,11 276 K002 29.12. 21:10|SHOP EXAMPLE\\BERLIN\\10115|SPESEN: 0,00'

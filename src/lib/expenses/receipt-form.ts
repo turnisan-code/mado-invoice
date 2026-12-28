@@ -11,7 +11,7 @@ import { isPrivateAccountName } from './ai-answer'
 import { cents } from './money'
 import { entryOf, entryProblems, isMealAccount, linkTipPaid, MEAL_ACCOUNT, receiptFigures, receiptTitle, TITLE_MAX, type AccountChip, type InboxPhoto } from './receipt-data'
 import { defaultDeductTaxPercent, isBewirtungAccount } from './row-defaults'
-import { MONTHS } from './rule-match'
+import { titleForMonth } from './rule-match'
 import { AT_VAT_RATES, isForeignCurrency, vatOrigin } from './vat-origin'
 
 export type EntryBody = Omit<ReceiptEntry, 'at'>
@@ -267,9 +267,8 @@ export function pickRate(s: FormState, percent: number): FormState {
 function ruleTitle(s: Pick<FormState, 'chip' | 'values' | 'chipDates'>): string {
   const { chip, values } = s
   if (chip?.from !== 'rule' || !chip.title || isMealAccount(chip.account)) return ''
-  const names = (d: string) => [`${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`, `${d.slice(5, 7)}/${d.slice(0, 4)}`]
   const title = !values.date || s.chipDates.some(d => d.slice(0, 7) === values.date?.slice(0, 7)) ? chip.title
-    : s.chipDates.reduce((t, d) => names(d).reduce((u, name, i) => u.replace(name, names(values.date!)[i]), t), chip.title)
+    : s.chipDates.reduce((t, d) => titleForMonth(t, d, values.date!), chip.title)
   return title.slice(0, TITLE_MAX).trim()
 }
 
@@ -395,6 +394,8 @@ export function offeredChips(s: FormState, item: InboxPhoto | null): { chip: Acc
 // ─── „Anderes …“ ────────────────────────────────────────────────────────────────
 
 export type AccountChoice = Omit<AccountChip, 'from' | 'title'>
+/** A year's; 'year_missing': the owner has to create the year in Bookamat first; null: not readable right now. */
+export type AccountsRead = AccountChoice[] | 'year_missing' | null
 
 /**
  * The year's Steuerkonten to search in, with the BA values each is booked with: Bookamat's fixed ones,

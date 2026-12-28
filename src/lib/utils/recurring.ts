@@ -28,7 +28,7 @@ export function dayOfMonth(date: string): number {
   return parse(date)[2]
 }
 
-function shiftDays(date: string, days: number): string {
+export function shiftDays(date: string, days: number): string {
   const [y, m, d] = parse(date)
   const r = new Date(y, m - 1, d + days)
   return fmt(r.getFullYear(), r.getMonth() + 1, r.getDate())
@@ -49,16 +49,46 @@ export function advanceDate(date: string, interval: RecurringInterval, anchorDay
   return shiftMonths(date, MONTHS_PER_INTERVAL[interval], anchorDay)
 }
 
-export type ScheduleDates = Pick<RecurringSchedule, 'next_date' | 'interval' | 'anchor_day' | 'end_date'>
+// Whether the schedule creates no invoice dated `date` any more because of its end date. It bills
+// whole periods up to that day. In arrears those that are over by then: an invoice is dated the day
+// after its period, so the one of 1 January, for December, still comes with the end date 31 December.
+// In advance those that have started by then, in full: an invoice is dated the first day of its
+// period. Whether an invoice still comes is decided only here (recurring.test.ts looks through the
+// code for other comparisons).
+export function pastEnd(schedule: Pick<RecurringSchedule, 'end_date' | 'in_advance'>, date: string): boolean {
+  return !!schedule.end_date && (schedule.in_advance ? date : shiftDays(date, -1)) > schedule.end_date
+}
 
-// Whether `date` is the date of a period the schedule has still to generate (from next_date up to
-// end_date). The unique index documents_recurring_period_key allows one invoice per schedule and
-// date, so no other invoice of the schedule may be moved onto such a day.
-export function isUpcomingPeriodDate(schedule: ScheduleDates, date: string): boolean {
-  if (schedule.end_date && date > schedule.end_date) return false
+export type ScheduleState = 'active' | 'paused' | 'ended'
+
+// As the schedule list, the invoice page and Claude's tools name it. Ended: its plan (planNextPeriod)
+// names no further invoice, whether or not a run has switched it off yet; e.g. also when an invoice's
+// service period was extended over the last period. Any other inactive one is paused: by hand, or by
+// a run because its template was cancelled.
+export function scheduleState(schedule: Pick<RecurringSchedule, 'active'>, plan: Pick<PeriodPlan, 'ended'>): ScheduleState {
+  return plan.ended ? 'ended' : schedule.active ? 'active' : 'paused'
+}
+
+// Whether `date` is the date of a period the schedule has still to generate (from next_date up to its
+// last one, pastEnd). The unique index documents_recurring_period_key allows one invoice per schedule
+// and date, so no other invoice of the schedule may be moved onto such a day.
+export function isUpcomingPeriodDate(schedule: PeriodDefinition, date: string): boolean {
+  if (pastEnd(schedule, date)) return false
   let next = schedule.next_date
   while (next < date) next = advanceDate(next, schedule.interval, schedule.anchor_day)
   return next === date
+}
+
+// The same, for a schedule still to be read (before a draft of it is issued with today's date): the
+// daily run would find the day taken. When the schedule can't be read the answer is yes: the draft
+// keeps its date.
+export async function todayIsPeriodDate(supabase: SupabaseClient, scheduleId: string, today: string): Promise<boolean> {
+  const { data, error } = await supabase.from('recurring_schedules').select('next_date, interval, anchor_day, end_date, in_advance').eq('id', scheduleId).maybeSingle()
+  if (error) {
+    console.error(`[recurring] schedule ${scheduleId} not read:`, error.message)
+    return true
+  }
+  return !!data && isUpcomingPeriodDate(data, today)
 }
 
 // In arrears: the interval that ends the day before `date`. In advance: the interval that
@@ -97,7 +127,7 @@ export function periodOn(def: Omit<PeriodDefinition, 'next_date' | 'end_date'>, 
   return servicePeriod(date, def.interval, def.in_advance, def.anchor_day)
 }
 
-function overlapping(covered: readonly CoveredPeriod[], period: CoveredPeriod): CoveredPeriod[] {
+export function overlapping(covered: readonly CoveredPeriod[], period: CoveredPeriod): CoveredPeriod[] {
   return covered.filter(c => c.start <= period.end && c.end >= period.start)
 }
 
@@ -112,6 +142,11 @@ export function uncoveredIn(period: CoveredPeriod, covered: readonly CoveredPeri
   }
   if (from <= period.end) out.push({ start: from, end: period.end })
   return out
+}
+
+// Days as the pages and messages name them: a range, or the one day
+export function rangeText(r: CoveredPeriod, day: (date: string) => string): string {
+  return r.start === r.end ? day(r.start) : `${day(r.start)} – ${day(r.end)}`
 }
 
 // Ranges in date order, adjacent and overlapping ones joined.
@@ -130,8 +165,8 @@ const COVERED_PAGE = 1000
 const COVERED_IDS = 100
 
 // The service periods the invoices of these schedules cover, by schedule (every invoice generated
-// for a schedule counts, drafts and cancelled ones included). The generator, the schedule list,
-// the template banner and Claude's list_recurring all read them here.
+// for a schedule counts, drafts and cancelled ones included). Everything that creates or names a
+// schedule's next invoice reads them here.
 export async function coveredPeriods(supabase: SupabaseClient, scheduleIds: readonly string[]): Promise<Map<string, CoveredPeriod[]>> {
   const out = new Map<string, CoveredPeriod[]>(scheduleIds.map(id => [id, []]))
   for (let i = 0; i < scheduleIds.length; i += COVERED_IDS) {
@@ -159,10 +194,19 @@ export interface PeriodPlan {
   // The days between the last covered period before `period` and `period` that no invoice of the
   // schedule covers; null when `period` follows on directly or nothing came before it.
   gap: CoveredPeriod | null
-  // `date` is after the end date: the schedule creates no further invoice.
+  // `date` is past the end date (pastEnd): the schedule creates no further invoice.
   ended: boolean
-  // With `asOf`: how many invoices are already due (from `date` up to asOf and the end date), which
-  // the next run creates at once.
+  // With an end date: the last invoice the schedule creates; null once it is ended (and when the end
+  // date is further off than the walk goes).
+  last: { date: string; period: CoveredPeriod } | null
+  // In arrears with an end date inside a period, the days of that period up to the end date: no
+  // invoice bills them, as a period is billed only once it is over.
+  rest: CoveredPeriod[]
+  // The days after the end date that an invoice bills all the same: in advance a period is billed in
+  // full, and the end date may be set before days billed already.
+  beyond: CoveredPeriod[]
+  // With `asOf`: how many invoices are already due (from `date` up to asOf, none past the end date),
+  // which the next run creates at once.
   due: number
   // Further on (a next date moved back before invoices the schedule already created): the span of
   // the later periods skipped because invoices cover part of them, and the days they leave
@@ -186,15 +230,31 @@ export function planNextPeriod(def: PeriodDefinition, covered: readonly CoveredP
   for (const c of covered) if (c.end < period.start && (!before || c.end > before)) before = c.end
   const gapStart = before ? shiftDays(before, 1) : null
   const gap = gapStart && gapStart < period.start ? { start: gapStart, end: shiftDays(period.start, -1) } : null
-  const ended = !!def.end_date && date > def.end_date
+  const ended = pastEnd(def, date)
   let due = 0
-  for (let d = date, i = 0; asOf && d <= asOf && (!def.end_date || d <= def.end_date) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
+  for (let d = date, i = 0; asOf && d <= asOf && !pastEnd(def, d) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
     if (!overlapping(covered, periodOn(def, d)).length) due++
+  }
+  let last: PeriodPlan['last'] = null
+  let rest: CoveredPeriod[] = []
+  let beyond: CoveredPeriod[] = []
+  if (def.end_date) {
+    let d = def.next_date
+    let i = 0
+    for (; !pastEnd(def, d) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
+      const p = periodOn(def, d)
+      if (!overlapping(covered, p).length) last = { date: d, period: p }
+    }
+    // `d` is now the first date past the end date
+    if (i === MAX_PLAN_STEPS) last = null
+    else rest = uncoveredIn({ start: periodOn(def, d).start, end: def.end_date }, covered)
+    const after = shiftDays(def.end_date, 1)
+    beyond = joinRanges([...covered, ...(last ? [last.period] : [])].filter(p => p.end >= after).map(p => ({ start: p.start > after ? p.start : after, end: p.end })))
   }
   let lastEnd: string | null = null
   for (const c of covered) if (!lastEnd || c.end > lastEnd) lastEnd = c.end
   const partly: CoveredPeriod[] = []
-  for (let d = advanceDate(date, def.interval, def.anchor_day), i = 0; lastEnd && (!def.end_date || d <= def.end_date) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
+  for (let d = advanceDate(date, def.interval, def.anchor_day), i = 0; lastEnd && !pastEnd(def, d) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
     const p = periodOn(def, d)
     if (p.start > lastEnd) break
     if (overlapping(covered, p).length && !covered.some(c => c.start === p.start && c.end === p.end)) partly.push(p)
@@ -202,7 +262,7 @@ export function planNextPeriod(def: PeriodDefinition, covered: readonly CoveredP
   const later = partly.length
     ? { start: partly[0].start, end: partly[partly.length - 1].end, uncovered: joinRanges(partly.flatMap(p => uncoveredIn(p, covered))) }
     : null
-  return { date, period, skipped, gap, ended, due, later }
+  return { date, period, skipped, gap, ended, last, rest, beyond, due, later }
 }
 
 // The next date and anchor day that make the schedule's next period start on `start` (the editor's
@@ -227,42 +287,65 @@ export function anchorDayFor(stored: Pick<PeriodDefinition, 'next_date' | 'ancho
 // period (in the invoice editor or by Claude's update_document) or a schedule changed outside the
 // editor. The plan's gap names those days only until the schedule's next invoice is created; the
 // record keeps them on the schedule list and in Claude's list_recurring until an invoice of the
-// schedule covers them or the owner dismisses them there (dismissUnbilled). A gap the editor showed
-// before a save is not recorded: the owner saw it and saved.
+// schedule covers them or the owner dismisses them there (dismissUnbilled). The run that ends the
+// schedule records the days of an unfinished period up to the end date the same way (the plan's rest).
+// What a save itself leaves unbilled (a gap, or such days when it ends the schedule) is not recorded:
+// the editor showed it.
 export type NotBilled = { ranges: CoveredPeriod[]; dismissable: boolean }
 
 // What the schedule list and list_recurring show as not billed: the recorded days that no invoice of
-// the schedule covers, nor one it still creates (`ahead`: the schedule and its plan, while it is not
-// ended; e.g. after "Bill from" its next invoice bills the recorded days), and `gap` (the plan's gap
-// just before the next invoice; null once the schedule ended), joined. `dismissable`: recorded days
-// lie outside the gap (the gap itself is billed with "Bill from" in the editor).
+// the schedule covers, nor one it still creates (e.g. after "Bill from" its next invoice bills the
+// recorded days), and the plan's gap just before the next invoice, joined. Once the schedule ended,
+// there is no such gap, and the recorded days follow the end date as it is now, which the owner may have
+// moved since: none after it, and of the period it cuts off all up to it (the plan's `rest`).
+// `dismissable`: recorded days lie outside the gap (the gap itself is billed with "Bill from" in the
+// editor).
 export function notBilled(
   recorded: readonly CoveredPeriod[] | null | undefined,
   covered: readonly CoveredPeriod[],
-  gap: CoveredPeriod | null,
-  ahead: { def: PeriodDefinition; plan: PeriodPlan } | null = null,
+  def: PeriodDefinition,
+  plan: PeriodPlan,
 ): NotBilled {
-  const days = Array.isArray(recorded) ? recorded : []
-  const billed = ahead ? [...covered, ...periodsAhead(ahead.def, covered, ahead.plan, days)] : covered
+  let days: readonly CoveredPeriod[] = Array.isArray(recorded) ? recorded : []
+  const gap = plan.ended ? null : plan.gap
+  const end = plan.ended ? def.end_date : null
+  if (end) {
+    if (plan.rest.length && days.some(r => r.end >= plan.rest[0].start)) days = [...days, ...plan.rest]
+    // One that starts after it is empty (uncoveredIn)
+    days = days.map(r => (r.end > end ? { start: r.start, end } : r))
+  }
+  const billed = [...covered, ...periodsAhead(def, covered, plan, days.reduce((until, r) => (r.end > until ? r.end : until), ''))]
   const open = joinRanges(days.flatMap(r => uncoveredIn(r, billed)))
   const outside = gap ? open.flatMap(r => uncoveredIn(r, [gap])) : open
   return { ranges: joinRanges(gap ? [...open, gap] : open), dismissable: outside.length > 0 }
 }
 
-// The periods the schedule still creates from its plan on, as far as the last of `recorded`: the
-// plan's next invoice and every later one that no invoice of the schedule covers in part (the
-// generator skips those), none dated after the end date.
-function periodsAhead(def: PeriodDefinition, covered: readonly CoveredPeriod[], plan: PeriodPlan, recorded: readonly CoveredPeriod[]): CoveredPeriod[] {
-  let until: string | null = null
-  for (const r of recorded) if (!until || r.end > until) until = r.end
+// The periods the schedule still creates from its plan on, as far as `until`: the plan's next invoice
+// and every later one that no invoice of the schedule covers in part (the generator skips those), none
+// past the end date.
+function periodsAhead(def: PeriodDefinition, covered: readonly CoveredPeriod[], plan: PeriodPlan, until: string): CoveredPeriod[] {
   const out: CoveredPeriod[] = []
-  if (!until || plan.ended) return out
-  for (let d = plan.date, i = 0; (!def.end_date || d <= def.end_date) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
+  if (plan.ended) return out
+  for (let d = plan.date, i = 0; !pastEnd(def, d) && i < MAX_PLAN_STEPS; d = advanceDate(d, def.interval, def.anchor_day), i++) {
     const p = periodOn(def, d)
     if (p.start > until) break
     if (!overlapping(covered, p).length) out.push(p)
   }
   return out
+}
+
+// The service period an issued invoice bills itself, made the template of a schedule: the schedule
+// starts after it. A draft bills nothing, and a single service day says nothing about its month.
+export function ownPeriod(doc: { number: string | null; service_date: string | null; service_date_end: string | null }): CoveredPeriod[] {
+  const { number, service_date: start, service_date_end: end } = doc
+  return number && start && end && end > start ? [{ start, end }] : []
+}
+
+// The periods a schedule has billed and, while it is active, those it still bills, as far as `until`:
+// what a new schedule of the same client would bill a second time (besideOthers in schedule-form.ts).
+export function periodsBilled(schedule: PeriodDefinition & Pick<RecurringSchedule, 'active'>, covered: readonly CoveredPeriod[], until: string): CoveredPeriod[] {
+  if (!schedule.active) return [...covered]
+  return [...covered, ...periodsAhead(schedule, covered, planNextPeriod(schedule, covered), until)]
 }
 
 // The list's "Dismiss": forgets the recorded days. Only while the next date is still the one the list
@@ -279,9 +362,10 @@ export async function dismissUnbilled(
   return { ok: true }
 }
 
-// The days to record after a run skipped periods leaving `uncovered` unbilled: those recorded so far
-// (read afresh, so a dismissal made while the run went on is kept) that `covered` does not cover yet,
-// and the new ones. null when the schedule has no record (20261107_recurring.sql not applied).
+// The days to record after a run skipped periods, or ended the schedule, leaving `uncovered` unbilled:
+// those recorded so far (read afresh, so a dismissal made while the run went on is kept) that
+// `covered` does not cover yet, and the new ones. null when the schedule has no record
+// (20261107_recurring.sql not applied).
 async function unbilledAfterSkip(supabase: SupabaseClient, schedule: RecurringSchedule, covered: readonly CoveredPeriod[], uncovered: readonly CoveredPeriod[]): Promise<CoveredPeriod[] | null> {
   if (!('unbilled' in schedule)) return null
   const { data, error } = await supabase.from('recurring_schedules').select('unbilled').eq('id', schedule.id).maybeSingle()
@@ -291,12 +375,21 @@ async function unbilledAfterSkip(supabase: SupabaseClient, schedule: RecurringSc
   return joinRanges([...kept, ...uncovered])
 }
 
+// Changes a schedule only while its periods are still the ones `read`: no row when a run or the owner
+// changed its next date, end date, interval, anchor day or billing in advance meanwhile.
+function updateAsRead(supabase: SupabaseClient, read: PeriodDefinition & Pick<RecurringSchedule, 'id'>, values: Partial<RecurringSchedule>) {
+  const query = supabase.from('recurring_schedules').update(values)
+    .eq('id', read.id).eq('next_date', read.next_date).eq('interval', read.interval)
+    .eq('anchor_day', read.anchor_day).eq('in_advance', read.in_advance)
+  return read.end_date ? query.eq('end_date', read.end_date) : query.is('end_date', null)
+}
+
 export type StoredSchedule = PeriodDefinition & Pick<RecurringSchedule, 'id' | 'active'>
 export type ScheduleEdit = PeriodDefinition & Pick<RecurringSchedule, 'name' | 'mode'>
 
 // Saves the schedule editor's form. The next date saved is the plan's, past the periods the
 // schedule's invoices already cover, so the list shows the date of the invoice that really comes
-// next. A schedule whose next period starts after its end date is saved as ended; an ended one
+// next. A schedule whose next invoice is past its end date is saved as ended; an ended one
 // whose end moved out resumes. The update lands only while the schedule is as the editor read it
 // (its dates, interval and active flag): { changed: true } when a run or another tab changed it
 // meanwhile, so a stale form never moves the schedule back onto a period generated since.
@@ -306,10 +399,11 @@ export async function saveScheduleEdit(
   edit: ScheduleEdit,
   covered: readonly CoveredPeriod[],
   asOf?: string,
-): Promise<{ ok: true; plan: PeriodPlan } | { ok: false; changed: true } | { ok: false; changed?: false; error: PostgrestError }> {
+): Promise<{ ok: true; plan: PeriodPlan; active: boolean } | { ok: false; changed: true } | { ok: false; changed?: false; error: PostgrestError }> {
   const plan = planNextPeriod(edit, covered, asOf)
-  const wasEnded = !stored.active && !!stored.end_date && stored.next_date > stored.end_date
-  let query = supabase.from('recurring_schedules').update({
+  const wasEnded = planNextPeriod(stored, covered).ended
+  const active = !plan.ended && (wasEnded || stored.active)
+  const { data, error } = await updateAsRead(supabase, stored, {
     name: edit.name,
     mode: edit.mode,
     interval: edit.interval,
@@ -317,14 +411,11 @@ export async function saveScheduleEdit(
     end_date: edit.end_date,
     next_date: plan.date,
     anchor_day: edit.anchor_day,
-    active: plan.ended ? false : wasEnded ? true : stored.active,
-  }).eq('id', stored.id).eq('next_date', stored.next_date).eq('interval', stored.interval)
-    .eq('anchor_day', stored.anchor_day).eq('in_advance', stored.in_advance).eq('active', stored.active)
-  query = stored.end_date ? query.eq('end_date', stored.end_date) : query.is('end_date', null)
-  const { data, error } = await query.select('id')
+    active,
+  }).eq('active', stored.active).select('id')
   if (error) return { ok: false, error }
   if (!data?.length) return { ok: false, changed: true }
-  return { ok: true, plan }
+  return { ok: true, plan, active }
 }
 
 export interface GenerateResult {
@@ -502,13 +593,13 @@ function issueMessages({ t, describeError, describeDriveError, formatDate }: Wor
     clientChanged: (date: string) => t
       ? t('views.recurring.clientChanged', { date: day(date) })
       : `${date}: created as draft, not issued: the client was changed from a Claude connection; check it and save it in Mado, then issue the draft`,
-    overlaps: (date: string, period: CoveredPeriod, uncovered: CoveredPeriod[]) => {
-      const range = (p: CoveredPeriod) => `${day(p.start)} – ${day(p.end)}`
+    overlaps: (date: string, period: CoveredPeriod, uncovered: CoveredPeriod[], ended: boolean) => {
       if (!t) return `${date}: not created, ${period.start} to ${period.end} overlaps an invoice this schedule already created${uncovered.length ? `; not billed: ${uncovered.map(p => `${p.start} to ${p.end}`).join(', ')}` : ''}`
       const vars = { date: day(date), start: day(period.start), end: day(period.end) }
-      return uncovered.length
-        ? t('views.recurring.overlapSkippedGap', { ...vars, gap: uncovered.map(range).join(', ') })
+      const skipped = uncovered.length
+        ? t('views.recurring.overlapSkippedGap', { ...vars, gap: uncovered.map(p => rangeText(p, day)).join(', ') })
         : t('views.recurring.overlapSkipped', vars)
+      return ended ? skipped : `${skipped} ${t('views.recurring.goesOn')}`
     },
     clientChangedIssued: (date: string) => t
       ? t('views.recurring.clientChangedIssued', { date: day(date) })
@@ -577,8 +668,8 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
   let periods = 0
   for (let i = 0; i < 2 * MAX_PERIODS_PER_RUN && periods < MAX_PERIODS_PER_RUN; i++) {
     if (!forced && next > asOf) break
-    if (schedule.end_date && next > schedule.end_date) {
-      const { error: endErr } = await supabase.from('recurring_schedules').update({ active: false }).eq('id', schedule.id)
+    if (pastEnd(schedule, next)) {
+      const { error: endErr } = await updateAsRead(supabase, { ...schedule, next_date: next }, { active: false })
       if (endErr) throw new Error(endErr.message)
       break
     }
@@ -598,19 +689,19 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
       const covered = (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? []
       if ('overlaps' in outcome) covered.push(...outcome.overlaps)
       const plan = planNextPeriod({ ...schedule, next_date: next, end_date: null }, covered)
-      const skipped = plan.skipped.filter((p, k) => k === 0 || !schedule.end_date || p.date <= schedule.end_date)
+      if (plan.date > next) advanced = plan.date
+      const skipped = plan.skipped.filter((p, k) => k === 0 || !pastEnd(schedule, p.date))
       const partly = skipped.some(p => !covered.some(c => c.start === p.start && c.end === p.end))
       if (partly || ('overlaps' in outcome && !skipped.length)) {
         const own = periodOn(schedule, next)
         const span = { start: skipped[0]?.start ?? own.start, end: skipped[skipped.length - 1]?.end ?? own.end }
         const uncovered = joinRanges(skipped.flatMap(p => uncoveredIn(p, covered)))
-        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: messages.overlaps(next, span, uncovered), covered: overlapping(covered, span), uncovered })
+        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: messages.overlaps(next, span, uncovered, pastEnd(schedule, advanced)), covered: overlapping(covered, span), uncovered })
         // Kept on the schedule until an invoice covers them or the owner dismisses them (notBilled).
         if (uncovered.length) unbilled = await unbilledAfterSkip(supabase, schedule, covered, uncovered)
       } else {
         for (const p of skipped.length ? skipped : [{ date: next }]) result.skipped.push({ scheduleId: schedule.id, date: p.date, skipped: 'already_generated' })
       }
-      if (plan.date > next) advanced = plan.date
     } else {
       periods++
       forced = false
@@ -672,9 +763,15 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
     // when the schedule ended, so a Pause clicked mid-run is not undone, and unbilled only when
     // this iteration left days unbilled, always together with the move (dismissUnbilled relies
     // on that). And only while the schedule's periods are still the ones this run read: when the
-    // owner edited its next date, interval or billing in advance meanwhile, or an overlapping run
-    // moved it on, it stays as it is now and this run stops (the next run goes on from there).
-    const ended = !!schedule.end_date && advanced > schedule.end_date
+    // owner edited its next date, end date, interval or billing in advance meanwhile, or an
+    // overlapping run moved it on, it stays as it is now and this run stops (the next run goes on
+    // from there).
+    const ended = pastEnd(schedule, advanced)
+    if (ended) {
+      const covered = (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? []
+      const { rest } = planNextPeriod({ ...schedule, next_date: next }, covered)
+      if (rest.length) unbilled = await unbilledAfterSkip(supabase, schedule, covered, [...(unbilled ?? []), ...rest])
+    }
     const patch: Partial<RecurringSchedule> = { next_date: advanced }
     if (documentId) {
       patch.last_document_id = documentId
@@ -682,10 +779,7 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
     }
     if (ended) patch.active = false
     if (unbilled) patch.unbilled = unbilled
-    const { data: moved, error: updErr } = await supabase.from('recurring_schedules').update(patch)
-      .eq('id', schedule.id).eq('next_date', next).eq('interval', schedule.interval)
-      .eq('anchor_day', schedule.anchor_day).eq('in_advance', schedule.in_advance)
-      .select('id')
+    const { data: moved, error: updErr } = await updateAsRead(supabase, { ...schedule, next_date: next }, patch).select('id')
     if (updErr) throw new Error(updErr.message)
     if (!moved?.length) break
 

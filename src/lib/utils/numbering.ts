@@ -32,6 +32,10 @@ export function nextCounter(counter: number, counterYear: number | null, resetYe
   return resetYearly && hasYearToken(fmt) && counterYear !== null && year > counterYear ? 1 : counter
 }
 
+// Whether the yearly restart has begun a later year: a document dated in `year` gets no number then (MI002).
+export const closedYear = (counterYear: number | null, resetYearly: boolean, fmt: string, year: number): boolean =>
+  resetYearly && hasYearToken(fmt) && counterYear !== null && year < counterYear
+
 // ─── What a new next number means against the numbers already issued ─────────
 // Settings → Numbering, while the owner edits a "next number". Read with the format and prefix
 // being saved: numbers of an earlier format or prefix are another series (they cannot collide).

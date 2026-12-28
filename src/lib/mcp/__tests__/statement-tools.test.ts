@@ -152,6 +152,8 @@ type World = {
   window?: unknown[]
   // Bookamat at its limit for the year's lists
   limited?: boolean
+  // The owner has yet to create the year in Bookamat
+  noYear?: boolean
   // Batches waiting for the owner, as mcp_actions stores their args
   pending?: unknown[]
 }
@@ -197,6 +199,7 @@ function setup(world: World) {
     const path = String(input).replace(/^https:\/\/www\.bookamat\.com\/api\/v1\/at\/\d{4}\//, '')
     sent.push(`${method} ${path.split('?')[0]}`)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    if (world.noYear) return json({ detail: 'Nicht gefunden.' }, 404)
     if (method === 'GET' && path.startsWith('preferences/') && world.limited) {
       return new Response('{"detail": "Request was throttled."}', { status: 429, headers: { 'Retry-After': '600' } })
     }
@@ -427,6 +430,12 @@ describe('9d: list_statement_lines pages in (booked_on, id) order, within a bank
     assert.ok(data.lines.every(l => l.purpose.length <= 300 && (l.source.kind !== 'ai' || l.source.reasoning.length <= 500)))
   })
 
+  test('a year the owner has yet to create in Bookamat: named, with what to do', async () => {
+    const { data } = await list({ lines: [RENT], noYear: true })
+    assert.deepEqual([data.accounts_errors, data.preparable], [{ 2026: 'year_missing' }, 0])
+    assert.match(data.lines[0].not_preparable!.reason, /Jahr 2026 fehlt in Bookamat — dort anlegen/)
+  })
+
   test('the analysis gets the call\'s deadline less a margin: what Bookamat cannot answer in it is the year\'s accounts missing, nothing sent', async () => {
     const tight = await list({ lines: [RENT] }, {}, { deadline: Date.now() + ANALYSIS_MARGIN_MS + 500 })
     assert.deepEqual(sent, [])
@@ -550,6 +559,8 @@ describe('9d: prepare_expense_booking prepares once and answers a compact previe
     assert.equal(row.more_accounts, 9)
     assert.equal(row.beleg, 'owner_none')
     assert.equal(answerLine({ ...card, amounts: [amount(99)] }).accounts[0].cost, '#99')
+    // The day it is booked on, where that isn't the bank's (a card payment of 30.12. posted in January)
+    assert.deepEqual([row.date, 'books_on' in row, answerLine({ ...card, date: '2027-01-04', bookingDate: '2026-12-30' }).books_on], ['2026-06-15', false, '2026-12-30'])
     // A row however long its texts and its split: 25 of them stay far under the cap
     assert.ok(JSON.stringify(row).length * 25 < MAX_RESULT_CHARS / 3, `${JSON.stringify(row).length} characters a row`)
   })

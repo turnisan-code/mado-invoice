@@ -229,6 +229,14 @@ describe('the year by direction and by the day of payment (PR 4b)', () => {
     assert.equal(bookingYearProblem('2026-12-31', { year: 2027, pay: card('2027-01-01') })?.message,
       'Buchungsdatum 31.12.2026 liegt nicht im Buchungsjahr 2027 — direkt in bookamat im Jahr 2026 buchen')
   })
+  test('almost a year from the bank date: its year is mistyped, whatever year is set; a card payment of December named first', () => {
+    const plain: PayDay = { bankDate: '2027-01-08', payDate: null, source: null, card: false, stampUnreadable: false }
+    for (const year of [2026, 2027, undefined]) for (const [date, said] of [['2027-12-31', '31.12.2027'], ['2026-01-08', '08.01.2026']]) {
+      assert.deepEqual(bookingYearProblem(date, { year, pay: plain }), { blocking: true, message: `Buchungsdatum ${said} liegt weit weg vom Bankdatum 08.01.2027` }, `${year} ${date}`)
+    }
+    assert.equal(bookingYearProblem('2027-12-31', { pay: card() })?.message, 'Kartenzahlung vom 30.12.2026 gehört ins Jahr 2026 — Buchungsdatum 31.12.2027 liegt in 2027: Buchungsdatum auf 30.12.2026 setzen')
+    assert.equal(bookingYearProblem('2027-10-30', { pay: plain }), null)
+  })
   test('in the year: none; no year set: no year problem', () => {
     assert.equal(bookingYearProblem('2026-12-30', { year: 2026, pay: card() }), null)
     assert.equal(bookingYearProblem('2027-01-04', {}), null)
@@ -906,6 +914,9 @@ describe('redesign: problem codes', () => {
     ['BA USt other than the lock', () => expense({ costaccount: 28184, purchasetaxaccount: 6601, tax_percent: '0.00' }), ['ba_tax']],
     ['UID missing on IG Erwerb', () => expense({ purchasetaxaccount: 6594 }, { country: 'IE' }), ['vatin_missing']],
     ['Rechnungsdatum missing on IG Erwerb', () => expense({ purchasetaxaccount: 6594 }, { vatin: 'DE123456789', country: 'DE', date_invoice: '' }), ['invoice_date_missing']],
+    ['Rechnungsdatum a year ahead', () => expense({}, { date_invoice: '2027-12-07' }), ['invoice_year']],
+    ['Rechnungsdatum a year back', () => expense({}, { date_invoice: '2025-12-07' }), ['invoice_year']],
+    ['credit: Rechnungsdatum a year ahead', () => income({}, { date_invoice: '2027-12-07' }), ['invoice_year']],
     ['split does not add up', () => validatePayload(mp({}, [line({ amount: '10.00' }), line({ amount: '5.00' })]), 'expense', LISTS, { ...Y, expectedTotal: 20 }), ['split_sum']],
     ['split: the same problem on every line', () => validatePayload(mp({}, [line({ purchasetaxaccount: undefined }), line({ purchasetaxaccount: undefined, amount: '5.00' })]), 'expense', LISTS, Y), ['tax_account_missing']],
     ['split: one line’s problem', () => validatePayload(mp({}, [line(), line({ tax_percent: '19.00', amount: '5.00' })]), 'expense', LISTS, Y), ['rate']],
@@ -956,6 +967,9 @@ describe('redesign: problem codes', () => {
     'BA USt other than the lock': [["blocking,line,message",null,"BA USt: „Sozialversicherung“ gibt 0 % vor (gesendet 100 %)",true]],
     'UID missing on IG Erwerb': [["blocking,line,message",null,"„IG Erwerb von Leistungen“ braucht die UID des Lieferanten (steht auf der Rechnung) — UID eintragen oder ein anderes Vorsteuerkonto wählen",true]],
     'Rechnungsdatum missing on IG Erwerb': [["blocking,line,message",null,"Rechnungsdatum fehlt — bookamat verlangt es für „IG Erwerb von Leistungen“; sonst wird das Buchungsdatum eingesetzt",false]],
+    'Rechnungsdatum a year ahead': [["blocking,line,message",null,"Rechnungsdatum 07.12.2027 liegt weit weg von der Zahlung am 08.12.2026 — Jahr prüfen",true]],
+    'Rechnungsdatum a year back': [["blocking,line,message",null,"Rechnungsdatum 07.12.2025 liegt weit weg von der Zahlung am 08.12.2026 — Jahr prüfen",false]],
+    'credit: Rechnungsdatum a year ahead': [["blocking,line,message",null,"Rechnungsdatum 07.12.2027 liegt weit weg von der Zahlung am 08.12.2026 — Jahr prüfen",true]],
     'split does not add up': [["blocking,line,message",null,"Die Zeilen ergeben 15,00 €, abgebucht wurden 20,00 € — Aufteilung anpassen",true]],
     'split: the same problem on every line': [["blocking,message",null,"Vorsteuerkonto fehlt",true]],
     'split: one line’s problem': [["blocking,line,message",1,"Zeile 2: 19 % ist kein österreichischer Steuersatz — ausländische USt ist hier nicht abziehbar: mit 0 % auf „Keine Vorsteuer“ buchen",true]],
@@ -978,7 +992,7 @@ describe('redesign: problem codes', () => {
       assert.deepEqual(out.map(pr => 'code' in pr), codes.map(c => c !== undefined), name)
       for (const c of codes) if (c) sites.add(c)
     }
-    assert.deepEqual([...sites].sort(), ['account_gone', 'ba', 'ba_tax', 'cost_account_missing', 'invoice_date_missing', 'rate', 'split_sum', 'tax_account_missing', 'vatin_missing', 'year'])
+    assert.deepEqual([...sites].sort(), ['account_gone', 'ba', 'ba_tax', 'cost_account_missing', 'invoice_date_missing', 'invoice_year', 'rate', 'split_sum', 'tax_account_missing', 'vatin_missing', 'year'])
   })
   test('the credit’s missing UID has no code key at all', () => {
     const [pr] = run('credit: UID missing on IG Leistungen')

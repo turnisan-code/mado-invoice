@@ -293,7 +293,7 @@ const createDocument = defineTool({
 const updateDocument = defineTool({
   name: 'update_document',
   title: 'Update draft',
-  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new client brings its language, tax treatment and terms. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused: ask the owner to edit it in Mado.",
+  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new client brings its language, tax treatment and terms. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
   scope: 'mado:write',
   inputSchema: z.object({
     id,
@@ -313,8 +313,9 @@ const updateDocument = defineTool({
     const { data: doc, error } = await ctx.supabase.from('documents').select('*, document_items(*)').eq('id', args.id).maybeSingle()
     if (error) throw error
     if (!doc) throw notFound()
-    if (doc.number || doc.status !== 'draft') throw new McpToolError('draft_only')
+    // Before draft_only, which speaks of credit notes: a new price needs none (recurring_template.note)
     await refuseScheduleTemplate(ctx.supabase, doc.id)
+    if (doc.number || doc.status !== 'draft') throw new McpToolError('draft_only')
     const header = args.header ?? {}
     if (header.invoice_kind && doc.type !== 'invoice') throw invalid('Only invoices have a kind.')
     const ids = [...new Set([doc.client_id as string, header.client_id].filter((v): v is string => !!v))]

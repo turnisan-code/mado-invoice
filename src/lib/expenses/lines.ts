@@ -410,7 +410,7 @@ export async function checkDuplicates(
     const left = theirs.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id))) : checked
     // The same assignment without what the owner said: a document's booking stays its own line's
     const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
-    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && recorded.onDocuments.has(m.id) ? m : null))
+    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(m.id) ? m : null))
     const documents = new Set(ofDocument.flatMap(m => (m ? [m.id] : [])))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
