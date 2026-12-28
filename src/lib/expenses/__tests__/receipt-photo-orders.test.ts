@@ -118,6 +118,7 @@ const LONG: Story[] = [
 const SLOW: Story[] = [
   { name: '„Passt“ again and again', acts: ['photo', 'passt', 'passt', 'passt'], faults: 2, kills: 2, extra: ['list', 'wake'], slow: true },
   { name: 'typed, put away, „Passt“', acts: ['photo', 'types', 'later', 'types', 'passt', 'later'], faults: 1, kills: 2, extra: ['list', 'wake'], slow: true },
+  { name: '„Passt“, then a change', acts: ['photo', 'passt', 'later'], faults: 2, kills: 2, extra: ['list', 'wake'], slow: true },
   { name: 'discarded', acts: ['photo', 'passt', 'discard'], faults: 2, kills: 1, extra: ['list', 'wake'], slow: true },
 ]
 const NO_STORE: Story[] = [{ name: 'no store', acts: ['photo', 'later', 'passt', 'later'], faults: 2, kills: 0, extra: ['list', 'wake', 'wake'], noDisk: true }]
