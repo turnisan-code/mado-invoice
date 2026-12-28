@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { CheckCircle, AlertTriangle, TrendingUp, Wallet, MessageSquare } from 'lucide-react'
+import { CheckCircle, AlertTriangle, ChevronRight, TrendingUp, Wallet, MessageSquare } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import RevenueChart, { type MonthData } from '@/components/charts/RevenueChart'
@@ -26,10 +26,13 @@ export default async function DashboardPage() {
     revenueThisMonth, paidThisMonthCount, momDelta, revenueThisYear, recentPaid, chartTotal,
     pendingQuotes: quotes, responses, unapplied, unarchived, unarchivedCount,
     months: monthFigures,
-  }, { data: settings }] = await Promise.all([
+  }, { data: settings }, { data: newestLine }] = await Promise.all([
     loadDashboardFigures(supabase, now),
     supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle().throwOnError(),
+    supabase.from('bank_lines').select('booked_on').order('booked_on', { ascending: false }).order('id').limit(1).throwOnError(),
   ])
+  // The last day the bank statements read in reach to
+  const statementUntil: string | undefined = newestLine[0]?.booked_on
 
   // Last 12 months bar chart from payment dates
   const monthLabels = t('dashboard.months').split(',')
@@ -104,6 +107,14 @@ export default async function DashboardPage() {
       </div>
 
       <DashboardCamera owner={expenseOwnerOf(settings ?? {})} />
+
+      {/* On a phone a row like the one to „Belege“ above it, else a line under the title */}
+      {statementUntil && (
+        <Link href="/bank" className="-mt-5 md:-mt-4 flex md:inline-flex min-h-11 md:min-h-0 items-center justify-between gap-2 rounded-lg px-1 md:px-0 text-sm text-neutral-600 dark:text-neutral-400 hover:text-foreground">
+          {t('dashboard.statementUntil', { date: formatDate(statementUntil, lang) })}
+          <ChevronRight size={18} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500 md:hidden" />
+        </Link>
+      )}
 
       {/* The most actionable warning first */}
       {overdue.length > 0 && (

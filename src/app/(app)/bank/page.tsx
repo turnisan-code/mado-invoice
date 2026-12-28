@@ -21,7 +21,7 @@ export default async function StatementRoute() {
   const supabase = await createClient()
   const { t, lang } = await getT()
 
-  const [{ data: docs }, { data: closedDocs }, { data: refs }, { data: settings }, { data: lineBooked }] = await Promise.all([
+  const [{ data: docs }, { data: closedDocs }, { data: refs }, { data: settings }, { data: lineBooked }, { data: newestLine }] = await Promise.all([
     supabase.from('documents').select(INVOICE_COLS).eq('type', 'invoice').in('status', ['sent', 'overdue']).not('number', 'is', null).order('date').order('number').throwOnError(),
     // Paid invoices: a credit naming one is most likely recorded already (D3: the same statement
     // is imported here and in Bookmatic, and payments were entered by hand until now). A cancelled
@@ -31,6 +31,7 @@ export default async function StatementRoute() {
     supabase.from('settings').select('bookamat_username, bookamat_api_key, bookamat_bank_account_id, bookamat_cost_account_id, quote_prefix, credit_note_prefix, owner_name, uid_number, iban, own_ibans, gmail_refresh_token, gmail_scopes, expenses_from').maybeSingle().throwOnError(),
     // Credits booked in Bookamat from this page (or being booked): no invoice payment any more
     supabase.from('bank_lines').select('line_key').gt('amount', 0).or('status.eq.booked,bookamat_pending.not.is.null').limit(5000).throwOnError(),
+    supabase.from('bank_lines').select('booked_on').order('booked_on', { ascending: false }).order('id').limit(1).throwOnError(),
   ])
 
   // Oldest first (of one day the lowest number), so a client's repeated credits settle their
@@ -125,6 +126,7 @@ export default async function StatementRoute() {
         lineBookedRefs={lineBookedRefs}
         gmail={gmail}
         claude={claude}
+        readUntil={newestLine[0]?.booked_on ?? null}
         otherPrefixes={[settings?.quote_prefix ?? 'A', settings?.credit_note_prefix ?? 'G']}
         closedInvoices={[
           ...(closedDocs as { id: string; number: string }[]),

@@ -36,11 +36,13 @@ interface Props {
   gmail?: { read: boolean; reader: boolean; switchFrom: string | null }
   // PR 9c: whether Claude can be asked for a line's accounts (ANTHROPIC_API_KEY)
   claude?: boolean
+  // The last day the statements read in so far reach to
+  readUntil?: string | null
 }
 
 type Tab = 'income' | 'expenses'
 
-export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail, claude }: Props) {
+export default function StatementPage({ invoices, importedRefs, bookamatConfigured, otherPrefixes, closedInvoices, owner, lineBookedRefs, gmail, claude, readUntil = null }: Props) {
   const { t } = useT()
   const [statement, setStatement] = useState<LoadedStatement | null>(null)
   // A new file or none: a new epoch, never one an earlier answer had (a column mapping keeps it)
@@ -62,6 +64,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
   const key = `${epoch}:${reloads}`
   const [loaded, setLoaded] = useState<{ epoch: number; view: StatementView | null } | null>(null)
   const [answered, setAnswered] = useState<{ key: string; error: string | null } | null>(null)
+  const [until, setUntil] = useState(readUntil)
   const waiters = useRef<((read: boolean) => void)[]>([])
   const reload = useCallback(() => new Promise<boolean>(resolve => {
     waiters.current.push(resolve)
@@ -94,6 +97,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
       if ('error' in r) setAnswered({ key, error: r.error })
       else {
         setLoaded({ epoch, view: r.view })
+        const newest = r.view?.lines.map(v => v.line.booked_on).sort().at(-1)
+        if (newest) setUntil(u => (u && u > newest ? u : newest))
         setAnswered({ key, error: null })
       }
       const done = waiters.current
@@ -175,7 +180,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
 
   return (
     <div className="space-y-4">
-      <StatementFile statement={statement} onStatement={onStatement} />
+      <StatementFile statement={statement} onStatement={onStatement} readUntil={until} />
 
       <div role="tablist" className="flex gap-1 border-b border-neutral-200 dark:border-neutral-700">
         {tabButton('income', t('statement.tabIncome'))}
