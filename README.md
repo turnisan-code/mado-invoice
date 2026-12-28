@@ -140,8 +140,8 @@ log says so.
 
 The PDFs print in Noto Sans, which has Latin, Greek and Cyrillic letters. A sign it lacks is spelled
 with signs it has (`→` as `->`, `≤` as `<=`, `✓` as `[x]`), an emoji is left out, and anything else
-(Hebrew, Chinese, `∞`) shows as `�`, in the editor's preview as in the issued PDF. Emails and
-e-invoices keep the text as typed.
+(Hebrew, Chinese, `∞`) shows as `�`, in the editor's preview as in the issued PDF. The editor names
+the signs that go missing before it issues. Emails and e-invoices keep the text as typed.
 
 The PDF footer (Settings → PDF Footer) takes the variables of the document's email plus
 `{{vat}}`. On a credit note the amounts (`{{total}}`, `{{subtotal}}`, `{{balance_due}}`,

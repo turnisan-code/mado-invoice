@@ -106,6 +106,9 @@ test('before issuing, the signs a document cannot print are named, each once', (
     each('company_name owner_name address_line1 address_line2 zip city country phone email website uid_number bank_account_holder bank_name iban bic', 0x5e00),
   ] as const
   assert.deepEqual(unprintableSigns({ type: 'invoice', buyer_reference: '己', items: [] }, ...all), ['己', ...all.flatMap(texts => Object.values(texts))])
+  // The editor asks for them as its dialog opens, with the reference the PDF would print
+  const editor = readFileSync(join(process.cwd(), 'src/components/forms/DocumentBuilder.tsx'), 'utf8')
+  assert.match(editor, /unprintableSigns\(\{ type, language, tax_treatment: taxTreatment, notes, buyer_reference: form\.buyerReference \?\? defaultReference, items: lines \}, client, settings\)/)
 })
 
 test('a PDF prints the spelled text, also one the renderer asks for page by page', async () => {

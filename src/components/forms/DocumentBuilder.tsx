@@ -33,6 +33,7 @@ import { toastApiError } from '@/lib/google/toast'
 import { GOOGLE_REAUTH_CODE } from '@/lib/google/reauth'
 import { fetchIssuedPdf, archiveErrorMessage } from '@/lib/issued-pdf'
 import { pdfFilename } from '@/lib/pdf/filename'
+import { unprintableSigns } from '@/lib/pdf/printable'
 import { logEvent } from '@/lib/events'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { useT } from '@/lib/i18n/client'
@@ -617,6 +618,11 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     })
   }
 
+  // Named before issuing: the stored PDF stays as it is
+  const unprintable = pendingIssue
+    ? unprintableSigns({ type, language, tax_treatment: taxTreatment, notes, buyer_reference: form.buyerReference ?? defaultReference, items: lines }, client, settings)
+    : []
+
   const captionCls = 'text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider'
   const clientMissing = !client && (clientTried || editor.clientRequested || shownProblems.some(p => p.code === 'noClient'))
   const needsClient = (action: () => void) => () => { if (!client) setClientTried(true); action() }
@@ -652,6 +658,9 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         onCancel={() => setPendingIssue(null)}
       >
         {pendingIssue && type === 'invoice' && editor.docId && <ProjectLinkWarning documentId={editor.docId} />}
+        {unprintable.length > 0 && (
+          <p role="alert" className="text-amber-700 dark:text-amber-300">{t('issueChecks.unprintable', { signs: unprintable.join(' ') })}</p>
+        )}
       </IssueDialog>
 
       <RepriceDialog offer={clientRates.offer} currency={currency} onApply={clientRates.applyOffer} onCancel={clientRates.dismissOffer} />

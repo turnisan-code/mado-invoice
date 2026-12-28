@@ -2969,6 +2969,7 @@ export const en = {
     dueBeforeDate: 'The due date, {due}, is before the invoice date. Issue it anyway?',
     validBeforeDate: '“Valid until {due}” is before the quote’s own date. Issue it anyway?',
     clientUid: 'Above a total of €10,000 an invoice must show the client’s UID number if there is one (§ 11 UStG). Add it to the client first: {clients}',
+    unprintable: 'The PDF cannot print these signs: {signs}',
     expectedNumber: 'Expected number: {number}',
     number: 'Number',
     numberDraft: 'Assigned when issued',

@@ -2972,6 +2972,7 @@ export const de = {
     dueBeforeDate: 'Das Fälligkeitsdatum {due} liegt vor dem Rechnungsdatum. Trotzdem ausstellen?',
     validBeforeDate: '„Gültig bis {due}“ liegt vor dem Angebotsdatum. Trotzdem ausstellen?',
     clientUid: 'Über 10.000 € Gesamtbetrag gehört die UID-Nummer des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: {clients}',
+    unprintable: 'Im PDF fehlen diese Zeichen: {signs}',
     expectedNumber: 'Voraussichtliche Nummer: {number}',
     number: 'Nummer',
     numberDraft: 'Wird beim Ausstellen vergeben',
