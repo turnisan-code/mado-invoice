@@ -38,3 +38,10 @@ test('a line\'s unit can be read in full: in the grid, and on a phone, where it 
     assert.ok(halves - unit - 98 - 22 >= 61, `${phone} px: „1.234,56“ needs 61 px of the price's ${halves - unit - 98 - 22}`)
   }
 })
+
+test('the dashboard\'s chart is no scaled drawing: on a phone its months and amounts were 5 px high', () => {
+  const code = readFileSync(join(import.meta.dirname, '../../components/charts/RevenueChart.tsx'), 'utf8')
+  assert.doesNotMatch(code, /<svg|viewBox|fontSize/)
+  assert.match(code, /text-\[11px\][^"]*">\{m\.label\}/)
+  assert.match(code, /const BARS = 'h-\[max\(7rem,20cqw\)\]'/)
+})
