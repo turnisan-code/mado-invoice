@@ -55,11 +55,11 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
       headers: { 'Content-Type': 'application/json' },
       // Only rows still listed: after a refresh billed ones are gone from the props.
       body: JSON.stringify({ timeEntryIds: chosenEntries.map(e => e.id), expenseIds: chosenExpenses.map(x => x.id), grouping }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok || !data.documentId) {
+    }).catch(() => null)
+    const data = res ? await res.json().catch(() => ({})) : {}
+    if (!res?.ok || !data.documentId) {
       setCreating(false)
-      toast.error(data.code === 'entries_changed' ? t('projects.invoice.changed') : t('projects.invoice.failed'))
+      toast.error(!res ? t('messages.network') : data.code === 'entries_changed' ? t('projects.invoice.changed') : t('projects.invoice.failed'))
       if (data.code === 'entries_changed') router.refresh()
       return
     }

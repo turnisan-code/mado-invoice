@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import { uploadErrorMessage } from '@/lib/api-errors'
 import { bookamatMessage } from '@/lib/bookamat'
 import { makeT } from '@/lib/i18n'
@@ -34,6 +35,31 @@ test('no page shows the database’s own text', () => {
   assert.ok(pages.length > 100)
   for (const file of pages) assert.doesNotMatch(readFileSync(join(src, 'components', file), 'utf8'), /toast\.error\((error|\w+Error)\.message\)/, file)
 })
+
+test('without a connection every button that sends something becomes usable again', () => {
+  // A request that is neither caught on the spot nor sent from within a try leaves its button „Wird erstellt …“ for good
+  const open: string[] = []
+  for (const file of readdirSync(join(src, 'components'), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.tsx'))) {
+    const source = ts.createSourceFile(file, readFileSync(join(src, 'components', file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && node.expression.getText() === 'fetch' && !answered(node)) open.push(file)
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  // postJson: its callers catch
+  assert.deepEqual(open, ['forms/DocumentBuilder.tsx'])
+})
+
+function answered(request: ts.Node): boolean {
+  for (let node = request; node.parent; node = node.parent) {
+    const { parent } = node
+    if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) return true
+    if (ts.isPropertyAccessExpression(parent) && parent.name.text === 'catch') return true
+    if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'then' && parent.arguments.length > 1) return true
+  }
+  return false
+}
 
 test('a settings card says what was saved by its own name, and the link to a file in Drive is „öffnen“', () => {
   for (const lang of ['de', 'en'] as const) {
