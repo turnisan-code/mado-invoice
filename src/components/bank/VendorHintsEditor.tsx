@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
+import { dbErrorMessage } from '@/lib/api-errors'
 import { parseVendorHints, vendorHintsInEffect, DEFAULT_VENDOR_HINTS, MAX_VENDOR_HINTS } from '@/lib/expenses/vendor-hints'
 import type { VendorHint } from '@/lib/expenses/classifier-guards'
 
@@ -98,7 +99,11 @@ export default function VendorHintsEditor({ settingsId, hints }: { settingsId: s
     setBusy(true)
     const { error } = await createClient().from('settings').update({ vendor_hints: parsed }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) {
+      console.error('[booking rules] hints not saved:', error.code, error.message)
+      toast.error(dbErrorMessage(t, error))
+      return
+    }
     // As saved: trimmed, the country in capitals, empty rows gone
     setRows(parsed.map((h, i) => rowOf(h, kept[i].key)))
     setSaved(parsed)

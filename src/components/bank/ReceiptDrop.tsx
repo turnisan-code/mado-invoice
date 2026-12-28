@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
+import { uploadErrorMessage } from '@/lib/api-errors'
 import { n } from '@/lib/i18n'
 import { dropFiles, inboxName, inboxPath, inboxPdfs, isCardPhoto, partsOf, randomHex, INBOX_PAGE, type DropOpen, type DropResponse } from '@/lib/expenses/drop-match'
 import { DROP_MAX_FILES } from '@/lib/expenses/limits'
@@ -185,7 +186,7 @@ export default function ReceiptDrop({ reader, switchFrom, disabled, amazonWaitin
         const path = inboxPath(file.name, randomHex(8))
         const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || 'application/pdf' })
         if (error) {
-          update(key, { busy: false, error: t('expenses.receiptFailed', { error: error.message }) })
+          update(key, { busy: false, error: t('expenses.receiptFailed', { error: uploadErrorMessage(t, error) }) })
           return null
         }
         update(key, { path })

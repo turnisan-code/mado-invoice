@@ -34,7 +34,7 @@ export const de = {
     next: 'Weiter',
     pageOf: 'Seite {page} von {count}',
     viewAll: 'Alle anzeigen →',
-    open: 'offen',
+    open: 'öffnen',
     skip: 'Überspringen',
     copy: 'Kopieren',
     copied: 'Kopiert',
@@ -3242,7 +3242,7 @@ export const de = {
       countryPlaceholder: 'Österreich',
       uid: 'UID-Nr.',
       uidError: 'Gültige UID-Nr. eingeben, z. B. ATU12345678.',
-      saved: 'Kontakt & Adresse gespeichert.',
+      saved: 'Adresse gespeichert.',
     },
     banking: {
       title: 'Bankverbindung',

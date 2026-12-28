@@ -60,7 +60,9 @@ export function bookamatMessage(text: string): string {
     const messages = collect(JSON.parse(text))
     if (messages.length) return messages.join(' ')
   } catch { /* not JSON */ }
-  return text.trim().slice(0, 300) || 'Bookamat request failed'
+  // An error page while Bookamat is down: its title says it, not its HTML
+  const plain = /^\s*</.test(text) ? /<title>([^<]*)/i.exec(text)?.[1] ?? '' : text
+  return plain.trim().slice(0, 300) || 'Bookamat request failed'
 }
 
 // A booking Bookamat refused for its country (since 30 Nov 2026 the country must match the VAT

@@ -20,7 +20,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import VendorHintsEditor from './VendorHintsEditor'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
-import { apiErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, dbErrorMessage } from '@/lib/api-errors'
 import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import type { BookingRule } from '@/types'
 import type { BookamatAccounts } from '@/lib/expenses/types'
@@ -104,6 +104,12 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     router.refresh()
   }
 
+  // The database's own text goes to the console, as on the settings page
+  function saveFailed(error: { code: string; message: string }) {
+    console.error('[booking rules] save failed:', error.code, error.message)
+    toast.error(dbErrorMessage(t, error))
+  }
+
   async function saveIbans() {
     const list = [...new Set(lines(ibans).map(normIban))]
     const bad = list.filter(i => !isIban(i))
@@ -111,7 +117,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     setBusy(true)
     const { error } = await createClient().from('settings').update({ own_ibans: list }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) { saveFailed(error); return }
     setIbans(list.join('\n'))
     toast.success(t('bookingRules.ibansSaved'))
     router.refresh()
@@ -123,7 +129,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     setBusy(true)
     const { error } = await createClient().from('settings').update({ expenses_from: switchDate || null }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) { saveFailed(error); return }
     toast.success(t('bookingRules.switchSaved'))
     router.refresh()
   }

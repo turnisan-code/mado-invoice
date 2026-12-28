@@ -47,7 +47,7 @@ import BookResult from './BookResult'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
-import { apiErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, uploadErrorMessage } from '@/lib/api-errors'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import { oneByOne } from '@/lib/utils/one-by-one'
 import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
@@ -703,7 +703,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const bucket = createClient().storage.from('receipts')
     const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
     let attached = false
-    if (error) toast.error(t('expenses.receiptFailed', { error: error.message }))
+    if (error) toast.error(t('expenses.receiptFailed', { error: uploadErrorMessage(t, error) }))
     else if (!await saved([id])) await bucket.remove([path])
     else {
       // One from Gmail the row dropped gives way to it

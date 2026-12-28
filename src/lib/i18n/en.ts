@@ -3220,7 +3220,7 @@ export const en = {
       companyPlaceholder: 'Acme GmbH',
       ownerName: 'Owner name',
       ownerPlaceholder: 'Jane Doe',
-      saved: 'Brand saved.',
+      saved: 'Company saved.',
       logoType: 'The logo must be a PNG or JPEG file — other formats cannot be embedded in the PDF.',
       logoSize: 'The logo must be 2 MB or smaller.',
       logoUploaded: 'Logo uploaded.',
@@ -3241,7 +3241,7 @@ export const en = {
       countryPlaceholder: 'Austria',
       uid: 'UID-Nummer',
       uidError: 'Enter a valid UID-Nummer, e.g. ATU12345678.',
-      saved: 'Contact & address saved.',
+      saved: 'Address saved.',
     },
     banking: {
       title: 'Banking',
