@@ -10,9 +10,10 @@ import { useT } from '@/lib/i18n/client'
 import type { TFn } from '@/lib/i18n'
 import type { Client, DocumentType } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
+import { today } from '@/lib/utils/document'
 import { draftPayload, saveDraft as writeDraft, type DraftSaveMode } from '@/lib/services/drafts'
 import {
-  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, initialForm, lineValues, savedKeyOf, storedKeyOf,
+  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, dateChangeTerms, initialForm, lineValues, savedKeyOf, settleDue, storedKeyOf,
   type EditorDocument, type FormState, type LineItem,
 } from './model'
 import { BUYER_REFERENCE_EVENT, ISSUE_DATE_EVENT, type BuyerReferenceDetail, type IssueDateDetail } from './events'
@@ -85,6 +86,11 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const [restoreOffer, setRestoreOffer] = useState<Backup | null>(null)
   // Save draft (or Cmd+S) without a client: the picker shows why, next to it.
   const [clientRequested, setClientRequested] = useState(false)
+  // Whether the due date follows the date and the client, as settled when it was last set
+  const client = clients.find(c => c.id === form.clientId)
+  const [lastDue, setLastDue] = useState(() => settleDue(type, settings, form, client))
+  const due = settleDue(type, settings, form, client, lastDue)
+  if (due !== lastDue) setLastDue(due)
 
   const formKey = savedKeyOf(type, form)
   const contentKey = contentKeyOf(form)
@@ -243,6 +249,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       return
     }
     cancelAutoSave()
+    fillEmptiedDate()
     setSaving(true)
     try {
       const id = await serialized(() => persist(formRef.current, 'save'))
@@ -261,6 +268,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     const f: FormState = { ...formRef.current, ...restoreOffer.form, currency: form.currency }
     const lines = f.lines.map(l => ({ ...l, service_date_end: l.service_date_end ?? null }))
     setForm({ ...f, lines: adoptLineIds(lines, formRef.current.lines) })
+    setLastDue(settleDue(type, settings, f, clients.find(c => c.id === f.clientId)))
     offerPendingRef.current = false
     setRestoreOffer(null)
     toast.success(t('issueChecks.restored'))
@@ -278,6 +286,11 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   function applyOverrides(o: Partial<FormState>) {
     formRef.current = { ...formRef.current, ...o }
     setForm(s => ({ ...s, ...o }))
+  }
+
+  // An emptied date is saved and issued as today's: a due date that follows the terms comes along.
+  function fillEmptiedDate() {
+    if (!formRef.current.date) applyOverrides(dateChangeTerms(type, settings, formRef.current, client, today(), due.follows))
   }
 
   // Listeners, timers and the actions that run after issuing call the latest render's functions
@@ -411,6 +424,6 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     docId, saving, setSaving, saveStatus, clientRequested,
     restoreOffer, restoreBackup, discardBackup,
     formRef, docIdRef, savedKeyRef, issuingRef,
-    persist, flush, serialized, cancelAutoSave, saveDraft, applyOverrides,
+    persist, flush, serialized, cancelAutoSave, saveDraft, applyOverrides, fillEmptiedDate, dueFollows: due.follows,
   }
 }

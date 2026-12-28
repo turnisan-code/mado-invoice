@@ -116,11 +116,18 @@ export const hasDueDate = (type: DocumentType): boolean => type !== 'credit_note
 const dueFollows = (type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client?: Pick<Client, 'payment_days'> | null) =>
   f.dueDate === addDays(f.date || today(), termDays(type, settings, client))
 
+// The editor settles that when the due date is set (`last`: as settled before), not anew for every date
+// that passes by: for one of them the terms may give the very day that was typed.
+export interface SettledDue { dueDate: string; follows: boolean }
+export const settleDue = (type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client?: Pick<Client, 'payment_days'> | null, last?: SettledDue): SettledDue =>
+  last?.dueDate === f.dueDate ? last : { dueDate: f.dueDate, follows: dueFollows(type, settings, f, client) }
+
 // What a new date sets on an unissued document
 export function dateChangeTerms(
   type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client: Pick<Client, 'payment_days'> | null | undefined, date: string,
+  follows = dueFollows(type, settings, f, client),
 ): Partial<Pick<FormState, 'date' | 'dueDate'>> {
-  return date && dueFollows(type, settings, f, client) ? { date, dueDate: addDays(date, termDays(type, settings, client)) } : { date }
+  return date && follows ? { date, dueDate: addDays(date, termDays(type, settings, client)) } : { date }
 }
 
 // What changing the client sets on an unissued document: the due date and the Skonto of the new
@@ -132,11 +139,12 @@ export function clientChangeTerms(
   f: Pick<FormState, 'date' | 'dueDate' | 'skontoPercent' | 'skontoDays'>,
   previous: TermsClient | null | undefined,
   next: TermsClient,
+  follows = dueFollows(type, settings, f, previous),
 ): Partial<Pick<FormState, 'dueDate' | 'skontoPercent' | 'skontoDays'>> {
   const { dueDate, ...skonto } = clientTerms(type, settings, next, f.date || today())
   const prev = skontoTerms(type, settings, previous)
   return {
-    ...(hasDueDate(type) && (!f.dueDate || dueFollows(type, settings, f, previous)) ? { dueDate } : {}),
+    ...(hasDueDate(type) && (!f.dueDate || follows) ? { dueDate } : {}),
     ...(sameSkonto(f.skontoPercent, prev.percent) && sameSkonto(f.skontoDays, prev.days) ? skonto : {}),
   }
 }

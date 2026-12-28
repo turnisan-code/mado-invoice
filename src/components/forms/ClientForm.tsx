@@ -184,9 +184,10 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const nameDescribedBy = [messageId('name'), `${uid}-name-rule`].filter(Boolean).join(' ')
 
   return (
-    // Two fields share a row where the form is wide enough for both, not the window: on a client's page it is a column
+    // Two fields share a row where the form, not the window, is wide enough to show an e-mail address in half of it:
+    // on a client's page it is a column, and a phone never is
     <form onSubmit={handleSubmit(onValid)} noValidate className="@container space-y-4">
-      <div className="grid grid-cols-1 @[27rem]:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('name')} label={t('clients.form.name')} error={errorOf('name')}>
           <Input id={id('name')} {...register('name')} placeholder={t('clients.form.namePlaceholder')} aria-invalid={!!errors.name || undefined} aria-describedby={nameDescribedBy} />
         </Field>
@@ -228,7 +229,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
           <p className="text-xs text-amber-700 dark:text-amber-400">{t('clientData.form.countryUnknown', { value: legacyCountry })}</p>
         )}
       </Field>
-      <div className="grid grid-cols-1 @[27rem]:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('email')} label={t('clients.form.email')} error={errorOf('email')}>
           <Input id={id('email')} type="email" inputMode="email" autoComplete="email" {...register('email')} aria-invalid={!!errors.email || undefined} aria-describedby={messageId('email')} />
         </Field>
@@ -250,7 +251,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         />
       </Field>
 
-      <div className="grid grid-cols-1 @[27rem]:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('tax_treatment')} label={t('clients.form.taxTreatment')}>
           <Select id={id('tax_treatment')} {...register('tax_treatment', { onChange: () => setTaxManual(true) })}>
             {TAX_OPTIONS.map(o => <option key={o} value={o}>{t(`taxTreatments.${o}`)}</option>)}
@@ -272,7 +273,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
 
-      <div className="grid grid-cols-1 @[27rem]:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('payment_days')} label={t('clients.form.paymentDays')} error={errorOf('payment_days')} hint={t('clientData.form.paymentDaysHint')}>
           <Controller
             control={control}
@@ -300,7 +301,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
 
-      <div className="grid grid-cols-1 @[27rem]:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('skonto_percent')} label={t('rates.skontoPercent')} error={errorOf('skonto_percent')}>
           <Controller
             control={control}

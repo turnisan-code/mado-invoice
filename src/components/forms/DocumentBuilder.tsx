@@ -164,7 +164,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       clientId: id,
       ...(c?.language ? { language: c.language } : {}),
       ...(c ? { taxTreatment: c.tax_treatment as TaxTreatment } : {}),
-      ...(c && !doc?.number ? clientChangeTerms(type, settings, form, client, c) : {}),
+      ...(c && !doc?.number ? clientChangeTerms(type, settings, form, client, c, editor.dueFollows) : {}),
     })
     if (!doc?.number) void clientRates.clientChanged(clientId, id, clientDisplayName(c), lines)
   }
@@ -412,6 +412,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     const p = pendingIssue
     if (!p) return
     setPendingIssue(null)
+    editor.fillEmptiedDate()
     void p.run(p.staleDate && useToday ? staleOverrides() : null)
   }
 
@@ -743,7 +744,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
             </div>
             <div className="flex-1 space-y-1.5">
               <Label htmlFor={`${uid}-date`}>{t('builder.date')}</Label>
-              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch(doc?.number ? { date: v } : dateChangeTerms(type, settings, form, client, v))} />
+              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch(doc?.number ? { date: v } : dateChangeTerms(type, settings, form, client, v, editor.dueFollows))} />
             </div>
             {hasDueDate(type) && (
               <div className="flex-1 space-y-1.5">

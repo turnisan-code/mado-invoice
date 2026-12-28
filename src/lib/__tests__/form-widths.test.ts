@@ -20,11 +20,20 @@ test('the next number stands alone in its field: behind „Wird beim Ausstellen 
   assert.match(form('DocumentBuilder.tsx'), /t\(!doc\?\.number && nextNumber \? 'issueChecks\.numberNext' : 'issueChecks\.number'\)[^]{0,400}\{doc\?\.number \?\? \(nextNumber \|\| t\('issueChecks\.numberDraft'\)\)\}/)
 })
 
-test('a client\'s fields share a row by the form\'s own width, not the window\'s: on the client\'s page the form is a column', () => {
+test('a client\'s fields share a row by the form\'s own width, not the window\'s, and only where both can be read in full', () => {
   const code = form('ClientForm.tsx')
   assert.match(code, /<form [^>]*className="@container /)
-  assert.equal(code.split('@[27rem]:grid-cols-2').length - 1, 5)
   assert.doesNotMatch(code, /sm:grid-cols-2/)
+  const limits = [...code.matchAll(/@\[(\d+)rem\]:grid-cols-2/g)].map(m => Number(m[1]) * 16)
+  assert.equal(limits.length, 5)
+  // „maria.musterfrau@beispiel.at“ needs 213 px at a phone's 16 px letters and 187 at 14 px, beside 22 px of padding and border
+  for (const limit of limits) {
+    const room = (width: number) => (width >= limit ? (width - 12) / 2 : width) - 22
+    // A phone, half an iPad: a new client's form, and the one in the card of a client's page
+    for (const window of [375, 390, 402, 430, 440, 507]) for (const width of [window - 32, window - 74]) assert.ok(room(width) >= 213, `${window} px: ${room(width)}`)
+    // From 768 px on: a client's page at 1024 and 1280, both on an upright iPad, a new client on a computer
+    for (const width of [278, 374, 438, 480, 490, 608]) assert.ok(room(width) >= 187, `${width} px: ${room(width)}`)
+  }
 })
 
 test('a line\'s unit can be read in full: in the grid, and on a phone, where it shares its half with the quantity', () => {
