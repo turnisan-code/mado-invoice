@@ -23,7 +23,7 @@ test('the next number stands alone in its field: behind „Wird beim Ausstellen 
 test('a client\'s fields share a row by the form\'s own width, not the window\'s: on the client\'s page the form is a column', () => {
   const code = form('ClientForm.tsx')
   assert.match(code, /<form [^>]*className="@container /)
-  assert.equal(code.split('@[22rem]:grid-cols-2').length - 1, 5)
+  assert.equal(code.split('@[27rem]:grid-cols-2').length - 1, 5)
   assert.doesNotMatch(code, /sm:grid-cols-2/)
 })
 

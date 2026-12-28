@@ -13,7 +13,7 @@ const sources = files.map(f => [f, readFileSync(join(root, f), 'utf8')] as const
 test('every search field is the one that closes the keyboard', () => {
   assert.deepEqual(sources.filter(([, code]) => /type="search"/.test(code)).map(([f]) => f), ['components/ui/SearchInput.tsx'])
   assert.ok(sources.filter(([, code]) => code.includes('<SearchInput')).length >= 7)
-  assert.match(sources.find(([f]) => f.endsWith('SearchInput.tsx'))![1], /enterKeyHint="search" onKeyDown=\{e => \{ if \(e\.key === 'Enter'\) e\.currentTarget\.blur\(\) \}\}/)
+  assert.match(sources.find(([f]) => f.endsWith('SearchInput.tsx'))![1], /enterKeyHint="search" onKeyDown=\{e => \{ if \(e\.key === 'Enter' && window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) e\.currentTarget\.blur\(\) \}\}/)
 })
 
 test('a field for several addresses starts without a capital', () => {
