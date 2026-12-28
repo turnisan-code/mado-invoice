@@ -109,6 +109,7 @@ export default function ReceiptSheet({
     <Dialog
       open
       onClose={back}
+      keepsTyped
       title={t('nav.receipts')}
       hideTitle
       initialFocus={heading}
