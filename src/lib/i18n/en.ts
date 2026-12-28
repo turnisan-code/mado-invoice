@@ -2766,6 +2766,7 @@ export const en = {
       testFailed: 'Bookamat test failed: {error}',
       lastError: 'Last error, {date}: {error}',
       accountsYear: 'Accounts chosen in Bookamat {year}; other years use the account with the same name.',
+      yearBefore: 'Bookamat has no fiscal year {missing} yet — create it there. Until then these are the accounts of {year}; {missing} uses those with the same name.',
       cancel: 'Cancel',
       disconnect: 'Disconnect',
       disconnectTitle: 'Disconnect Bookamat?',

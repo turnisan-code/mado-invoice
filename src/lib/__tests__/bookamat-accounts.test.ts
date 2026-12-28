@@ -3,7 +3,7 @@
 // stand-in Bookamat with made-up accounts only.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NextRequest } from 'next/server'
 import { AccountResolver, fetchBookamatAccounts, sameAccounts, type BookamatAccounts } from '@/lib/bookamat'
@@ -11,6 +11,7 @@ import { accountIn, bookamatErrorMessage } from '@/lib/bookamat-client'
 import { resetGate } from '@/lib/bookamat-gate'
 import { POST as loadAccounts } from '@/app/api/bookamat/accounts/route'
 import { POST as testConnection } from '@/app/api/bookamat/test/route'
+import { GET as ruleAccounts } from '@/app/api/expenses/accounts/route'
 import { seat } from '@/lib/expenses/__tests__/cash-client'
 import { makeT } from '@/lib/i18n'
 
@@ -101,6 +102,71 @@ test('„Konten laden“: an answer that holds no list isn’t „no accounts“
   assert.equal(await load(), 'loaded')
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => { t.mock.timers.setTime(Date.now() + 5000); return books(input, init) }) as typeof fetch
   assert.equal(await load(), bookamatErrorMessage(makeT('de'), { code: 'timeout' }))
+})
+
+describe('this year not created in Bookamat yet: the accounts of the year before, and it says so', () => {
+  const src = join(import.meta.dirname, '..', '..')
+  const page = (...path: string[]) => readFileSync(join(src, 'components', ...path), 'utf8')
+  // Bookamat's answer for a year instead of its lists; 2025 has a Geschäftskonto of its own id
+  const books = (answers: Record<string, number>) => {
+    const real = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const year = /\/at\/(\d{4})\//.exec(String(input))![1]
+      if (answers[year]) return new Response('{"detail":"synthetic"}', { status: answers[year] })
+      return year === '2025' ? new Response(JSON.stringify({ results: /bankaccounts/.test(String(input)) ? [{ id: 5, name: 'Geschäftskonto' }] : [], next: null })) : real(input, init)
+    }) as typeof fetch
+  }
+  const read = async (res: Response) => {
+    const body = await res.json() as { year?: number; missing?: number; bankAccounts?: { id: number }[]; bank_accounts?: { id: number }[]; same?: { bankAccounts: Record<number, number> } }
+    return res.ok ? { year: body.year, missing: body.missing, bank: (body.bankAccounts ?? body.bank_accounts)?.map(a => a.id), same: body.same?.bankAccounts } : bookamatErrorMessage(makeT('de'), body)
+  }
+  const MISSING = 'In Bookamat gibt es das Wirtschaftsjahr 2027 noch nicht — zuerst dort anlegen.'
+
+  test('„Konten laden“: with their own year, never as this year’s; what was chosen is found in the year that is loaded', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-04T09:00:00Z') })
+    seat.w = { db: { client: { from: () => ({}) } } } as never
+    const load = async (answers: Record<string, number>, from: number | null) => {
+      const before = globalThis.fetch
+      books(answers)
+      try { return await read(await loadAccounts(new NextRequest('http://localhost/api/bookamat/accounts', { method: 'POST', body: JSON.stringify({ ...CREDS, from }) }))) } finally { globalThis.fetch = before }
+    }
+    assert.deepEqual(await load({ 2027: 404 }, 2026), { year: 2026, missing: 2027, bank: [10, 11], same: undefined })
+    assert.deepEqual(await load({ 2027: 404 }, null), { year: 2026, missing: 2027, bank: [10, 11], same: undefined })
+    assert.deepEqual(await load({ 2027: 404 }, 2025), { year: 2026, missing: 2027, bank: [10, 11], same: { 5: 10 } })
+    // Created: this year's again
+    assert.deepEqual(await load({}, 2026), { year: 2027, missing: undefined, bank: [110, 111], same: { 10: 110, 11: 111 } })
+    // Neither there, or any other failure: nothing is loaded
+    assert.equal(await load({ 2027: 404, 2026: 404 }, 2026), MISSING)
+    assert.equal(await load({ 2027: 500 }, 2026), 'Bookamat: synthetic')
+    assert.equal(await load({ 2027: 404, 2026: 500 }, 2026), 'Bookamat: synthetic')
+    assert.match(String(await load({ 2027: 401 }, 2026)), /Benutzername oder API-Schlüssel abgelehnt/)
+  })
+  test('„Buchungsregeln“: a new rule has accounts to choose; whoever asks for the year alone hears that it is missing', async () => {
+    const settings = { bookamat_username: 'synthetic', bookamat_api_key: 'not-a-key', bookamat_country: 'at', bookamat_accounts_year: 2026, bookamat_bank_account_id: 10, bookamat_cost_account_id: 10 }
+    seat.w = { db: { client: { from: () => ({ select: () => ({ single: async () => ({ data: settings, error: null }) }) }) } } } as never
+    const ask = async (query: string) => read(await ruleAccounts(new NextRequest(`http://localhost/api/expenses/accounts?${query}`)))
+    assert.deepEqual(await ask('year=2027&before=1'), { year: 2027, missing: undefined, bank: [110, 111], same: undefined })
+    // The phone asks for the Steuerkonten alone, as before
+    assert.deepEqual(await ask('year=2026&list=cost'), { year: 2026, missing: undefined, bank: [], same: undefined })
+    books({ 2027: 404 })
+    assert.deepEqual(await ask('year=2027&before=1'), { year: 2026, missing: 2027, bank: [10, 11], same: undefined })
+    assert.deepEqual([await ask('year=2027'), await ask('year=2027&list=cost')], [MISSING, MISSING])
+  })
+  test('both pages name the year that is missing and the one they show; only they take last year’s lists', () => {
+    assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('books.settings.yearBefore', { missing: 2027, year: 2026 })), [
+      'In Bookamat gibt es das Wirtschaftsjahr 2027 noch nicht — dort anlegen. Bis dahin stehen hier die Konten von 2026; 2027 nimmt die gleichnamigen.',
+      'Bookamat has no fiscal year 2027 yet — create it there. Until then these are the accounts of 2026; 2027 uses those with the same name.',
+    ])
+    const rules = page('bank', 'BookingRulesEditor.tsx')
+    assert.match(rules, /fetch\(`\/api\/expenses\/accounts\?year=\$\{year\}&before=1`\)/)
+    assert.match(rules, /\{lists\?\.missing && <p [\s\S]{0,200}\{t\('books\.settings\.yearBefore', \{ missing: lists\.missing, year: listsYear \}\)\}<\/p>\}/)
+    // An account that isn't in the lists shown is named with their year
+    assert.equal(rules.match(/year: listsYear \}/g)?.length, 4)
+    assert.doesNotMatch(rules, /title: (value|i\.title), year \}/)
+    assert.match(page('forms', 'SettingsForm.tsx'), /\{bookamatAccounts\.missing && <p [^>]*>\{t\('books\.settings\.yearBefore', \{ missing: bookamatAccounts\.missing, year: bookamatAccountsYear \?\? '' \}\)\}<\/p>\}/)
+    const users = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => /\.tsx?$/.test(f) && !f.includes('__tests__') && /\borYearBefore\(/.test(readFileSync(join(src, f), 'utf8')))
+    assert.deepEqual(users.sort(), ['app/api/bookamat/accounts/route.ts', 'app/api/expenses/accounts/route.ts'])
+  })
 })
 
 test('the settings page sends the year of its accounts and takes the answer’s', () => {

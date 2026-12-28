@@ -2768,6 +2768,7 @@ export const de = {
       testFailed: 'Bookamat-Test fehlgeschlagen: {error}',
       lastError: 'Letzter Fehler, {date}: {error}',
       accountsYear: 'Konten aus Bookamat {year} gewählt; andere Jahre nehmen das gleichnamige Konto.',
+      yearBefore: 'In Bookamat gibt es das Wirtschaftsjahr {missing} noch nicht — dort anlegen. Bis dahin stehen hier die Konten von {year}; {missing} nimmt die gleichnamigen.',
       cancel: 'Abbrechen',
       disconnect: 'Trennen',
       disconnectTitle: 'Bookamat trennen?',

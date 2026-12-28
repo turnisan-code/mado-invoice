@@ -902,8 +902,10 @@ Create the new year in Bookamat before its first booking. Until then nothing dat
 statement page and Claude's list say „Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug
 neu hochladen“ (the page without a file shows debits only: a credit needs its statement),
 „Buchungsregeln“, a receipt's form and a document's sync „In Bookamat gibt es das Wirtschaftsjahr 2027
-noch nicht“, and the old year's payments are booked as before. „Mit Bookamat abgleichen“ (Einstellungen
-→ Integrationen) checks what Mado booked of invoices and credit notes, not the expenses.
+noch nicht“, and the old year's payments are booked as before. Until then „Buchungsregeln“ and „Konten
+laden“ offer the old year's accounts: a rule names its accounts, and Settings keep the ids with their
+year. „Mit Bookamat abgleichen“ (Einstellungen → Integrationen) checks what Mado booked of invoices and
+credit notes, not the expenses.
 
 From 1 to 15 January the date of a payment or refund entered by hand asks for December („Schon im Dezember
 eingegangen?“): it starts with today, and it decides the year and the VAT quarter.

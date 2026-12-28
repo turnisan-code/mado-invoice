@@ -219,6 +219,18 @@ export async function fetchBookamatAccounts(creds: BookamatCredentials, year: nu
   return { bankAccounts, costAccounts, vatAccounts }
 }
 
+/** A year's lists to choose accounts from, or the year before's while it isn't created in Bookamat yet (`missing`). Never for a booking: the ids are another year's. */
+export async function orYearBefore<T>(year: number, read: (year: number) => Promise<T>): Promise<{ lists: T; year: number; missing?: number }> {
+  const notThere = (err: unknown) => err instanceof BookamatError && err.code === 'year_missing'
+  try {
+    return { lists: await read(year), year }
+  } catch (err) {
+    if (!notThere(err)) throw err
+    const lists = await read(year - 1).catch(before => { throw notThere(before) ? err : before })
+    return { lists, year: year - 1, missing: year }
+  }
+}
+
 export type AccountKind = 'bankAccounts' | 'costAccounts' | 'vatAccounts'
 const norm = (s: string) => s.trim().toLowerCase()
 

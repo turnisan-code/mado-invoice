@@ -396,6 +396,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     bankAccounts: { id: number; title: string }[]
     costAccounts: { id: number; title: string }[]
     vatAccounts:  { id: number; title: string }[]
+    // This year, while it isn't in Bookamat: the lists are the year before's
+    missing?: number
     // Chosen before, and not in these lists: their places in bookamatIds
     lost: number[]
   } | null>(null)
@@ -2147,6 +2149,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   </Button>
                 ) : (
                   <div className="space-y-4 pt-1 border-t border-neutral-100 dark:border-neutral-800">
+                    {bookamatAccounts.missing && <p className="pt-1 text-xs text-amber-700 dark:text-amber-400">{t('books.settings.yearBefore', { missing: bookamatAccounts.missing, year: bookamatAccountsYear ?? '' })}</p>}
                     <div className="space-y-1.5 pt-1">
                       <label className={lbl} htmlFor={`${uid}-bookamatBankId`}>{t('settings.integrations.bookamat.bankAccount')}</label>
                       <Select id={`${uid}-bookamatBankId`}

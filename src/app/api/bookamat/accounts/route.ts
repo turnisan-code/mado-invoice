@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { apiError, invalidJson, readJsonObject, requireUser, settingsUnavailable } from '@/lib/auth'
-import { BookamatError, fetchBookamatAccounts, refusedForNow, sameAccounts } from '@/lib/bookamat'
+import { BookamatError, fetchBookamatAccounts, orYearBefore, refusedForNow, sameAccounts } from '@/lib/bookamat'
 import { today } from '@/lib/utils/document'
 
-// Lists the current year's Bookamat accounts for the Settings pickers. The year goes back with
-// them: Settings stores it, because Bookamat account ids differ per fiscal year. `from`: the year the
-// accounts chosen there are of; when it is another, `same` says which they are in this one.
+// Lists the current year's Bookamat accounts for the Settings pickers, the year before's while it is
+// `missing` in Bookamat. Their year goes back with them: Settings stores it, because Bookamat account ids
+// differ per fiscal year. `from`: the year the accounts chosen there are of; when it is another, `same`
+// says which they are in this one.
 // The lists one after another, each page in Bookamat's turn: together within 25 s of the route's 30
 export const maxDuration = 30
 const READS_MS = 25_000
@@ -34,16 +35,15 @@ export async function POST(req: NextRequest) {
   }
   if (!apiKey) return NextResponse.json({ error: 'apiKey is required', code: 'not_configured' }, { status: 400 })
 
-  const year = Number(today().slice(0, 4))
   try {
     const creds = { username: username.trim(), apiKey, country }
-    const accounts = await fetchBookamatAccounts(creds, year, deadline)
+    const { lists: accounts, year, missing } = await orYearBefore(Number(today().slice(0, 4)), y => fetchBookamatAccounts(creds, y, deadline))
     const from = Number(body.from)
     // Not readable: nothing is loaded, and what is chosen stays. Only a year Bookamat doesn't have names nothing
     const before = Number.isInteger(from) && from > 2000 && from !== year
       ? await fetchBookamatAccounts(creds, from, deadline).catch(err => { if (err instanceof BookamatError && err.code === 'year_missing') return null; throw err })
       : null
-    return NextResponse.json({ ...accounts, year, ...(before ? { same: sameAccounts(before, accounts) } : {}) })
+    return NextResponse.json({ ...accounts, year, missing, ...(before ? { same: sameAccounts(before, accounts) } : {}) })
   } catch (err) {
     const e = err instanceof BookamatError ? err : null
     // Busy or at its limit: nothing wrong with the settings, Bookamat takes requests again later

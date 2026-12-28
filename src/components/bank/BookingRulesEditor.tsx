@@ -54,7 +54,9 @@ interface Props {
 export default function BookingRulesEditor({ rules, settingsId, invoiceIban, ownIbans, expensesFrom, year, vendorHints }: Props) {
   const { t } = useT()
   const router = useRouter()
-  const [lists, setLists] = useState<BookamatAccounts | null>(null)
+  // This year's, or last year's while this one is `missing` in Bookamat
+  const [lists, setLists] = useState<(BookamatAccounts & { missing?: number }) | null>(null)
+  const listsYear = lists?.year ?? year
   const [listsError, setListsError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -64,7 +66,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
 
   useEffect(() => {
     let active = true
-    fetch(`/api/expenses/accounts?year=${year}`)
+    fetch(`/api/expenses/accounts?year=${year}&before=1`)
       .then(async res => {
         const body = await res.json().catch(() => ({}))
         if (!active) return
@@ -133,7 +135,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <span className="block font-medium">{label}</span>
         <Select value={value} onChange={e => onChange(e.target.value)}>
           <option value="">{emptyLabel}</option>
-          {!known && <option value={value}>{t('bookingRules.missingInYear', { title: value, year })}</option>}
+          {!known && <option value={value}>{t('bookingRules.missingInYear', { title: value, year: listsYear })}</option>}
           {options.map(a => <option key={a.id} value={a.name}>{a.name}</option>)}
         </Select>
       </label>
@@ -201,7 +203,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         </label>
         {issues.map(i => (
           <p key={i.field} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
-            <AlertTriangle size={13} /> {t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year })}
+            <AlertTriangle size={13} /> {t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year: listsYear })}
           </p>
         ))}
         <div className="flex gap-2">
@@ -225,6 +227,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
       </div>
 
       {listsError && <p className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-400"><AlertTriangle size={14} /> {t('bookingRules.accountsFailed', { year, error: listsError })}</p>}
+      {lists?.missing && <p className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-400"><AlertTriangle size={14} className="shrink-0" /> {t('books.settings.yearBefore', { missing: lists.missing, year: listsYear })}</p>}
 
       {draft ? form(draft) : (
         <Button type="button" onClick={() => setDraft({ ...EMPTY })}><Plus size={14} /> {t('bookingRules.add')}</Button>
@@ -244,7 +247,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
                   {r.skip_receipt ? ` · ${t('bookingRules.noReceipt')}` : ''}
                 </p>
                 {issues.map(i => (
-                  <p key={i.field} className="text-[11px] text-amber-700 dark:text-amber-400">{t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year })}</p>
+                  <p key={i.field} className="text-[11px] text-amber-700 dark:text-amber-400">{t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year: listsYear })}</p>
                 ))}
               </div>
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setDraft({ ...r })}>{t('bookingRules.edit')}</Button>
