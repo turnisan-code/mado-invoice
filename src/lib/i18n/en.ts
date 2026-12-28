@@ -3417,7 +3417,7 @@ export const en = {
         notInYear: 'Not found in {year} — please choose again',
         bankAccount: 'Bank account (receives payments)',
         cashAccount: 'Cash account (Kassa)',
-        cashAccountHint: 'Payments recorded as cash and receipts you paid in cash are booked here instead of the bank account. None chosen: cash receipts go to “Barzahlung”, and payments recorded as cash are not sent.',
+        cashAccountHint: 'Payments recorded as cash and receipts you paid in cash are booked here instead of the bank account. None chosen: cash receipts go to “Barzahlung”, and invoices with a payment recorded as cash are not sent.',
         incomeAccount: 'Income account (Erlöskonto)',
         vatAccounts: 'VAT accounts',
         vatAccountsHint: 'A 0 % invoice books on the account that matches its tax treatment.',

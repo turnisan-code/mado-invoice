@@ -3416,7 +3416,7 @@ export const de = {
         notInYear: 'In {year} nicht gefunden — bitte neu wählen',
         bankAccount: 'Bankkonto (empfängt Zahlungen)',
         cashAccount: 'Kassa (Barzahlungen)',
-        cashAccountHint: 'Als bar erfasste Zahlungen und bar bezahlte Belege werden hier statt auf dem Bankkonto gebucht. Leer: Barbelege kommen auf „Barzahlung“, bar erfasste Zahlungen werden nicht übertragen.',
+        cashAccountHint: 'Als bar erfasste Zahlungen und bar bezahlte Belege werden hier statt auf dem Bankkonto gebucht. Leer: Barbelege kommen auf „Barzahlung“, Rechnungen mit einer bar erfassten Zahlung werden nicht übertragen.',
         incomeAccount: 'Erlöskonto',
         vatAccounts: 'USt.-Konten',
         vatAccountsHint: 'Eine 0 %-Rechnung wird auf das Konto gebucht, das zu ihrer Steuerbehandlung passt.',

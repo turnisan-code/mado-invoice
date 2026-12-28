@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { autoSyncBookamat, credentialsOf, findBooking, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
+import { bookamatState } from '@/lib/bookamat-client'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
 import { resetGate, setGateClock } from '@/lib/bookamat-gate'
 
@@ -299,6 +300,23 @@ test('a hand booking of one part payment stops the sync and names that payment',
   assert.equal(!res.ok && res.code, 'external_duplicate')
   assert.deepEqual(!res.ok && res.candidates?.map(c => [c.bookingId, c.fit, c.paymentId]), [['71010', 'exact', P2]])
   assert.deepEqual(posts(), [])
+})
+
+test('without a Kassa an invoice with a cash payment is not sent, its bank payment neither (as the hint at the setting says), and the list shows it as failed', async () => {
+  const payments = [parts[0], { ...parts[1], method: 'cash' }]
+  const db = setup({ payments })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(!res.ok && res.code, 'cash_account_missing')
+  assert.deepEqual(posts(), [])
+  assert.deepEqual(journalWrites(), [])
+  const stored = db.ops.find(o => o.table === 'documents' && o.action === 'update' && 'bookamat_error' in (o.values as object))
+  const { bookamat_error } = stored?.values as { bookamat_error: string }
+  assert.match(bookamat_error, /kein Bookamat-Kassakonto ist eingestellt/)
+  assert.equal(bookamatState({ ...doc, payments, bookamat_bookings: [], bookamat_error, total: 840 }), 'failed')
+  // With one, both are booked, each on its day
+  const both = await syncBookamatDocument(setup({ payments }).client, { ...settings, bookamat_cash_account_id: 11 } as BookamatSettings, DOC)
+  assert.equal(both.ok, true, JSON.stringify(both))
+  assert.deepEqual(bodies.map(b => b.date), ['2026-06-15', '2026-07-15'])
 })
 
 // ─── What an earlier attempt left behind ─────────────────────────────────────
