@@ -8,6 +8,7 @@ import { n, type TFn, type UiLang } from '@/lib/i18n'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { entriesLabel } from '@/lib/projects'
+import { paidBeforeInvoice } from '@/lib/status'
 import { beforeLatest, hasIssueProblem, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
 
 export type BulkDraftInfo = { id: string; date: string | null; total: number }
@@ -30,7 +31,7 @@ export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate,
   const stale = drafts.filter(d => movesToToday(d.date, today))
   const issuedOn = (d: BulkDraftInfo) => redate && movesToToday(d.date, today) ? today : d.date
   const earlier = drafts.some(d => beforeLatest(issuedOn(d), latest))
-  const paidBefore = !!paidDate && /^\d{4}-\d{2}-\d{2}$/.test(paidDate) && drafts.some(d => (issuedOn(d) ?? '') > paidDate)
+  const paidBefore = !!paidDate && drafts.some(d => paidBeforeInvoice(paidDate, issuedOn(d)))
   const zero = drafts.filter(d => Math.abs(d.total) <= 0.005).length
   const amount = formatMoney(0, currency, lang)
 

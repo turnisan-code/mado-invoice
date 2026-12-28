@@ -1849,6 +1849,7 @@ export const en = {
     issueFirst: 'Issue the invoice before recording payments.',
     paymentDate: 'Payment date',
     inDecember: 'Already arrived in December? Then enter the day it arrived.',
+    beforeInvoice: 'Before the invoice date, {date}. Are the day and year right?',
     amount: 'Amount ({currency})',
     note: 'Note (optional)',
     paymentMethod: 'Payment method',

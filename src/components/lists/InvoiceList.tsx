@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Plus, FileText, Download, CheckCircle, Send, X, Trash2, Repeat, Landmark, FileWarning, BookCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatMoney, today } from '@/lib/utils/document'
+import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import { toCsv, csvDate, downloadCsv } from '@/lib/utils/csv'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
@@ -17,7 +17,7 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { StatusBadge } from './StatusBadge'
-import { asksForDecember, statusLabelKey } from '@/lib/status'
+import { asksForDecember, paidBeforeInvoice, statusLabelKey } from '@/lib/status'
 import {
   invoiceBalance as docBalance, invoiceListStatus as listStatus, invoiceShownStatus as shownStatus,
   invoiceTotal as docTotal, invoiceTotals as docTotals, isOpenInvoice as isOpen,
@@ -345,6 +345,9 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   const bulkDrafts = bulkConfirm === 'sent' || bulkConfirm === 'paid'
     ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ id: d.id, date: d.date, total: docTotal(d) }))
     : []
+  // … and the newest of the issued invoices "Mark paid" records money on: is the payment's day before it?
+  const newestOpen = bulkConfirm === 'paid' ? selection.selectedVisible.filter(isOpen).map(d => d.date ?? '').sort().at(-1) ?? '' : ''
+  const early = paidBeforeInvoice(paidDate, newestOpen)
   const actionLabel: Record<BulkAction, string> = { sent: t('invoices.actionSent'), paid: t('invoices.actionPaid'), delete: t('invoices.actionDelete') }
   const selectedCount = selection.count
   const empty = (
@@ -546,11 +549,12 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 max={todayStr}
                 required
                 aria-invalid={paidDateInvalid || undefined}
-                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : december ? `${uid}-december` : undefined}
+                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined}
                 onChange={e => { setPaidDate(e.target.value); setPaidDateInvalid(false) }}
                 className={fieldClass}
               />
             </div>
+            {early && <p id={`${uid}-early`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(newestOpen, lang) })}</p>}
             {december && <p id={`${uid}-december`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
             <div className="space-y-1">
               <label htmlFor={`${uid}-paid-method`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentMethod')}</label>

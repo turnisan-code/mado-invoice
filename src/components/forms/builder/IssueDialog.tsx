@@ -28,7 +28,8 @@ export interface IssueDialogProps {
   problems?: IssueProblem[] | null
   onConfirm: (useToday: boolean) => void
   onCancel: () => void
-  children?: React.ReactNode
+  // What the opener adds; as a function it is told the date the document gets.
+  children?: React.ReactNode | ((issueDate: string) => React.ReactNode)
 }
 
 // The one confirmation before a number is taken, for the editor and the status menu alike.
@@ -84,7 +85,7 @@ export function IssueDialog({
         {number && (
           <p className="text-neutral-500 dark:text-neutral-400">{t('issueChecks.expectedNumber', { number })}</p>
         )}
-        {children}
+        {typeof children === 'function' ? children(issueDate) : children}
         {!!problems?.length && (
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/30 dark:border-red-900 px-3 py-2 text-red-800 dark:text-red-300">
             <p className="font-medium">{t('issueChecks.title')}</p>

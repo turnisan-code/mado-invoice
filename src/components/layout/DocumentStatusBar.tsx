@@ -13,8 +13,8 @@ import { toastApiError } from '@/lib/google/toast'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { logEvent } from '@/lib/events'
 import { flushPendingEdits } from '@/lib/issued-pdf'
-import { addDays, calcTotals, formatMoney, today } from '@/lib/utils/document'
-import { asksForDecember, displayStatus, statusLabelKey, statusMenuTargets } from '@/lib/status'
+import { addDays, calcTotals, formatDate, formatMoney, today } from '@/lib/utils/document'
+import { asksForDecember, displayStatus, paidBeforeInvoice, statusLabelKey, statusMenuTargets } from '@/lib/status'
 import { setDocumentStatus } from '@/lib/services/lifecycle'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey } from '@/lib/i18n'
@@ -49,6 +49,7 @@ interface Props {
     status: string
     type: string
     number: string | null
+    date: string
     due_date?: string | null
     tax_treatment?: string | null
     discount_type?: string | null
@@ -78,7 +79,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
   const uid = useId()
   const router = useRouter()
   const supabase = createClient()
-  const { t } = useT()
+  const { t, lang } = useT()
   const type = doc.type as DocumentType
   const todayStr = today()
   const targets = statusMenuTargets({ type, status: status as DocumentStatus })
@@ -317,7 +318,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
   }
 
   const december = asksForDecember(paidDate, todayStr)
-  const paymentFields = (
+  const paymentFields = (invoiceDate: string, early = paidBeforeInvoice(paidDate, invoiceDate)) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div className="space-y-1">
         <label htmlFor={`${uid}-paid-date`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentDate')}</label>
@@ -328,11 +329,12 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
           max={todayStr}
           required
           aria-invalid={paidDateInvalid || undefined}
-          aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : december ? `${uid}-december` : undefined}
+          aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined}
           onChange={e => { setPaidDate(e.target.value); setPaidDateInvalid(false) }}
           className={fieldClass}
         />
       </div>
+      {early && <p id={`${uid}-early`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(invoiceDate, lang) })}</p>}
       {december && <p id={`${uid}-december`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
       <div className="space-y-1">
         <label htmlFor={`${uid}-paid-method`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentMethod')}</label>
@@ -399,7 +401,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         onConfirm={() => { if (confirm) void applyStatus(confirm) }}
         onCancel={() => setConfirm(null)}
       >
-        {confirm && recordsPayment(confirm) && paymentFields}
+        {confirm && recordsPayment(confirm) && paymentFields(doc.date)}
         {confirm && createsStorno(confirm) && (
           <div className="space-y-1">
             <label htmlFor={`${uid}-storno-reason`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('lifecycle.storno.reason')}</label>
@@ -433,8 +435,10 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         onConfirm={useToday => void confirmIssue(useToday)}
         onCancel={() => setIssue(null)}
       >
-        {issue && recordsPayment(issue.status) && paymentFields}
-        {issue && type === 'invoice' && <ProjectLinkWarning documentId={doc.id} />}
+        {issueDate => <>
+          {issue && recordsPayment(issue.status) && paymentFields(issueDate)}
+          {issue && type === 'invoice' && <ProjectLinkWarning documentId={doc.id} />}
+        </>}
       </IssueDialog>
     </div>
   )

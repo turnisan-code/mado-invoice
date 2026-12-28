@@ -927,7 +927,8 @@ year. „Mit Bookamat abgleichen“ (Einstellungen → Integrationen) checks wha
 credit notes, not the expenses.
 
 From 1 to 15 January the date of a payment or refund entered by hand asks for December („Schon im Dezember
-eingegangen?“): it starts with today, and it decides the year and the VAT quarter.
+eingegangen?“): it starts with today, and it decides the year and the VAT quarter. A payment dated before
+its invoice (a mistyped year) is pointed out under the date all year round, and taken all the same.
 
 ## Crons
 

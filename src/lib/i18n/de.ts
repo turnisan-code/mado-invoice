@@ -1849,6 +1849,7 @@ export const de = {
     issueFirst: 'Rechnung ausstellen, bevor Zahlungen erfasst werden.',
     paymentDate: 'Zahlungsdatum',
     inDecember: 'Schon im Dezember eingegangen? Dann den Tag des Eingangs eintragen.',
+    beforeInvoice: 'Liegt vor dem Rechnungsdatum {date}. Stimmen Tag und Jahr?',
     amount: 'Betrag ({currency})',
     note: 'Notiz (optional)',
     paymentMethod: 'Zahlungsart',

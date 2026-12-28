@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
-import { asksForDecember } from '@/lib/status'
+import { paymentRefusal } from '@/lib/services/payments'
+import { asksForDecember, paidBeforeInvoice } from '@/lib/status'
 
 test('from 1 to 15 January the date asks for December, until a day of December is in it', () => {
   for (const [name, date, today, asks] of [
@@ -41,5 +42,44 @@ test('every field for the date of a payment or refund asks', () => {
   assert.deepEqual((['de', 'en'] as const).flatMap(lang => [makeT(lang)('payments.inDecember'), makeT(lang)('lifecycle.credit.refundInDecember')]), [
     'Schon im Dezember eingegangen? Dann den Tag des Eingangs eintragen.', 'Schon im Dezember zurückgezahlt? Dann den Tag der Rückzahlung eintragen.',
     'Already arrived in December? Then enter the day it arrived.', 'Already paid back in December? Then enter the day it was paid back.',
+  ])
+})
+
+test('a payment dated before its invoice is pointed out under the date and taken all the same', () => {
+  for (const [name, date, invoice, early] of [
+    ['the year mistyped', '2025-12-20', '2026-12-12', true],
+    ['the year typed with two digits', '0026-12-20', '2026-12-12', true],
+    ['in January still the old year', '2026-01-04', '2026-12-12', true],
+    ['the day before', '2026-12-11', '2026-12-12', true],
+    ['the same day', '2026-12-12', '2026-12-12', false],
+    ['later', '2026-12-20', '2026-12-12', false],
+    ['the day being typed', '', '2026-12-12', false],
+    ['no invoice selected', '2026-12-20', '', false],
+  ] as const) assert.equal(paidBeforeInvoice(date, invoice), early, name)
+  assert.equal(paymentRefusal({ type: 'invoice', number: 'RE-2026-0042', status: 'sent' }, '2025-12-20', '2026-12-28'), null)
+  // In January next to the question about December: an invoice of the 10th paid on the 4th has both, one of the
+  // 2nd paid on 30 December only this one
+  assert.deepEqual([asksForDecember('2027-01-04', '2027-01-12'), paidBeforeInvoice('2027-01-04', '2027-01-10')], [true, true])
+  assert.deepEqual([asksForDecember('2026-12-30', '2027-01-12'), paidBeforeInvoice('2026-12-30', '2027-01-02')], [false, true])
+
+  const root = join(import.meta.dirname, '..', '..')
+  for (const [file, invoiceDates] of [
+    ['components/layout/PaymentPanel.tsx', [/early = paidBeforeInvoice\(payDate, date\)/]],
+    // An issued invoice's own date; for a draft the one it is issued with
+    ['components/layout/DocumentStatusBar.tsx', [/paymentFields\(doc\.date\)/, /paymentFields\(issueDate\)/]],
+    // Of several invoices the newest the money is recorded on; paid ones and drafts have no say
+    ['components/lists/InvoiceList.tsx', [/early = paidBeforeInvoice\(paidDate, newestOpen\)/, /newestOpen = bulkConfirm === 'paid' \? selection\.selectedVisible\.filter\(isOpen\)\.map\(d => d\.date \?\? ''\)\.sort\(\)\.at\(-1\)/]],
+  ] as const) {
+    const code = readFileSync(join(root, file), 'utf8')
+    for (const date of invoiceDates) assert.match(code, date, file)
+    assert.match(code, /\{early && <p id=\{`\$\{uid\}-early`\} [^>]*>\{t\('payments\.beforeInvoice', /, file)
+    // Read out with the field, with December's when both stand there
+    assert.match(code, /aria-describedby=\{.*early \? `\$\{uid\}-early\$\{december \? ` \$\{uid\}-december` : ''\}` : /, file)
+  }
+  // A draft's date is today's when it is moved there: the issue dialog tells it, the list's own sentence for drafts counts with it
+  assert.match(readFileSync(join(root, 'components/forms/builder/IssueDialog.tsx'), 'utf8'), /issueDate = .*\? today\(\) : draftDate\n[\s\S]*\? children\(issueDate\) : children\}/)
+  assert.match(readFileSync(join(root, 'components/lists/BulkIssue.tsx'), 'utf8'), /paidBefore = !!paidDate && drafts\.some\(d => paidBeforeInvoice\(paidDate, issuedOn\(d\)\)\)/)
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.beforeInvoice', { date: '12.12.2026' })), [
+    'Liegt vor dem Rechnungsdatum 12.12.2026. Stimmen Tag und Jahr?', 'Before the invoice date, 12.12.2026. Are the day and year right?',
   ])
 })

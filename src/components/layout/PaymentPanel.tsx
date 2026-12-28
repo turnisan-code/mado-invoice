@@ -16,7 +16,7 @@ import { StatusBadge } from '@/components/lists/StatusBadge'
 import type { BookamatPending, Currency, PaymentKind, PaymentMethod } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
-import { asksForDecember, paymentDateIssue, paymentState, SMALL_DIFFERENCE } from '@/lib/status'
+import { asksForDecember, paidBeforeInvoice, paymentDateIssue, paymentState, SMALL_DIFFERENCE } from '@/lib/status'
 import { dbErrorMessage } from '@/lib/api-errors'
 import {
   BOOKING_COLUMNS, bookamatErrorMessage, bookingOfRow, duplicateCandidates, formatBookings, hasMoneyToBook, hasUnbookedMoney,
@@ -142,6 +142,7 @@ export default function PaymentPanel({
   // invoice has been replaced by its Storno.
   const canRecord = !!number && status !== 'cancelled' && !nothingDue
   const december = asksForDecember(payDate, today())
+  const early = paidBeforeInvoice(payDate, date)
 
   // Skonto may be taken when the money arrived within the Skonto window and covers the total
   // less the Skonto; tiny leftovers (bank fees, rounding) can be written off instead.
@@ -506,7 +507,7 @@ export default function PaymentPanel({
               max={today()}
               aria-label={t('payments.paymentDate')}
               aria-invalid={dateIssue ? true : undefined}
-              aria-describedby={december ? `${uid}-december` : undefined}
+              aria-describedby={early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined}
               value={payDate}
               onChange={e => { setPayDate(e.target.value); setDateIssue(null) }}
               className="flex-1 min-w-0"
@@ -519,6 +520,7 @@ export default function PaymentPanel({
               className="flex-1 min-w-0"
             />
           </div>
+          {early && <p id={`${uid}-early`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(date, lang) })}</p>}
           {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
           <div className="flex gap-2">
             <Select

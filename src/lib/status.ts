@@ -82,6 +82,11 @@ export function asksForDecember(date: string, today: string): boolean {
   return today <= `${year}-01-15` && !(date && date < `${year}-01-01`)
 }
 
+// Money may arrive before its invoice, so the date fields only point it out: mostly the year is mistyped.
+export function paidBeforeInvoice(date: string, invoiceDate: string | null | undefined): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && !!invoiceDate && date < invoiceDate
+}
+
 type PaymentRow = { amount: number; kind?: PaymentKind | string | null }
 
 const sum = (rows: PaymentRow[]) => Math.round(rows.reduce((s, p) => s + p.amount, 0) * 100) / 100
