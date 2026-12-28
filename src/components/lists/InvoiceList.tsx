@@ -25,6 +25,7 @@ import {
 import { bookamatErrorMessage, bookamatState, formatBookings, hasMoneyToBook, requestBookamatSync } from '@/lib/bookamat-client'
 import { invoiceKindBadge } from '@/lib/document-labels'
 import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bulk-issue'
+import { useShownOnce } from '@/lib/utils/shown-once'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 import type { BookamatState, InvoiceKind } from '@/types'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
@@ -115,7 +116,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   const [bulkSync, setBulkSync] = useState<BulkSync | null>(null)
   // Drafts dated before today are issued with today's date unless the confirm says otherwise.
   const [redate, setRedate] = useState(true)
-  const [issueNotes, setIssueNotes] = useState<IssuedNote[] | null>(null)
+  const [issueNotes, setIssueNotes] = useShownOnce<IssuedNote[]>('invoices', invoices)
 
   const statusLabel = (s: string) => t(`status.${s}` as DictKey)
   const invoiceCount = (count: number) => n(count, t('invoices.countOne', { count }), t('invoices.countOther', { count }))

@@ -17,6 +17,7 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn, type UiLang } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { clientDisplayName } from '@/lib/utils/clients'
+import { useShownOnce } from '@/lib/utils/shown-once'
 
 // A statement as the page read it (lib/bank/parse.ts): the „Kontoauszug“ page holds it, so both
 // tabs work on the one file.
@@ -53,6 +54,8 @@ interface InvoiceLabel { id: string; number: string; client: string }
 interface ImportResult extends ImportResponse {
   /** Labels captured when the import started: after router.refresh() the paid invoices leave `invoices`. */
   invoices: InvoiceLabel[]
+  /** The statement's lines: they name the refused ones. */
+  transactions: BankTransaction[]
 }
 
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
@@ -166,7 +169,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
   const [confirmOverpay, setConfirmOverpay] = useState(false)
   // What the credits beyond an open balance are: dunning fees and interest, or an overpayment.
   const [excessAs, setExcessAs] = useState<'fee' | 'payment'>('fee')
-  const [result, setResult] = useState<ImportResult | null>(null)
+  const [result, setResult] = useShownOnce<ImportResult>('import', invoices, !!statement)
 
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
 
@@ -176,7 +179,6 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     () => (parsed ? matchTransactions(parsed.transactions, invoices, imported, { otherPrefixes, closed: closedInvoices }) : []),
     [parsed, invoices, imported, otherPrefixes, closedInvoices],
   )
-  const txById = useMemo(() => new Map(rows.map(r => [r.transaction.id, r.transaction])), [rows])
   const credits = rows.filter(r => r.status === 'match' || r.status === 'unmatched')
   const skipped = rows.filter(r => r.status !== 'match' && r.status !== 'unmatched')
 
@@ -286,7 +288,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     }
     const response: ImportResponse | null = await res.json().catch(() => null)
     if (!response) { toast.error(t('bankImport.importFailed', { error: t('messages.generic') })); router.refresh(); return }
-    setResult({ ...response, invoices: labels })
+    setResult({ ...response, invoices: labels, transactions: rows.map(r => r.transaction) })
     router.refresh()
   }
 
@@ -404,7 +406,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
         {result.errors.length > 0 && (
           <ul className="text-xs text-neutral-600 dark:text-neutral-300 space-y-1">
             {result.errors.map((e, i) => {
-              const tx = txById.get(e.transaction_id)
+              const tx = result.transactions.find(x => x.id === e.transaction_id)
               return (
                 <li key={i}>
                   {tx ? `${formatDate(tx.date, lang)} · ${money(tx.amount, tx.currency)} · ${tx.counterparty ?? ''}` : e.transaction_id}

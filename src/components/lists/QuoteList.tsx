@@ -22,6 +22,7 @@ import {
 import { Select } from '@/components/ui/select'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bulk-issue'
+import { useShownOnce } from '@/lib/utils/shown-once'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected', 'cancelled'] as const
@@ -75,7 +76,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
   const [bulkConfirm, setBulkConfirm] = useState(false)
   // Drafts dated before today are issued with today's date unless the confirm says otherwise.
   const [redate, setRedate] = useState(true)
-  const [issueNotes, setIssueNotes] = useState<IssuedNote[] | null>(null)
+  const [issueNotes, setIssueNotes] = useShownOnce<IssuedNote[]>('quotes', quotes)
 
   const statusLabel = (s: string) => t(`status.${s}` as DictKey)
   const quoteCount = (count: number) => n(count, t('quotes.countOne', { count }), t('quotes.countOther', { count }))

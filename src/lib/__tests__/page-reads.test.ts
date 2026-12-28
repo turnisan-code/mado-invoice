@@ -141,6 +141,14 @@ test('what a page reads for itself throws too, and an address without an id is n
   assert.match(pdf, /if \(!isUuid\(token\)\) return notFound\(\)[\s\S]*if \(error\) \{[^}]*notice\(503[\s\S]*if \(!doc\?\.number\) return notFound\(\)/)
 })
 
+// The page loads anew right after it told the result; the error page of a failed load takes the component away
+test('a result told only once (an import, notes on issuing) comes back with „Erneut versuchen“', () => {
+  const source = (file: string) => readFileSync(join(import.meta.dirname, '../../components', file), 'utf8')
+  assert.match(source('bank/BankImport.tsx'), /const \[result, setResult\] = useShownOnce<ImportResult>\('import', invoices, !!statement\)/)
+  assert.match(source('lists/InvoiceList.tsx'), /const \[issueNotes, setIssueNotes\] = useShownOnce<IssuedNote\[\]>\('invoices', invoices\)/)
+  assert.match(source('lists/QuoteList.tsx'), /const \[issueNotes, setIssueNotes\] = useShownOnce<IssuedNote\[\]>\('quotes', quotes\)/)
+})
+
 test('what Claude prepared counts as changed only when the books say so, not when they could not be read', () => {
   const t = makeT('de')
   // The last one is how the two kinds that book in Bookamat say it
