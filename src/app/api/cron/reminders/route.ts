@@ -8,10 +8,11 @@ import { today, addDays, viennaDate } from '@/lib/utils/document'
 import { markOverdueInvoices } from '@/lib/utils/overdue'
 import { getIssuedPdf } from '@/lib/pdf/snapshot'
 import type { PdfDocument } from '@/lib/pdf/render'
-import { invoiceTotals, renderReminderPdf } from '@/lib/pdf/reminder'
+import { invoiceTotals } from '@/lib/pdf/reminder'
 import { fillSubject, fillTemplate, templateLang, usesVariable } from '@/lib/templates'
 import { logEvent } from '@/lib/events'
 import { heldBackAddress, unattendedCopies } from '@/lib/services/email-compose'
+import { reminderFiles } from '@/lib/services/reminders'
 import type { Settings } from '@/types'
 import { clearGoogleTokens, getAuthorizedGoogle, isGoogleAuthError } from '@/lib/google/client'
 import { GOOGLE_REAUTH_CODE, GOOGLE_REAUTH_MESSAGE } from '@/lib/google/reauth'
@@ -185,21 +186,14 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // The Mahnung asks for the open balance plus fee and interest; the invoice goes along as
-    // issued (its frozen copy, as every outgoing copy).
+    // Without its PDFs the reminder waits for the next run, at the level it has.
     const totals = invoiceTotals(invoice)
-    const attachments: MailAttachment[] = []
+    let attachments: MailAttachment[]
     try {
-      const mahnung = await renderReminderPdf(invoice, settings, level, totals)
-      attachments.push({ filename: mahnung.filename, content: mahnung.buffer })
-    } catch (pdfErr) {
-      console.warn(`[cron/reminders] Mahnung PDF failed for ${number}:`, pdfErr)
-    }
-    try {
-      const issued = await getIssuedPdf(supabase, invoice.id, 'on_demand')
-      attachments.push({ filename: issued.filename, content: issued.buffer })
-    } catch (pdfErr) {
-      console.warn(`[cron/reminders] invoice PDF failed for ${number}:`, pdfErr)
+      attachments = await reminderFiles(supabase, invoice, settings, level)
+    } catch (err) {
+      errors.push(`${number}: not sent, a PDF could not be made (${err instanceof Error ? err.message : String(err)})`)
+      continue
     }
 
     const figures = reminderFigures({ dueDate: invoice.due_date, balance: totals.balance_due, issuer: settings, level, lang })

@@ -330,6 +330,10 @@ invoice level by level:
 - level 2, the 1. Mahnung, and every later level add the fee (Mahnspesen) and the late payment
   interest (Verzugszinsen) on the open balance for the days since the due date.
 
+Every reminder sent from Gmail has the Mahnung and the invoice as issued attached, as its text says.
+When one of the two PDFs cannot be made, nothing is sent and the level stays; the daily run tries
+again the next day.
+
 An invoice is overdue from the day after its due date. The daily run sets the status for every
 invoice; when the due date of an issued invoice is changed in the editor, that invoice gets its
 status (overdue or sent) right after the save, by the same rule. A paid or cancelled invoice is
