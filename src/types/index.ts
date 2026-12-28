@@ -667,6 +667,8 @@ export interface ReminderDraft {
   body: string
   attachments: string[]
   gmail: boolean
+  // The last reminder before this one, sent back with it: when another went out since, nothing is sent
+  lastSentAt: string | null
 }
 
 // One printed row between an invoice's total and its balance due: money received, an applied

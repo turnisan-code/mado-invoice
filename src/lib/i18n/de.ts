@@ -161,6 +161,7 @@ export const de = {
   messages: {
     generic: 'Das hat nicht geklappt. Bitte noch einmal versuchen.',
     network: 'Der Server ist nicht erreichbar. Verbindung prüfen und noch einmal versuchen.',
+    sendUnanswered: 'Der Server hat nicht geantwortet, vielleicht ging die E-Mail trotzdem hinaus. In einer Minute noch einmal senden: Steht sie dann schon im Verlauf, geht sie nicht noch einmal hinaus.',
     copyFailed: 'Kopieren hat nicht geklappt — der Link ist markiert, bitte von Hand kopieren.',
     archiveLater: 'Ausgestellt, aber es wurde keine Archivkopie gespeichert. Auf der Belegseite lässt sie sich erstellen.',
     creditNotApplied: 'Ausgestellt, aber die Gutschrift ist noch nicht mit ihrer Rechnung verrechnet, daher zeigt die Rechnung den gutgeschriebenen Betrag noch als offen. Auf der Seite der Gutschrift lässt sie sich verrechnen.',
@@ -1706,6 +1707,7 @@ export const de = {
     markSentHint: 'Aus dem E-Mail-Programm oder per Post verschickt? Hier festhalten, damit die nächste Mahnung eine Stufe höher geht.',
     noGmail: 'Gmail ist nicht verbunden: Mahnschreiben und Rechnungskopie laden, im E-Mail-Programm anhängen und senden, danach die Mahnung als gesendet markieren.',
     recorded: '{title} als gesendet vermerkt.',
+    already: 'Schon erledigt: {title}, {date}. Es ging nichts noch einmal hinaus.',
     couldNotPrepare: 'Mahnung konnte nicht vorbereitet werden: ',
     couldNotRecord: 'Mahnung konnte nicht vermerkt werden: ',
     pdfFailed: 'PDF konnte nicht erstellt werden: {error}',

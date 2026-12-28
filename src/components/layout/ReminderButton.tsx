@@ -10,6 +10,7 @@ import { Dialog } from '@/components/ui/ConfirmDialog'
 import { toastApiError } from '@/lib/google/toast'
 import { requestErrorMessage } from '@/lib/api-errors'
 import { archiveErrorMessage } from '@/lib/issued-pdf'
+import { ANSWER_MS } from '@/lib/utils/button-lock'
 import { nextReminderLevel, reminderTitle } from '@/lib/utils/reminder-templates'
 import { formatDate } from '@/lib/utils/document'
 import { isPlainAddress, parseEmailList } from '@/lib/templates'
@@ -75,7 +76,7 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
     setMailtoOpened(false)
     setBusy('loading')
     try {
-      const res = await fetch(`/api/invoices/${documentId}/reminder`)
+      const res = await fetch(`/api/invoices/${documentId}/reminder`, { signal: AbortSignal.timeout(ANSWER_MS) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { reportError(t, data, t('dunning.couldNotPrepare')); setOpen(false); return }
       const next = data as ReminderDraft
@@ -89,7 +90,8 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
     }
   }
 
-  // Loading the draft can be abandoned; sending or recording cannot.
+  // Loading the draft can be abandoned; sending or recording cannot, so each of its requests has an end: one never
+  // answered would keep the dialog open for good.
   const locked = busy !== null && busy !== 'loading'
 
   function close() {
@@ -100,9 +102,11 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
   async function record(mode: 'gmail' | 'manual') {
     if (!draft) return
     setBusy(mode === 'gmail' ? 'sending' : 'recording')
+    const online = navigator.onLine
     try {
       const res = await fetch(`/api/invoices/${documentId}/reminder`, {
         method: 'POST',
+        signal: AbortSignal.timeout(ANSWER_MS),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode,
@@ -110,6 +114,7 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
           cc: fields.cc,
           ...(mode === 'gmail' ? { bcc: fields.bcc, body: fields.body } : {}),
           subject: fields.subject,
+          lastSentAt: draft.lastSentAt,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -120,11 +125,14 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
       setSentAt(data.sentAt)
       setLevel(data.level)
       const title = reminderTitle(data.level, lang)
-      toast.success(mode === 'gmail' ? t('reminders.sent', { title }) : t('dunning.recorded', { title }))
+      if (data.already) toast.info(t('dunning.already', { title, date: formatDate(data.sentAt, lang) }), { duration: 8000 })
+      else toast.success(mode === 'gmail' ? t('reminders.sent', { title }) : t('dunning.recorded', { title }))
       setOpen(false)
       router.refresh()
     } catch (err) {
-      toast.error(`${mode === 'gmail' ? t('reminders.couldNotSend') : t('dunning.couldNotRecord')}${requestErrorMessage(t, err)}`)
+      // Without a connection it never left; else the answer may have got lost, and the email is out
+      if (mode === 'gmail' && online) toast.error(t('messages.sendUnanswered'), { duration: 8000 })
+      else toast.error(`${mode === 'gmail' ? t('reminders.couldNotSend') : t('dunning.couldNotRecord')}${requestErrorMessage(t, err)}`)
     } finally {
       setBusy(null)
     }
@@ -135,9 +143,10 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
     setBusy('mailto')
     try {
       // The email promises the invoice copy too: the same copy the Gmail send attaches.
+      const signal = AbortSignal.timeout(ANSWER_MS)
       const [mahnung, copy] = await Promise.all([
-        fetch(pdfUrl),
-        fetch(`/api/documents/${documentId}/pdf?for=reminder`).catch(() => null),
+        fetch(pdfUrl, { signal }),
+        fetch(`/api/documents/${documentId}/pdf?for=reminder`, { signal }).catch(() => null),
       ])
       if (!mahnung.ok) {
         reportError(t, await mahnung.json().catch(() => ({})), t('dunning.couldNotPrepare'))
@@ -161,7 +170,7 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
       const to = isPlainAddress(fields.to.trim()) ? fields.to.trim() : ''
       Object.assign(document.createElement('a'), { href: `mailto:${to}?${query}` }).click()
       setMailtoOpened(true)
-      await logEvent(createClient(), documentId, 'mailto_opened', { to: fields.to.trim(), subject: fields.subject, level: draft.level })
+      void logEvent(createClient(), documentId, 'mailto_opened', { to: fields.to.trim(), subject: fields.subject, level: draft.level })
     } catch (err) {
       toast.error(t('dunning.pdfFailed', { error: requestErrorMessage(t, err) }))
     } finally {

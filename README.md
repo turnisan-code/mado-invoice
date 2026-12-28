@@ -118,6 +118,9 @@ document's copy, so nothing is uploaded twice. When the account may not add fold
 folder, the PDF is saved in the chosen folder itself. Gmail attaches the same stored PDF; the
 browser never sends one.
 
+“Senden” tapped again because the first answer got lost sends no reminder twice, nor the next level
+under the same text: it is compared with the last one recorded.
+
 ## Issued PDFs
 
 Issuing stores the document's PDF once, in the `documents` bucket (the archive copy). Every later

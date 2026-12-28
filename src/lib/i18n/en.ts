@@ -159,6 +159,7 @@ export const en = {
   messages: {
     generic: 'That did not work. Please try again.',
     network: 'The server could not be reached. Check the connection and try again.',
+    sendUnanswered: 'The server did not answer; the email may have gone out all the same. Send again in a minute: if the history shows it by then, it does not go out a second time.',
     copyFailed: 'Copying did not work — the link is selected, copy it by hand.',
     archiveLater: 'Issued, but no archive copy was stored. The document page offers to create it.',
     creditNotApplied: 'Issued, but the credit note is not applied to its invoice yet, so the invoice still shows the credited amount as open. The credit note’s page offers to apply it.',
@@ -1706,6 +1707,7 @@ export const en = {
     markSentHint: 'Sent from your email app or by post? Record it, so the next reminder moves up a level.',
     noGmail: 'Gmail is not connected: download the reminder letter and the invoice copy, attach both in your email app and send, then mark the reminder as sent.',
     recorded: '{title} recorded as sent.',
+    already: 'Already done: {title}, {date}. Nothing was sent again.',
     couldNotPrepare: 'Could not prepare the reminder: ',
     couldNotRecord: 'Could not record the reminder: ',
     pdfFailed: 'Could not create the PDF: {error}',

@@ -50,6 +50,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     body,
     attachments: [reminderFilename(figures.title, number), pdfFilename(number)],
     gmail: !!(settings.gmail_refresh_token && settings.gmail_email),
+    lastSentAt: invoice.reminder_sent_at ?? null,
   }
   return NextResponse.json(draft)
 }
@@ -67,6 +68,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const loaded = await loadInvoice(supabase, id)
   if ('response' in loaded) return loaded.response
   const { invoice } = loaded
+
+  // „Senden“ tapped again because the answer got lost on the way: the level has moved up, so the client would get
+  // the next Mahnung, with its fee, under the text of this one. The answer is the reminder that is out already.
+  const sentAt = invoice.reminder_sent_at
+  if (sentAt && payload.lastSentAt !== undefined && payload.lastSentAt !== sentAt) {
+    return NextResponse.json({ ok: true, already: true, sentAt, level: invoice.reminder_level ?? 1 })
+  }
 
   const mode = payload.mode === 'manual' ? 'manual' : 'gmail'
   const to = typeof payload.to === 'string' ? payload.to.trim() : (mode === 'gmail' ? invoice.clients?.email ?? '' : '')
