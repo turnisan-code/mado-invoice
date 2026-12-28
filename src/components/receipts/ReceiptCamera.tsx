@@ -13,7 +13,7 @@ import { useT } from '@/lib/i18n/client'
 import { cameraMark, photoLost, type TakenFrom } from './camera-mark'
 import { takenAt } from './taken-at'
 
-const BUTTON = 'h-12 cursor-pointer gap-2 px-4 text-base focus-within:ring-3 focus-within:ring-ring/50'
+const BUTTON = 'h-12 cursor-pointer gap-2 px-4 focus-within:ring-3 focus-within:ring-ring/50'
 // The outline variant below 48rem only: laid under the wide screen's colours, its hover and dark ones would win
 const SECOND = 'max-md:flex-auto max-md:border-border max-md:bg-background max-md:text-foreground max-md:hover:bg-muted dark:max-md:border-input dark:max-md:bg-input/30 dark:max-md:hover:bg-input/50'
 

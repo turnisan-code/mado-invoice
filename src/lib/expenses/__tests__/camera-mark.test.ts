@@ -132,8 +132,8 @@ describe('the two buttons', () => {
     }
     for (const row of ['flex items-center justify-between gap-3 flex-wrap', 'text-2xl font-semibold']) for (const s of [grey, real]) assert.ok(s.includes(row), row)
     assert.ok(grey.includes('<div className="flex flex-wrap gap-2">'))
-    assert.equal(grey.split('`h-12 flex-auto gap-2 px-4 text-base ${GREY}`').length - 1, 2)
-    assert.match(code, /const BUTTON = 'h-12 cursor-pointer gap-2 px-4 text-base /)
+    assert.equal(grey.split('`h-12 flex-auto gap-2 px-4 ${GREY}`').length - 1, 2)
+    assert.match(code, /const BUTTON = 'h-12 cursor-pointer gap-2 px-4 /)
   })
   test('a photo taken before the dashboard’s part has come: „Beleg behalten“, with a sign that something is under way', () => {
     assert.match(src('components', 'receipts', 'DashboardCamera.tsx'), /\{came > 0 && !Part && !failed && <p role="status" [^\n]*<Loader2 [^\n]*\{t\('receipts\.keep'\)\}<\/p>\}/)

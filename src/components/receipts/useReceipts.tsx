@@ -530,7 +530,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   // A full load, the session is lost; in a tab of its own while this one still has something to send. What
   // was typed is stored at the tap: Safari drops a write that begins as the page goes
   const signIn = signedOut ? (
-    <a href={`/login?next=${page}`} onClick={() => typed.current()} target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 text-base sm:w-auto' })}>{t('receipts.signIn')}</a>
+    <a href={`/login?next=${page}`} onClick={() => typed.current()} target={holds ? '_blank' : undefined} className={buttonVariants({ className: 'h-12 w-full px-5 sm:w-auto' })}>{t('receipts.signIn')}</a>
   ) : null
 
   const uploadError = (l: LocalPhoto | null) => {

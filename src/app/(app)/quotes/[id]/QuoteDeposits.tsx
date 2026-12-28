@@ -40,7 +40,7 @@ export async function QuoteInvoicingActions({ quote }: { quote: Quote }) {
       ? t(final ? 'deposits.quote.openFinal' : 'lifecycle.convert.openInvoice', { number: conversion.number })
       : t(final ? 'deposits.quote.openFinalDraft' : 'lifecycle.convert.openInvoiceDraft')
     return (
-      <Link href={`/invoices/${conversion.id}`} title={t('lifecycle.convert.openInvoiceTitle')} className={`${buttonVariants({ variant: 'outline', size: 'sm' })} flex items-center gap-1.5`}>
+      <Link href={`/invoices/${conversion.id}`} title={t('lifecycle.convert.openInvoiceTitle')} className={buttonVariants({ variant: 'outline' })}>
         <FileText size={14} />
         <span className="sr-only sm:not-sr-only">{label}</span>
       </Link>

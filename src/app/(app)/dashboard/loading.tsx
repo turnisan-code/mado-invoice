@@ -21,8 +21,8 @@ export default function DashboardLoading() {
       </div>
       <div aria-hidden className="space-y-1 md:hidden">
         <div className="flex flex-wrap gap-2">
-          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 text-base ${GREY}` })}><Camera /> {t('receipts.camera')}</div>
-          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 text-base ${GREY}` })}><Images /> {t('receipts.library')}</div>
+          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 ${GREY}` })}><Camera /> {t('receipts.camera')}</div>
+          <div className={buttonVariants({ variant: 'ghost', className: `h-12 flex-auto gap-2 px-4 ${GREY}` })}><Images /> {t('receipts.library')}</div>
         </div>
         <div className="h-11" />
       </div>
