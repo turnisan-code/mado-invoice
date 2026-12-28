@@ -2777,7 +2777,7 @@ export const en = {
       disconnectDesc: 'Username, API key and the account mapping are removed. Bookings already made stay in Bookamat and stay listed on the invoices.',
       disconnected: 'Bookamat disconnected.',
       autoSync: 'Sync automatically every day',
-      autoSyncHint: 'Paid invoices and refunded credit notes from this and last year that are not in Bookamat yet are booked once a day. Off by default.',
+      autoSyncHint: 'Recorded payments (part payments too) and refunds from this and last year that are not in Bookamat yet are booked once a day. Off by default.',
       autoSyncOn: 'Automatic Bookamat sync turned on.',
       autoSyncOff: 'Automatic Bookamat sync turned off.',
     },

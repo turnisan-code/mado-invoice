@@ -461,11 +461,11 @@ test('„trotzdem buchen“ counts for the payment it was said for', async () =>
 
 // ─── The daily job, „Buchung vergessen“ ──────────────────────────────────────
 
-test('the daily job books money from 1 January of last year on; older money is left to the owner', async () => {
+test('the daily job books money from 1 January of last year on, a part payment too; older money is left to the owner', async () => {
   const OLD = '00000000-0000-4000-8000-000000000003'
   const thisYear = Number(new Date().toISOString().slice(0, 4))
   const old = { ...doc, id: OLD, number: 'RN-209901001', date: `${thisYear - 3}-03-01`, mcp_payments_at: null, payments: [{ id: P2, date: `${thisYear - 3}-03-20`, amount: 840, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
-  const recent = { ...doc, mcp_payments_at: null, payments: [{ id: P1, date: `${thisYear}-01-15`, amount: 840, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
+  const recent = { ...doc, status: 'sent', mcp_payments_at: null, payments: [{ id: P1, date: `${thisYear}-01-15`, amount: 420, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
   const db = fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}`)
     if (op.table === 'documents' && op.action === 'select') return { data: op.single ? (op.filters.some(f => f[2] === OLD) ? old : recent) : [old, recent] }

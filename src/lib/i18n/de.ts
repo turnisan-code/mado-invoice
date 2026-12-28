@@ -2779,7 +2779,7 @@ export const de = {
       disconnectDesc: 'Benutzername, API-Schlüssel und Kontenzuordnung werden entfernt. Bereits gebuchte Belege bleiben in Bookamat und bleiben bei den Rechnungen vermerkt.',
       disconnected: 'Bookamat getrennt.',
       autoSync: 'Täglich automatisch übertragen',
-      autoSyncHint: 'Bezahlte Rechnungen und zurückgezahlte Gutschriften aus diesem und dem letzten Jahr, die noch nicht in Bookamat sind, werden einmal täglich gebucht. Standardmäßig aus.',
+      autoSyncHint: 'Erfasste Zahlungen (auch Teilzahlungen) und Rückzahlungen aus diesem und dem letzten Jahr, die noch nicht in Bookamat sind, werden einmal täglich gebucht. Standardmäßig aus.',
       autoSyncOn: 'Automatische Bookamat-Übertragung eingeschaltet.',
       autoSyncOff: 'Automatische Bookamat-Übertragung ausgeschaltet.',
     },
