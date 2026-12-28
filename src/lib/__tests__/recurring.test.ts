@@ -10,6 +10,7 @@ import { makeT } from '@/lib/i18n'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
 import { READ_TOOLS } from '@/lib/mcp/tools/read'
 import type { ToolContext } from '@/lib/mcp/types'
+import { draftPayload, saveDraft } from '@/lib/services/drafts'
 import { listRecurringSchedules } from '@/lib/services/queries'
 import { today } from '@/lib/utils/document'
 import {
@@ -17,7 +18,8 @@ import {
   type CoveredPeriod, type GenerateResult,
 } from '@/lib/utils/recurring'
 import { besideOthers, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
-import { fakeSupabase, selected, type Op } from './fake-supabase'
+import { initialForm, type FormState } from '@/components/forms/builder/model'
+import { fakeSupabase, selected, type Answer, type Op } from './fake-supabase'
 
 type Row = Record<string, unknown>
 
@@ -29,15 +31,21 @@ const schedule = (over: Partial<RecurringSchedule>): RecurringSchedule => ({
 // As the list, the invoice page and Claude name it
 const stateOf = (s: RecurringSchedule, covered: readonly CoveredPeriod[] = []) => scheduleState(s, planNextPeriod(s, covered))
 
+// What becomes of a run's request number `n`: `land` carries it out and gives its answer
+type Hook = (n: number, land: () => Answer) => Answer | Promise<Answer>
+const down: Answer = { error: { message: 'down' } }
+
 // The tables a run reads and writes: filters, the columns a select names, one invoice per schedule and date
-// (documents_recurring_period_key)
-function world(s: Partial<RecurringSchedule>, invoices: Row[] = []) {
+// (documents_recurring_period_key), an invoice's lines gone with it. `lines`: the template's
+function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[] = []) {
   const tables: Record<string, Row[]> = {
     settings: [{ default_payment_days: 14 }],
     recurring_schedules: [{ ...schedule(s) }],
-    documents: [{ id: 'template', status: 'sent', client_id: 'k1', document_items: [], clients: { payment_days: null } }, ...invoices],
+    documents: [{ id: 'template', status: 'sent', client_id: 'k1', clients: { payment_days: null } }, ...invoices],
+    document_items: lines.map((l, i) => ({ id: `l${i}`, document_id: 'template', sort_order: i, ...l })),
     clients: [{ id: 'k1' }],
   }
+  const linesOf = (id: unknown) => tables.document_items.filter(l => l.document_id === id)
   const fits = (row: Row, [name, column, value, other]: Op['filters'][number]) => {
     const cell = row[column as string] ?? null
     switch (name) {
@@ -61,21 +69,37 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = []) {
   }
   let meanwhile = () => {}
   let failing: ((op: Op) => boolean) | null = null
-  const { client } = fakeSupabase(op => {
-    if (failing?.(op)) { failing = null; return { error: { message: 'down' } } }
+  // Runs start at 6:00, their invoices are made then
+  let clock = Date.UTC(2026, 9, 1, 6)
+  const answer = (op: Op): Answer => {
+    if (failing?.(op)) { failing = null; return down }
     const rows = tables[op.table] ?? assert.fail(op.table)
     // A run reads its schedule first, then the template
     if (op.columns?.includes('clients(')) meanwhile()
     const values = op.values as Row
     const taken = (id: unknown, row?: Row) => rows.some(r => r !== row && r.recurring_schedule_id === id && r.date === values.date)
     const double = { error: { code: '23505', message: 'documents_recurring_period_key' } }
+    if (op.table === 'document_items') {
+      assert.equal(op.action, 'insert')
+      const list = op.values as Row[]
+      if (!list.every(l => tables.documents.some(d => d.id === l.document_id))) return { error: { code: '23503', message: 'document_items_document_id_fkey' } }
+      rows.push(...list)
+      return {}
+    }
     if (op.action === 'insert') {
       if (taken(values.recurring_schedule_id)) return double
-      const id = `d${rows.length}`
-      rows.push({ created_at: new Date(Date.UTC(2026, 9, 1, 0, 0, rows.length)).toISOString(), ...values, id })
-      return { data: { id } }
+      const row: Row = { id: `d${rows.length}`, created_at: new Date(clock + rows.length).toISOString(), ...values }
+      rows.push(row)
+      return { data: { id: row.id } }
     }
     const found = rows.filter(row => op.filters.every(f => fits(row, f)))
+    if (op.action === 'delete') {
+      assert.ok(op.filters.some(([name, column]) => name === 'eq' && column === 'id'), 'a deletion of every row')
+      assert.ok(found.every(d => !d.number), 'an issued invoice is deleted')
+      for (const d of found) tables.document_items = tables.document_items.filter(l => l.document_id !== d.id)
+      tables[op.table] = rows.filter(row => !found.includes(row))
+      return {}
+    }
     if (op.action === 'update') {
       assert.ok(op.filters.some(([name, column]) => name === 'eq' && column === 'id'), 'an update of every row')
       if (values.date && found.some(row => taken(row.recurring_schedule_id, row))) return double
@@ -83,12 +107,27 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = []) {
     }
     // Copies: a run doesn't see what changes after it read a row
     const out = selected(op, found).map(op.columns?.includes('documents!documents_recurring_schedule_id_fkey(') ? withInvoices(op) : row => ({ ...row }))
+    if (op.columns?.includes('document_items(')) out.forEach((row, i) => { row.document_items = linesOf(found[i].id).map(l => ({ ...l })) })
     return { data: op.single ? out[0] ?? null : out }
-  })
+  }
+  const { client } = fakeSupabase(answer)
+  // What a save of the editor or of Claude writes the lines with
+  Object.assign(client, { rpc: async (_: string, { p_document_id, p_items }: { p_document_id: string; p_items: Row[] }) => {
+    tables.document_items = [...tables.document_items.filter(l => l.document_id !== p_document_id), ...p_items.map(l => ({ ...l, document_id: p_document_id }))]
+    return { error: null }
+  } })
   const issued: string[] = []
-  const run = (day: string, force = false): Promise<GenerateResult> => generateDueSchedules(client, day, {
-    scheduleId: force ? 's1' : undefined, force, t: makeT('de'), issue: async (_, id) => { issued.push(id); return { snapshotError: null, driveError: null } },
-  })
+  const run = async (day: string, force = false, hook?: Hook, minutes = 0): Promise<GenerateResult> => {
+    let n = 0
+    const { now } = Date
+    clock = Date.parse(`${day}T06:00:00Z`) + minutes * 60_000
+    Date.now = () => clock
+    try {
+      return await generateDueSchedules(hook ? fakeSupabase(op => hook(n++, () => answer(op))).client : client, day, {
+        scheduleId: force ? 's1' : undefined, force, t: makeT('de'), issue: async (_, id) => { issued.push(id); return { snapshotError: null, driveError: null } },
+      })
+    } finally { Date.now = now }
+  }
   // As the cron does
   const daily = async (from: string, to: string) => { for (let day = from; day <= to; day = shiftDays(day, 1)) await run(day) }
   const row = () => tables.recurring_schedules[0] as unknown as RecurringSchedule
@@ -101,6 +140,8 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = []) {
     // In the editor, once a run has read the schedule
     editDuringRuns: (over: Partial<RecurringSchedule>) => { meanwhile = () => { Object.assign(tables.recurring_schedules[0], over) } },
     billed: () => own().map(d => `${d.date}: ${d.service_date} – ${d.service_date_end}`),
+    invoices: own,
+    lines: () => own().map(d => linesOf(d.id).map(l => l.description).join(', ')),
     failOnce: (at: (op: Op) => boolean) => { failing = at },
     // The invoice the list names as the last one, by its service period
     last: async () => {
@@ -313,6 +354,116 @@ test('today’s date is kept free for the last invoice too', async () => {
   await late.run('2027-02-01')
   assert.deepEqual(late.billed(), [nov.replace('2026-12-01', '2027-02-01'), dec])
   assert.equal(late.issued.length, 1)
+})
+
+// A template made from a project: every line has its days, an advance invoice is deducted. Its copies have the first three
+const project: Row[] = [
+  { line_type: 'heading', description: 'Website', service_date: null, service_date_end: null },
+  { line_type: 'item', description: 'Betreuung', service_date: '2026-08-03', service_date_end: '2026-08-20' },
+  { line_type: 'item', description: 'Hosting', service_date: '2026-08-31', service_date_end: null },
+  { line_type: 'deduction', description: 'Anzahlung', service_date: null, service_date_end: null },
+]
+const copied = 'Website, Betreuung, Hosting'
+
+// What can go wrong at request `k` of a run
+const mishaps: [string, (k: number) => Hook][] = [
+  ['fails', k => (n, land) => (n === k ? down : land())],
+  ['is carried out and its answer lost', k => (n, land) => (n === k ? (land(), down) : land())],
+  // The run is cut off there: nothing after it gets through
+  ['is the last one', k => (n, land) => (n > k ? down : n === k ? (land(), down) : land())],
+]
+
+// `check` for each request of a run, as long as it gets that far
+async function eachRequest(check: (k: number, on: (hook: Hook) => Hook) => Promise<void>) {
+  const log = console.error
+  console.error = () => {}
+  try {
+    for (let k = 0, reached = true; reached; k++) {
+      reached = false
+      await check(k, hook => (n, land) => { reached ||= n === k; return hook(n, land) })
+    }
+  } finally { console.error = log }
+}
+
+test('whatever goes wrong in a run, each period is billed once and with its lines', async () => {
+  for (const [name, mishap] of mishaps) {
+    await eachRequest(async (k, on) => {
+      const w = world({}, [], project)
+      await w.run('2026-10-01', false, on(mishap(k)))
+      // A run that isn't cut off leaves no unfinished invoice: the list names the period as the next one
+      if (mishap !== mishaps[2][1]) assert.ok(w.lines().every(l => l === copied), `request ${k} ${name}`)
+      await w.daily('2026-10-02', '2026-11-01')
+      assert.deepEqual([w.billed(), w.lines()], [[sep, oct], [copied, copied]], `request ${k} ${name}`)
+    })
+  }
+})
+
+test('two runs at once, the daily one and „Jetzt erstellen“: each period is billed once, also when the first one fails', async () => {
+  for (const [name, goesOn] of [['goes on', () => true], ['fails once', m => m !== 0], ['fails at its next request', m => m !== 1], ['is cut off', () => false]] as [string, (m: number) => boolean][]) {
+    await eachRequest(async (k, on) => {
+      const w = world({}, [], project)
+      await w.run('2026-10-01', false, on(async (n, land) => {
+        if (n === k) await w.run('2026-10-01', true)
+        return n < k || goesOn(n - k) ? land() : down
+      }))
+      await w.daily('2026-10-02', '2026-11-01')
+      assert.deepEqual([w.billed(), w.lines()], [[sep, oct], [copied, copied]], `the other one before request ${k}, then it ${name}`)
+    })
+  }
+})
+
+test('an invoice left without its lines is made anew, unless its run is still at it or someone wanted it so', async () => {
+  // A run that is cut off once the invoice is there, before its lines are
+  const leftover = async (over: Partial<RecurringSchedule> = {}) => {
+    const w = world(over, [], project)
+    await eachRequest(async (k, on) => {
+      if (!w.billed().length) await w.run('2026-10-01', false, on(mishaps[2][1](k)))
+    })
+    assert.deepEqual([w.billed(), w.lines(), w.row().next_date], [[sep], [''], '2026-10-01'])
+    return w
+  }
+  // „Jetzt erstellen“ two minutes later leaves it to that run and the schedule where it is, ten minutes later it doesn't
+  const w = await leftover()
+  const { generated, skipped, errors } = await w.run('2026-10-01', true, undefined, 2)
+  assert.deepEqual([generated, skipped.map(s => s.skipped), errors, w.lines(), w.row().next_date], [[], ['already_generated'], [], [''], '2026-10-01'])
+  await w.run('2026-10-01', true, undefined, 10)
+  assert.deepEqual([w.billed(), w.lines(), w.row().next_date], [[sep], [copied], '2026-11-01'])
+  // The interval changed since: it holds none of the days
+  const edited = await leftover()
+  edited.set({ interval: 'quarterly' })
+  await edited.run('2026-10-02')
+  assert.deepEqual([edited.billed(), edited.lines()], [['2026-10-01: 2026-07-01 – 2026-09-30'], [copied]])
+  // Cancelled it counts as billed, as any cancelled invoice does
+  const cancelled = await leftover()
+  cancelled.invoices()[0].status = 'cancelled'
+  await cancelled.daily('2026-10-02', '2026-11-01')
+  assert.deepEqual([cancelled.billed(), cancelled.lines()], [[sep, oct], ['', copied]])
+  // So does one whose lines were removed in the editor (or by Claude, who saves the same way), before the run after one
+  // that stopped at its last step
+  const emptied = world({}, [], project)
+  emptied.failOnce(op => op.table === 'recurring_schedules' && op.action === 'update')
+  await emptied.run('2026-10-01')
+  const [doc] = emptied.invoices()
+  const settings = { default_payment_days: 14, default_quote_validity_days: 30 }
+  const form: FormState = { ...initialForm('invoice', settings as never, [], { ...doc, items: [] } as never), lines: [] }
+  const { fields, items } = draftPayload('invoice', form, { mode: 'save', settings })
+  assert.equal((await saveDraft(emptied.client, { id: doc.id as string, type: 'invoice', fields, items })).error, null)
+  await emptied.daily('2026-10-02', '2026-11-01')
+  assert.deepEqual([emptied.billed(), emptied.lines()], [[sep, oct], ['', copied]])
+  // A template without lines, or with an advance to deduct only: nothing is missing, also when the run stopped there
+  for (const lines of [[], project.slice(3)]) {
+    const none = world({}, [], lines)
+    none.failOnce(op => op.table === 'recurring_schedules' && op.action === 'update')
+    await none.run('2026-10-01')
+    const [first] = none.invoices()
+    await none.daily('2026-10-02', '2026-11-01')
+    assert.deepEqual([none.billed(), none.lines(), none.invoices()[0].id], [[sep, oct], ['', ''], first.id])
+  }
+  // A complete one of other days is no run at work: the schedule edited right after it, the button names the overlap
+  const other = world({}, [], project)
+  await other.run('2026-10-01')
+  other.set({ next_date: '2026-10-15', anchor_day: 15 })
+  assert.deepEqual((await other.run('2026-10-01', true, undefined, 2)).skipped.map(s => s.skipped), ['overlaps'])
 })
 
 test('days of an unfinished period up to the end date stay on the list, until they are dismissed', async () => {

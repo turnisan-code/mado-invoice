@@ -15,7 +15,7 @@ export type Op = {
 
 export type Answer = { data?: unknown; error?: { message: string; code?: string } | null }
 
-export function fakeSupabase(answer: (op: Op) => Answer | undefined) {
+export function fakeSupabase(answer: (op: Op) => Answer | undefined | Promise<Answer>) {
   const ops: Op[] = []
   const from = (table: string) => {
     const op: Op = { table, action: 'select', filters: [] }
