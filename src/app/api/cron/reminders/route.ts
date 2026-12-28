@@ -21,6 +21,9 @@ import { autoSyncBookamat, type AutoSyncResult } from '@/lib/bookamat'
 import { pruneActions } from '@/lib/mcp/oauth/store'
 
 export const maxDuration = 60
+// No reminder starts later than this in the run: cut off between sending one and recording it, the
+// client would get the same one again the next day.
+const START_UNTIL = 45_000
 
 type Skipped = { number: string; reason: string }
 
@@ -61,6 +64,7 @@ export async function GET(req: NextRequest) {
   const denied = authorizeCron(req)
   if (denied) return denied
 
+  const started = Date.now()
   const supabase = createServiceClient()
 
   // Flip past-due invoices to 'overdue' first; reminders below only see that status.
@@ -171,7 +175,11 @@ export async function GET(req: NextRequest) {
   let reauth = false
   const errors: string[] = []
 
-  for (const { invoice, level } of due) {
+  for (const [i, { invoice, level }] of due.entries()) {
+    if (Date.now() - started > START_UNTIL) {
+      errors.push(`left for the next run, the time was up: ${due.slice(i).map(d => d.invoice.number).join(', ')}`)
+      break
+    }
     const client = invoice.clients!
     const number = invoice.number!
     const lang = templateLang(invoice.language)
@@ -215,8 +223,9 @@ export async function GET(req: NextRequest) {
       })
 
       const sentAt = new Date().toISOString()
+      const record = () => supabase.from('documents').update({ reminder_sent_at: sentAt, reminder_level: level }).eq('id', invoice.id)
       const [{ error: markErr }, { error: logErr }] = await Promise.all([
-        supabase.from('documents').update({ reminder_sent_at: sentAt, reminder_level: level }).eq('id', invoice.id),
+        record().then(first => (first.error ? record() : first)),
         supabase.from('reminder_log').insert({ document_id: invoice.id, level, sent_at: sentAt, to_email: client.email, subject }),
       ])
       if (markErr) errors.push(`${number}: sent but reminder level not recorded (${markErr.message})`)

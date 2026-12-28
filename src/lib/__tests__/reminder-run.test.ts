@@ -17,8 +17,11 @@ const invoice = (n: number) => ({
 // What the stand-ins below give the run, and what it did
 const run = {
   broken: '', mails: [] as string[], ops: [] as Op[],
+  // How many times recording a sent reminder fails, how long one takes, and the time that has passed
+  unrecorded: 0, seconds: 0, passed: 0,
   client() {
     const fake = fakeSupabase(op => {
+      if (op.action === 'update' && 'reminder_level' in (op.values as object) && this.unrecorded-- > 0) return { error: { message: 'down' } }
       if (op.action !== 'select') return { data: null }
       if (op.table === 'settings') return { data: settings }
       return { data: op.table === 'documents' && hasFilter(op, 'lt', 'reminder_level') ? [invoice(1), invoice(2)] : [] }
@@ -28,6 +31,7 @@ const run = {
   },
   async pdf(name: string) {
     if (name === this.broken) throw new Error('storage down')
+    if (name.startsWith('Mahnung')) this.passed += this.seconds * 1000
     return { buffer: Buffer.from('%PDF'), filename: `${name}.pdf` }
   },
 }
@@ -47,8 +51,8 @@ registerHooks({
     ? { url: `data:text/javascript,${encodeURIComponent(STAND_INS[specifier])}`, shortCircuit: true } : next(specifier, context),
 })
 
-async function daily(broken = '') {
-  Object.assign(run, { broken, mails: [] })
+async function daily(broken = '', over: Partial<typeof run> = {}) {
+  Object.assign(run, { broken, mails: [], unrecorded: 0, seconds: 0, passed: 0, ...over })
   process.env.CRON_SECRET = 'made-up'
   const [{ GET }, { NextRequest }] = await Promise.all([import('@/app/api/cron/reminders/route'), import('next/server')])
   const res = await GET(new NextRequest('https://mado.example/api/cron/reminders', { headers: { authorization: 'Bearer made-up' } }))
@@ -64,4 +68,15 @@ test('a reminder goes out with both PDFs; without one of them that invoice waits
   for (const broken of ['Mahnung R-1', 'Rechnung i1']) {
     assert.deepEqual(await daily(broken), { sent: 1, errors: ['R-1: not sent, a PDF could not be made (storage down)'], levels: ['i2'], files: [second] })
   }
+})
+
+test('no client gets the same reminder twice: it is recorded at the second try, and none starts shortly before the run is cut off', async t => {
+  for (const method of ['log', 'warn', 'error'] as const) t.mock.method(console, method, () => {})
+  const { now } = Date
+  t.mock.method(Date, 'now', () => now() + run.passed)
+  const { files: both } = await daily()
+  assert.deepEqual(await daily('', { unrecorded: 1 }), { sent: 2, errors: [], levels: ['i1', 'i1', 'i2'], files: both })
+  assert.deepEqual((await daily('', { unrecorded: 2 })).errors, ['R-1: sent but reminder level not recorded (down)'])
+  assert.deepEqual(await daily('', { seconds: 30 }), { sent: 2, errors: [], levels: ['i1', 'i2'], files: both })
+  assert.deepEqual(await daily('', { seconds: 46 }), { sent: 1, errors: ['left for the next run, the time was up: R-2'], levels: ['i1'], files: [both[0]] })
 })
