@@ -197,6 +197,7 @@ test('nobody is let in unchecked, and who is signed out still signs in', async (
 test('the app’s frame shows the error page too, and a waiting photo waits on', () => {
   const src = join(import.meta.dirname, '../..')
   assert.match(readFileSync(join(src, 'app/(app)/layout.tsx'), 'utf8'), /if \(!user && signInUnchecked\(error\)\) throw error\n\s*if \(!user\) redirect\('\/login'\)/)
+  assert.match(readFileSync(join(src, 'app/(auth)/reset-password/page.tsx'), 'utf8'), /if \(!user && signInUnchecked\(error\)\) throw error\n\s*if \(!user\?\.email\) redirect\('\/login\?error=link'\)/)
   assert.match(readFileSync(join(src, 'components/receipts/requests.ts'), 'utf8'), /code === 'sign_in_unchecked' \? 'offline'/)
   for (const file of ['components/bank/ExpenseLines.tsx', 'app/mcp/approve/AttachBeleg.tsx']) {
     assert.match(readFileSync(join(src, file), 'utf8'), /const GENERIC_CODES = new Set\(\[[^\]]*'sign_in_unchecked'/, file)

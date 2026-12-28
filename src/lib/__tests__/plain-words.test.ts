@@ -20,10 +20,10 @@ test('Bookamat is down and answers with a web page: its title, never its HTML', 
   assert.equal(bookamatMessage(' Betrag <b> fehlt '), 'Betrag <b> fehlt')
 })
 
-test('an upload that got no answer is told as no connection, a refusal in the words of the storage', () => {
+test('an upload that got no answer is told as no connection, a storage that is down as that, a refusal in its own words', () => {
   const t = makeT('de')
   assert.equal(uploadErrorMessage(t, { name: 'StorageUnknownError', message: 'Failed to fetch' }), t('messages.network'))
-  assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'Bad Gateway', status: 502 }), t('messages.network'))
+  for (const status of [500, 502, 504]) assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'Bad Gateway', status }), t('messages.api.server_error'))
   assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'The object exceeded the maximum allowed size', status: 413 }), 'The object exceeded the maximum allowed size')
   for (const file of ['ExpenseLines', 'ReceiptDrop']) {
     const source = readFileSync(join(src, 'components/bank', `${file}.tsx`), 'utf8')

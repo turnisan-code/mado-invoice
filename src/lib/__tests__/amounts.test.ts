@@ -13,8 +13,12 @@ test('comma or point, grouped or not, Austrian or English', () => {
   read({ '1.500': 1500, '12.500': 12500, '1.234.567': 1234567, '1,234,567': 1234567, '1,500': 1.5 })
 })
 
-test('a separator typed twice, or digits not in groups of three, are no number', () => {
-  read({ '12,,50': null, '12,50,': null, '12,5,': null, '7,,5': null, '12..50': null, '1,234,56': null, '1.23,45,6': null, '1.234.56': null, '1.234..567': null })
+test('a separator hit twice in a row counts once, not as no number: the field would keep the 12 of „12,,50“', () => {
+  read({ '12,,50': 12.5, '7,,5': 7.5, '12..50': 12.5, '12.,50': 12.5, '1.234..567': 1234567 })
+})
+
+test('digits not in groups of three are no number', () => {
+  read({ '12,50,': null, '12,5,': null, '1,234,56': null, '1.23,45,6': null, '1.234.56': null })
 })
 
 test('a point after a zero is a decimal one: 0.250 hours are a quarter, not 250', () => {

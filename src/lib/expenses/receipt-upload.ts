@@ -48,7 +48,9 @@ export async function uploadPhoto(client: Pick<SupabaseClient, 'auth' | 'storage
     if (!error || isThere(error)) return 'ok'
     if (signedOut(error)) return 'auth'
     // No answer at all: the connection broke
-    return error.name === 'StorageUnknownError' ? 'offline' : { error: error.message }
+    if (error.name === 'StorageUnknownError') return 'offline'
+    // A storage that is down says „Bad Gateway“: no words of its own, and the page has some
+    return { error: ((error as StorageFailure).status ?? 0) >= 500 ? '' : error.message }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }

@@ -3,9 +3,10 @@
 // Accepts Austrian and English notation: "1.234,56", "12,5", "12.5", "1,234.56".
 // With both separators present the last one is the decimal separator; a separator that
 // occurs more than once on its own is a thousands separator. With more than one of them the
-// digits stand in groups of three, else it is a slip of the finger ("12,,50", "12,50,"): no number.
+// digits stand in groups of three, else it is a slip of the finger ("12,50,"): no number.
 export function parseLocaleNumber(raw: string): number | null {
-  const s = raw.replace(/[\s€$£%]/g, '')
+  // Of separators typed right after one another the last one counts: „12,,50“
+  const s = raw.replace(/[\s€$£%]/g, '').replace(/[.,]+(?=[.,])/g, '')
   if (!s) return null
   const commas = (s.match(/,/g) ?? []).length
   const dots = (s.match(/\./g) ?? []).length

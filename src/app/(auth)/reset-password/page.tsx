@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import { signInUnchecked } from '@/app/auth/unchecked'
 import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
 import NewPasswordForm from '../_components/NewPasswordForm'
@@ -8,7 +9,8 @@ import NewPasswordForm from '../_components/NewPasswordForm'
 // step too: Supabase only lets an aal2 session change the password once MFA is on.
 export default async function ResetPasswordPage() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (!user && signInUnchecked(error)) throw error
   if (!user?.email) redirect('/login?error=link')
   const { t } = await getT()
 
