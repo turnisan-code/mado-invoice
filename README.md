@@ -939,7 +939,9 @@ invoices. The schedule editor shows, before saving, the invoice the schedule cre
 service period), the periods it skips, the days no invoice of the schedule covers (with “Bill
 from”, which starts the next period on the first of them), how many invoices are already due, and
 later periods that will be skipped too; it saves the date of that next invoice, and refuses a save
-from an editor opened before a run moved the schedule on. The schedule list, the template banner
+from an editor opened before a run moved the schedule on. It also names every other schedule of the
+client that bills days this one still bills, as far as both go, and “Resume” in the list asks first
+then: a resumed schedule catches up on every period it missed. The schedule list, the template banner
 on the invoice page and Claude's `list_recurring` show the same next invoice and uncovered days.
 A run that finds the schedule changed under it (an edit while it generates) stops and leaves the
 edit in place. The same skip happens when a generated invoice's service period is moved into the
@@ -981,8 +983,9 @@ copy recurring from the day after (“Edit schedule” says so). The dialog open
 the billing in advance of the client's newest schedule of the same name; issuing automatically is
 chosen anew. It names every other schedule of the client that bills days of the first period too, or
 that stopped up to three months before it and leaves days unbilled, and offers to start right after
-it (“Bill from”), unless that one goes on without an end date. Invoices that belong to no schedule it
-doesn't know, so it asks to check for one before such days are billed. The service period in the
+it (“Bill from”), unless that one goes on without an end date. Days since the template that a schedule
+of the same name bills are not named as unbilled. Invoices that belong to no schedule it doesn't know,
+so it asks to check for one before such days are billed. The service period in the
 header of an issued template (from–to) is not billed by its new schedule again: that one starts after
 it. “Select all” in the invoice list leaves template drafts out.
 

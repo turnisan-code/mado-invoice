@@ -24,7 +24,7 @@ import {
   defaultNextDate, definitionStartingOn, dismissUnbilled, generateDueSchedules, isUpcomingPeriodDate, notBilled, ownPeriod, pastEnd, planNextPeriod, planOf, rangeText, saveScheduleEdit, scheduleState, shiftDays, todayIsPeriodDate,
   type CoveredPeriod, type GenerateResult, type ScheduleState,
 } from '@/lib/utils/recurring'
-import { besideOthers, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
+import { besideOthers, billedTwice, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, twiceText, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { initialForm, type FormState } from '@/components/forms/builder/model'
 import { fakeSupabase, selected, type Answer, type Op } from './fake-supabase'
 
@@ -889,16 +889,18 @@ test('a new schedule starts after the period its issued template bills itself, w
   // The days since the template's own period are named, unless it is an older invoice and none was skipped
   const said = (period: CoveredPeriod[], values: Partial<ScheduleFormValues>, stored = false) => {
     const d = formDefinition(form(values), null)
-    return gapToSay(planNextPeriod(d, stored ? period : billedUpTo(period, d)), stored)
+    const { ranges, from } = gapToSay(planNextPeriod(d, stored ? period : billedUpTo(period, d)), stored)
+    assert.equal(from, ranges[0]?.start ?? null)
+    return ranges
   }
   const november = own('2026-11-01', '2026-11-30')
-  assert.equal(said(november, {}), null)
-  assert.deepEqual(said(november, { next_date: '2027-02-01' }), { start: '2026-12-01', end: '2026-12-31' })
-  assert.deepEqual(said(november, { next_date: '2027-04-01' }), { start: '2026-12-01', end: '2027-02-28' })
-  assert.equal(said(november, { next_date: '2027-05-01' }), null)
-  assert.deepEqual(said(november, { next_date: '2027-05-01' }, true), { start: '2026-12-01', end: '2027-03-31' })
-  assert.deepEqual(said(middle, { interval: 'yearly', in_advance: true }), { start: '2027-01-15', end: '2027-12-31' })
-  assert.equal(said([], { next_date: '2027-02-01' }), null)
+  assert.deepEqual(said(november, {}), [])
+  assert.deepEqual(said(november, { next_date: '2027-02-01' }), [{ start: '2026-12-01', end: '2026-12-31' }])
+  assert.deepEqual(said(november, { next_date: '2027-04-01' }), [{ start: '2026-12-01', end: '2027-02-28' }])
+  assert.deepEqual(said(november, { next_date: '2027-05-01' }), [])
+  assert.deepEqual(said(november, { next_date: '2027-05-01' }, true), [{ start: '2026-12-01', end: '2027-03-31' }])
+  assert.deepEqual(said(middle, { interval: 'yearly', in_advance: true }), [{ start: '2027-01-15', end: '2027-12-31' }])
+  assert.deepEqual(said([], { next_date: '2027-02-01' }), [])
   // With December billed, an end date of 31 December leaves nothing to create
   assert.equal(validateSchedule(form({ end_date: '2026-12-31' }), null, december), 'recurring.endBeforeNext')
   assert.equal(validateSchedule(form({ end_date: '2027-01-31' }), null, december), null)
@@ -1020,14 +1022,14 @@ test('the client’s other schedules are named when they bill days of the first 
   // The template is its last invoice: the days after that one are said once, those of another day too
   const own = [month('2026-10', 31)]
   for (const [stopped, gap] of [
-    [october, null],
-    [other({ name: 'Alt', active: false }, own), null],
-    [other({ name: 'Alt', active: false, end_date: '2026-11-15' }, [{ start: '2026-10-16', end: '2026-11-15' }]), month('2026-11', 30)],
+    [october, []],
+    [other({ name: 'Alt', active: false }, own), []],
+    [other({ name: 'Alt', active: false, end_date: '2026-11-15' }, [{ start: '2026-10-16', end: '2026-11-15' }]), [month('2026-11', 30)]],
   ] as const) {
     const plan = planNextPeriod(december, billedUpTo(own, december))
-    assert.deepEqual(gapToSay(plan, false), month('2026-11', 30))
+    assert.deepEqual(gapToSay(plan, false).ranges, [month('2026-11', 30)])
     assert.equal(said([stopped], own).length, 1)
-    assert.deepEqual(gapToSay(plan, false, besideOthers(december, own, [stopped])), gap)
+    assert.deepEqual(gapToSay(plan, false, 'Betreuung', [stopped], besideOthers(december, own, [stopped])).ranges, gap)
   }
   const on = (name: string, over: Partial<RecurringSchedule> = {}, covered: CoveredPeriod[] = []) => ({ ...other({ next_date: '2026-12-01', ...over }, covered), id: 'neu', name })
   assert.deepEqual(said([october, on('Alt')]), ['Alt too, until null'])
@@ -1041,6 +1043,88 @@ test('the client’s other schedules are named when they bill days of the first 
   // What followed speaks for itself
   const ended = on('Neu', { active: false, end_date: '2026-11-30' }, [month('2026-11', 30)])
   assert.deepEqual(said([october, ended], [], formDefinition(form({ next_date: '2027-02-01' }), null)), ['Neu only up to 2026-11-30'])
+})
+
+test('a new schedule doesn’t name days since its template that another one of the same name bills', () => {
+  // On 5 January: the template bills October itself, the first period is January
+  const [own, def] = [[{ start: '2026-10-01', end: '2026-10-31' }], formDefinition(form({ next_date: '2027-02-01' }), null)]
+  const old = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], bills: CoveredPeriod[] = []): OtherSchedule =>
+    ({ ...schedule({ id: 'alt', next_date: '2027-01-01', end_date: '2026-12-31', ...over }), source: uncancelled, own: bills, covered })
+  const said = (others: OtherSchedule[], name = ' Betreuung ') => {
+    const { ranges, from } = gapToSay(planNextPeriod(def, billedUpTo(own, def)), false, name, others, besideOthers(def, own, others))
+    return [ranges.map(r => rangeText(r, d => d)).join(', '), from]
+  }
+  const [n, d] = [{ start: '2026-11-01', end: '2026-11-30' }, { start: '2026-12-01', end: '2026-12-31' }]
+  const all = ['2026-11-01 – 2026-12-31', '2026-11-01']
+  for (const [name, others, says] of [
+    ['none', [], all],
+    ['both months billed', [old({ active: false }, [n, d])], ['', null]],
+    ['December still to come', [old({}, [n])], ['', null]],
+    ['November by its template', [old({}, [], [n])], ['', null]],
+    ['November billed, then its template cancelled: „nur bis …“ says it', [{ ...old({}, [n]), source: { status: 'cancelled' } }], ['', null]],
+    // „Ab … verrechnen“ would bill again what the old one has billed in between
+    ['only December billed', [old({ active: false }, [d])], ['2026-11-01 – 2026-11-30', null]],
+    ['days before and after', [old({ active: false }, [{ start: '2026-11-10', end: '2026-11-20' }, d])], ['2026-11-01 – 2026-11-09, 2026-11-21 – 2026-11-30', null]],
+    ['the days after it are offered by „nur bis …“', [old({ active: false }, [{ start: '2026-11-10', end: '2026-11-20' }])], ['2026-11-01 – 2026-11-09', null]],
+    // Another service maybe
+    ['another name', [old({ active: false, name: 'Hosting' }, [n, d])], all],
+  ] as [string, OtherSchedule[], [string, string | null]][]) assert.deepEqual(said(others), says, name)
+  assert.deepEqual(said([old({ active: false }, [n, d])], 'Hosting'), all)
+})
+
+test('an existing schedule: which days another one of the client bills too, as far as both go', () => {
+  const month = (m: string, last: number): CoveredPeriod => ({ start: `${m}-01`, end: `${m}-${last}` })
+  const [january, february, march] = [month('2027-01', 31), month('2027-02', 28), month('2027-03', 31)]
+  const other = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], own: CoveredPeriod[] = []): OtherSchedule =>
+    ({ ...schedule({ id: 'neu', next_date: '2027-05-01', ...over }), source: uncancelled, own, covered })
+  // As its form has it, or the list when it is resumed
+  const said = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[], others: OtherSchedule[]) =>
+    billedTwice(planNextPeriod(schedule({ id: 'alt', ...over }), covered), covered, others).map(o => twiceText(makeT('de'), o, d => d))
+  const too = (ranges: string, name = 'Betreuung') => [`Ein anderer Zeitplan, ${name}, verrechnet auch ${ranges}.`]
+
+  // A new price from 1 April. Handed over cleanly neither says anything
+  const [old, next] = [{ next_date: '2027-04-01', end_date: '2027-03-31' }, other({})]
+  assert.deepEqual(said(old, [january, february], [next]), [])
+  assert.deepEqual(said({ ...next, id: 'neu' }, [], [other({ id: 'alt', ...old }, [january, february])]), [])
+  assert.deepEqual(said(old, [january, february, march], [next]), [])
+  assert.deepEqual(said({ ...old, active: false }, [january, february, march], [next]), [])
+  // The old one's end date moves out, or goes: all the days both bill, though its next invoice is March's
+  for (const [end_date, says] of [
+    ['2027-04-29', []], ['2027-04-30', too('2027-04-01 – 2027-04-30')], ['2027-06-30', too('2027-04-01 – 2027-06-30')], [null, too('ab 2027-04-01')],
+  ] as [string | null, string[]][]) {
+    assert.deepEqual(said({ ...old, end_date }, [january, february], [next]), says, `${end_date}`)
+    // The new one says the same
+    assert.deepEqual(said({ ...next, id: 'neu' }, [], [other({ id: 'alt', ...old, end_date }, [january, february])]), says, `${end_date}, in the new one`)
+  }
+  // Up to the last period of either, billed in full in advance
+  assert.deepEqual(said({ ...old, end_date: null }, [january], [other({ end_date: '2027-06-30' })]), too('2027-04-01 – 2027-06-30'))
+  assert.deepEqual(said({ next_date: '2027-03-01', in_advance: true, end_date: '2027-03-15' }, [february], [other({ next_date: '2027-04-16', anchor_day: 16 })]), too('2027-03-16 – 2027-03-31'))
+  assert.deepEqual(said({ interval: 'weekly', next_date: '2027-04-05', anchor_day: 5, end_date: '2027-04-11' }, [], [next]), too('2027-04-01 – 2027-04-11'))
+  // The new one's next date moves back
+  assert.deepEqual(said({ next_date: '2027-04-01' }, [], [other({ id: 'alt', ...old }, [january, february])]), too('2027-03-01 – 2027-03-31'))
+
+  // Paused since January and resumed in April, it catches up on all three months
+  const paused = { active: false, next_date: '2027-02-01' }
+  assert.deepEqual(said(paused, [], [other({ active: false, end_date: '2027-03-31' }, [january, february, march])]), too('2027-01-01 – 2027-03-31'))
+  assert.deepEqual(said(paused, [], [other({ next_date: '2027-03-01' }, [january])]), too('ab 2027-01-01'))
+  assert.deepEqual(said(paused, [], [other({ active: false }, [february])]), too('2027-02-01 – 2027-02-28'))
+  assert.deepEqual(said({ ...paused, end_date: '2027-02-28' }, [], [other({ next_date: '2027-03-01' }, [january])]), too('2027-01-01 – 2027-02-28'))
+  assert.deepEqual(said(paused, [], []), [])
+  // The other one is paused too, ended or without its template: only what it has billed counts, its template's own period too
+  for (const over of [{ active: false }, { end_date: '2026-12-31' }]) assert.deepEqual(said(paused, [], [other({ next_date: '2027-02-01', ...over })]), [], JSON.stringify(over))
+  assert.deepEqual(said(paused, [], [{ ...other({ next_date: '2027-03-01' }, [january]), source: { status: 'cancelled' } }]), too('2027-01-01 – 2027-01-31'))
+  assert.deepEqual(said({ ...paused, end_date: '2027-01-31' }, [], [other({}, [], [january])]), too('2027-01-01 – 2027-01-31'))
+
+  // Only days it still bills itself: not those billed already, nor the rest of a later period it skips for them
+  assert.deepEqual(said({ next_date: '2027-05-01' }, [march], [other({ active: false }, [february, march])]), [])
+  assert.deepEqual(said({ next_date: '2027-03-01', end_date: '2027-07-31' }, [january, { start: '2027-04-10', end: '2027-05-09' }], [other({})]), too('2027-06-01 – 2027-07-31'))
+  assert.deepEqual(said({ next_date: '2027-03-01' }, [{ start: '2027-04-01', end: '2027-04-30' }], [other({ next_date: '2027-03-01' })]), too('2027-02-01 – 2027-03-31, ab 2027-05-01'))
+  assert.deepEqual(said({ ...old, end_date: '2027-01-31' }, [january], [other({ next_date: '2027-02-01' })]), [])
+
+  // Under another name it may be another service: said as in the dialog of a new one, each by itself
+  assert.deepEqual(said({ next_date: '2027-04-01' }, [], [other({ name: 'Hosting' }), other({ id: 'x', name: 'Alt', active: false }, [february]), other({ id: 'y', name: 'Neu', end_date: '2027-05-31' })]),
+    [...too('ab 2027-04-01', 'Hosting'), ...too('2027-04-01 – 2027-05-31', 'Neu')])
+  assert.equal(twiceText(makeT('en'), { id: 'x', name: 'Hosting', ranges: [march, { start: '2027-05-01', end: null }] }, d => d), 'Another schedule, Hosting, also bills 2027-03-01 – 2027-03-31, from 2027-05-01.')
 })
 
 test('the plan names the last invoice, the days up to the end date that none bills, and those billed after it', () => {
