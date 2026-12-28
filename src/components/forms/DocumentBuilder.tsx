@@ -50,7 +50,7 @@ import { IssueDialog } from './builder/IssueDialog'
 import { IssueProblemList } from './builder/IssueProblems'
 import { LineEditor } from './builder/LineEditor'
 import type { LineIssues } from './builder/LineRow'
-import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
+import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, makeId, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
 import { QuickAddClient } from './builder/QuickAddClient'
 import { RepriceDialog } from './builder/RepriceDialog'
 import { useClientRates } from './builder/useClientRates'
@@ -117,6 +117,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const [quickAdd, setQuickAdd] = useState<string | null>(null)
   const [gmailPreview, setGmailPreview] = useState<GmailPreview | null>(null)
   const [gmailSending, setGmailSending] = useState(false)
+  // An id for each email tried since the last one known to be out: tried again unchanged, it is the same one
+  const sendIds = useRef<Record<string, string>>({})
   // Files are prepared one at a time, the button tapped shows it, and nothing is issued meanwhile. The
   // preview waits for none of that and holds up nothing.
   const [preparing, setPreparing] = useState<Outgoing | null>(null)
@@ -594,14 +596,20 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     setGmailSending(true)
     // The e-invoice is built from the stored document: edits still waiting for the autosave first.
     if (gmailPreview.attachEInvoice) await editor.flush()
+    const mail = gmailSendBody(gmailPreview)
+    const sendId = (sendIds.current[JSON.stringify(mail)] ??= makeId())
+    const online = navigator.onLine
     const res = await fetch('/api/gmail/send', {
       method: 'POST',
+      signal: AbortSignal.timeout(ANSWER_MS),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(gmailSendBody(gmailPreview)),
-    }).catch((err: unknown) => err)
+      body: JSON.stringify({ ...mail, sendId }),
+    }).catch(() => null)
     setGmailSending(false)
-    if (!(res instanceof Response)) {
-      toast.error(t('builder.emailFailed'), { description: requestErrorMessage(t, res) })
+    if (!res) {
+      // Without a connection it never left; else the answer may have got lost, and the email is out
+      if (online) toast.error(t('messages.sendUnanswered'), { duration: 8000 })
+      else toast.error(t('builder.emailFailed'), { description: t('messages.network') })
       return
     }
 
@@ -624,6 +632,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       return
     }
 
+    sendIds.current = {}
     toast.success(t('builder.emailSent'))
     if (gmailPreview.uploadToDrive) void prepare('drive', signal => saveIssuedToDrive(gmailPreview.documentId, signal))
     closeGmailPreview()

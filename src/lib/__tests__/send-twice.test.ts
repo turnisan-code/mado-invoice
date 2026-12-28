@@ -1,6 +1,6 @@
 // „Senden“ tapped again because the answer to the first tap got lost on the way: the client got a reminder and then the
-// next one, with its fee, under the first one's text. The real route, with stand-ins for the database, Gmail and the PDFs;
-// made-up data only.
+// next one, with its fee, under the first one's text, or the same invoice twice. The real routes, with stand-ins for the
+// database, Gmail and the PDFs; made-up data only.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -118,10 +118,34 @@ test('a dialog loaded before this says nothing of the last reminder: it sends as
   assert.deepEqual([(await send()).already, world.mails.length, world.row.reminder_level], [undefined, 1, 2])
 })
 
+test('the same email tried again goes out once; a changed one, one of a new dialog and one Gmail refused go out', async t => {
+  fresh(t)
+  const [{ POST }, { NextRequest }] = await Promise.all([import('@/app/api/gmail/send/route'), import('next/server')])
+  const send = async (sendId?: string) => (await POST(new NextRequest('https://mado.example/api/gmail/send', {
+    method: 'POST', body: JSON.stringify({ to: 'kundin@example.com', cc: '', bcc: '', subject: 'Rechnung R-7', body: 'Anbei.', documentId: ID, einvoice: null, sendId }),
+  }))).status
+  const [a, b] = ['a', 'b'].map(c => ID.replace(/^0{8}/, c.repeat(8)))
+  world.gmailDown = true
+  assert.deepEqual([await send(a), world.mails.length], [502, 0])
+  world.gmailDown = false
+  assert.deepEqual([await send(a), await send(a), world.mails.length], [200, 200, 1])
+  assert.deepEqual([await send(b), world.mails.length], [200, 2])
+  assert.deepEqual(world.events.map(e => e.detail.send_id), [a, b], 'one line each in the history')
+  // A page from before this, and a history that cannot be read: sent as ever
+  assert.deepEqual([await send(), await send(), world.mails.length], [200, 200, 4])
+  world.historyDown = true
+  assert.deepEqual([await send(b), world.mails.length], [200, 5])
+})
+
 const code = (f: string) => readFileSync(join(import.meta.dirname, '../../components', f), 'utf8')
 
-test('its dialog sends what makes a second try known, ends each request, and does not say that nothing was sent', () => {
-  const dunning = code('layout/ReminderButton.tsx')
+test('both dialogs send what makes a second try known, end each request, and do not say that nothing was sent', () => {
+  const editor = code('forms/DocumentBuilder.tsx'), dunning = code('layout/ReminderButton.tsx')
+  assert.match(editor, /const sendId = \(sendIds\.current\[JSON\.stringify\(mail\)\] \?\?= makeId\(\)\)[^]{0,250}signal: AbortSignal\.timeout\(ANSWER_MS\)[^]{0,150}JSON\.stringify\(\{ \.\.\.mail, sendId \}\)/)
+  // Only an email known to be out starts anew: not a dialog closed after a lost answer and opened again
+  assert.equal((editor.match(/sendIds\.current = /g) ?? []).length, 1)
+  assert.match(editor, /sendIds\.current = \{\}\s+toast\.success\(t\('builder\.emailSent'\)\)/)
+  assert.match(editor, /if \(online\) toast\.error\(t\('messages\.sendUnanswered'\)[^\n]*\n\s+else toast\.error\(t\('builder\.emailFailed'\), \{ description: t\('messages\.network'\) \}\)/)
   assert.match(dunning, /lastSentAt: draft\.lastSentAt/)
   assert.match(dunning, /if \(mode === 'gmail' && online\) toast\.error\(t\('messages\.sendUnanswered'\)/)
   assert.match(dunning, /if \(data\.already\) toast\.info\(t\('dunning\.already'/)

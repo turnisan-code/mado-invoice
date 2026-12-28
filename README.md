@@ -118,8 +118,9 @@ document's copy, so nothing is uploaded twice. When the account may not add fold
 folder, the PDF is saved in the chosen folder itself. Gmail attaches the same stored PDF; the
 browser never sends one.
 
-“Senden” tapped again because the first answer got lost sends no reminder twice, nor the next level
-under the same text: it is compared with the last one recorded.
+“Senden” tapped again because the first answer got lost sends nothing twice, nor the next level of a
+reminder under the same text: an email from the editor is known by the id its history keeps, a
+reminder by the last one recorded.
 
 ## Issued PDFs
 
