@@ -15,6 +15,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { MoneyInput, formatLocaleNumber } from '@/components/ui/MoneyInput'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import { ChevronDown, X } from 'lucide-react'
 import { isValidVatId, normalizeVatId } from '@/lib/utils/validation'
 import { isCountryCode, suggestTaxTreatment } from '@/lib/utils/country'
@@ -93,7 +94,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const { t } = useT()
   const schema = useMemo(() => clientSchema(t), [t])
   const initial = useMemo(() => toClientValues(client, defaults), [client, defaults])
-  const { register, control, handleSubmit, setValue, getValues, formState: { errors, isSubmitting } } = useForm<Values>({
+  const { register, control, handleSubmit, setValue, getValues, formState: { errors, isSubmitting, isDirty } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: initial,
   })
@@ -398,13 +399,14 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         <div className="ml-auto flex items-center gap-2">
           {onCancel
             ? <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>
-            : <Link href="/clients" className={buttonVariants({ variant: 'outline' })}>{t('common.cancel')}</Link>}
+            : <Link href="/clients" data-leaves="" className={buttonVariants({ variant: 'outline' })}>{t('common.cancel')}</Link>}
           <Button type="submit" disabled={busy}>
             {busy ? t('common.saving') : client ? t('clients.form.saveChanges') : t('clients.form.createClient')}
           </Button>
         </div>
       </div>
 
+      <LeaveGuard when={isDirty} />
       <ConfirmDialog
         open={!!pending}
         title={t('clientData.form.duplicateTitle')}

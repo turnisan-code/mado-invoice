@@ -17,6 +17,7 @@ import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import VendorHintsEditor from './VendorHintsEditor'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
@@ -64,6 +65,9 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
   const [remove, setRemove] = useState<BookingRule | null>(null)
   const [ibans, setIbans] = useState(ownIbans.join('\n'))
   const [switchDate, setSwitchDate] = useState(expensesFrom ?? '')
+  const [hintsChanged, setHintsChanged] = useState(false)
+  const draftChanged = !!draft && JSON.stringify(draft) !== JSON.stringify(draft.id ? rules.find(r => r.id === draft.id) : EMPTY)
+  const unsaved = draftChanged || hintsChanged || switchDate !== (expensesFrom ?? '') || lines(ibans).join('\n') !== ownIbans.join('\n')
 
   useEffect(() => {
     let active = true
@@ -287,7 +291,9 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <Button type="button" variant="outline" disabled={busy} onClick={() => void saveIbans()}>{t('common.save')}</Button>
       </section>
 
-      <VendorHintsEditor settingsId={settingsId} hints={vendorHints} />
+      <VendorHintsEditor settingsId={settingsId} hints={vendorHints} onChanged={setHintsChanged} />
+
+      <LeaveGuard when={unsaved} />
 
       <ConfirmDialog
         open={!!remove}

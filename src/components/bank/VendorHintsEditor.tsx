@@ -36,13 +36,15 @@ const blank = (r: Row) => !r.prefix.trim() && !r.name.trim() && !r.country.trim(
 // The built-in hints in one line: „PREFIX → Name (Land)“
 const BUILT_IN = DEFAULT_VENDOR_HINTS.map(h => `${h.prefix} → ${h.name}${h.country ? ` (${h.country})` : ''}`).join(' · ')
 
-export default function VendorHintsEditor({ settingsId, hints }: { settingsId: string; hints: VendorHint[] }) {
+export default function VendorHintsEditor({ settingsId, hints, onChanged }: { settingsId: string; hints: VendorHint[]; onChanged: (changed: boolean) => void }) {
   const { t } = useT()
   const router = useRouter()
   const [rows, setRows] = useState<Row[]>(() => hints.map(rowOf))
   // The owner's hints as saved: none, and the built-in ones apply (as Claude and the guards read them)
   const [saved, setSaved] = useState<readonly VendorHint[]>(hints)
   const builtInApply = vendorHintsInEffect(saved) === DEFAULT_VENDOR_HINTS
+  const changed = JSON.stringify(rows.filter(r => !blank(r)).map(hintOf)) !== JSON.stringify(saved.map((h, i) => hintOf(rowOf(h, i))))
+  useEffect(() => onChanged(changed), [changed, onChanged])
   const [busy, setBusy] = useState(false)
   // What the list last said to a screen reader (a hint moved)
   const [announcement, setAnnouncement] = useState('')

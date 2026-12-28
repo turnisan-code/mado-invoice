@@ -21,6 +21,7 @@ import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import { BookamatReconcile } from '@/components/bookamat/BookamatReconcile'
 import { isValidBic, isValidEmail, isValidIban, isValidVatId, normalizeBic, normalizeIban, normalizeVatId } from '@/lib/utils/validation'
 import { formatDate, getTaxNote, viennaDate } from '@/lib/utils/document'
@@ -429,6 +430,9 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       settings?.bookamat_vat_account_10, settings?.bookamat_vat_account_13, settings?.bookamat_vat_account_20,
     ].map(id => id ?? ''),
   })
+  // Anything typed or chosen that a „Speichern“ still has to save, in whichever section
+  const unsaved = Object.values(dirty).some(Boolean) || driveDirty || bookamatApiKey !== '' || bookamatUsername !== savedBookamat.username
+    || bookamatIds.some((id, i) => id !== savedBookamat.ids[i])
 
   // ── Last focused ref (for variable insertion) ────────────────────────────────
   const lastFocused = useRef<{ el: HTMLTextAreaElement | HTMLInputElement; setter: (v: string) => void } | null>(null)
@@ -2254,10 +2258,11 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
         </div>}
 
         {/* Kept mounted, so saved and unsaved values survive switching sections like the others' state. */}
-        <div hidden={activeSection !== 'einvoice'}><EInvoiceCard settings={settings} /></div>
+        <div hidden={activeSection !== 'einvoice'}><EInvoiceCard settings={settings} dirty={!!dirty.einvoice} onDirty={on => (on ? markDirty : clearDirty)('einvoice')} /></div>
 
       </div>
 
+      <LeaveGuard when={unsaved} />
       <ConfirmDialog
         open={!!confirmBack}
         title={t('settings.numbering.backTitle')}
@@ -2305,20 +2310,19 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
 
 // ── E-invoice ─────────────────────────────────────────────────────────────────
 // The studio's Peppol address; empty sends 9914 (Austrian VAT number) with the UID.
-function EInvoiceCard({ settings }: { settings: PublicSettings | null }) {
+function EInvoiceCard({ settings, dirty, onDirty }: { settings: PublicSettings | null; dirty: boolean; onDirty: (on: boolean) => void }) {
   const supabase = createClient()
   const { t } = useT()
   const uid = useId()
   const [peppol, setPeppol] = useState({ scheme: settings?.peppol_scheme ?? '', id: settings?.peppol_id ?? '' })
   const [error, setError] = useState<string | null>(null)
-  const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const ownUid = normalizeVatId(settings?.uid_number ?? '')
 
   function change(field: 'scheme' | 'id', value: string) {
     setPeppol(p => ({ ...p, [field]: value }))
     setError(null)
-    setDirty(true)
+    onDirty(true)
   }
 
   async function save() {
@@ -2336,7 +2340,7 @@ function EInvoiceCard({ settings }: { settings: PublicSettings | null }) {
       return
     }
     setPeppol({ scheme, id })
-    setDirty(false)
+    onDirty(false)
     toast.success(t('einvoice.settings.saved'))
   }
 
