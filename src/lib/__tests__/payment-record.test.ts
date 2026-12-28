@@ -35,3 +35,9 @@ test('"marked as paid" is said only when that step worked; the payment stays rec
     'Zahlung erfasst, aber die Rechnung ist nicht als bezahlt markiert. …', 'Payment recorded, but the invoice is not marked as paid. …',
   ])
 })
+
+test('every red on the payment card has its lighter one for dark mode', () => {
+  const reds = panel.match(/['"`][^'"`]*\btext-red-\d+[^'"`]*['"`]/g) ?? []
+  assert.ok(reds.length >= 3)
+  for (const classes of reds) assert.match(classes, /dark:(hover:)?text-red-/, classes)
+})

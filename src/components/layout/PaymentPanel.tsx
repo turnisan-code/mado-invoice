@@ -387,7 +387,7 @@ export default function PaymentPanel({
           ) : (
             <>
               <span>
-                {t('payments.balance')} <span className={overpaid ? 'text-red-600 font-semibold' : state === 'written_off' ? 'text-orange-600 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-600 font-semibold' : 'font-semibold text-amber-600'}>
+                {t('payments.balance')} <span className={overpaid ? 'text-red-600 dark:text-red-400 font-semibold' : state === 'written_off' ? 'text-orange-600 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-600 font-semibold' : 'font-semibold text-amber-600'}>
                   {overpaid ? t('payments.overpaidBy', { amount: formatMoney(-balanceDue, currency) })
                     : state === 'written_off' ? t('lifecycle.payments.writtenOff', { amount: formatMoney(writtenOff, currency) })
                     : fullyPaid ? t('payments.paidInFull') : formatMoney(balanceDue, currency)}
