@@ -2,11 +2,13 @@
 
 import { useEffect } from 'react'
 import Link from 'next/link'
-import { Button, buttonVariants } from '@/components/ui/button'
+import RetryButton, { errorDigest, type ErrorPageProps } from '@/components/layout/RetryButton'
+import { buttonVariants } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/client'
 
-export default function AppError({ error, unstable_retry }: { error: Error & { digest?: string }; unstable_retry: () => void }) {
+export default function AppError({ error, retry }: ErrorPageProps) {
   const { t } = useT()
+  const digest = errorDigest(error)
   useEffect(() => { console.error(error) }, [error])
 
   return (
@@ -16,10 +18,10 @@ export default function AppError({ error, unstable_retry }: { error: Error & { d
         <p className="text-sm text-neutral-500 dark:text-neutral-400">
           {t('errors.pageNotLoaded')}
         </p>
-        {error.digest && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('errors.reference', { digest: error.digest })}</p>}
+        {digest && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('errors.reference', { digest })}</p>}
         <div className="flex justify-center gap-2">
           <Link href="/dashboard" className={buttonVariants({ variant: 'outline' })}>{t('common.dashboard')}</Link>
-          <Button type="button" onClick={() => unstable_retry()}>{t('common.tryAgain')}</Button>
+          <RetryButton retry={retry} className={buttonVariants()}>{t('common.tryAgain')}</RetryButton>
         </div>
       </div>
     </div>

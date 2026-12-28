@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useEffect } from 'react'
+import RetryButton from '@/components/layout/RetryButton'
 import { documentT } from '@/lib/document-labels'
 import type { DictKey } from '@/lib/i18n'
 import type { Language } from '@/types'
@@ -36,13 +37,9 @@ export function PortalNotice({ icon, title, body, retry }: { icon: React.ReactNo
         )
       })}
       {retry && (
-        <button
-          type="button"
-          onClick={retry}
-          className="inline-flex items-center justify-center min-h-11 px-4 rounded-lg bg-neutral-900 text-white text-sm font-medium hover:bg-neutral-700 transition-colors"
-        >
+        <RetryButton retry={retry} className="inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-lg bg-neutral-900 text-white text-sm font-medium hover:bg-neutral-700 disabled:opacity-60 transition-colors">
           {langs.map(lang => documentT(lang)('messages.portal.retry')).join(' / ')}
-        </button>
+        </RetryButton>
       )}
     </main>
   )

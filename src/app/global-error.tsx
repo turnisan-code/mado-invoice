@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import './globals.css'
+import RetryButton, { errorDigest, type ErrorPageProps } from '@/components/layout/RetryButton'
 import { isUiLang, makeT, type UiLang } from '@/lib/i18n'
 
 // This replaces the root layout, so the LanguageProvider is gone; the <html lang> the
@@ -11,9 +12,10 @@ function initialLang(): UiLang {
   return isUiLang(lang) ? lang : 'en'
 }
 
-export default function GlobalError({ error, unstable_retry }: { error: Error & { digest?: string }; unstable_retry: () => void }) {
+export default function GlobalError({ error, retry }: ErrorPageProps) {
   const [lang] = useState(initialLang)
   const t = makeT(lang)
+  const digest = errorDigest(error)
   return (
     <html lang={lang}>
       <body className="min-h-screen flex items-center justify-center p-6 bg-neutral-50 text-neutral-900 antialiased">
@@ -22,10 +24,10 @@ export default function GlobalError({ error, unstable_retry }: { error: Error & 
           <p className="text-sm text-neutral-500">
             {t('errors.appNotLoaded')}
           </p>
-          {error.digest && <p className="text-xs text-neutral-500">{t('errors.reference', { digest: error.digest })}</p>}
+          {digest && <p className="text-xs text-neutral-500">{t('errors.reference', { digest })}</p>}
           <div className="flex justify-center gap-2">
             <a href="/dashboard" className="inline-flex h-8 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium hover:bg-neutral-50">{t('common.dashboard')}</a>
-            <button type="button" onClick={() => unstable_retry()} className="inline-flex h-8 items-center rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-700">{t('common.tryAgain')}</button>
+            <RetryButton retry={retry} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-60">{t('common.tryAgain')}</RetryButton>
           </div>
         </main>
       </body>

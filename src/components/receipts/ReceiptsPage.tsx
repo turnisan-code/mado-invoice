@@ -8,7 +8,8 @@
 //
 // Nothing is matched or attached while a form is open. A card receipt is never booked here; one paid in
 // cash is, and only by the owner's tap in its form.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -64,6 +65,15 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
     attaching.current = attaching.current.then(go)
     return () => { live = false }
   }, [matching, data, load, t, setMatch, alive, openPath])
+
+  // „Erneut versuchen“ after a list that did not come: it turns until the next answer, whose end is drawn at once
+  // like every other here (useReceipts.tsx)
+  const [asking, setAsking] = useState(false)
+  const again = () => {
+    if (asking) return
+    setAsking(true)
+    void load().finally(() => flushSync(() => setAsking(false)))
+  }
 
   const taken = (at: string | null) => [t('receipts.form.photo'), at && takenAt(at, lang)].filter(Boolean).join(' · ')
 
@@ -135,7 +145,9 @@ export default function ReceiptsPage({ owner }: { owner: ExpenseOwner }) {
       {failed && failed !== 'auth' && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="alert" className="min-w-0 break-words text-sm text-red-600 dark:text-red-400">{words(failed)}</p>
-          <Button type="button" variant="outline" className="h-11" onClick={() => void load()}><RotateCcw aria-hidden /> {t('common.tryAgain')}</Button>
+          <Button type="button" variant="outline" className="h-11" aria-busy={asking} onClick={again}>
+            {asking ? <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" /> : <RotateCcw aria-hidden />} {t('common.tryAgain')}
+          </Button>
         </div>
       )}
       {!data && !failed && <p className={`flex items-center gap-2 ${QUIET}`}><Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" /> {t('common.loading')}</p>}
