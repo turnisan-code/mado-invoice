@@ -734,10 +734,10 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         <div className="space-y-1.5">
           <div className="flex flex-col sm:flex-row gap-3">
             <div role="group" aria-labelledby={`${uid}-number`} className="flex-1 min-w-0 space-y-1.5">
-              <span id={`${uid}-number`} className="block text-sm leading-none font-medium">{t('issueChecks.number')}</span>
+              <span id={`${uid}-number`} className="block text-sm leading-none font-medium">{t(!doc?.number && nextNumber ? 'issueChecks.numberNext' : 'issueChecks.number')}</span>
               <p className={`${CONTROL_HEIGHT} flex items-center px-2.5 rounded-lg border border-dashed border-neutral-200 dark:border-neutral-700 text-sm ${doc?.number ? '' : 'text-neutral-500 dark:text-neutral-400'}`}>
                 <span className="truncate">
-                  {doc?.number ?? (nextNumber ? `${t('issueChecks.numberDraft')} · ${t('issueChecks.numberNext', { number: nextNumber })}` : t('issueChecks.numberDraft'))}
+                  {doc?.number ?? (nextNumber || t('issueChecks.numberDraft'))}
                 </span>
               </p>
             </div>

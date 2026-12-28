@@ -27,7 +27,7 @@ const mutedBtn = 'text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 
 
 // The columns of the grid: handle, description, quantity, unit, price, [VAT], discount, date, delete.
 export function itemColumns(vatApplies: boolean) {
-  return `16px 1fr 70px 80px 90px ${vatApplies ? '60px ' : ''}24px 24px 32px`
+  return `16px 1fr 70px 88px 90px ${vatApplies ? '60px ' : ''}24px 24px 32px`
 }
 
 export interface LineIssues { description: boolean; quantity: boolean; price: boolean; date: boolean; discount: boolean }
@@ -222,7 +222,8 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
         </div>
         {deleteBtn('linerow:order-last')}
       </div>
-      <div className="grid grid-cols-2 gap-3 linerow:contents">
+      {/* On a phone the unit needs more than half: „pauschal“ would read „pausc“ */}
+      <div className="grid grid-cols-[minmax(0,11fr)_minmax(0,7fr)] gap-3 linerow:contents">
         <div className="space-y-1 linerow:space-y-0 linerow:contents">
           <label htmlFor={`${uid}-qty`} className="block text-xs text-neutral-500 dark:text-neutral-400 linerow:sr-only">{t('builder.qtyUnit')}</label>
           <div className="flex gap-1.5 linerow:contents">

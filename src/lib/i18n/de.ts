@@ -2941,7 +2941,7 @@ export const de = {
     expectedNumber: 'Voraussichtliche Nummer: {number}',
     number: 'Nummer',
     numberDraft: 'Wird beim Ausstellen vergeben',
-    numberNext: 'nächste {number}',
+    numberNext: 'Nächste Nummer',
     numberHint: 'Nummern werden beim Ausstellen fortlaufend vergeben und nie wiederverwendet; ein ausgestellter Beleg wird mit einem Storno korrigiert.',
     taxNoteLabel: 'Steht auf dem PDF:',
     searchClients: 'Kunden suchen…',

@@ -1350,7 +1350,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="{prefix}-{YYYY}-{NNN}" />
                     </div>
                     <div className="space-y-1 min-w-0 col-span-2 sm:col-span-1">
-                      <label htmlFor={`${uid}-${row.numKey}`} className={`${lbl} sm:sr-only`}>{t('settings.numbering.next')}</label>
+                      <label htmlFor={`${uid}-${row.numKey}`} className={`${lbl} block sm:sr-only`}>{t('settings.numbering.next')}</label>
                       <MoneyInput id={`${uid}-${row.numKey}`} integer className={`${inp} min-w-0 sm:w-full w-24`} value={docs[row.numKey]}
                         aria-invalid={!!counterError || undefined}
                         aria-describedby={`${uid}-${row.numKey}-hint`}

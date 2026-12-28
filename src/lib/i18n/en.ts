@@ -2939,7 +2939,7 @@ export const en = {
     expectedNumber: 'Expected number: {number}',
     number: 'Number',
     numberDraft: 'Assigned when issued',
-    numberNext: 'next {number}',
+    numberNext: 'Next number',
     numberHint: 'Numbers are assigned in order when a document is issued and are never reused; an issued document is corrected with a Storno.',
     taxNoteLabel: 'Printed on the PDF:',
     searchClients: 'Search clients…',

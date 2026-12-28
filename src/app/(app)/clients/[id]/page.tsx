@@ -80,7 +80,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
       <ClientProjects client={client} />
 
       {/* Main grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[26rem_1fr] gap-6">
         {/* Client details and rate card */}
         <div className="space-y-6 min-w-0">
           <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
