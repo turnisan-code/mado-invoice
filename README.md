@@ -939,9 +939,9 @@ invoices. The schedule editor shows, before saving, the invoice the schedule cre
 service period), the periods it skips, the days no invoice of the schedule covers (with “Bill
 from”, which starts the next period on the first of them), how many invoices are already due, and
 later periods that will be skipped too; it saves the date of that next invoice, and refuses a save
-from an editor opened before a run moved the schedule on. It also names every other schedule of the
-client that bills days this one still bills, as far as both go, and “Resume” in the list asks first
-then: a resumed schedule catches up on every period it missed. The schedule list, the template banner
+from an editor opened before a run moved the schedule on. It also names another schedule of the client
+with the same name that bills days this one still bills, as far as both go, and “Resume” in the list
+asks first then: a resumed schedule catches up on every period it missed. The schedule list, the template banner
 on the invoice page and Claude's `list_recurring` show the same next invoice and uncovered days.
 A run that finds the schedule changed under it (an edit while it generates) stops and leaves the
 edit in place. The same skip happens when a generated invoice's service period is moved into the
@@ -971,10 +971,10 @@ dismissed. Past its last invoice a schedule is ended; an existing one can also b
 billed so far, by an end date before its next period is over (in advance: before it starts). Whether an
 invoice still comes is decided in one place, `pastEnd` in `src/lib/utils/recurring.ts`.
 
-Cancelling its template (with a Storno, or as a draft) stops a schedule for good. The dialog says so
-before, and from then on the schedule list, the invoice page and `list_recurring` say that it stopped and
-why, instead of naming a next invoice. It can't be resumed or get another template: another invoice, e.g.
-a copy, is made recurring.
+Cancelling its template (with a Storno, or as a draft) stops a schedule for good, a paused one too. The
+dialog says so before, and from then on the schedule list, the invoice page and `list_recurring` say that
+it stopped and why, instead of naming a next invoice. It can't be resumed or get another template: another
+invoice, e.g. a copy, is made recurring. One that had ended before stays ended.
 
 A new price: a template that is still a draft is edited, and the next invoice has the new price. An
 issued template stays as it is, because editing it changes that invoice's own amount in Mado: end its

@@ -24,7 +24,7 @@ import {
   defaultNextDate, definitionStartingOn, dismissUnbilled, generateDueSchedules, isUpcomingPeriodDate, notBilled, ownPeriod, pastEnd, planNextPeriod, planOf, rangeText, saveScheduleEdit, scheduleState, shiftDays, todayIsPeriodDate,
   type CoveredPeriod, type GenerateResult, type ScheduleState,
 } from '@/lib/utils/recurring'
-import { besideOthers, billedTwice, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, twiceText, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
+import { besideOthers, billedTwice, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, sameName, startingOn, twiceText, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { initialForm, type FormState } from '@/components/forms/builder/model'
 import { fakeSupabase, selected, type Answer, type Op } from './fake-supabase'
 
@@ -39,7 +39,7 @@ const schedule = (over: Partial<RecurringSchedule>): RecurringSchedule => ({
 const uncancelled = { status: 'sent' }
 
 // As the list, the invoice page and Claude name it
-const stateOf = (s: RecurringSchedule, covered: readonly CoveredPeriod[] = [], source = uncancelled) => scheduleState(s, planOf(s, covered, source), source)
+const stateOf = (s: RecurringSchedule, covered: readonly CoveredPeriod[] = [], source = uncancelled) => scheduleState(s, planOf(s, covered, source))
 
 // What becomes of a run's request number `n`: `land` carries it out and gives its answer
 type Hook = (n: number, land: () => Answer) => Answer | Promise<Answer>
@@ -354,7 +354,8 @@ test('a cancelled template stops its schedule: said at once, still after the run
   const listed = async (w: ReturnType<typeof world>) => {
     const [s] = await listRecurringSchedules(w.client)
     const plan = planOf(s, s.covered, s.source, '2027-03-05')
-    return [makeT('de')(`recurring.statuses.${scheduleState(s, plan, s.source)}`), plan.ended ? null : plan.date, plan.due]
+    assert.ok(!plan.ended || !plan.last)
+    return [makeT('de')(`recurring.statuses.${scheduleState(s, plan)}`), plan.ended ? null : plan.date, plan.due]
   }
   const w = world({ next_date: '2026-12-01' })
   await w.run('2026-12-01')
@@ -364,31 +365,39 @@ test('a cancelled template stops its schedule: said at once, still after the run
   const { errors } = await w.run('2027-01-01')
   assert.deepEqual([errors.map(e => e.code), w.row().active, w.billed()], [['template_cancelled'], false, [nov]])
   assert.deepEqual(await listed(w), ['Gestoppt', null, 0])
-  // Neither resuming nor an end date brings another invoice; dates and pauses of before change no word
-  for (const over of [{ active: true }, { end_date: '2027-12-31' }, { active: false }, { end_date: '2026-11-30' }]) {
+  // Neither resuming nor an end date brings another invoice
+  for (const over of [{ active: true }, { end_date: '2027-12-31' }, { active: false }]) {
     w.set(over)
     assert.deepEqual(await listed(w), ['Gestoppt', null, 0], JSON.stringify(over))
   }
+  // One that had billed all up to its end was not stopped by it
+  w.set({ end_date: '2026-11-30' })
+  assert.deepEqual(await listed(w), ['Beendet', null, 0])
   for (const lang of ['de', 'en'] as const) for (const state of ['active', 'paused', 'ended', 'template_cancelled'] as ScheduleState[]) {
     assert.notEqual(makeT(lang)(`recurring.statuses.${state}`), `recurring.statuses.${state}`)
   }
   // Claude is told the same, and what can be done
-  for (const [number, over] of [['R-1', {}], ['R-1', { active: false }], [null, {}], ['R-1', { end_date: '2026-11-30' }]] as [string | null, Partial<RecurringSchedule>][]) {
+  const stopped = ['template_cancelled', /is cancelled.*cannot be resumed.*duplicate_document it/] as const
+  for (const [number, over, [state, note]] of [
+    ['R-1', {}, stopped], ['R-1', { active: false }, stopped], [null, {}, stopped],
+    ['R-1', { end_date: '2026-11-30' }, ['ended', /has ended.*duplicate_document its template/]],
+  ] as [string | null, Partial<RecurringSchedule>, readonly [string, RegExp]][]) {
     const run = claude({ next_date: '2027-01-01', ...over }, [o, n], number, 'cancelled')
     const { schedules: [told] } = await run<{ schedules: { state: string; next_invoice: unknown; template: { status: string } }[] }>('list_recurring')
-    assert.deepEqual([told.state, told.next_invoice, told.template.status], ['template_cancelled', null, 'cancelled'])
+    assert.deepEqual([told.state, told.next_invoice, told.template.status], [state, null, 'cancelled'])
     const { recurring_template } = await run<{ recurring_template: { state: string; next_invoice: unknown; note: string } }>('get_document', { id: template })
-    assert.deepEqual([recurring_template.state, recurring_template.next_invoice], ['template_cancelled', null])
-    assert.match(recurring_template.note, /is cancelled.*cannot be resumed.*duplicate_document it/)
+    assert.deepEqual([recurring_template.state, recurring_template.next_invoice], [state, null])
+    assert.match(recurring_template.note, note)
   }
 })
 
-test('before an invoice is cancelled, only the active schedule that copies it is named as stopping', async () => {
+test('before an invoice is cancelled, the schedule that copies it is named as stopping, a paused one too, unless it has ended', async () => {
   const stops = async (over: Partial<RecurringSchedule>, doc = { id: 'template', status: 'sent' }) => (await scheduleStopped(world({ next_date: '2027-01-01', ...over }).client, doc))?.name ?? null
   assert.equal(await stops({}), 'Betreuung')
   assert.equal(await stops({ end_date: '2026-12-31' }), 'Betreuung')
   assert.equal(await stops({}, { id: 'template', status: 'draft' }), 'Betreuung')
-  assert.equal(await stops({ active: false }), null)
+  // It couldn't be resumed any more
+  assert.equal(await stops({ active: false }), 'Betreuung')
   assert.equal(await stops({ end_date: '2026-11-30' }), null)
   assert.equal(await stops({}, { id: 'another', status: 'sent' }), null)
   await assert.rejects(scheduleStopped(fakeSupabase(() => ({ error: { message: 'down' } })).client, { id: 'template', status: 'sent' }), { message: 'down' })
@@ -542,29 +551,43 @@ test('two runs at once that date the invoice differently: each period is billed 
   }
 })
 
-test('a draft someone saves while a run is at it is never removed, and stays the only one of its period', async () => {
-  // As the editor and Claude save it: the header first, then the lines
-  const save = (w: ReturnType<typeof world>) => w.invoices().map(d => { d.notes_internal = null; return d.id })
-  for (const [name, mishap] of mishaps) {
-    await eachRequest(async (k, on) => {
-      const w = world({}, [], project)
-      let saved: unknown[] = []
-      const hook = mishap(k)
-      await w.run('2026-10-01', false, on((n, land) => { if (n === k) saved = save(w); return hook(n, land) }))
-      await w.daily('2026-10-02', '2026-11-01')
-      assert.deepEqual(w.billed(), [sep, oct], `before request ${k}, which ${name}`)
-      assert.ok(saved.every(id => w.invoices().some(d => d.id === id)), `before request ${k}, which ${name}`)
-    })
+test('a draft someone saves or cancels while a run is at it is never removed, and stays the only one of its period', async () => {
+  for (const [touched, touch] of [
+    // As the editor and Claude save it: the header first, then the lines
+    ['saved', d => { d.notes_internal = null }],
+    ['cancelled', d => { d.status = 'cancelled' }],
+  ] as [string, (d: Row) => void][]) {
+    for (const [name, mishap] of mishaps) {
+      await eachRequest(async (k, on) => {
+        const w = world({}, [], project)
+        let kept: Row[] = []
+        const hook = mishap(k)
+        await w.run('2026-10-01', false, on((n, land) => { if (n === k) (kept = [...w.invoices()]).forEach(touch); return hook(n, land) }))
+        await w.daily('2026-10-02', '2026-11-01')
+        assert.deepEqual(w.billed(), [sep, oct], `${touched} before request ${k}, which ${name}`)
+        assert.ok(kept.every(d => w.invoices().includes(d)), `${touched} before request ${k}, which ${name}`)
+      })
+    }
+    // One left without its lines, just as the next run looks at it, a day late; also when that run fails after it
+    for (const fails of [0, 1, 2, 3]) {
+      await eachRequest(async (k, on) => {
+        const w = await cutOff({ mode: 'issue' }, '')
+        const [left] = w.invoices()
+        let kept = false
+        await w.run('2026-10-02', false, on((n, land) => {
+          if (n === k && w.invoices().includes(left)) { touch(left); kept = true }
+          return fails && n === k + fails ? down : land()
+        }))
+        await w.daily('2026-10-03', '2026-11-01')
+        assert.deepEqual([w.covered(), w.invoices().includes(left)], [[september, october], kept], `${touched} before request ${k}, ${fails} later one fails`)
+      })
+    }
   }
-  // One left without its lines, opened and saved just as the next run looks at it
-  await eachRequest(async (k, on) => {
-    const w = await cutOff({}, '')
-    const [left] = w.invoices()
-    let kept = false
-    await w.run('2026-10-02', false, on((n, land) => { if (n === k && w.invoices().includes(left)) { save(w); kept = true } return land() }))
-    await w.daily('2026-10-03', '2026-11-01')
-    assert.deepEqual([w.billed(), w.invoices()[0] === left], [[sep, oct], kept], `before request ${k}`)
-  })
+  // Nor is one that has a number, which the database would refuse
+  const numbered = await cutOff({}, '')
+  numbered.invoices()[0].number = 'R-9'
+  const { errors } = await numbered.run('2026-10-02')
+  assert.deepEqual([numbered.invoices().map(d => d.number), errors], [['R-9'], []])
 })
 
 test('an invoice left without its lines is made anew, unless its run is still at it or someone wanted it so', async () => {
@@ -831,7 +854,7 @@ test('the editor: an end date ends the schedule, resumes it, or leaves it as it 
     const result = await saveScheduleEdit(w.client, s, { ...s, end_date }, w.covered())
     assert.ok(result.ok)
     // The list says so after the save
-    assert.equal(scheduleState(result, result.plan, uncancelled), w.state())
+    assert.equal(scheduleState(result, result.plan), w.state())
     assert.equal(w.row().active, w.state() === 'active')
     return `${w.state()}, next ${w.row().next_date}`
   }
@@ -1145,7 +1168,7 @@ test('a new schedule doesn’t name days since its template that another one of 
   assert.deepEqual(said([old({ active: false }, [n, d])], 'Hosting'), all)
 })
 
-test('an existing schedule: which days another one of the client bills too, as far as both go', () => {
+test('an existing schedule: which days another one of the same name bills too, as far as both go', () => {
   const month = (m: string, last: number): CoveredPeriod => ({ start: `${m}-01`, end: `${m}-${last}` })
   const [january, february, march] = [month('2027-01', 31), month('2027-02', 28), month('2027-03', 31)]
   const other = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], own: CoveredPeriod[] = []): OtherSchedule =>
@@ -1194,9 +1217,15 @@ test('an existing schedule: which days another one of the client bills too, as f
   assert.deepEqual(said({ next_date: '2027-03-01' }, [{ start: '2027-04-01', end: '2027-04-30' }], [other({ next_date: '2027-03-01' })]), too('2027-02-01 – 2027-03-31, ab 2027-05-01'))
   assert.deepEqual(said({ ...old, end_date: '2027-01-31' }, [january], [other({ next_date: '2027-02-01' })]), [])
 
-  // Under another name it may be another service: said as in the dialog of a new one, each by itself
-  assert.deepEqual(said({ next_date: '2027-04-01' }, [], [other({ name: 'Hosting' }), other({ id: 'x', name: 'Alt', active: false }, [february]), other({ id: 'y', name: 'Neu', end_date: '2027-05-31' })]),
-    [...too('ab 2027-04-01', 'Hosting'), ...too('2027-04-01 – 2027-05-31', 'Neu')])
+  // Each by itself
+  assert.deepEqual(said({ next_date: '2027-04-01' }, [], [other({}), other({ id: 'x', active: false }, [february]), other({ id: 'y', end_date: '2027-05-31' })]),
+    [...too('ab 2027-04-01'), ...too('2027-04-01 – 2027-05-31')])
+  // Asked only of the client's others of the same name: Hosting beside Betreuung is another service, billed beside it for good
+  const [mine, copy, ...rest] = [
+    { id: 'alt' }, { id: 'neu' }, { id: 'x', name: 'Hosting' }, { id: 'y', client_id: 'k2' }, { id: 'z', client_id: null },
+  ].map(o => ({ name: 'Betreuung', client_id: 'k1' as string | null, ...o }))
+  assert.deepEqual(sameName(mine, [mine, copy, ...rest]), [copy])
+  assert.deepEqual(sameName(rest[2], [mine, copy, ...rest, { ...rest[2], id: 'w' }]), [])
   assert.equal(twiceText(makeT('en'), { id: 'x', name: 'Hosting', ranges: [march, { start: '2027-05-01', end: null }] }, d => d), 'Another schedule, Hosting, also bills 2027-03-01 – 2027-03-31, from 2027-05-01.')
 })
 

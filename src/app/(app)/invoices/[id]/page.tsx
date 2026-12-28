@@ -54,7 +54,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   // The invoice the schedule really creates next (past periods its invoices already cover) and its
   // state, as the schedule list, its editor and list_recurring say.
   const schedulePlan = schedule && planOf(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [], doc)
-  const scheduleStatus = schedule && schedulePlan && scheduleState(schedule, schedulePlan, doc)
+  const scheduleStatus = schedule && schedulePlan && scheduleState(schedule, schedulePlan)
   const publicSettings = toPublicSettings(settings)
   const payments = doc.payments ?? []
   const docWithItems = { ...doc, items: doc.document_items ?? [], payments }
@@ -92,7 +92,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         }
         info={
           <>
-            <DocumentStatusBar document={doc} stopsSchedule={scheduleStatus === 'active' ? schedule?.name : undefined} />
+            <DocumentStatusBar document={doc} stopsSchedule={schedulePlan && !schedulePlan.ended ? schedule?.name : undefined} />
             {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
             {doc.number && <ShareLinkButton documentId={doc.id} number={doc.number} kind="invoice" invoiceKind={doc.invoice_kind} language={doc.language} initialToken={doc.share_token ?? null} driveReady={publicSettings.drive_configured} />}
           </>

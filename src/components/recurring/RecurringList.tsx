@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { formatDate, today } from '@/lib/utils/document'
 import { dismissUnbilled, notBilled, planOf, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
 import { ScheduleFormFields } from '@/components/recurring/MakeRecurringDialog'
-import { billedTwice, formDefinition, twiceText, validateSchedule, type BilledTwice, type ScheduleFormValues } from '@/components/recurring/schedule-form'
+import { billedTwice, formDefinition, sameName, twiceText, validateSchedule, type BilledTwice, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { ClickableRow } from '@/components/lists/ListParts'
 import { useT } from '@/lib/i18n/client'
@@ -67,7 +67,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       return
     }
     if (!data.documentId) {
-      // `notice`: the periods skipped because invoices of the schedule already cover part of them.
+      // `notice`: periods skipped because invoices of the schedule cover part of them, or an invoice still a draft
       toast.info(data.notice ?? t('recurring.nothingGenerated'))
       router.refresh()
       return
@@ -94,9 +94,9 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     router.refresh()
   }
 
-  // Asks first when another schedule of the client bills days this one would bill then
+  // Asks first when another schedule of the same name bills days this one would bill then
   function resume(s: ScheduleRow) {
-    const twice = billedTwice(plans.get(s.id)!, s.covered, othersOf(s))
+    const twice = billedTwice(plans.get(s.id)!, s.covered, sameName(s, schedules))
     if (twice.length) setResuming({ schedule: s, twice })
     else void setActive(s, true)
   }
@@ -121,7 +121,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       if (result.changed) { setEditing(null); router.refresh() }
       return
     }
-    const after = scheduleState(result, result.plan, editing.source)
+    const after = scheduleState(result, result.plan)
     toast.success(t(after === before ? 'recurring.saved' : after === 'ended' ? 'recurring.savedEnded' : 'recurring.savedActive'))
     setEditing(null)
     router.refresh()
@@ -143,9 +143,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   // invoice of the schedule nor one it still creates covers (notBilled).
   const asOf = today()
   const plans = new Map(schedules.map(s => [s.id, planOf(s, s.covered, s.source, asOf)]))
-  const othersOf = (s: ScheduleRow) => schedules.filter(o => o.id !== s.id && !!s.client_id && o.client_id === s.client_id)
   // From the row itself: the one in the editor may be gone from the list
-  const stateOf = (s: ScheduleRow) => scheduleState(s, planOf(s, s.covered, s.source), s.source)
+  const stateOf = (s: ScheduleRow) => scheduleState(s, planOf(s, s.covered, s.source))
+  // With its template cancelled, no date in the editor brings another invoice
+  const copyable = (s: ScheduleRow) => s.source?.status !== 'cancelled'
   // null: the schedule creates no further invoice (ended, or its template is cancelled), as its editor
   // and list_recurring (next_invoice: null) say.
   const nextDate = (s: ScheduleRow) => {
@@ -155,12 +156,11 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   function planNote(s: ScheduleRow) {
     const plan = plans.get(s.id)!
     const open = !plan.ended
-    const stopped = stateOf(s) === 'template_cancelled'
     const unbilled = notBilled(s.unbilled, s.covered, s, plan)
-    if (!open && !stopped && !unbilled.ranges.length) return null
+    if (!open && copyable(s) && !unbilled.ranges.length) return null
     return (
       <>
-        {stopped && <span className="block">{t('recurring.templateCancelledHint')}</span>}
+        {!copyable(s) && <span className="block">{t('recurring.templateCancelledHint')}</span>}
         {open && <span className="block">{t('recurring.nextFor', { start: formatDate(plan.period.start, lang), end: formatDate(plan.period.end, lang) })}</span>}
         {unbilled.ranges.length > 0 && (
           <span className="block text-amber-700 dark:text-amber-400">
@@ -203,8 +203,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
             ? <button type="button" onClick={() => setActive(s, false)} disabled={busy} title={t('recurring.pause')} aria-label={t('recurring.pause')} className={actionClass}><Pause size={15} /></button>
             : <button type="button" onClick={() => resume(s)} disabled={busy} title={t('recurring.resume')} aria-label={t('recurring.resume')} className={actionClass}><Play size={15} /></button>
         )}
-        {/* With its template cancelled, no date in the editor brings another invoice */}
-        {status !== 'template_cancelled' && (
+        {copyable(s) && (
           <button type="button" onClick={() => openEdit(s)} disabled={busy} title={t('common.edit')} aria-label={t('common.edit')} className={actionClass}>
             <Pencil size={15} />
           </button>
@@ -329,7 +328,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       <Dialog open={!!editing && !!form} onClose={() => setEditing(null)} title={t('recurring.editTitle')} description={editing && stateOf(editing) !== 'ended' && t(editing.source?.number ? 'recurring.newPrice' : 'recurring.newPriceDraft')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {form && (
           <form onSubmit={e => { e.preventDefault(); void saveEdit() }} className="space-y-4">
-            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} others={editing ? othersOf(editing) : []} paused={!!editing && stateOf(editing) === 'paused'} />
+            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} others={editing ? sameName(editing, schedules) : []} paused={!!editing && stateOf(editing) === 'paused'} />
             <div className="flex gap-2 justify-end">
               <Button type="button" variant="outline" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</Button>

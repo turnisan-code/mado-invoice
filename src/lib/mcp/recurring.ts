@@ -47,13 +47,14 @@ export async function scheduleOf(supabase: SupabaseClient, document: { id: strin
   if (error) throw error
   if (!schedule) return null
   const plan = planOf(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [], document)
-  return { id: schedule.id as string, name: schedule.name as string, mode: schedule.mode as string, plan, state: scheduleState(schedule, plan, document) }
+  return { id: schedule.id as string, name: schedule.name as string, mode: schedule.mode as string, plan, state: scheduleState(schedule, plan) }
 }
 
-// What cancelling this document stops: the active schedule that copies it.
+// What cancelling this document stops: the schedule that copies it, unless it has ended. A paused one too:
+// it can't be resumed then.
 export async function scheduleStopped(supabase: SupabaseClient, document: { id: string; status: string }): Promise<{ id: string; name: string } | null> {
   const schedule = await scheduleOf(supabase, document)
-  return schedule?.state === 'active' ? { id: schedule.id, name: schedule.name } : null
+  return schedule && !schedule.plan.ended ? { id: schedule.id, name: schedule.name } : null
 }
 
 // The refusal as the database words it (errors.ts maps MI045), naming the schedule.

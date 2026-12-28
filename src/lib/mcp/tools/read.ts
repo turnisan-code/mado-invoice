@@ -710,7 +710,7 @@ const listRecurring = defineTool({
           // What the generator creates next, past the periods its invoices cover, and the days none
           // covers (RecurringList shows the same).
           const plan = planOf(s, s.covered, s.source)
-          const state = scheduleState(s, plan, s.source)
+          const state = scheduleState(s, plan)
           const open = !plan.ended
           const unbilled = notBilled(s.unbilled, s.covered, s, plan)
           return {

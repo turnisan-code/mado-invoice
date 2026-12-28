@@ -130,7 +130,7 @@ export function gapToSay(plan: Pick<PeriodPlan, 'gap' | 'period' | 'skipped'>, s
 export function besideOthers(def: PeriodDefinition, own: readonly CoveredPeriod[], others: readonly OtherSchedule[]): OtherNote[] {
   const { period } = planNextPeriod(def, billedUpTo(own, def))
   return others.flatMap((o): OtherNote[] => {
-    const state = scheduleState(o, planOf(o, o.covered, o.source), o.source)
+    const state = scheduleState(o, planOf(o, o.covered, o.source))
     const ends = state === 'active' && !o.end_date ? [] : billedBy(o, o.end_date ?? period.end).map(p => p.end)
     const until = ends.length ? ends.reduce((a, b) => (a > b ? a : b)) : null
     const note = { id: o.id, name: o.name, until, paused: state === 'paused' }
@@ -160,8 +160,7 @@ function daysAhead(plan: PeriodPlan, covered: readonly CoveredPeriod[]): Covered
 // The client's other schedules that bill days an existing one still bills (`plan` and `covered`: as its
 // form or the list has it), e.g. a copy with a new price once the old one's end date moves out, and which
 // days: up to the last ones both bill, `end` null when neither has an end date. Resumed, a schedule catches
-// up on all it missed, so the days since its next date count too. Whatever its name, as for a new one
-// (besideOthers): the editor only says it, and the list asks before it resumes the schedule.
+// up on all it missed, so the days since its next date count too.
 export type BilledTwice = Pick<OtherSchedule, 'id' | 'name'> & { ranges: { start: string; end: string | null }[] }
 
 export function billedTwice(plan: PeriodPlan, covered: readonly CoveredPeriod[], others: readonly OtherSchedule[]): BilledTwice[] {
@@ -173,6 +172,11 @@ export function billedTwice(plan: PeriodPlan, covered: readonly CoveredPeriod[],
     return both.length ? [{ id: o.id, name: o.name, ranges: both.map(r => ({ start: r.start, end: r.end === OPEN_END ? null : r.end })) }] : []
   })
 }
+
+// Which of them that is asked of: those of the same name, as a copy gets it (readTemplate). Under another
+// name it is most likely another service, billed beside this one for good.
+export const sameName = <S extends { id: string; name: string; client_id: string | null }>(schedule: S, all: readonly S[]): S[] =>
+  all.filter(o => o.id !== schedule.id && !!schedule.client_id && o.client_id === schedule.client_id && o.name === schedule.name)
 
 export const twiceText = (t: TFn, { name, ranges }: BilledTwice, day: (date: string) => string): string =>
   t('recurring.plan.twice', { name, ranges: ranges.map(({ start, end }) => (end ? rangeText({ start, end }, day) : t('recurring.plan.from', { start: day(start) }))).join(', ') })

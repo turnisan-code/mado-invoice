@@ -58,7 +58,7 @@ interface Props {
   }
   /** A state the page derived itself (a settled credit note); otherwise derived here. */
   display?: DisplayStatus
-  /** The active schedule that copies this invoice, by name: it stops when the invoice is cancelled. */
+  /** The schedule that copies this invoice and hasn't ended, by name: it stops when the invoice is cancelled. */
   stopsSchedule?: string
 }
 
