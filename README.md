@@ -90,12 +90,13 @@ Turn off public sign-ups (Authentication → Providers → Email); only the owne
 `app_users` anyway. Two-factor sign-in (TOTP) is optional and set up under Account.
 
 Mado asks the Auth server on every request who is signed in. When it fails or has said nothing after
-six seconds (`CHECK_MS` in `src/proxy.ts`; Vercel waits 25 s for the proxy), nobody is let in, but
-nobody is told to sign in again either: a page offers „Erneut versuchen“, a request of the app gets the
-code `sign_in_unchecked`, and a session that could not be renewed just then is kept
-(`src/app/auth/unchecked.ts`). An open page renews its session itself and keeps it the same way.
-Without one it asks the database for nothing: as the public it would change no row, get no error and
-say „Gespeichert“ (`src/lib/supabase/client.ts`).
+ten seconds (`CHECK_MS` in `src/proxy.ts`; the Auth server gives a request ten itself, and Vercel waits
+25 s for the proxy), nobody is let in, but nobody is told to sign in again either: a page offers
+„Erneut versuchen“, a request of the app gets the code `sign_in_unchecked`, and a session that could
+not be renewed just then is kept (`src/app/auth/unchecked.ts`). An open page renews its session itself
+and keeps it the same way. Without one it asks the database for nothing: as the public it would change
+no row, get no error and say „Gespeichert“. „Abmelden“ takes the session off the device even when the
+Auth server can't be told (`signOutHere`, all in `src/lib/supabase/client.ts`).
 
 ## Google
 

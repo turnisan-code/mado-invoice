@@ -122,7 +122,8 @@ test('one that never answers, and one that is down while a session is renewed, a
   } finally {
     AbortSignal.timeout = real.timeout
   }
-  assert.ok(given >= 3_000 && given <= 10_000, `${given}`)
+  // The Auth server gives a request ten seconds itself, Vercel waits 25 for the proxy
+  assert.ok(given >= 10_000 && given < 20_000, `${given}`)
 })
 
 test('with an authenticator, the password alone signs nobody in', async () => {

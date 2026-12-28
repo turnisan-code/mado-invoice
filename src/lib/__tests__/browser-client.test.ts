@@ -1,68 +1,39 @@
 // What an open page asks Supabase for by itself (src/lib/supabase/client.ts). It renews its session before the proxy sees
 // anything: until 12/2026 a hiccup of the Auth server deleted it there, and a save without a session said „Gespeichert“.
-import { after, before, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
 import { dbErrorMessage, uploadErrorMessage } from '@/lib/api-errors'
-import { createClient } from '@/lib/supabase/client'
+import { createClient, signOutHere } from '@/lib/supabase/client'
+import { COOKIE, cookieOf, held, HOUR, inBrowser, jar, session } from './fake-browser'
 
-// A browser, as far as the library looks: cookies and a page in front
-const jar = new Map<string, string>()
-const document = {
-  visibilityState: 'visible', addEventListener() {}, removeEventListener() {},
-  get cookie() { return [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
-  set cookie(line: string) {
-    const [pair, ...attributes] = line.split('; '), i = pair.indexOf('=')
-    if (attributes.some(a => /^max-age=0$/i.test(a))) jar.delete(pair.slice(0, i))
-    else jar.set(pair.slice(0, i), pair.slice(i + 1))
-  },
-}
-const page = { document, location: { href: 'http://localhost:3000/settings', protocol: 'http:' }, addEventListener() {}, removeEventListener() {} }
-
-const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, BroadcastChannel: globalThis.BroadcastChannel }
-const error = console.error, now = Date.now
-let skew = 0
-before(() => {
-  process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://auth.test'
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'
-  // A channel to the browser's other tabs would keep this test running
-  Object.assign(globalThis, { window: page, document, BroadcastChannel: undefined })
-  console.error = () => {}
-  // The library waits 25 s in all between its tries: the clock jumps ahead instead
-  Date.now = () => now() + skew
-  globalThis.setTimeout = ((run: () => void, ms = 0, ...rest: unknown[]) => {
-    if (ms < 200 || ms >= 20_000) return real.setTimeout(run, ms, ...rest)
-    skew += ms
-    return real.setTimeout(run, 0, ...rest)
-  }) as typeof setTimeout
-})
-after(() => {
-  Object.assign(globalThis, { window: undefined, document: undefined, ...real })
-  Date.now = now; console.error = error
-})
-
-const HOUR = 3600
-const base64 = (text: string) => Buffer.from(text).toString('base64url')
-function session(lasts: number) {
-  const exp = Math.floor(Date.now() / 1000) + lasts
-  const token = [JSON.stringify({ alg: 'HS256', typ: 'JWT' }), JSON.stringify({ sub: 'u1', exp, aal: 'aal2', session_id: 's1' }), 'sig'].map(base64).join('.')
-  return { access_token: token, refresh_token: 'r1', expires_at: exp, expires_in: lasts, token_type: 'bearer', user: { id: 'u1' } }
-}
+inBrowser('http://localhost:3000/settings')
 
 let sent: string[] = []
-let renewal: () => Response = () => { throw new TypeError('fetch failed') }
-const COOKIE = 'sb-auth-auth-token'
+let renewals = 0
+let wrong: string[] = []
+const offline = () => { throw new TypeError('fetch failed') }
+type Answer = (limit: AbortSignal) => Response | Promise<Response>
+let renewal: Answer = offline
+let leaving: Answer = offline
 beforeEach(() => {
-  sent = []; jar.clear()
+  sent = []; wrong = []; jar.clear()
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('/token?')) { assert.ok(init?.signal, 'a renewal has a limit'); return renewal() }
-    assert.equal(init?.signal, undefined, 'no other request gets it')
+    if (url.includes('/token?grant_type=password')) return Response.json(session(HOUR, 'new'))
+    // Signing out and renewing have a limit, no other request gets one
+    const limit = init?.signal, left = url.endsWith('/logout?scope=local'), renewed = url.includes('/token?')
+    if (!!limit !== (left || renewed)) wrong.push(url)
+    if (left) return leaving(limit!)
+    if (renewed) { renewals++; return renewal(limit!) }
     sent.push(`${init?.method} ${new URL(url).pathname} ${new Headers(init?.headers).get('authorization') === 'Bearer anon' ? 'as the public' : 'as the owner'}`)
     // What the database says to a change, also to one that touched no row
     return new Response(null, { status: 204 })
   }) as typeof fetch
 })
+afterEach(() => assert.deepEqual(wrong, []))
 const save = async () => (await createClient().from('settings').update({ company_name: 'Neu' }).eq('id', 's1')).error
 
 const DOWN: [string, () => Response][] = [
@@ -73,12 +44,12 @@ const DOWN: [string, () => Response][] = [
 
 test('a hiccup of the Auth server while an open page renews its session: the session stays, and the save says it failed', async () => {
   for (const [what, answer] of DOWN) {
-    jar.set(COOKIE, `base64-${base64(JSON.stringify(session(-HOUR)))}`)
+    jar.set(COOKIE, cookieOf(-HOUR))
     renewal = answer
     const failed = await save()
     assert.deepEqual([failed?.code, sent, jar.has(COOKIE)], ['sign_in_unchecked', [], true], what)
     // The next try, the server fine again
-    renewal = () => Response.json({ ...session(HOUR), refresh_token: 'r2' })
+    renewal = () => Response.json(session(HOUR, 'r2'))
     assert.equal(await save(), null, what)
     assert.deepEqual(sent, ['PATCH /rest/v1/settings as the owner'], what)
     sent = []
@@ -86,7 +57,7 @@ test('a hiccup of the Auth server while an open page renews its session: the ses
 })
 
 test('without a session nothing is asked of the database as the public, where a save would look done', async () => {
-  jar.set(COOKIE, `base64-${base64(JSON.stringify(session(-HOUR)))}`)
+  jar.set(COOKIE, cookieOf(-HOUR))
   renewal = () => Response.json({ code: 400, error_code: 'refresh_token_not_found', msg: 'gone' }, { status: 400 })
   for (let i = 0; i < 2; i++) {
     assert.equal((await save())?.code, 'unauthorized')
@@ -101,4 +72,53 @@ test('the page says which of the two it was', () => {
   for (const lang of ['de', 'en'] as const) for (const code of ['sign_in_unchecked', 'unauthorized'] as const) {
     assert.equal(dbErrorMessage(makeT(lang), { code, message: '' }), makeT(lang)(`messages.api.${code}`))
   }
+})
+
+test('„Abmelden“ takes the session off this device, whatever the Auth server says, and what comes later stays out', async () => {
+  const silent = (limit: AbortSignal) => new Promise<never>((_, reject) => { limit.addEventListener('abort', () => reject(limit.reason)) })
+  const done = () => new Response(null, { status: 204 })
+  const signIn = () => createClient().auth.signInWithPassword({ email: 'owner@example.test', password: 'made-up' })
+  for (const [what, lasts, answer] of [
+    ['told', HOUR, done], ...DOWN.map(([code, down]) => [code, HOUR, down] as const), ['offline', HOUR, offline], ['silent', HOUR, silent],
+    ...DOWN.map(([code, down]) => [`expired, ${code}`, -HOUR, down] as const), ['expired, offline', -HOUR, offline], ['expired, silent', -HOUR, silent],
+  ] as const) {
+    await signIn()
+    jar.set(COOKIE, cookieOf(lasts)); jar.set(`${COOKIE}.1`, 'the rest of a long one'); jar.set('ui-lang', 'de')
+    renewal = leaving = answer
+    const from = Date.now()
+    await signOutHere()
+    assert.deepEqual([...jar.keys()], ['ui-lang'], what)
+    assert.ok(Date.now() - from < 10_000, `${what}: ${Date.now() - from} ms`)
+    // And no renewal is tried again behind the owner's back
+    const asked = renewals
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(renewals, asked, what)
+  }
+  // A renewal under way when the owner left: its answer comes in while the page is still there
+  await signIn()
+  jar.set(COOKIE, cookieOf(-HOUR))
+  let answer: (res: Response) => void = () => {}
+  const under = new Promise<void>(way => { renewal = () => new Promise<Response>(resolve => { answer = resolve; way() }) })
+  const saving = save()
+  await under
+  await signOutHere()
+  answer(Response.json(session(HOUR, 'r2')))
+  assert.equal((await saving)?.code, 'unauthorized')
+  assert.equal(held(), null)
+  // Signed in again on the same page: that session is renewed as any other
+  await signIn()
+  assert.equal(held(), 'new')
+  jar.set(COOKIE, cookieOf(-HOUR))
+  renewal = () => Response.json(session(HOUR, 'r2'))
+  assert.deepEqual([await save(), held()], [null, 'r2'])
+})
+
+test('every „Abmelden“ of this device goes that way, and the two that reach other devices say so when they failed', () => {
+  const src = join(import.meta.dirname, '../..')
+  const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => /\.tsx?$/.test(f) && !f.includes('__tests__'))
+  const text = (f: string) => readFileSync(join(src, f), 'utf8')
+  assert.deepEqual(files.filter(f => /signOut\(\{ scope: 'local' \}\)/.test(text(f))), ['lib/supabase/client.ts'])
+  assert.deepEqual(files.filter(f => /await signOutHere\(\)/.test(text(f))).sort(), ['app/(auth)/login/LoginForm.tsx', 'components/layout/MobileHeader.tsx', 'components/layout/Sidebar.tsx'])
+  assert.match(text('app/(app)/account/ConnectedApps.tsx'), /const \{ error \} = await createClient\(\)\.auth\.signOut\(\{ scope: 'global' \}\)[^\n]+\n\s+if \(error\) \{\n\s+setBusy\(false\)\n\s+toast\.error\(t\('mcp\.connectedApps\.signOutEverywhereIncomplete'\)\)\n\s+return/)
+  assert.match(text('app/(auth)/_components/NewPasswordForm.tsx'), /const \{ error: othersError \} = await supabase\.auth\.signOut\(\{ scope: 'others' \}\)[\s\S]+if \(othersError\) toast\.error\([^\n]+\n\s+else toast\.success\(t\('account\.passwordSaved'\)\)/)
 })

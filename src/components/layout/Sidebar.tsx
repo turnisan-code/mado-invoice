@@ -6,7 +6,7 @@ import { LogOut, Moon, Sun } from 'lucide-react'
 import Logo from '@/components/ui/Logo'
 import LanguageToggle from '@/components/layout/LanguageToggle'
 import { ACCOUNT_ITEM, NAV_ITEMS, isNavActive } from '@/components/layout/nav'
-import { createClient } from '@/lib/supabase/client'
+import { signOutHere } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import { useTheme } from 'next-themes'
 import { useT } from '@/lib/i18n/client'
@@ -19,10 +19,10 @@ export default function Sidebar() {
   const accountActive = isNavActive(pathname, ACCOUNT_ITEM.href)
 
   // A full load drops the client router cache, so Back cannot show cached app pages after sign-out.
-  // This device only: Claude's connections keep their own sessions (Account → Sign out everywhere ends them).
+  // Account → Sign out everywhere ends the other devices' sessions and Claude's connections.
   async function signOut() {
     rememberUiLang(lang)
-    await createClient().auth.signOut({ scope: 'local' })
+    await signOutHere()
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load on purpose, see above
     window.location.assign('/login')
   }

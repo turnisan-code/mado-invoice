@@ -105,6 +105,7 @@ export const en = {
     reauthNeeded: 'For security, sign out and sign in again before changing your password.',
     savePassword: 'Save password',
     passwordSaved: 'Password changed. Other devices have been signed out.',
+    passwordSavedOthersFailed: 'Password changed. Other devices could not be signed out: choose “Sign out everywhere” under Account.',
     passwordSection: 'Password',
     passwordSectionHint: 'Changing the password signs out all other devices.',
     mfaTitle: 'Two-factor authentication',
@@ -3572,6 +3573,7 @@ export const en = {
       signOutEverywhereTitle: 'Sign out everywhere?',
       signOutEverywhereBody: 'All devices are signed out, and Claude has to be connected again.',
       signOutEverywhereFailed: 'Claude could not be disconnected, so nobody was signed out. Try again.',
+      signOutEverywhereIncomplete: 'Claude is disconnected, but the devices could not be signed out. Try again.',
     },
     approve: {
       title: 'Approve an action from Claude',

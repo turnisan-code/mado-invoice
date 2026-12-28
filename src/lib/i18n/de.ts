@@ -107,6 +107,7 @@ export const de = {
     reauthNeeded: 'Aus Sicherheitsgründen vor dem Ändern des Passworts ab- und wieder anmelden.',
     savePassword: 'Passwort speichern',
     passwordSaved: 'Passwort geändert. Andere Geräte wurden abgemeldet.',
+    passwordSavedOthersFailed: 'Passwort geändert. Andere Geräte konnten nicht abgemeldet werden: unter „Konto“ „Überall abmelden“ wählen.',
     passwordSection: 'Passwort',
     passwordSectionHint: 'Eine Passwortänderung meldet alle anderen Geräte ab.',
     mfaTitle: 'Zwei-Faktor-Authentifizierung',
@@ -3572,6 +3573,7 @@ export const de = {
       signOutEverywhereTitle: 'Überall abmelden?',
       signOutEverywhereBody: 'Alle Geräte werden abgemeldet, und Claude muss neu verbunden werden.',
       signOutEverywhereFailed: 'Claude konnte nicht getrennt werden, deshalb wurde niemand abgemeldet. Erneut versuchen.',
+      signOutEverywhereIncomplete: 'Claude ist getrennt, aber die Geräte konnten nicht abgemeldet werden. Erneut versuchen.',
     },
     approve: {
       title: 'Aktion von Claude freigeben',

@@ -8,7 +8,7 @@ import Logo from '@/components/ui/Logo'
 import LanguageToggle from '@/components/layout/LanguageToggle'
 import { ACCOUNT_ITEM, MOBILE_MORE, MOBILE_TABS, isNavActive } from '@/components/layout/nav'
 import { Dialog } from '@/components/ui/ConfirmDialog'
-import { createClient } from '@/lib/supabase/client'
+import { signOutHere } from '@/lib/supabase/client'
 import { useTheme } from 'next-themes'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n/client'
@@ -23,8 +23,7 @@ export default function MobileHeader() {
   async function signOut() {
     setMoreOpen(false)
     rememberUiLang(lang)
-    // This device only, as in the sidebar.
-    await createClient().auth.signOut({ scope: 'local' })
+    await signOutHere()
     // A full load on purpose, as in the sidebar: it drops the client router cache.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign('/login')
