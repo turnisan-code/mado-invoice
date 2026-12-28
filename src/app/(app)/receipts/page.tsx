@@ -7,6 +7,6 @@ import { createClient } from '@/lib/supabase/server'
 // the page is there at once, also when the list takes a moment.
 export default async function ReceiptsRoute() {
   const supabase = await createClient()
-  const { data: settings } = await supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').single()
+  const { data: settings } = await supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle().throwOnError()
   return <ReceiptsPage owner={expenseOwnerOf(settings ?? {})} />
 }

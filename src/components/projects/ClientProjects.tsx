@@ -20,8 +20,9 @@ export default async function ClientProjects({ client }: { client: ClientOption 
     .select('*, time_entries(minutes, rate, billed_rate, billable, invoiced_document_id), project_expenses(net_amount, markup_percent, billable, invoiced_document_id)')
     .eq('client_id', client.id)
     .order('created_at', { ascending: false })
+    .throwOnError()
 
-  const projects: ClientProjectRow[] = ((data ?? []) as unknown as ProjectWithRows[])
+  const projects: ClientProjectRow[] = (data as unknown as ProjectWithRows[])
     .map(p => {
       const totals = projectTotals(p, p.time_entries ?? [], p.project_expenses ?? [])
       return { id: p.id, name: p.name, status: p.status, unbilledMinutes: totals.unbilledMinutes, unbilledAmount: totals.unbilledAmount }

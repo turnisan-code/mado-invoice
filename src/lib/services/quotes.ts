@@ -96,7 +96,8 @@ export async function createAdvanceInvoice(supabase: SupabaseClient, quoteId: st
   const lines = advanceItems(quote, gross, mode === 'percent' ? value : null, lang)
   if (!lines.length) throw new ServiceError(400, 'empty_quote', 'The quote has no amount to ask an advance payment for')
 
-  const { data: settings } = await supabase.from('settings').select('default_payment_days').maybeSingle()
+  // A failed read refuses the advance invoice: it would be due after 14 days, not after the owner's days.
+  const { data: settings } = await supabase.from('settings').select('default_payment_days').maybeSingle().throwOnError()
   // Many-to-one: PostgREST returns the client as an object, the untyped client infers an array.
   const client = quote.clients as unknown as { payment_days: number | null } | null
   const date = today()

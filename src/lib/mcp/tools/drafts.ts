@@ -763,8 +763,8 @@ const saveProjectTool = defineTool({
     const current = args.id ? await loadProject(ctx.supabase, args.id) : null
     if (current && args.client_id && args.client_id !== current.client_id) {
       const [{ count: time }, { count: expenses }] = await Promise.all([
-        ctx.supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null),
-        ctx.supabase.from('project_expenses').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null),
+        ctx.supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null).throwOnError(),
+        ctx.supabase.from('project_expenses').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null).throwOnError(),
       ])
       if ((time ?? 0) + (expenses ?? 0) > 0) throw invalid('This project has billed entries, so it stays with its client.')
     }
@@ -941,7 +941,7 @@ const deleteEntryTool = defineTool({
     const { deleted, error } = await deleteEntry(ctx.supabase, args.kind, args.id)
     if (error) throw error
     if (!deleted) {
-      const { data } = await ctx.supabase.from(args.kind === 'time' ? 'time_entries' : 'project_expenses').select('invoiced_document_id').eq('id', args.id).maybeSingle()
+      const { data } = await ctx.supabase.from(args.kind === 'time' ? 'time_entries' : 'project_expenses').select('invoiced_document_id').eq('id', args.id).maybeSingle().throwOnError()
       if (data?.invoiced_document_id) throw invalid(BILLED)
       throw notFound()
     }

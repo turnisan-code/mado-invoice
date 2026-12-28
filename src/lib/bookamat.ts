@@ -965,7 +965,8 @@ export async function resetBookamatSync(
     .select('id')
   if (claimErr) return fail(500, 'database', claimErr.message)
   if (!claimed?.length) {
-    const { data: exists } = await supabase.from('documents').select('id').eq('id', documentId).maybeSingle()
+    const { data: exists, error: existsErr } = await supabase.from('documents').select('id').eq('id', documentId).maybeSingle()
+    if (existsErr) return fail(500, 'database', existsErr.message)
     return exists ? fail(409, 'in_progress', 'A Bookamat sync of this document is running') : fail(404, 'not_found', 'Document not found')
   }
   let error: { message: string } | null = null

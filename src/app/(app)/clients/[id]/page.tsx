@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import { countryName, countryOptions } from '@/lib/utils/country'
 import { CLIENT_DEFAULTS_COLUMNS, clientDisplayName, toClientDefaults } from '@/lib/utils/clients'
+import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import { StatusBadge } from '@/components/lists/StatusBadge'
@@ -24,6 +25,7 @@ const typeRoute: Record<string, string> = {
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
+  if (!isUuid(id)) notFound()
   const supabase = await createClient()
   const { t, lang } = await getT()
   const statusLabel = (status: string) => t(`status.${status}` as DictKey)
@@ -85,7 +87,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             <ClientEditSection client={client} countryLabel={countryName(client.country, lang)} defaults={toClientDefaults(settings)} countries={countryOptions(lang)} />
           </div>
           <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
-            <ClientRates clientId={id} catalogue={catalogue ?? []} initialRates={(rates ?? []).map(r => ({ ...r, price: Number(r.price) }))} />
+            <ClientRates clientId={id} catalogue={catalogue} initialRates={rates.map(r => ({ ...r, price: Number(r.price) }))} />
           </div>
         </div>
 

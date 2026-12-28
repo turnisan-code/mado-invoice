@@ -11,6 +11,7 @@ import { paymentTermsText } from '@/lib/templates'
 import { fetchBuyerReference, fetchCreditReference, fetchStorno } from '@/lib/utils/document-reference'
 import { countryName } from '@/lib/utils/country'
 import { epcBeneficiary, generateEpcQr } from '@/lib/utils/epc-qr'
+import { isUuid } from '@/lib/auth'
 import { isShareExpired } from '@/lib/share'
 import { isExpired } from '@/lib/status'
 import { paymentLineLabel, summarizePayments } from '@/lib/payment-summary'
@@ -25,18 +26,20 @@ import type { Client, Document, DocumentItem, Payment, Settings } from '@/types'
 type SharedDocument = Document & { document_items: DocumentItem[] | null; payments: Payment[] | null; clients: Client | null }
 
 // One lookup per request, shared by generateMetadata and the page. The service client reads past
-// RLS, so nothing from settings beyond what the page prints may reach the browser.
+// RLS, so nothing from settings beyond what the page prints may reach the browser. A failed read
+// throws: the client is asked to try again (error.tsx), never told that the link is invalid.
 const loadShared = cache(async (token: string) => {
+  if (!isUuid(token)) return null
   const supabase = createServiceClient()
   const { data } = await supabase
     .from('documents')
     .select('*, document_items(*), payments(*), clients(*)')
     .eq('share_token', token)
     .maybeSingle()
+    .throwOnError()
   const doc = data as SharedDocument | null
   if (!doc?.number || !doc.clients) return null
-  const { data: settings } = await supabase.from('settings').select('*').single()
-  if (!settings) return null
+  const { data: settings } = await supabase.from('settings').select('*').single().throwOnError()
   // A client a Claude session created or changed, not saved by the owner in Mado since
   // (clients.mcp_written_at, 20261105_mcp_drafts.sql): what Claude wrote there reaches nobody
   // unattended, so until then the page leaves out the recipient block and the client's default

@@ -2785,7 +2785,6 @@ export const de = {
       kindRefund: 'Rückzahlung',
       kindFee: 'Mahnspesen / Zinsen',
     },
-    invoicesLoadFailed: 'Die Rechnungen konnten nicht geladen werden. Bitte die Seite gleich neu laden.',
   },
   builder: {
     driveUploaded: 'In Drive hochgeladen — ',

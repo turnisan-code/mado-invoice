@@ -17,18 +17,20 @@ import { loadCreditNoteSettlement } from '@/lib/credits'
 import { toPublicSettings } from '@/lib/public-settings'
 import { formatDate } from '@/lib/utils/document'
 import { fetchCreditReference } from '@/lib/utils/document-reference'
+import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 
 export default async function CreditNoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
+  if (!isUuid(id)) notFound()
   const supabase = await createClient()
   const { t, lang } = await getT()
 
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }] = await Promise.all([
-    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'credit_note').single(),
-    supabase.from('settings').select('*').single(),
-    supabase.from('clients').select('*').order('name'),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order'),
+    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'credit_note').maybeSingle().throwOnError(),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
+    supabase.from('clients').select('*').order('name').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
   ])
 
   if (!doc) notFound()
@@ -39,7 +41,7 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
   const reference = await fetchCreditReference(supabase, doc)
   const settlement = await loadCreditNoteSettlement(supabase, doc)
   const docWithItems = { ...doc, items: doc.document_items ?? [], payments: doc.payments ?? [] }
-  const client = (clients ?? []).find(c => c.id === doc.client_id)
+  const client = clients.find(c => c.id === doc.client_id)
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
@@ -77,8 +79,8 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
         <DocumentBuilder
           type="credit_note"
           settings={publicSettings}
-          clients={clients ?? []}
-          catalogue={catalogue ?? []}
+          clients={clients}
+          catalogue={catalogue}
           document={docWithItems}
           reference={reference}
         />

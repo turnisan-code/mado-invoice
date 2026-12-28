@@ -1,6 +1,7 @@
 // The figures behind the dashboard, the VAT report (Ist) and the client statement, shared with
 // Claude's read tools. Each takes the RLS-bound client it is given and returns numbers and rows
-// only; the pages and the statement route word and render them.
+// only; the pages and the statement route word and render them. A failed read throws: counted as
+// nothing, it would show too little money or too little VAT without a word.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { calcTotals, roundCents } from '@/lib/utils/document'
 import { creditNoteOpen, isOverdue } from '@/lib/status'
@@ -88,12 +89,12 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
   const invoiceCols = `id, number, status, due_date, currency, tax_treatment, discount_type, discount_value, clients(name, company), ${items}, payments(amount, kind)`
 
   const [{ data: activeInvoices }, { data: received }, { data: refundRows }, { data: paidPayments }, { data: quotes }, { data: responseEvents }, unapplied, { data: unarchived, count: unarchivedCount }] = await Promise.all([
-    supabase.from('documents').select(invoiceCols).eq('type', 'invoice').in('status', ['sent', 'overdue']),
+    supabase.from('documents').select(invoiceCols).eq('type', 'invoice').in('status', ['sent', 'overdue']).throwOnError(),
     // Revenue is cash-based (Ist-Besteuerung): every money payment counts on the day it arrived,
     // whatever the invoice status; Skonto and write-offs close invoices without revenue.
-    supabase.from('payments').select('amount, date, document_id, documents!inner(type)').eq('documents.type', 'invoice').eq('kind', 'payment').gte('date', since),
+    supabase.from('payments').select('amount, date, document_id, documents!inner(type)').eq('documents.type', 'invoice').eq('kind', 'payment').gte('date', since).throwOnError(),
     // Money paid back on credit notes leaves again on the day it was paid.
-    supabase.from('payments').select('amount, date').eq('kind', 'refund').gte('date', since),
+    supabase.from('payments').select('amount, date').eq('kind', 'refund').gte('date', since).throwOnError(),
     // Recently paid = the invoices whose latest payment is newest, not the newest invoices.
     supabase
       .from('payments')
@@ -104,8 +105,9 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .in('kind', ['payment', 'skonto', 'writeoff'])
       .order('date', { ascending: false })
       .order('id', { ascending: false })
-      .limit(40),
-    supabase.from('documents').select('id, number, date, due_date, clients(name, company)').eq('type', 'quote').eq('status', 'sent').order('date', { ascending: false }).limit(5),
+      .limit(40)
+      .throwOnError(),
+    supabase.from('documents').select('id, number, date, due_date, clients(name, company)').eq('type', 'quote').eq('status', 'sent').order('date', { ascending: false }).limit(5).throwOnError(),
     // Client answers in the portal stay here until the owner opens the quote.
     supabase
       .from('document_events')
@@ -113,7 +115,8 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .eq('type', 'portal_responded')
       .is('read_at', null)
       .order('created_at', { ascending: false })
-      .limit(10),
+      .limit(10)
+      .throwOnError(),
     // Credit notes that should already have reduced their invoice's balance.
     unappliedCreditNotes(supabase).catch(err => {
       console.error('[dashboard] unapplied credit notes:', err)
@@ -127,14 +130,15 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
       .not('number', 'is', null)
       .is('pdf_path', null)
       .order('date', { ascending: false })
-      .limit(5),
+      .limit(5)
+      .throwOnError(),
   ])
-  const responses = (responseEvents ?? []) as unknown as PortalResponse[]
+  const responses = responseEvents as unknown as PortalResponse[]
 
-  const active = (activeInvoices ?? []) as unknown as DashboardInvoice[]
-  const payments = (received ?? []) as unknown as { amount: number; date: string; document_id: string }[]
+  const active = activeInvoices as unknown as DashboardInvoice[]
+  const payments = received as unknown as { amount: number; date: string; document_id: string }[]
   // Revenue is money received less money paid back.
-  const moneyRows = [...payments, ...((refundRows ?? []) as { amount: number; date: string }[]).map(r => ({ amount: -r.amount, date: r.date }))]
+  const moneyRows = [...payments, ...(refundRows as { amount: number; date: string }[]).map(r => ({ amount: -r.amount, date: r.date }))]
 
   // Only what is still owed counts: an invoice with a zero total or a settled balance is neither
   // outstanding nor overdue, and the due date decides which of the two (isOverdue).
@@ -168,7 +172,7 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
 
   const recentPaid: { doc: DashboardInvoice; paidOn: string }[] = []
   const seen = new Set<string>()
-  for (const p of (paidPayments ?? []) as unknown as { date: string; document_id: string; documents: DashboardInvoice }[]) {
+  for (const p of paidPayments as unknown as { date: string; document_id: string; documents: DashboardInvoice }[]) {
     if (seen.has(p.document_id)) continue
     seen.add(p.document_id)
     recentPaid.push({ doc: p.documents, paidOn: p.date })
@@ -184,10 +188,10 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
     overdue, open, overdueTotal, openTotal, outstanding, outstandingCount, oldestOverdueDays,
     revenueThisMonth, revenueLastMonth, paidThisMonthCount, momDelta, revenueThisYear,
     recentPaid, months, chartTotal,
-    pendingQuotes: (quotes ?? []) as unknown as DashboardFigures['pendingQuotes'],
+    pendingQuotes: quotes as unknown as DashboardFigures['pendingQuotes'],
     responses,
     unapplied,
-    unarchived: (unarchived ?? []) as DashboardFigures['unarchived'],
+    unarchived: unarchived as DashboardFigures['unarchived'],
     unarchivedCount: unarchivedCount ?? 0,
   }
 }
@@ -252,7 +256,8 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .eq('kind', 'payment')
       .gte('date', period.start)
       .lte('date', period.end)
-      .order('date'),
+      .order('date')
+      .throwOnError(),
     // Every credit note applied to its invoice (rows on the invoice): a credit before the period
     // changes how the period's payments split, and the open ones below need all of them.
     supabase
@@ -260,7 +265,8 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .select(`id, amount, date, credit_note_id, documents!inner(${docCols})`)
       .eq('documents.type', 'invoice')
       .eq('kind', 'credit')
-      .order('date'),
+      .order('date')
+      .throwOnError(),
     // Money paid back on credit notes in the period.
     supabase
       .from('payments')
@@ -269,7 +275,8 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .eq('kind', 'refund')
       .gte('date', period.start)
       .lte('date', period.end)
-      .order('date'),
+      .order('date')
+      .throwOnError(),
     // Issued credit notes up to the period end, to point out the ones not settled yet.
     supabase
       .from('documents')
@@ -278,7 +285,8 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .eq('status', 'sent')
       .not('number', 'is', null)
       .lte('date', period.end)
-      .order('date'),
+      .order('date')
+      .throwOnError(),
     fetchZmRows(supabase, period.start, period.end),
     supabase
       .from('documents')
@@ -286,21 +294,22 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
       .in('type', ['invoice', 'credit_note'])
       .not('number', 'is', null)
       .gte('date', period.start)
-      .lte('date', period.end),
+      .lte('date', period.end)
+      .throwOnError(),
     unappliedCreditNotes(supabase).catch(err => {
       console.error('[reports] unapplied credit notes:', err)
       return []
     }),
     // Dunning fees and interest received: money, but no turnover; only mentioned.
-    supabase.from('payments').select('amount').eq('kind', 'fee').gte('date', period.start).lte('date', period.end),
+    supabase.from('payments').select('amount').eq('kind', 'fee').gte('date', period.start).lte('date', period.end).throwOnError(),
   ])
-  const feesReceived = roundCents((feeRows ?? []).reduce((s, r) => s + Number(r.amount), 0))
-  const creditRows = (credits ?? []) as unknown as { id: string; amount: number; date: string; credit_note_id: string; documents: ReportDoc }[]
-  const refundRows = (refunds ?? []) as unknown as { id: string; amount: number; date: string; method: string; documents: ReportDoc }[]
-  const unsettledCns = (openCreditNotes ?? []) as unknown as (ReportDoc & { payments: { amount: number; kind: string }[] | null })[]
+  const feesReceived = roundCents(feeRows.reduce((s, r) => s + Number(r.amount), 0))
+  const creditRows = credits as unknown as { id: string; amount: number; date: string; credit_note_id: string; documents: ReportDoc }[]
+  const refundRows = refunds as unknown as { id: string; amount: number; date: string; method: string; documents: ReportDoc }[]
+  const unsettledCns = openCreditNotes as unknown as (ReportDoc & { payments: { amount: number; kind: string }[] | null })[]
   const invoiceIds = new Set<string>()
   const countedPayments: IstReport['countedPayments'] = []
-  for (const p of payments ?? []) {
+  for (const p of payments) {
     const d = p.documents as unknown as ReportDoc
     if (!docTotals(d).total) continue
     invoiceIds.add(d.id)
@@ -318,17 +327,14 @@ export async function loadIstReport(supabase: SupabaseClient, period: Period): P
   const touchedIds = [...touched]
   const [{ data: cnDocs }, earlierPayments] = await Promise.all([
     cnIds.length
-      ? supabase.from('documents').select(docCols).in('id', cnIds)
+      ? supabase.from('documents').select(docCols).in('id', cnIds).throwOnError()
       : Promise.resolve({ data: [] as unknown[] }),
     // .in() filters travel in the URL: a year's invoices are looked up in slices.
     Promise.all(Array.from({ length: Math.ceil(touchedIds.length / 100) }, (_, i) =>
-      supabase.from('payments').select('document_id, date, amount').eq('kind', 'payment').in('document_id', touchedIds.slice(i * 100, i * 100 + 100)).lt('date', period.start),
-    )).then(results => results.flatMap(r => {
-      if (r.error) console.error('[reports] earlier payments:', r.error.message)
-      return r.data ?? []
-    })),
+      supabase.from('payments').select('document_id, date, amount').eq('kind', 'payment').in('document_id', touchedIds.slice(i * 100, i * 100 + 100)).lt('date', period.start).throwOnError(),
+    )).then(results => results.flatMap(r => r.data)),
   ])
-  const cnById = new Map(((cnDocs ?? []) as unknown as ReportDoc[]).map(d => [d.id, d]))
+  const cnById = new Map((cnDocs as unknown as ReportDoc[]).map(d => [d.id, d]))
 
   const histories = new Map<string, InvoiceHistory>()
   const historyOf = (doc: ReportDoc) => {

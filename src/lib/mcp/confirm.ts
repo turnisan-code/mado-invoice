@@ -12,7 +12,7 @@ import { storedError } from './actions/common'
 import type { StoredError } from './actions/words'
 import { approveUrl } from './config'
 import { sha256Hex } from './crypto'
-import { McpToolError, toToolError, type ToolError } from './errors'
+import { McpToolError, readFailed, type ToolError } from './errors'
 import { argsHash, englishPreview, MAX_LABEL_CHARS, newActionHandle, prepareWith } from './prepare'
 import { approvalCode, type ActionOutcome, type ServiceContext, type ToolContext, type ToolResult } from './types'
 
@@ -189,9 +189,7 @@ export async function approveAction(
   try {
     fingerprint = await def.fingerprint(ctx, args)
   } catch (err) {
-    // Refused now (issued, billed, gone since): it changed. A failed read is an error.
-    const { code } = toToolError(err, ctx.t)
-    if (code === 'database' || code === 'internal') throw err
+    if (readFailed(err, ctx.t)) throw err
     return { ok: false, reason: 'state_changed' }
   }
   if (fingerprint !== row.fingerprint) return { ok: false, reason: 'state_changed' }

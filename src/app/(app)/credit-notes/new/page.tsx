@@ -10,9 +10,9 @@ export default async function NewCreditNotePage({ searchParams }: { searchParams
   const { t } = await getT()
 
   const [{ data: settings }, { data: clients }, { data: catalogue }] = await Promise.all([
-    supabase.from('settings').select('*').single(),
-    supabase.from('clients').select('*').order('name'),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order'),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
+    supabase.from('clients').select('*').order('name').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
   ])
 
   if (!settings) return <SettingsMissing />
@@ -24,8 +24,8 @@ export default async function NewCreditNotePage({ searchParams }: { searchParams
         <DocumentBuilder
           type="credit_note"
           settings={toPublicSettings(settings)}
-          clients={clients ?? []}
-          catalogue={catalogue ?? []}
+          clients={clients}
+          catalogue={catalogue}
           defaultClientId={client}
         />
       </div>

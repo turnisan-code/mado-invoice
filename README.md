@@ -66,6 +66,10 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   `BOOKAMAT_MIGRATION.sql` are history and are never run on their own.
 - A new migration also updates `supabase/schema.sql`, so both stay in step. A function that is
   redefined starts from its latest definition (later files win).
+- A page's reads throw when they fail (`.throwOnError()`), so the page says that it could not be
+  loaded and offers „Erneut versuchen“. Taken as "no rows", a failed read said „Nicht gefunden“ for an
+  invoice that is there, or left VAT out of the report. `page-reads.test.ts` holds every loader and
+  page to it.
 
 ## Supabase Auth
 

@@ -17,6 +17,7 @@ import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import Link from 'next/link'
 import { Info, Repeat } from 'lucide-react'
+import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import type { RecurringSchedule } from '@/types'
@@ -24,16 +25,17 @@ import { coveredPeriods, planNextPeriod, scheduleState } from '@/lib/utils/recur
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
+  if (!isUuid(id)) notFound()
   const supabase = await createClient()
   const { t, lang } = await getT()
 
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }, { data: reminderLog }, { data: scheduleRow }] = await Promise.all([
-    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'invoice').single(),
-    supabase.from('settings').select('*').single(),
-    supabase.from('clients').select('*').order('name'),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order'),
-    supabase.from('reminder_log').select('*').eq('document_id', id).order('sent_at', { ascending: false }),
-    supabase.from('recurring_schedules').select('*').eq('source_document_id', id).maybeSingle(),
+    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'invoice').maybeSingle().throwOnError(),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
+    supabase.from('clients').select('*').order('name').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').throwOnError(),
+    supabase.from('reminder_log').select('*').eq('document_id', id).order('sent_at', { ascending: false }).throwOnError(),
+    supabase.from('recurring_schedules').select('*').eq('source_document_id', id).maybeSingle().throwOnError(),
   ])
 
   if (!doc) notFound()
@@ -42,7 +44,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   // An issued final invoice that deducts this one keeps that deduction: no credit note here
   // (create_credit_note refuses it, MI020) until the final invoice is cancelled.
   const { data: finalInvoice } = doc.final_invoice_id
-    ? await supabase.from('documents').select('id, number, status').eq('id', doc.final_invoice_id).maybeSingle()
+    ? await supabase.from('documents').select('id, number, status').eq('id', doc.final_invoice_id).maybeSingle().throwOnError()
     : { data: null }
   const deductedOn = finalInvoice?.number && finalInvoice.status !== 'cancelled'
     ? { id: finalInvoice.id as string, number: finalInvoice.number as string }
@@ -63,7 +65,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
     doc.tax_treatment,
   )
 
-  const client = (clients ?? []).find(c => c.id === doc.client_id)
+  const client = clients.find(c => c.id === doc.client_id)
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
@@ -124,8 +126,8 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       <InvoicePageClient
         type="invoice"
         settings={publicSettings}
-        clients={clients ?? []}
-        catalogue={catalogue ?? []}
+        clients={clients}
+        catalogue={catalogue}
         document={docWithItems}
         futureInvoices={doc.status !== 'cancelled' && !!schedule && scheduleStatus !== 'ended'}
         total={totals.total}
@@ -135,7 +137,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         bookamatBookingId={doc.bookamat_booking_id ?? null}
         reminderSentAt={doc.reminder_sent_at ?? null}
         reminderLevel={doc.reminder_level ?? 0}
-        reminderLog={reminderLog ?? []}
+        reminderLog={reminderLog}
       />
       <DocumentHistory documentId={doc.id} currency={doc.currency ?? 'EUR'} />
     </div>

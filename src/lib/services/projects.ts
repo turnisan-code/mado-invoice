@@ -175,11 +175,13 @@ export async function invoiceProjectEntries(
 ): Promise<InvoiceProjectResult> {
   if (!timeEntryIds.length && !expenseIds.length) return { ok: false, code: 'nothing', message: 'Nothing to invoice' }
 
-  const [{ data: project, error: projectErr }, { data: settings }] = await Promise.all([
+  const [{ data: project, error: projectErr }, { data: settings, error: settingsErr }] = await Promise.all([
     supabase.from('projects').select('*').eq('id', projectId).maybeSingle(),
     supabase.from('settings').select('default_vat_rate').maybeSingle(),
   ])
-  if (projectErr) return { ok: false, code: 'failed', message: projectErr.message, error: projectErr }
+  // Without the settings the lines would silently get 20 % VAT, whatever the owner's default is.
+  const failed = projectErr ?? settingsErr
+  if (failed) return { ok: false, code: 'failed', message: failed.message, error: failed }
   if (!project) return { ok: false, code: 'not_found', message: 'Project not found' }
 
   let entries: TimeEntry[]

@@ -6,8 +6,7 @@ import { listDocuments } from '@/lib/services/queries'
 export default async function CreditNotesPage() {
   const supabase = await createClient()
 
-  const { data: docs } = await listDocuments(supabase, 'credit_note')
-  const rows = (docs ?? []) as unknown as CreditNote[]
+  const rows = await listDocuments(supabase, 'credit_note') as unknown as CreditNote[]
 
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto">

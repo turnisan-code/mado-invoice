@@ -152,7 +152,10 @@ export default function DocumentStatusBar({ document: doc, display }: Props) {
         supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null).neq('id', doc.id)
           .order('date', { ascending: false }).limit(1).maybeSingle(),
       ])
-      if (draft.error || !draft.data) { toast.error(draft.error ? dbErrorMessage(t, draft.error) : t('messages.api.not_found')); return }
+      // All three or nothing: without the settings the new due date would be wrong, without the newest
+      // issued document its warning would be missing.
+      const failed = draft.error ?? settings.error ?? latest.error
+      if (failed || !draft.data) { toast.error(failed ? dbErrorMessage(t, failed) : t('messages.api.not_found')); return }
       const d = draft.data
       const s = (settings.data ?? {}) as Partial<NumberingSettings & Pick<Settings, 'default_payment_days' | 'default_quote_validity_days'>>
       // Many-to-one: PostgREST returns the client as an object, the untyped client infers an array.

@@ -1,7 +1,9 @@
 // The reads behind the document, client and project pages, shared with Claude's read tools. Each
 // takes the RLS-bound client it is given (the cookie session on a page, the grant's aal2 session
-// in a tool) and returns what the page used to query itself. Pure helpers stay importable from
-// client components: the lists word their statuses with the same functions.
+// in a tool) and returns what the page used to query itself. A failed read throws, so the page says
+// that it could not be loaded and Claude's tool that it failed: an empty list or "not found" would
+// say something about the books that nobody read. Pure helpers stay importable from client
+// components: the lists word their statuses with the same functions.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { calcTotals, orderItems, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
@@ -89,27 +91,21 @@ export interface ListedDocument extends Totaled, Paid {
   applied?: number
 }
 
-type DbError = { message: string; code?: string | null; details?: string | null }
-
 // Every document of a type, newest first, as its list page shows them.
-export async function listDocuments(supabase: SupabaseClient, type: DocumentType): Promise<{ data: ListedDocument[] | null; error: DbError | null }> {
-  const docs = supabase.from('documents').select(DOCUMENT_LIST_COLUMNS[type]).eq('type', type).order('date', { ascending: false })
-  if (type !== 'credit_note') {
-    const { data, error } = await docs
-    return { data: data as unknown as ListedDocument[] | null, error }
-  }
+export async function listDocuments(supabase: SupabaseClient, type: DocumentType): Promise<ListedDocument[]> {
+  const docs = supabase.from('documents').select(DOCUMENT_LIST_COLUMNS[type]).eq('type', type).order('date', { ascending: false }).throwOnError()
+  if (type !== 'credit_note') return (await docs).data as unknown as ListedDocument[]
   // A credit note is settled by refunds (its own payments) and by 'credit' rows on the invoice
   // it was applied to, which only point back through credit_note_id.
-  const [{ data, error }, { data: credits }] = await Promise.all([
+  const [{ data }, { data: credits }] = await Promise.all([
     docs,
-    supabase.from('payments').select('credit_note_id, amount').eq('kind', 'credit'),
+    supabase.from('payments').select('credit_note_id, amount').eq('kind', 'credit').throwOnError(),
   ])
   const applied = new Map<string, number>()
-  for (const row of credits ?? []) {
+  for (const row of credits) {
     if (row.credit_note_id) applied.set(row.credit_note_id, (applied.get(row.credit_note_id) ?? 0) + Number(row.amount))
   }
-  const rows = ((data ?? []) as unknown as ListedDocument[]).map(d => ({ ...d, applied: applied.get(d.id) ?? 0 }))
-  return { data: rows, error }
+  return (data as unknown as ListedDocument[]).map(d => ({ ...d, applied: applied.get(d.id) ?? 0 }))
 }
 
 export type DocumentView = 'open' | 'overdue' | 'partially_paid' | 'written_off' | 'expired' | 'settled'
@@ -326,23 +322,25 @@ export async function listClients(supabase: SupabaseClient): Promise<{ rows: Cli
       .in('documents.status', ['sent', 'paid', 'overdue'])
       .order('date', { referencedTable: 'documents', ascending: false })
       .limit(1, { referencedTable: 'documents' })
-      .order('name'),
+      .order('name')
+      .throwOnError(),
     supabase
       .from('documents')
       .select('client_id, tax_treatment, discount_type, discount_value, document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value), payments(amount, kind)')
       .eq('type', 'invoice')
-      .in('status', ['sent', 'overdue']),
+      .in('status', ['sent', 'overdue'])
+      .throwOnError(),
   ])
 
   const rows: ClientListRow[] = []
   const lastInvoiced: Record<string, string> = {}
-  for (const { documents, ...client } of (clients ?? []) as unknown as (ClientListRow & { documents: { date: string }[] | null })[]) {
+  for (const { documents, ...client } of clients as unknown as (ClientListRow & { documents: { date: string }[] | null })[]) {
     rows.push(client)
     if (documents?.[0]?.date) lastInvoiced[client.id] = documents[0].date
   }
 
   const balances: Record<string, number> = {}
-  for (const d of open ?? []) {
+  for (const d of open) {
     const { balance_due } = calcTotals(
       d.document_items ?? [],
       d.payments ?? [],
@@ -398,30 +396,31 @@ export async function getClientDetail<S = Record<string, unknown>>(
   supabase: SupabaseClient, id: string, todayStr: string, settingsColumns: string,
   documentsPage?: { offset: number; limit: number },
 ): Promise<ClientDetail<S> | null> {
-  const { data: client } = await supabase.from('clients').select('*').eq('id', id).single()
+  const { data: client } = await supabase.from('clients').select('*').eq('id', id).maybeSingle().throwOnError()
   if (!client) return null
 
   // The history list shows the 50 latest documents; the stats aggregate every invoice.
   const documentQuery = documentsPage
     ? supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id)
-      .order('date', { ascending: false }).order('id').range(documentsPage.offset, documentsPage.offset + documentsPage.limit - 1)
-    : supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS).eq('client_id', id).order('date', { ascending: false }).limit(50)
+      .order('date', { ascending: false }).order('id').range(documentsPage.offset, documentsPage.offset + documentsPage.limit - 1).throwOnError()
+    : supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS).eq('client_id', id).order('date', { ascending: false }).limit(50).throwOnError()
   const [{ data: documents, count: documentCount }, { data: invoices }, { data: settings }, { data: refunds }, { data: catalogue }, { data: rates }] = await Promise.all([
     documentQuery,
     supabase
       .from('documents')
       .select('status, tax_treatment, discount_type, discount_value, document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value), payments(amount, kind)')
       .eq('client_id', id)
-      .eq('type', 'invoice'),
-    supabase.from('settings').select(settingsColumns).maybeSingle(),
+      .eq('type', 'invoice')
+      .throwOnError(),
+    supabase.from('settings').select(settingsColumns).maybeSingle().throwOnError(),
     // Money paid back to the client on credit notes.
-    supabase.from('payments').select('amount, documents!inner(client_id)').eq('kind', 'refund').eq('documents.client_id', id),
-    supabase.from('catalogue_items').select('*').order('sort_order'),
-    supabase.from('client_rates').select('id, client_id, catalogue_item_id, price, note').eq('client_id', id),
+    supabase.from('payments').select('amount, documents!inner(client_id)').eq('kind', 'refund').eq('documents.client_id', id).throwOnError(),
+    supabase.from('catalogue_items').select('*').order('sort_order').throwOnError(),
+    supabase.from('client_rates').select('id, client_id, catalogue_item_id, price, note').eq('client_id', id).throwOnError(),
   ])
 
-  const allDocs = (documents ?? []) as unknown as ClientDocRow[]
-  const allInvoices = (invoices ?? []) as unknown as (Totaled & { status: string; payments: { amount: number; kind?: string | null }[] | null })[]
+  const allDocs = documents as unknown as ClientDocRow[]
+  const allInvoices = invoices as unknown as (Totaled & { status: string; payments: { amount: number; kind?: string | null }[] | null })[]
   const docTotals = (d: { document_items: ListItem[] | null; payments: { amount: number; kind?: string | null }[] | null; discount_type?: string | null; discount_value?: number | null; tax_treatment?: string | null }) => calcTotals(
     d.document_items ?? [],
     d.payments ?? [],
@@ -431,7 +430,7 @@ export async function getClientDetail<S = Record<string, unknown>>(
   // Revenue is money: payments received less refunds. Skonto, write-offs, applied credit notes and
   // dunning fees are no revenue.
   const received = allInvoices.reduce((s, d) => s + (d.payments ?? []).filter(p => p.kind === 'payment').reduce((a, p) => a + Number(p.amount), 0), 0)
-  const totalRevenue = roundCents(received - (refunds ?? []).reduce((s, r) => s + Number(r.amount), 0))
+  const totalRevenue = roundCents(received - refunds.reduce((s, r) => s + Number(r.amount), 0))
   const openBalance = allInvoices
     .filter(d => d.status === 'sent' || d.status === 'overdue')
     .reduce((s, d) => s + docTotals(d).balance_due, 0)
@@ -440,10 +439,10 @@ export async function getClientDetail<S = Record<string, unknown>>(
   // A credit note is settled by its refunds and by the 'credit' rows that apply it to its invoice.
   const creditNoteIds = allDocs.filter(d => d.type === 'credit_note' && d.status === 'sent').map(d => d.id)
   const { data: credits } = creditNoteIds.length
-    ? await supabase.from('payments').select('credit_note_id, amount').eq('kind', 'credit').in('credit_note_id', creditNoteIds)
+    ? await supabase.from('payments').select('credit_note_id, amount').eq('kind', 'credit').in('credit_note_id', creditNoteIds).throwOnError()
     : { data: [] }
   const applied = new Map<string, number>()
-  for (const c of credits ?? []) applied.set(c.credit_note_id, (applied.get(c.credit_note_id) ?? 0) + Number(c.amount))
+  for (const c of credits) applied.set(c.credit_note_id, (applied.get(c.credit_note_id) ?? 0) + Number(c.amount))
   const settledCredit = (doc: ClientDocRow, total: number) => {
     const refunded = (doc.payments ?? []).filter(p => p.kind === 'refund').reduce((s, p) => s + Number(p.amount), 0)
     return creditNoteSettled(total, applied.get(doc.id) ?? 0, refunded)
@@ -466,8 +465,8 @@ export async function getClientDetail<S = Record<string, unknown>>(
     openBalance,
     invoiceCount,
     settings: (settings ?? null) as S | null,
-    catalogue: (catalogue ?? []) as CatalogueItem[],
-    rates: (rates ?? []) as ClientDetail<S>['rates'],
+    catalogue: catalogue as CatalogueItem[],
+    rates: rates as ClientDetail<S>['rates'],
   }
 }
 
@@ -502,13 +501,13 @@ export interface ProjectDetail {
 // were billed on (newest first), the clients for the edit dialog and the default VAT rate.
 export async function getProjectDetail(supabase: SupabaseClient, id: string): Promise<ProjectDetail | null> {
   const [{ data: project }, timeRows, expenseRows, { data: clients }, { data: settings }] = await Promise.all([
-    supabase.from('projects').select('*').eq('id', id).maybeSingle(),
+    supabase.from('projects').select('*').eq('id', id).maybeSingle().throwOnError(),
     loadAll<TimeEntry>((from, to) => supabase.from('time_entries').select('*').eq('project_id', id)
       .order('date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
     loadAll<ProjectExpense>((from, to) => supabase.from('project_expenses').select('*').eq('project_id', id)
       .order('date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
-    supabase.from('clients').select('id, name, company').order('name'),
-    supabase.from('settings').select('default_vat_rate').maybeSingle(),
+    supabase.from('clients').select('id, name, company').order('name').throwOnError(),
+    supabase.from('settings').select('default_vat_rate').maybeSingle().throwOnError(),
   ])
   if (!project) return null
 
@@ -516,8 +515,8 @@ export async function getProjectDetail(supabase: SupabaseClient, id: string): Pr
   const invoiceIds = [...new Set([...timeRows, ...expenseRows].map(r => r.invoiced_document_id).filter((v): v is string => !!v))]
   const slices: string[][] = []
   for (let i = 0; i < invoiceIds.length; i += 100) slices.push(invoiceIds.slice(i, i + 100))
-  const invoices = (await Promise.all(slices.map(slice => supabase.from('documents').select('id, number, status, date').in('id', slice))))
-    .flatMap(r => (r.data ?? []) as LinkedInvoiceRow[])
+  const invoices = (await Promise.all(slices.map(slice => supabase.from('documents').select('id, number, status, date').in('id', slice).throwOnError())))
+    .flatMap(r => r.data as LinkedInvoiceRow[])
     .sort((x, y) => y.date.localeCompare(x.date))
 
   return {
@@ -525,7 +524,7 @@ export async function getProjectDetail(supabase: SupabaseClient, id: string): Pr
     entries: timeRows,
     expenses: expenseRows,
     invoices,
-    clients: (clients ?? []) as ClientOptionRow[],
+    clients: clients as ClientOptionRow[],
     defaultVatRate: (settings?.default_vat_rate ?? null) as number | null,
   }
 }
@@ -537,12 +536,13 @@ export type ProjectListRow = Project & {
 }
 
 // The projects page: every project, newest first, with the amounts its totals need.
-export async function listProjectRows(supabase: SupabaseClient): Promise<{ data: ProjectListRow[] | null; error: DbError | null }> {
-  const { data, error } = await supabase
+export async function listProjectRows(supabase: SupabaseClient): Promise<ProjectListRow[]> {
+  const { data } = await supabase
     .from('projects')
     .select('*, clients(name, company), time_entries(minutes, rate, billed_rate, billable, invoiced_document_id), project_expenses(net_amount, markup_percent, billable, invoiced_document_id)')
     .order('created_at', { ascending: false })
-  return { data: data as unknown as ProjectListRow[] | null, error }
+    .throwOnError()
+  return data as unknown as ProjectListRow[]
 }
 
 // ─── Recurring schedules ─────────────────────────────────────────────────────

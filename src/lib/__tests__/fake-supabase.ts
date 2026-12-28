@@ -19,6 +19,7 @@ export function fakeSupabase(answer: (op: Op) => Answer | undefined) {
   const ops: Op[] = []
   const from = (table: string) => {
     const op: Op = { table, action: 'select', filters: [] }
+    let throws = false
     const filter = (name: string) => (...args: unknown[]) => { op.filters.push([name, ...args]); return builder }
     const builder: Record<string, unknown> = {
       select(columns?: string) {
@@ -33,9 +34,16 @@ export function fakeSupabase(answer: (op: Op) => Answer | undefined) {
       gte: filter('gte'), lte: filter('lte'), lt: filter('lt'), gt: filter('gt'), order: filter('order'), limit: filter('limit'), range: filter('range'),
       maybeSingle() { op.single = 'maybe'; return builder },
       single() { op.single = 'single'; return builder },
+      // As postgrest-js does it: an answer with an error rejects instead of being returned
+      throwOnError() { throws = true; return builder },
       then(resolve: (v: Answer) => unknown, reject: (e: unknown) => unknown) {
         ops.push(op)
-        return Promise.resolve().then(() => answer(op) ?? { data: null, error: null }).then(r => ({ data: null, error: null, ...r })).then(resolve, reject)
+        return Promise.resolve().then(() => answer(op) ?? { data: null, error: null }).then(r => {
+          // .single() without a row is an error too
+          const error = r.error ?? (op.single === 'single' && op.action === 'select' && r.data == null ? { code: 'PGRST116', message: 'no rows' } : null)
+          if (throws && error) throw Object.assign(new Error(error.message), error)
+          return { data: null, ...r, error }
+        }).then(resolve, reject)
       },
     }
     return builder

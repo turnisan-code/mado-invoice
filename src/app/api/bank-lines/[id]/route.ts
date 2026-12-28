@@ -70,7 +70,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // A booked line, or one with a booking attempt open, stays as it is (MI050/MI051): a conflict
   if (error) return databaseError(error, /^MI05[01]$/.test(error.code ?? '') ? 409 : 500)
   if (!data?.length) {
-    const { data: line } = await supabase.from('bank_lines').select('status').eq('id', id).maybeSingle()
+    const { data: line, error: lineErr } = await supabase.from('bank_lines').select('status').eq('id', id).maybeSingle()
+    if (lineErr) return databaseError(lineErr)
     return line ? apiError(409, 'invalid_status', 'This line is booked: forget its booking first') : apiError(404, 'not_found', 'Statement line not found')
   }
   return NextResponse.json({ ...data[0], ...(back !== undefined ? { back } : {}) })

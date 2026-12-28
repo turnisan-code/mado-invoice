@@ -56,11 +56,6 @@ function shown(count: number, total: number, noun: string, offset = 0): string {
   return count === total ? `${total} ${noun}.` : `${total} ${noun}; showing ${offset + 1}–${offset + count}.`
 }
 
-async function check<T>(result: { data: T; error: unknown }): Promise<T> {
-  if (result.error) throw result.error
-  return result.data
-}
-
 // ─── get_context ─────────────────────────────────────────────────────────────
 
 const getContext = defineTool({
@@ -137,7 +132,7 @@ const searchDocuments = defineTool({
   }),
   hints: READ,
   async run(args, ctx) {
-    const rows = (await check(await listDocuments(ctx.supabase, args.type))) ?? []
+    const rows = await listDocuments(ctx.supabase, args.type)
     const date = today()
     const found = filterDocuments(rows.map(d => summarizeDocument(args.type, d, date)), {
       type: args.type, status: args.status, view: args.view, clientId: args.client_id, q: args.q, dateFrom: args.date_from, dateTo: args.date_to,
@@ -439,15 +434,15 @@ const listCatalogue = defineTool({
   hints: READ,
   async run(args, ctx) {
     const [items, usage, rates] = await Promise.all([
-      check(await ctx.supabase.from('catalogue_items').select('*').order('sort_order')),
-      ctx.supabase.rpc('catalogue_usage'),
+      ctx.supabase.from('catalogue_items').select('*').order('sort_order').throwOnError(),
+      ctx.supabase.rpc('catalogue_usage').throwOnError(),
       args.client_id
-        ? check(await ctx.supabase.from('client_rates').select('catalogue_item_id, price').eq('client_id', args.client_id))
-        : Promise.resolve([]),
+        ? ctx.supabase.from('client_rates').select('catalogue_item_id, price').eq('client_id', args.client_id).throwOnError()
+        : null,
     ])
     const used = new Map(((usage.data ?? []) as { catalogue_item_id: string; uses: number; last_used: string | null }[]).map(r => [r.catalogue_item_id, r]))
-    const card = rateMap((rates ?? []) as { catalogue_item_id: string; price: number }[])
-    const list = ((items ?? []) as CatalogueItem[]).filter(i => args.include_inactive || i.active)
+    const card = rateMap((rates?.data ?? []) as { catalogue_item_id: string; price: number }[])
+    const list = ((items.data ?? []) as CatalogueItem[]).filter(i => args.include_inactive || i.active)
     const { items: shownItems, ...paging } = page(list, args.offset, args.limit)
     return {
       summary: shown(shownItems.length, list.length, 'catalogue items', args.offset),
@@ -492,7 +487,7 @@ const listProjects = defineTool({
   }),
   hints: READ,
   async run(args, ctx) {
-    const rows = (await check(await listProjectRows(ctx.supabase))) ?? []
+    const rows = await listProjectRows(ctx.supabase)
     const list = rows
       .filter(p => !args.client_id || p.client_id === args.client_id)
       .filter(p => !args.status || p.status === (args.status as ProjectStatus))

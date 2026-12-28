@@ -22,7 +22,8 @@ export default async function ApprovalsPage() {
     .select('id, kind, label, preview, approval, status, created_at, expires_at, claimed_at, mcp_grants(client_name)')
     .order('created_at', { ascending: false })
     .limit(100)
-  const rows = (data ?? []) as unknown as Row[]
+    .throwOnError()
+  const rows = data as unknown as Row[]
   const pending = rows.filter(r => actionState(r) === 'pending')
   const recent = rows.filter(r => actionState(r) !== 'pending').slice(0, RECENT)
 

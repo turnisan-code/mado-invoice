@@ -22,19 +22,19 @@ export default async function StatementRoute() {
   const { t, lang } = await getT()
 
   const [{ data: docs }, { data: closedDocs }, { data: refs }, { data: settings }, { data: lineBooked }] = await Promise.all([
-    supabase.from('documents').select(INVOICE_COLS).eq('type', 'invoice').in('status', ['sent', 'overdue']).not('number', 'is', null).order('date', { ascending: true }),
+    supabase.from('documents').select(INVOICE_COLS).eq('type', 'invoice').in('status', ['sent', 'overdue']).not('number', 'is', null).order('date', { ascending: true }).throwOnError(),
     // Paid invoices: a credit naming one is most likely recorded already (D3: the same statement
     // is imported here and in Bookmatic, and payments were entered by hand until now). A cancelled
     // one is not among them: its client may pay it under the reissued invoice's amount.
-    supabase.from('documents').select('id, number').eq('type', 'invoice').eq('status', 'paid').not('number', 'is', null).order('date', { ascending: false }).limit(1000),
-    supabase.from('payments').select('import_ref').not('import_ref', 'is', null),
-    supabase.from('settings').select('bookamat_username, bookamat_api_key, bookamat_bank_account_id, bookamat_cost_account_id, quote_prefix, credit_note_prefix, owner_name, uid_number, iban, own_ibans, gmail_refresh_token, gmail_scopes, expenses_from').single(),
+    supabase.from('documents').select('id, number').eq('type', 'invoice').eq('status', 'paid').not('number', 'is', null).order('date', { ascending: false }).limit(1000).throwOnError(),
+    supabase.from('payments').select('import_ref').not('import_ref', 'is', null).throwOnError(),
+    supabase.from('settings').select('bookamat_username, bookamat_api_key, bookamat_bank_account_id, bookamat_cost_account_id, quote_prefix, credit_note_prefix, owner_name, uid_number, iban, own_ibans, gmail_refresh_token, gmail_scopes, expenses_from').maybeSingle().throwOnError(),
     // Credits booked in Bookamat from this page (or being booked): no invoice payment any more
-    supabase.from('bank_lines').select('line_key').gt('amount', 0).or('status.eq.booked,bookamat_pending.not.is.null').limit(5000),
+    supabase.from('bank_lines').select('line_key').gt('amount', 0).or('status.eq.booked,bookamat_pending.not.is.null').limit(5000).throwOnError(),
   ])
 
   // Oldest first, so a client's repeated credits settle their invoices in order.
-  const invoices: OpenInvoice[] = (docs ?? []).flatMap(d => {
+  const invoices: OpenInvoice[] = docs.flatMap(d => {
     const totals = calcTotals(
       d.document_items ?? [],
       d.payments ?? [],
@@ -65,8 +65,8 @@ export default async function StatementRoute() {
     }]
   })
   // The Skonto, fee and bank-charge rows of a transaction carry its id with a suffix; any of them marks it imported.
-  const importedRefs = [...new Set((refs ?? []).map(r => (r.import_ref as string).replace(/:(?:skonto|fee|bankfees)$/, '')))]
-  const lineBookedRefs = ((lineBooked ?? []) as { line_key: string }[]).map(l => l.line_key)
+  const importedRefs = [...new Set(refs.map(r => (r.import_ref as string).replace(/:(?:skonto|fee|bankfees)$/, '')))]
+  const lineBookedRefs = (lineBooked as { line_key: string }[]).map(l => l.line_key)
   const bookamatConfigured = !!settings && isBookamatConfigured(settings)
   // Receipts from Gmail (PR 9b): whether Mado may read Gmail, whether Claude can read what it
   // finds, and from when it searches by itself — booleans and a date; the token and the key stay here.
@@ -126,9 +126,9 @@ export default async function StatementRoute() {
         claude={claude}
         otherPrefixes={[settings?.quote_prefix ?? 'A', settings?.credit_note_prefix ?? 'G']}
         closedInvoices={[
-          ...((closedDocs ?? []) as { id: string; number: string }[]),
+          ...(closedDocs as { id: string; number: string }[]),
           // Sent but settled (a credit note applied in full): no longer open either.
-          ...(docs ?? []).filter(d => d.number && !invoices.some(i => i.id === d.id)).map(d => ({ id: d.id, number: d.number as string })),
+          ...docs.filter(d => d.number && !invoices.some(i => i.id === d.id)).map(d => ({ id: d.id, number: d.number as string })),
         ]}
       />
     </div>

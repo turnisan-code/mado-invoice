@@ -2783,7 +2783,6 @@ export const en = {
       kindRefund: 'Refund',
       kindFee: 'Dunning fees / interest',
     },
-    invoicesLoadFailed: 'The invoices could not be loaded. Reload the page in a moment.',
   },
   builder: {
     driveUploaded: 'Uploaded to Drive — ',

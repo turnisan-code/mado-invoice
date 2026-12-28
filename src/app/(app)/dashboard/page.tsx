@@ -28,7 +28,7 @@ export default async function DashboardPage() {
     months: monthFigures,
   }, { data: settings }] = await Promise.all([
     loadDashboardFigures(supabase, now),
-    supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle(),
+    supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle().throwOnError(),
   ])
 
   // Last 12 months bar chart from payment dates
