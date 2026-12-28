@@ -74,6 +74,7 @@ export function issueNotices(preview: IssuePreview): Worded[] {
     }
     if (d.due_over && d.due_date) out.push(notice(d.type === 'quote' ? 'mcp.approve.notices.validOver' : 'mcp.approve.notices.dueOver', { number, due: { date: d.due_date } }))
     if (d.client_uid_missing) out.push(notice('mcp.approve.notices.clientUid', { number, client: clip(d.client?.name) }))
+    if (d.unprintable.length) out.push(notice('mcp.approve.notices.unprintable', { number, signs: clip(d.unprintable.join(' ')) }))
     if (d.zero_total) out.push(notice('mcp.approve.notices.zeroTotal', { number }))
     if (d.unlinked) out.push(notice('mcp.approve.notices.unlinked', { number, entries: entries(d.unlinked.time, d.unlinked.expenses) }))
     if (d.credits) out.push(notice('mcp.approve.notices.creditApplied', { number, invoice: d.credits.number ?? '' }))

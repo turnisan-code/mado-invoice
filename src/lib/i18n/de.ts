@@ -3696,6 +3696,7 @@ export const de = {
         dueOver: '{number}: Das Fälligkeitsdatum {due} ist schon vorbei, die Rechnung ist sofort überfällig.',
         validOver: '{number}: „Gültig bis {due}“ ist schon vorbei, das Angebot ist sofort abgelaufen.',
         clientUid: '{number}: Über 10.000 € Gesamtbetrag gehört die UID-Nr. des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: {client}',
+        unprintable: '{number}: Im PDF fehlen diese Zeichen: {signs}',
         zeroTotal: '{number} hat eine Summe von null.',
         unlinked: '{number} hat keine Position mehr für darauf verrechnete Einträge: {entries}.',
         creditApplied: '{number} wird vom offenen Betrag von {invoice} abgezogen.',

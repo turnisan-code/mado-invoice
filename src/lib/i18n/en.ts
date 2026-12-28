@@ -3696,6 +3696,7 @@ export const en = {
         dueOver: '{number}: the due date, {due}, has already passed, so the invoice is overdue at once.',
         validOver: '{number}: “Valid until {due}” has already passed, so the quote is expired at once.',
         clientUid: '{number}: above a total of €10,000 an invoice must show the client’s VAT ID if there is one (§ 11 UStG). Add it to the client first: {client}',
+        unprintable: '{number}: the PDF cannot print these signs: {signs}',
         zeroTotal: '{number} has a total of zero.',
         unlinked: '{number} no longer has a line for entries billed on it: {entries}.',
         creditApplied: '{number} takes its amount off the open balance of {invoice}.',
