@@ -844,19 +844,16 @@ export async function syncBookamatDocument(
           const booking = await bookamatFetch<{ id?: unknown }>(creds, p.year, 'bookings/', { method: 'POST', body, deadline: opts.deadline })
           bookingId = validId(booking?.id)
         } catch (err) {
-          bookingId = err instanceof BookamatError && err.status === 409 ? conflictBookingId(err.body) : null
-          if (!bookingId) {
-            // No answer, Bookamat failing (a 5xx may come after the booking was made), or a conflict
-            // that names no booking: it may exist; the next sync looks it up first
-            if (err instanceof BookamatError && (err.code === 'timeout' || err.code === 'network' || err.status === 409 || err.status >= 500)) {
-              const said = err.status ? ` (Bookamat ${err.status}: ${err.message.slice(0, 200)})` : ''
-              throw new BookamatError('unconfirmed', `Bookamat did not confirm the ${p.year} booking${said}; the next sync checks Bookamat before booking again`, 0, { year: p.year })
-            }
-            // Refused: nothing was booked.
-            journal.pop()
-            await saveJournal()
-            throw err
+          // No answer, Bookamat failing (a 5xx may come after the booking was made), or a conflict (a
+          // booking it names may be other money): it may exist; the next sync looks it up first
+          if (err instanceof BookamatError && (err.code === 'timeout' || err.code === 'network' || err.status === 409 || err.status >= 500)) {
+            const said = err.status ? ` (Bookamat ${err.status}: ${err.message.slice(0, 200)})` : ''
+            throw new BookamatError('unconfirmed', `Bookamat did not confirm the ${p.year} booking${said}; the next sync checks Bookamat before booking again`, 0, { year: p.year })
           }
+          // Refused: nothing was booked.
+          journal.pop()
+          await saveJournal()
+          throw err
         }
         if (!bookingId) throw new BookamatError('unconfirmed', `Bookamat accepted the ${p.year} booking but returned no id`, 0, { year: p.year })
         entry.booking_id = bookingId

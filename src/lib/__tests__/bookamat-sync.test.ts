@@ -37,9 +37,9 @@ type World = {
   lists?: 'limit'
   // `on: 'line'`: recorded on a statement line (PR 9a), not on a document
   recordedElsewhere?: { year: number; booking_id: string; on?: 'line' }[]
-  // What a post answers: 'ok' (default), a 502 from a gateway, or a 429: another request of the
-  // user running ('parallel', every time) or the hourly limit ('limit')
-  postAnswer?: 'ok' | '502' | 'parallel' | 'limit'
+  // What a post answers: 'ok' (default), a 502 from a gateway, a 409 with this body, or a 429:
+  // another request of the user running ('parallel', every time) or the hourly limit ('limit')
+  postAnswer?: 'ok' | '502' | { conflict: unknown } | 'parallel' | 'limit'
   // Another sync took the claim over before the journal was written.
   claimLost?: boolean
   payments?: typeof doc.payments
@@ -121,6 +121,7 @@ function setup(world: World) {
       if (world.postAnswer === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
       if (world.postAnswer === 'parallel') return parallel429()
       if (world.postAnswer === 'limit') return limit429()
+      if (typeof world.postAnswer === 'object') return json(world.postAnswer.conflict, 409)
       bodies.push(JSON.parse(String(init?.body)))
       return json({ id: 99000 + bodies.length }, 201)
     }
@@ -394,6 +395,26 @@ test('a refund\'s lost answer is the booking that pays its amount back', async (
   const find = (amount: string) => findBooking(setup({ titled: [income(99005, date, title, amount)] }).client, credentialsOf(settings), entry)
   assert.equal(await find('-40.00'), '99005')
   await assert.rejects(find('40.00'), { code: 'unknown_outcome' })
+})
+
+test('a conflict books nothing on the booking it names: the attempt stays open, and the next sync looks in Bookamat', async () => {
+  const title = 'RN-209906001 – Muster Client'
+  // One set aside with „trotzdem buchen“, another document's, money the search had no reason to name, and the payment's own
+  const there = [income(71001, '2026-06-15', 'Überweisung', '840.00'), income(71002, '2026-06-15', 'RN-209906002 – Other Client', '840.00'), income(71003, '2026-01-07', 'Honorar', '55.00')]
+  const recordedElsewhere = [{ year: 2026, booking_id: '71002' }]
+  for (const id of [71001, 71002, 71003, 99001]) {
+    const db = setup({ years: { 2026: there }, recordedElsewhere, postAnswer: { conflict: { id, detail: 'Gibt es schon' } } })
+    const res = await syncBookamatDocument(db.client, settings, DOC, { acknowledge: [{ year: 2026, bookingId: '71001', paymentId: P1 }] })
+    assert.equal(!res.ok && res.code, 'unconfirmed', String(id))
+    assert.ok(!res.ok && res.error.includes('Bookamat 409: Gibt es schon'), !res.ok ? res.error : '')
+    assert.deepEqual(inserts(db), [])
+    assert.deepEqual(journalEntries(db).map(e => e.booking_id), [null])
+    if (id !== 99001) continue
+    const own = income(99001, '2026-06-15', title, '840.00')
+    const next = setup({ pending: journalEntries(db), titled: [own], years: { 2026: [...there, own] }, recordedElsewhere })
+    assert.equal((await syncBookamatDocument(next.client, settings, DOC)).ok, true)
+    assert.deepEqual(inserts(next).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+  }
 })
 
 test('a booking handed back is recorded for the payment it names, and never guessed', async () => {
