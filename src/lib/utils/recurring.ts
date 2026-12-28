@@ -886,19 +886,22 @@ export async function generateDueSchedules(
   opts: { scheduleId?: string; force?: boolean; issue: IssueDocumentFn } & Wording,
 ): Promise<GenerateResult> {
   const result: GenerateResult = { generated: [], skipped: [], errors: [] }
+  const unread = (error: { message: string }) => {
+    result.errors.push({ scheduleId: opts.scheduleId ?? '*', message: opts.t ? opts.t('messages.api.generate_failed') : error.message, detail: error.message })
+    return result
+  }
 
-  // Due-date fallback for clients without payment terms, loaded once for the whole run.
-  const { data: settings } = await supabase.from('settings').select('default_payment_days').maybeSingle()
+  // Due-date fallback for clients without payment terms, loaded once for the whole run. Unread, nothing
+  // is created: an invoice due after 14 days instead would not be noticed.
+  const { data: settings, error: settingsError } = await supabase.from('settings').select('default_payment_days').maybeSingle()
+  if (settingsError) return unread(settingsError)
   const defaultPaymentDays: number | null = settings?.default_payment_days ?? null
 
   let query = supabase.from('recurring_schedules').select('*').eq('active', true)
   if (opts.scheduleId) query = query.eq('id', opts.scheduleId)
   if (!opts.force) query = query.lte('next_date', asOf)
   const { data: schedules, error } = await query.order('next_date').order('id')
-  if (error) {
-    result.errors.push({ scheduleId: opts.scheduleId ?? '*', message: opts.t ? opts.t('messages.api.generate_failed') : error.message, detail: error.message })
-    return result
-  }
+  if (error) return unread(error)
 
   for (const schedule of (schedules ?? []) as RecurringSchedule[]) {
     try {

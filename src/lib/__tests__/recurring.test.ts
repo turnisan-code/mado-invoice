@@ -516,6 +516,15 @@ test('whatever goes wrong in a run, each period is billed once and with its line
   }
 })
 
+test('a run that cannot read the owner’s payment terms creates nothing, and says so', async () => {
+  const w = world({})
+  w.failOnce(op => op.table === 'settings')
+  const { errors } = await w.run('2026-10-01')
+  assert.deepEqual([errors.map(e => e.message), w.row().next_date, w.billed()], [[makeT('de')('messages.api.generate_failed')], '2026-10-01', []])
+  await w.run('2026-10-02')
+  assert.deepEqual(w.billed(), [sep])
+})
+
 test('two runs at once, the daily one and „Jetzt erstellen“: each period is billed once, also when the first one fails', async () => {
   for (const [mode, day] of [['draft', '2026-10-01'], ['draft', '2026-10-05'], ['issue', '2026-10-01'], ['issue', '2026-10-05']] as const) {
     for (const [name, goesOn] of [['goes on', () => true], ['fails once', m => m !== 0], ['fails at its next request', m => m !== 1], ['is cut off', () => false]] as [string, (m: number) => boolean][]) {
