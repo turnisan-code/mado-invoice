@@ -177,8 +177,8 @@ export default async function DashboardPage() {
               <span className={`p-1.5 rounded-md shrink-0 ${color}`}><Icon size={14} /></span>
             </div>
             <div>
-              {value !== null && <div className="text-2xl font-semibold">{value}</div>}
-              <div className={value !== null ? 'text-sm text-neutral-500 dark:text-neutral-400' : 'text-2xl font-semibold'}>{formatMoney(amount)}</div>
+              {value !== null && <div className="text-2xl max-[389px]:text-xl font-semibold">{value}</div>}
+              <div className={value !== null ? 'text-sm text-neutral-500 dark:text-neutral-400' : 'text-2xl max-[389px]:text-xl font-semibold'}>{formatMoney(amount)}</div>
               {sub && <div className={`text-xs mt-0.5 ${subColor ?? 'text-neutral-500 dark:text-neutral-400'}`}>{sub}</div>}
             </div>
           </Link>

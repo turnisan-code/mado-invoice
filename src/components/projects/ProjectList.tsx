@@ -86,8 +86,8 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
         </Select>
       </div>
 
-      <div className={`${cardClass} overflow-hidden`}>
-        <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+      <div className={`${cardClass} overflow-x-auto`}>
+        <div className="lg:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
           {shown.length === 0 && empty}
           {shown.map(p => (
             <Link key={p.id} href={`/projects/${p.id}`} className="block px-4 py-3.5 space-y-1 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
@@ -106,7 +106,7 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
           ))}
         </div>
 
-        <table className="hidden sm:table w-full text-sm">
+        <table className="hidden lg:table w-full text-sm">
           <thead className="border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800">
             <tr className="text-left">
               <th className="px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('projects.columns.project')}</th>

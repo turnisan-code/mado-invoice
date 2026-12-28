@@ -13,8 +13,8 @@ import { StatusBadge } from './StatusBadge'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
 import { countryName } from '@/lib/utils/country'
 import {
-  SortableTh, PlainTh, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton,
-  searchClass, primaryLinkClass, listCardClass, theadClass, rowStateClass, listDate,
+  TableHead, CardsHead, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton, ListHeader,
+  searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
 
@@ -142,17 +142,30 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
     />
   )
 
+  const head: ListHeadProps<SortKey> = {
+    columns: [
+      { col: 'name', label: t('common.client') },
+      { col: 'number', label: t('clientData.clientNumber') },
+      { col: 'country', label: t('clients.country') },
+      { label: t('clients.tax') },
+      { col: 'status', label: t('common.status') },
+      { label: t('clients.tags') },
+      { col: 'balance', label: t('clients.openBalance'), align: 'right' },
+      { col: 'last_invoiced', label: t('clients.lastInvoice') },
+    ],
+    sort,
+    onSort: list.toggleSort,
+    all: { checked: selection.allPageSelected, onToggle: selection.toggleAll },
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('clients.title')}</h1>
-        <div className="flex items-center gap-2">
-          <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered)} />
-          <Link href="/clients/new" className={primaryLinkClass}>
-            <Plus size={14} /> {t('clients.new')}
-          </Link>
-        </div>
-      </div>
+      <ListHeader title={t('clients.title')}>
+        <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered)} />
+        <Link href="/clients/new" className={primaryLinkClass}>
+          <Plus size={14} /> {t('clients.new')}
+        </Link>
+      </ListHeader>
 
       <div className="space-y-3">
         <div className="flex gap-3 flex-wrap">
@@ -183,8 +196,9 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
       </div>
 
       <div className={listCardClass}>
-        {/* Mobile cards */}
-        <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+        {/* Cards */}
+        <div className={listCardsClass}>
+          <CardsHead {...head} />
           {filtered.length === 0 && empty}
           {pageItems.map(c => {
             const selected = selection.isSelected(c.id)
@@ -197,7 +211,10 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
                     {(c.client_number || contactLine(c)) && (
                       <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{[c.client_number, contactLine(c)].filter(Boolean).join(' · ')}</p>
                     )}
-                    {(c.tags ?? []).length > 0 && <div className="flex items-center gap-2 mt-1">{(c.tags ?? []).slice(0, 2).map(tagChip)}</div>}
+                    <p className="hidden sm:block text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                      {[countryName(c.country, lang), taxLabel(c.tax_treatment), lastInvoicedMap[c.id] && `${t('clients.lastInvoice')} ${listDate(lastInvoicedMap[c.id], lang)}`].filter(Boolean).join(' · ')}
+                    </p>
+                    {(c.tags ?? []).length > 0 && <div className="flex flex-wrap items-center gap-2 mt-1 max-sm:[&>:nth-child(n+3)]:hidden">{(c.tags ?? []).map(tagChip)}</div>}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="flex flex-col items-end gap-1.5">
@@ -212,23 +229,9 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
           })}
         </div>
 
-        {/* Desktop table */}
-        <table className="hidden sm:table w-full text-sm">
-          <thead className={theadClass}>
-            <tr>
-              <th className="pl-4 py-3 w-8">
-                <SelectToggle checked={selection.allPageSelected} onToggle={selection.toggleAll} label={t('lists.selectAll')} />
-              </th>
-              <SortableTh col="name" label={t('common.client')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="number" label={t('clientData.clientNumber')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="country" label={t('clients.country')} sort={sort} onSort={list.toggleSort} />
-              <PlainTh>{t('clients.tax')}</PlainTh>
-              <SortableTh col="status" label={t('common.status')} sort={sort} onSort={list.toggleSort} />
-              <PlainTh>{t('clients.tags')}</PlainTh>
-              <SortableTh col="balance" label={t('clients.openBalance')} sort={sort} onSort={list.toggleSort} align="right" />
-              <SortableTh col="last_invoiced" label={t('clients.lastInvoice')} sort={sort} onSort={list.toggleSort} />
-            </tr>
-          </thead>
+        {/* Table */}
+        <table className={listTableClass}>
+          <TableHead {...head} />
           <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
             {filtered.length === 0 && <tr><td colSpan={9}>{empty}</td></tr>}
             {pageItems.map(c => (

@@ -1090,27 +1090,25 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       {/* ── Main content ── */}
       <div className="flex-1 min-w-0 space-y-5">
 
-        {/* ── Mobile nav (horizontal scroll) ── */}
-        <div className="lg:hidden overflow-x-auto -mx-1 px-1 pb-1">
-          <div className="flex gap-1 w-max">
-            {NAV_ITEMS.map(({ id, labelKey, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => selectSection(id)}
-                aria-current={activeSection === id ? 'true' : undefined}
-                className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg text-sm whitespace-nowrap transition-colors ${
-                  activeSection === id
-                    ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-medium'
-                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
-                }`}
-              >
-                <Icon size={14} />
-                {t(labelKey)}
-              </button>
-            ))}
-          </div>
-        </div>
+        {/* ── The same nav above the content, in as many rows as it takes: every section in view ── */}
+        <nav className="lg:hidden grid grid-cols-2 sm:flex sm:flex-wrap gap-1">
+          {NAV_ITEMS.map(({ id, labelKey, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => selectSection(id)}
+              aria-current={activeSection === id ? 'true' : undefined}
+              className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg text-sm whitespace-nowrap transition-colors ${
+                activeSection === id
+                  ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-medium'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
+              }`}
+            >
+              <Icon size={14} className="shrink-0" />
+              {t(labelKey)}
+            </button>
+          ))}
+        </nav>
 
         {/* ── 1. Company ── */}
         {activeSection === 'company' && <div>
@@ -1575,7 +1573,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
             onSave={saveFooter}
           >
             {/* Doc type tabs */}
-            <div className="flex gap-1 p-1 bg-neutral-100 dark:bg-neutral-800 rounded-lg w-fit">
+            <div className="flex flex-wrap gap-1 p-1 bg-neutral-100 dark:bg-neutral-800 rounded-lg w-fit">
               {(['invoice', 'quote', 'credit_note'] as const).map(type => (
                 <button key={type} type="button"
                   aria-pressed={footerDocTab === type}

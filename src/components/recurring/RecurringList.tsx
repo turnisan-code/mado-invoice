@@ -212,8 +212,8 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   return (
     <div className="space-y-4">
       <div className="relative bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-x-auto">
-        {/* Mobile cards */}
-        <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+        {/* Cards, with every button in view, wherever the table does not fit */}
+        <div className="xl:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
           {schedules.length === 0 && emptyState}
           {schedules.map(s => {
             const status = stateOf(s)
@@ -247,20 +247,20 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
           })}
         </div>
 
-        {/* Desktop table: nine columns, so narrower cells than the other lists; a longer name or a narrow
-            window scrolls it, with the buttons at its end */}
-        <table className="hidden sm:table w-full text-sm">
+        {/* Table: nine columns, so closer cells than the other lists and names in columns of about one width:
+            their words stay whole, only a very long one breaks, and the buttons at the end stay in view */}
+        <table className="hidden xl:table w-full text-sm">
           <thead className="border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800">
             <tr className="text-left">
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.name')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.client')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.interval')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.next')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.until')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.mode')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.status')}</th>
-              <th className="px-3 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.lastInvoice')}</th>
-              <th className="px-3 py-3"><span className="sr-only">{t('common.actions')}</span></th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.name')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.client')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.interval')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.next')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.until')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.mode')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.status')}</th>
+              <th className="px-2 py-3 font-medium text-neutral-500 dark:text-neutral-400">{t('recurring.lastInvoice')}</th>
+              <th className="px-2 py-3"><span className="sr-only">{t('common.actions')}</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
@@ -272,7 +272,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
               const next = nextDate(s)
               const cells = (
                 <>
-                  <td className="px-3 py-3">
+                  <td className="px-2 py-3 min-w-34 max-w-36 wrap-break-word">
                     <p className="font-medium">{s.name}</p>
                     {s.source && (
                       <Link href={`/invoices/${s.source.id}`} className={`text-xs text-neutral-500 dark:text-neutral-400 ${linkClass}`}>
@@ -280,21 +280,21 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
                       </Link>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{s.source?.client ?? '—'}</td>
-                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{intervalLabel(s)}</td>
-                  <td className="px-3 py-3 text-neutral-500 dark:text-neutral-400">
+                  <td className="px-2 py-3 min-w-34 max-w-36 wrap-break-word text-neutral-600 dark:text-neutral-400">{s.source?.client ?? '—'}</td>
+                  <td className="px-2 py-3 text-neutral-600 dark:text-neutral-400">{intervalLabel(s)}</td>
+                  <td className="px-2 py-3 text-neutral-500 dark:text-neutral-400">
                     {next ? <span className="whitespace-nowrap">{formatDate(next, lang)}</span> : t('recurring.noFurtherInvoice')}
                     <span className="block text-xs">{planNote(s)}</span>
                   </td>
-                  <td className="px-3 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{s.end_date ? formatDate(s.end_date, lang) : '—'}</td>
-                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">{modeLabel(s)}</td>
-                  <td className="px-3 py-3">
+                  <td className="px-2 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{s.end_date ? formatDate(s.end_date, lang) : '—'}</td>
+                  <td className="px-2 py-3 text-neutral-600 dark:text-neutral-400">{modeLabel(s)}</td>
+                  <td className="px-2 py-3">
                     <StatusBadge status={status} label={statusLabel(status)} />
                   </td>
-                  <td className="px-3 py-3 text-neutral-600 dark:text-neutral-400">
+                  <td className="px-2 py-3 text-neutral-600 dark:text-neutral-400">
                     {s.last ? <Link href={`/invoices/${s.last.id}`} className={`font-medium ${linkClass}`}>{docLabel(s.last)}</Link> : <span className="text-neutral-500 dark:text-neutral-500">{t('recurring.noLastInvoice')}</span>}
                   </td>
-                  <td data-row-ignore className="px-2 py-2 text-right">{renderActions(s)}</td>
+                  <td data-row-ignore className="pr-1 py-2 text-right">{renderActions(s)}</td>
                 </>
               )
               // The row opens the template invoice; its link in the name cell stays the keyboard target.

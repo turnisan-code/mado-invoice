@@ -28,8 +28,8 @@ import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 import type { BookamatState, InvoiceKind } from '@/types'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
 import {
-  SortableTh, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton,
-  inputClass, searchClass, headerButtonClass, primaryLinkClass, listCardClass, theadClass, rowStateClass, listDate,
+  TableHead, CardsHead, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton, ListHeader,
+  inputClass, searchClass, headerButtonClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 
 const STATUSES = ['outstanding', 'draft', 'sent', 'paid', 'overdue', 'cancelled'] as const
@@ -121,13 +121,13 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   // Template invoices of a recurring schedule; the generated invoices are ordinary invoices.
   const recurring = new Set(recurringSourceIds)
   const recurringBadge = (
-    <span className="inline-flex items-center gap-1 align-middle text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+    <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
       <Repeat size={10} />{t('recurring.badge')}
     </span>
   )
   // An issued invoice should have its frozen PDF; without it the archive copy is missing.
   const noArchiveMarker = (
-    <span title={t('exports.lists.noArchive')} className="inline-flex align-middle text-amber-500 dark:text-amber-400">
+    <span title={t('exports.lists.noArchive')} className="inline-flex text-amber-500 dark:text-amber-400">
       <FileWarning size={13} aria-hidden="true" />
       <span className="sr-only">{t('exports.lists.noArchive')}</span>
     </span>
@@ -135,12 +135,12 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   const markers = (doc: Invoice) => (
     <>
       {doc.invoice_kind && doc.invoice_kind !== 'standard' && (
-        <span className="ml-1.5 inline-flex align-middle text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+        <span className="inline-flex text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
           {invoiceKindBadge(t, doc.invoice_kind)}
         </span>
       )}
-      {doc.number && !doc.pdf_path && <span className="ml-1.5">{noArchiveMarker}</span>}
-      {recurring.has(doc.id) && <span className="ml-1.5">{recurringBadge}</span>}
+      {doc.number && !doc.pdf_path && noArchiveMarker}
+      {recurring.has(doc.id) && recurringBadge}
     </>
   )
 
@@ -352,21 +352,33 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
     />
   )
 
+  const head: ListHeadProps<SortKey> = {
+    columns: [
+      { col: 'number', label: t('common.number') },
+      { col: 'client', label: t('common.client') },
+      { col: 'date', label: t('common.date') },
+      { col: 'due_date', label: t('invoices.due') },
+      { col: 'total', label: t('common.total'), align: 'right' },
+      { col: 'balance', label: t('invoices.balance'), align: 'right' },
+      { col: 'status', label: t('common.status') },
+    ],
+    sort,
+    onSort: list.toggleSort,
+    all: { checked: selection.allPageSelected, onToggle: selection.toggleAll, disabled: !selectable.length },
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('invoices.title')}</h1>
-        <div className="flex items-center gap-2">
-          <Link href="/bank" title={t('bankImport.button')} className={headerButtonClass}>
-            <Landmark size={14} />
-            <span className="sr-only sm:not-sr-only">{t('bankImport.button')}</span>
-          </Link>
-          <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered, false)} />
-          <Link href="/invoices/new" className={primaryLinkClass}>
-            <Plus size={14} /> {t('invoices.new')}
-          </Link>
-        </div>
-      </div>
+      <ListHeader title={t('invoices.title')}>
+        <Link href="/bank" title={t('bankImport.button')} className={headerButtonClass}>
+          <Landmark size={14} />
+          <span className="sr-only sm:not-sr-only">{t('bankImport.button')}</span>
+        </Link>
+        <ExportButton onClick={() => handleExport(selectedCount ? selection.selectedVisible : filtered, false)} />
+        <Link href="/invoices/new" className={primaryLinkClass}>
+          <Plus size={14} /> {t('invoices.new')}
+        </Link>
+      </ListHeader>
 
       <div className="flex gap-3 flex-wrap items-center">
         <input type="search" aria-label={t('invoices.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
@@ -389,7 +401,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
             {t('books.reconcile.run')} →
           </Link>
         )}
-        <div className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
           <input type="date" value={from} max={to || undefined} onChange={e => setFilters({ from: e.target.value })} aria-label={t('lists.fromDate')} className={inputClass} />
           <span>–</span>
           <input type="date" value={to} min={from || undefined} onChange={e => setFilters({ to: e.target.value })} aria-label={t('lists.toDate')} className={inputClass} />
@@ -407,8 +419,9 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
       </div>
 
       <div className={listCardClass}>
-        {/* Mobile cards */}
-        <div className="sm:hidden divide-y divide-neutral-100 dark:divide-neutral-800">
+        {/* Cards */}
+        <div className={listCardsClass}>
+          <CardsHead {...head} />
           {filtered.length === 0 && empty}
           {pageItems.map(doc => {
             const balance = docBalance(doc)
@@ -416,16 +429,18 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
             return (
               <div key={doc.id} className={`flex items-center gap-3 px-4 py-3.5 transition-colors ${rowStateClass(selected)} ${listStatus(doc, todayStr) === 'overdue' ? 'border-l-2 border-l-red-400 dark:border-l-red-600' : ''}`}>
                 <SelectToggle large checked={selected} onToggle={() => selection.toggleOne(doc.id)} label={t('lists.selectRow', { number: doc.number ?? t('common.draft') })} />
-                <Link href={`/invoices/${doc.id}`} className="flex items-center justify-between flex-1 min-w-0 gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium text-sm">
+                <Link href={`/invoices/${doc.id}`} className="flex flex-wrap items-center flex-1 min-w-0 gap-x-3 gap-y-1.5">
+                  <div className="flex-1 basis-24 min-w-0">
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium text-sm">
                       {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}
                       {markers(doc)}
                     </p>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{clientLabel(doc) || '—'}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">{listDate(doc.date, lang)}</p>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                      {listDate(doc.date, lang)}{doc.due_date && <span className="hidden sm:inline"> · {t('invoices.due')} {listDate(doc.due_date, lang)}</span>}
+                    </p>
                   </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                  <div className="flex flex-col items-end gap-1.5 ml-auto shrink-0">
                     <p className="font-semibold text-sm">{formatMoney(docTotal(doc), doc.currency ?? undefined)}</p>
                     {isOpen(doc) && balance !== docTotal(doc) && (
                       <p className="text-xs text-amber-600 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance, doc.currency ?? undefined) })}</p>
@@ -445,22 +460,9 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
           )}
         </div>
 
-        {/* Desktop table */}
-        <table className="hidden sm:table w-full text-sm">
-          <thead className={theadClass}>
-            <tr>
-              <th className="pl-4 py-3 w-8">
-                <SelectToggle checked={selection.allPageSelected} onToggle={selection.toggleAll} disabled={!selectable.length} label={t('lists.selectAll')} />
-              </th>
-              <SortableTh col="number" label={t('common.number')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="client" label={t('common.client')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="date" label={t('common.date')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="due_date" label={t('invoices.due')} sort={sort} onSort={list.toggleSort} />
-              <SortableTh col="total" label={t('common.total')} sort={sort} onSort={list.toggleSort} align="right" />
-              <SortableTh col="balance" label={t('invoices.balance')} sort={sort} onSort={list.toggleSort} align="right" />
-              <SortableTh col="status" label={t('common.status')} sort={sort} onSort={list.toggleSort} />
-            </tr>
-          </thead>
+        {/* Table */}
+        <table className={listTableClass}>
+          <TableHead {...head} />
           <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
             {filtered.length === 0 && <tr><td colSpan={8}>{empty}</td></tr>}
             {pageItems.map(doc => (
@@ -469,10 +471,12 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                   <SelectToggle checked={selection.isSelected(doc.id)} onToggle={() => selection.toggleOne(doc.id)} label={t('lists.selectRow', { number: doc.number ?? t('common.draft') })} />
                 </td>
                 <td className="px-4 py-3">
-                  <Link href={`/invoices/${doc.id}`} className="font-medium hover:underline">
-                    {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}
-                  </Link>
-                  {markers(doc)}
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <Link href={`/invoices/${doc.id}`} className="font-medium hover:underline">
+                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}
+                    </Link>
+                    {markers(doc)}
+                  </div>
                 </td>
                 <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{clientLabel(doc) || '—'}</td>
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{listDate(doc.date, lang)}</td>

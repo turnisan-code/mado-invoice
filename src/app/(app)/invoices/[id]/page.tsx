@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
+import DocumentHeader from '@/components/layout/DocumentHeader'
 import DocumentStatusBar from '@/components/layout/DocumentStatusBar'
 import DeleteDocumentButton from '@/components/layout/DeleteDocumentButton'
 import DuplicateDocumentButton from '@/components/layout/DuplicateDocumentButton'
@@ -15,7 +16,7 @@ import { calcTotals, formatDate } from '@/lib/utils/document'
 import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import Link from 'next/link'
-import { ArrowLeft, Info, Repeat } from 'lucide-react'
+import { Info, Repeat } from 'lucide-react'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import type { RecurringSchedule } from '@/types'
@@ -66,16 +67,15 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <Link href="/invoices" aria-label={t('documents.backToInvoices')} className="h-11 w-11 -m-3.5 inline-flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors shrink-0">
-            <ArrowLeft size={16} />
-          </Link>
-          <div className="min-w-0">
+      <DocumentHeader
+        backTo="/invoices"
+        backLabel={t('documents.backToInvoices')}
+        title={
+          <>
             <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</h1>
             {doc.issued_at && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.issued', { date: formatDate(doc.issued_at, lang) })}</p>}
             {schedule && schedulePlan && (
-              <Link href="/recurring" className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
+              <Link href="/recurring" className="inline-flex items-center gap-1 max-w-sm text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
                 <Repeat size={12} className="shrink-0" />
                 {scheduleStatus === 'active'
                   ? <>
@@ -86,19 +86,24 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   : t('recurring.templateBannerInactive', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), status: t(`recurring.statuses.${scheduleStatus}` as DictKey) })}
               </Link>
             )}
-          </div>
-        </div>
-        <div className="flex flex-wrap justify-end sm:flex-nowrap sm:justify-start items-center gap-2 pl-7 sm:pl-0">
-          <DocumentStatusBar document={doc} />
-          {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
-          <div className="flex-1 sm:hidden" />
-          {doc.number && <ShareLinkButton documentId={doc.id} number={doc.number} kind="invoice" invoiceKind={doc.invoice_kind} language={doc.language} initialToken={doc.share_token ?? null} driveReady={publicSettings.drive_configured} />}
-          {doc.number && doc.status !== 'cancelled' && !deductedOn && <ConvertDocumentButton kind="credit_note" sourceId={doc.id} />}
-          {doc.status !== 'cancelled' && !schedule && <MakeRecurringDialog invoiceId={doc.id} />}
-          <DuplicateDocumentButton docId={doc.id} docType="invoice" backTo="/invoices" />
-          <DeleteDocumentButton id={doc.id} backTo="/invoices" docNumber={doc.number} docType="invoice" isTemplate={!!schedule} />
-        </div>
-      </div>
+          </>
+        }
+        info={
+          <>
+            <DocumentStatusBar document={doc} />
+            {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
+            {doc.number && <ShareLinkButton documentId={doc.id} number={doc.number} kind="invoice" invoiceKind={doc.invoice_kind} language={doc.language} initialToken={doc.share_token ?? null} driveReady={publicSettings.drive_configured} />}
+          </>
+        }
+        actions={
+          <>
+            {doc.number && doc.status !== 'cancelled' && !deductedOn && <ConvertDocumentButton kind="credit_note" sourceId={doc.id} />}
+            {doc.status !== 'cancelled' && !schedule && <MakeRecurringDialog invoiceId={doc.id} />}
+            <DuplicateDocumentButton docId={doc.id} docType="invoice" backTo="/invoices" />
+            <DeleteDocumentButton id={doc.id} backTo="/invoices" docNumber={doc.number} docType="invoice" isTemplate={!!schedule} />
+          </>
+        }
+      />
       {doc.number && doc.status !== 'cancelled' && deductedOn && (
         <p className="flex items-start gap-2 text-sm text-neutral-500 dark:text-neutral-400">
           <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />

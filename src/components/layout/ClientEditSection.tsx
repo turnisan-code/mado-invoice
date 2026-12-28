@@ -96,7 +96,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
       </div>
 
       {/* Billing settings */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5 pt-4 border-t border-neutral-100 dark:border-neutral-800">
+      <div className="grid grid-cols-1 sm:grid-cols-[repeat(3,auto)] gap-3 mt-5 pt-4 border-t border-neutral-100 dark:border-neutral-800">
         <Stat label={t('clients.tax')} value={t(`taxTreatments.${client.tax_treatment}` as DictKey)} />
         <Stat label={t('clientData.clientNumber')} value={client.client_number ?? '—'} />
         <Stat

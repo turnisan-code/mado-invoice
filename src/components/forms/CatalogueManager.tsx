@@ -400,7 +400,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                   <>
                     <span className="text-xs font-semibold tracking-widest uppercase text-neutral-500 dark:text-neutral-400">{cat}</span>
                     <span className="text-xs text-neutral-500 dark:text-neutral-600 font-medium">{group.length}</span>
-                    <div className="flex items-center gap-0.5 ml-1 sm:opacity-0 sm:group-hover/header:opacity-100 focus-within:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-0.5 ml-1 sm:[@media(hover:hover)]:opacity-0 sm:group-hover/header:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button type="button" onClick={() => startRenameCat(cat)} title={t('catalogue.rename')} aria-label={t('catalogue.renameSection', { name: cat })} className={`${iconBtn} text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200`}><Pencil size={12} /></button>
                       <button type="button" onClick={() => setPendingDelete({ kind: 'category', cat, count: items.filter(i => i.category === cat).length })} title={t('catalogue.deleteSection')} aria-label={t('catalogue.deleteSectionNamed', { name: cat })} className={`${iconBtn} text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400`}><Trash2 size={12} /></button>
                     </div>
@@ -466,7 +466,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                     </div>
 
                     {/* Price + meta */}
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto sm:shrink-0">
+                    <div className="flex flex-wrap items-center gap-x-2.5 w-full sm:w-auto sm:shrink-0">
                       <span className="mr-auto sm:mr-0 text-sm font-semibold tabular-nums text-neutral-900 dark:text-neutral-100 sm:min-w-[72px] sm:text-right">
                         {formatMoney(item.default_price)}
                       </span>
@@ -479,7 +479,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
 
                       {/* Actions — always on touch screens, on hover/focus with a pointer */}
                       <div
-                        className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover/row:opacity-100 focus-within:opacity-100 transition-opacity"
+                        className="flex items-center gap-0.5 ml-auto sm:ml-0 sm:[@media(hover:hover)]:opacity-0 sm:group-hover/row:opacity-100 focus-within:opacity-100 transition-opacity"
                         onClick={e => e.stopPropagation()}
                         onKeyDown={e => e.stopPropagation()}
                       >

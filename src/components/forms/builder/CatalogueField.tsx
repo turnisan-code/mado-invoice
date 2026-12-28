@@ -20,7 +20,7 @@ import { UNITS, VAT_RATES } from './model'
 const POPUP_HEIGHT = 288
 const EMPTY_DRAFT = { name_de: '', name_en: '', default_price: 0, unit: 'flat' as Unit, vat_rate: 20 as VatRate, category: '' }
 
-type Position = { top?: number; bottom?: number; left: number; width?: string }
+type Position = { top?: number; bottom?: number; left: number; width?: string; maxHeight?: number }
 
 // A line's description: free text over several lines, and while it is a single line a search of
 // the catalogue (arrow keys pick, Escape closes, Enter on a highlighted entry takes it). It stays
@@ -63,7 +63,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
     const left = phone ? 16 : rect.left
     const width = phone ? 'calc(100vw - 2rem)' : undefined
     setPos(rect.bottom + POPUP_HEIGHT > window.innerHeight
-      ? { bottom: window.innerHeight - rect.top + 4, left, width }
+      ? { bottom: window.innerHeight - rect.top + 4, left, width, maxHeight: Math.min(POPUP_HEIGHT, rect.top - 12) } // as high as the room above allows
       : { top: rect.bottom + 4, left, width })
   }
 

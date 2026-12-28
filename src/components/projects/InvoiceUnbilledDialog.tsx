@@ -143,7 +143,7 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
         )}
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('records.projects.removeHint')}</p>
 
-        <div className="flex gap-2 justify-end">
+        <div className="flex max-[389px]:flex-wrap gap-2 justify-end">
           <Button type="button" variant="outline" onClick={onClose} disabled={creating}>{t('common.cancel')}</Button>
           <Button type="submit" disabled={creating || !selected}>{creating ? t('projects.invoice.creating') : t('projects.invoice.create')}</Button>
         </div>
