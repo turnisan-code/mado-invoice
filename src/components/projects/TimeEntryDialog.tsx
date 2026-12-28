@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { formatMoney, today } from '@/lib/utils/document'
 import { formatDuration, parseDuration } from '@/lib/projects'
 import { saveTimeEntry, timeEntryProblem } from '@/lib/services/projects'
@@ -44,13 +45,15 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
     rate: entry?.rate ?? null,
   }))
   const [saving, setSaving] = useState(false)
-  const set = (patch: Partial<Values>) => setValues(v => ({ ...v, ...patch }))
+  const wrong = useWrongField<'project_id' | 'date' | 'minutes' | 'rate'>()
+  const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
   const project = projects.find(p => p.id === values.project_id)
   const minutes = parseDuration(values.duration)
 
   async function save() {
     const problem = timeEntryProblem({ project_id: values.project_id, date: values.date, minutes, rate: values.rate })
-    if (problem || minutes === null) { toast.error(t(problem ?? 'projects.time.durationInvalid')); return }
+    if (problem) wrong.say(problem)
+    if (problem || minutes === null) return
     setSaving(true)
     const row = {
       project_id: values.project_id,
@@ -85,16 +88,18 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
             {!projectId && !entry && (
               <div>
                 <label htmlFor={`${id}-project`} className={labelClass}>{t('projects.time.project')}</label>
-                <Select id={`${id}-project`} value={values.project_id} onChange={e => set({ project_id: e.target.value })} disabled={saving}>
+                <Select id={`${id}-project`} value={values.project_id} onChange={e => set({ project_id: e.target.value })} disabled={saving} {...wrong.mark('project_id')}>
                   <option value="">{t('projects.time.selectProject')}</option>
                   {projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.client}</option>)}
                 </Select>
+                {wrong.why('project_id')}
               </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor={`${id}-date`} className={labelClass}>{t('projects.time.date')}</label>
-                <input id={`${id}-date`} type="date" value={values.date} onChange={e => set({ date: e.target.value })} disabled={saving} className={inputClass} />
+                <input id={`${id}-date`} type="date" value={values.date} onChange={e => set({ date: e.target.value })} disabled={saving} className={inputClass} {...wrong.mark('date')} />
+                {wrong.why('date')}
               </div>
               <div>
                 <label htmlFor={`${id}-duration`} className={labelClass}>{t('projects.time.duration')}</label>
@@ -106,10 +111,11 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
                   onChange={e => set({ duration: e.target.value })}
                   placeholder={t('projects.time.durationPlaceholder')}
                   aria-invalid={values.duration.trim() !== '' && minutes === null}
-                  aria-describedby={`${id}-duration-hint`}
                   disabled={saving}
                   className={inputClass}
+                  {...wrong.mark('minutes', `${id}-duration-hint`)}
                 />
+                {wrong.why('minutes')}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -138,7 +144,8 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
               </label>
               <div>
                 <label htmlFor={`${id}-rate`} className={labelClass}>{t('projects.time.rate')}</label>
-                <MoneyInput id={`${id}-rate`} value={values.rate} onValueChange={v => set({ rate: v })} disabled={saving || !values.billable} className={inputClass} />
+                <MoneyInput id={`${id}-rate`} value={values.rate} onValueChange={v => set({ rate: v })} disabled={saving || !values.billable} className={inputClass} {...wrong.mark('rate')} />
+                {wrong.why('rate')}
               </div>
             </div>
             {values.billable && (

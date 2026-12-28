@@ -35,11 +35,11 @@ export function formDefinition(values: ScheduleFormValues, stored: Pick<PeriodDe
 // A new schedule creates at least one invoice (`own`: the period its template bills itself). An
 // existing one may also end with what it has billed already: it is then saved as ended
 // (saveScheduleEdit), as the plan under the form says.
-export function validateSchedule(values: ScheduleFormValues, stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, own: readonly CoveredPeriod[] = []): DictKey | null {
-  if (!values.name.trim()) return 'recurring.nameRequired'
-  if (!values.next_date) return 'recurring.nextDateRequired'
+export function validateSchedule(values: ScheduleFormValues, stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, own: readonly CoveredPeriod[] = []): { field: keyof ScheduleFormValues; why: DictKey } | null {
+  if (!values.name.trim()) return { field: 'name', why: 'recurring.nameRequired' }
+  if (!values.next_date) return { field: 'next_date', why: 'recurring.nextDateRequired' }
   const def = formDefinition(values, stored)
-  if (!stored && planNextPeriod(def, billedUpTo(own, def)).ended) return 'recurring.endBeforeNext'
+  if (!stored && planNextPeriod(def, billedUpTo(own, def)).ended) return { field: 'end_date', why: 'recurring.endBeforeNext' }
   return null
 }
 

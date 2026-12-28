@@ -37,7 +37,7 @@ test('every field for the date of a payment or refund asks', () => {
     const [, words] = /\{december && <p id=\{`\$\{uid\}-december`\} [^>]*>\{t\('([\w.]+)'\)\}<\/p>\}/.exec(code) ?? []
     assert.equal(words, /CreditNote/.test(file) ? 'lifecycle.credit.refundInDecember' : 'payments.inDecember', file)
     // Read out with the field
-    assert.match(code, /aria-describedby=\{.*december \? `\$\{uid\}-december` : undefined\}/, file)
+    assert.match(code, /(\{\.\.\.wrong\.mark\('date', |aria-describedby=\{).*december \? `\$\{uid\}-december` : undefined\)?\}/, file)
   }
   assert.deepEqual((['de', 'en'] as const).flatMap(lang => [makeT(lang)('payments.inDecember'), makeT(lang)('lifecycle.credit.refundInDecember')]), [
     'Schon im Dezember eingegangen? Dann den Tag des Eingangs eintragen.', 'Schon im Dezember zurückgezahlt? Dann den Tag der Rückzahlung eintragen.',
@@ -74,7 +74,7 @@ test('a payment dated before its invoice is pointed out under the date and taken
     for (const date of invoiceDates) assert.match(code, date, file)
     assert.match(code, /\{early && <p id=\{`\$\{uid\}-early`\} [^>]*>\{t\('payments\.beforeInvoice', /, file)
     // Read out with the field, with December's when both stand there
-    assert.match(code, /aria-describedby=\{.*early \? `\$\{uid\}-early\$\{december \? ` \$\{uid\}-december` : ''\}` : /, file)
+    assert.match(code, /(?:\{\.\.\.wrong\.mark\('date', |aria-describedby=\{).*early \? `\$\{uid\}-early\$\{december \? ` \$\{uid\}-december` : ''\}` : /, file)
   }
   // A draft's date is today's when it is moved there: the issue dialog tells it, the list's own sentence for drafts counts with it
   assert.match(readFileSync(join(root, 'components/forms/builder/IssueDialog.tsx'), 'utf8'), /issueDate = .*\? today\(\) : draftDate\n[\s\S]*\? children\(issueDate\) : children\}/)

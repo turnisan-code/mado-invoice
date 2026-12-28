@@ -10,6 +10,7 @@ import { Trash2, Plus, CheckCircle2, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
@@ -89,7 +90,7 @@ export default function PaymentPanel({
     setPayments(initial)
   }
   const [payDate, setPayDate] = useState(today())
-  const [dateIssue, setDateIssue] = useState<'required' | 'future' | null>(null)
+  const wrong = useWrongField<'date' | 'amount'>()
   const [amount, setAmount] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [reference, setReference] = useState('')
@@ -238,10 +239,10 @@ export default function PaymentPanel({
     if (!number) { toast.error(t('payments.issueBeforePayment')); return }
     if (status === 'cancelled') { toast.error(t('payments.cancelledInvoice')); return }
     const issue = paymentDateIssue(payDate, today())
-    setDateIssue(issue)
-    if (issue) { toast.error(t(issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture')); return }
+    if (issue) { wrong.say({ field: 'date', why: issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture' }); return }
     const amt = amount ?? 0
-    if (!amt || amt <= 0) { toast.error(t('payments.invalidAmount')); return }
+    if (!amt || amt <= 0) { wrong.say({ field: 'amount', why: 'payments.invalidAmount' }); return }
+    wrong.clear()
     // More than is open: most often a Mahnung paid with its fees and interest.
     if (amt > balanceDue + 0.005) { setOverpay({ amount: amt, choice: balanceDue > 0.005 ? 'fee' : 'payment' }); return }
     await submitPayment([paymentRow(amt)])
@@ -503,20 +504,22 @@ export default function PaymentPanel({
               required
               max={today()}
               aria-label={t('payments.paymentDate')}
-              aria-invalid={dateIssue ? true : undefined}
-              aria-describedby={early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined}
               value={payDate}
-              onChange={e => { setPayDate(e.target.value); setDateIssue(null) }}
+              onChange={e => { setPayDate(e.target.value); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('date', early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined)}
             />
             <MoneyInput
               aria-label={t('payments.amount', { currency })}
               placeholder={t('payments.amount', { currency })}
               value={amount}
-              onValueChange={setAmount}
+              onValueChange={v => { setAmount(v); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('amount')}
             />
           </div>
+          {wrong.why('date')}
+          {wrong.why('amount')}
           {early && <p id={`${uid}-early`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(date, lang) })}</p>}
           {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
           <div className="flex gap-2">

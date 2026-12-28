@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { clientLabel, type NamedClient } from '@/lib/utils/clients'
 import { formatDuration, PROJECT_STATUSES } from '@/lib/projects'
 import { projectProblem, projectRow, saveProject, type ProjectValues } from '@/lib/services/projects'
@@ -49,12 +50,13 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
   const id = useId()
   const [values, setValues] = useState(() => initialValues(project, defaultClientId))
   const [saving, setSaving] = useState(false)
-  const set = (patch: Partial<Values>) => setValues(v => ({ ...v, ...patch }))
+  const wrong = useWrongField<keyof Values>()
+  const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
   const repriced = openMinutes > 0 && project?.hourly_rate != null && values.hourly_rate !== project.hourly_rate
 
   async function save() {
     const invalid = projectProblem(values)
-    if (invalid) { toast.error(t(invalid)); return }
+    if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const row = projectRow(values)
     if (project) {
@@ -80,14 +82,16 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
         <div className="space-y-3">
           <div>
             <label htmlFor={`${id}-client`} className={labelClass}>{t('projects.form.client')}</label>
-            <Select id={`${id}-client`} value={values.client_id} onChange={e => set({ client_id: e.target.value })} disabled={saving || lockClient}>
+            <Select id={`${id}-client`} value={values.client_id} onChange={e => set({ client_id: e.target.value })} disabled={saving || lockClient} {...wrong.mark('client_id')}>
               <option value="">{t('projects.form.selectClient')}</option>
               {clients.map(c => <option key={c.id} value={c.id}>{clientLabel(c)}</option>)}
             </Select>
+            {wrong.why('client_id')}
           </div>
           <div>
             <label htmlFor={`${id}-name`} className={labelClass}>{t('projects.form.name')}</label>
-            <input id={`${id}-name`} type="text" value={values.name} onChange={e => set({ name: e.target.value })} placeholder={t('projects.form.namePlaceholder')} maxLength={160} disabled={saving} className={inputClass} />
+            <input id={`${id}-name`} type="text" value={values.name} onChange={e => set({ name: e.target.value })} placeholder={t('projects.form.namePlaceholder')} maxLength={160} disabled={saving} className={inputClass} {...wrong.mark('name')} />
+            {wrong.why('name')}
           </div>
           {project && (
             <div>
@@ -99,17 +103,20 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
           )}
           <div>
             <label htmlFor={`${id}-rate`} className={labelClass}>{t('projects.form.hourlyRate')} {optional}</label>
-            <MoneyInput id={`${id}-rate`} value={values.hourly_rate} onValueChange={v => set({ hourly_rate: v })} aria-describedby={repriced ? `${id}-repriced` : undefined} disabled={saving} className={inputClass} />
+            <MoneyInput id={`${id}-rate`} value={values.hourly_rate} onValueChange={v => set({ hourly_rate: v })} disabled={saving} className={inputClass} {...wrong.mark('hourly_rate', repriced ? `${id}-repriced` : undefined)} />
+            {wrong.why('hourly_rate')}
             {repriced && <p id={`${id}-repriced`} className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('projects.form.rateRepriced', { hours: t('projects.hours', { hours: formatDuration(openMinutes) }) })}</p>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor={`${id}-bh`} className={labelClass}>{t('projects.form.budgetHours')} {optional}</label>
-              <MoneyInput id={`${id}-bh`} value={values.budget_hours} onValueChange={v => set({ budget_hours: v })} disabled={saving} className={inputClass} />
+              <MoneyInput id={`${id}-bh`} value={values.budget_hours} onValueChange={v => set({ budget_hours: v })} disabled={saving} className={inputClass} {...wrong.mark('budget_hours')} />
+              {wrong.why('budget_hours')}
             </div>
             <div>
               <label htmlFor={`${id}-ba`} className={labelClass}>{t('projects.form.budgetAmount')} {optional}</label>
-              <MoneyInput id={`${id}-ba`} value={values.budget_amount} onValueChange={v => set({ budget_amount: v })} disabled={saving} className={inputClass} />
+              <MoneyInput id={`${id}-ba`} value={values.budget_amount} onValueChange={v => set({ budget_amount: v })} disabled={saving} className={inputClass} {...wrong.mark('budget_amount')} />
+              {wrong.why('budget_amount')}
             </div>
           </div>
           <div>

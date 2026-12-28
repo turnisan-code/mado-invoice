@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { formatDate, today } from '@/lib/utils/document'
 import { dismissUnbilled, notBilled, planOf, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
 import { ScheduleFormFields } from '@/components/recurring/MakeRecurringDialog'
@@ -40,6 +41,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editing, setEditing] = useState<ScheduleRow | null>(null)
   const [form, setForm] = useState<ScheduleFormValues | null>(null)
+  const wrong = useWrongField<keyof ScheduleFormValues>()
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<ScheduleRow | null>(null)
   const [resuming, setResuming] = useState<{ schedule: ScheduleRow; twice: BilledTwice[] } | null>(null)
@@ -104,6 +106,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   function openEdit(s: ScheduleRow) {
     setForm({ name: s.name, interval: s.interval, next_date: s.next_date, anchor_day: null, end_date: s.end_date ?? '', in_advance: s.in_advance, mode: s.mode })
     setEditing(s)
+    wrong.clear()
   }
 
   // Saves the next date the editor shows (past the periods already covered); a moved next date
@@ -111,7 +114,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   async function saveEdit() {
     if (!editing || !form) return
     const invalid = validateSchedule(form, editing)
-    if (invalid) { toast.error(t(invalid)); return }
+    if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const before = stateOf(editing)
     const result = await saveScheduleEdit(supabase, editing, { name: form.name.trim(), mode: form.mode, ...formDefinition(form, editing) }, editing.covered)
@@ -328,7 +331,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       <Dialog open={!!editing && !!form} onClose={() => setEditing(null)} title={t('recurring.editTitle')} description={editing && stateOf(editing) !== 'ended' && t(editing.source?.number ? 'recurring.newPrice' : 'recurring.newPriceDraft')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {form && (
           <form onSubmit={e => { e.preventDefault(); void saveEdit() }} className="space-y-4">
-            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} others={editing ? sameName(editing, schedules) : []} paused={!!editing && stateOf(editing) === 'paused'} />
+            <ScheduleFormFields values={form} onChange={patch => { setForm(f => (f ? { ...f, ...patch } : f)); wrong.clear() }} wrong={wrong} disabled={saving} stored={editing} covered={editing?.covered ?? []} others={editing ? sameName(editing, schedules) : []} paused={!!editing && stateOf(editing) === 'paused'} />
             <div className="flex gap-2 justify-end">
               <Button type="button" variant="outline" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</Button>

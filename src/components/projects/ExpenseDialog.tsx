@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { formatMoney, today } from '@/lib/utils/document'
 import { expensePrice } from '@/lib/projects'
 import { expenseProblem, expenseRow, saveExpense, type ExpenseValues } from '@/lib/services/projects'
@@ -40,11 +41,12 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
     markup_percent: expense?.markup_percent ?? null,
   }))
   const [saving, setSaving] = useState(false)
-  const set = (patch: Partial<Values>) => setValues(v => ({ ...v, ...patch }))
+  const wrong = useWrongField<keyof Values>()
+  const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
 
   async function save() {
     const problem = expenseProblem(values)
-    if (problem) { toast.error(t(problem)); return }
+    if (problem) { wrong.say(problem); return }
     setSaving(true)
     const { expense: saved, error } = await saveExpense(supabase, expenseRow(projectId, values), expense?.id)
     setSaving(false)
@@ -64,16 +66,19 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
         <div className="space-y-3">
           <div>
             <label htmlFor={`${id}-date`} className={labelClass}>{t('projects.expense.date')}</label>
-            <input id={`${id}-date`} type="date" value={values.date} onChange={e => set({ date: e.target.value })} disabled={saving} className={inputClass} />
+            <input id={`${id}-date`} type="date" value={values.date} onChange={e => set({ date: e.target.value })} disabled={saving} className={inputClass} {...wrong.mark('date')} />
+            {wrong.why('date')}
           </div>
           <div>
             <label htmlFor={`${id}-description`} className={labelClass}>{t('projects.expense.description')}</label>
-            <input id={`${id}-description`} type="text" value={values.description} onChange={e => set({ description: e.target.value })} placeholder={t('projects.expense.descriptionPlaceholder')} maxLength={500} disabled={saving} className={inputClass} />
+            <input id={`${id}-description`} type="text" value={values.description} onChange={e => set({ description: e.target.value })} placeholder={t('projects.expense.descriptionPlaceholder')} maxLength={500} disabled={saving} className={inputClass} {...wrong.mark('description')} />
+            {wrong.why('description')}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor={`${id}-net`} className={labelClass}>{t('projects.expense.netAmount')}</label>
-              <MoneyInput id={`${id}-net`} value={values.net_amount} onValueChange={v => set({ net_amount: v })} disabled={saving} className={inputClass} />
+              <MoneyInput id={`${id}-net`} value={values.net_amount} onValueChange={v => set({ net_amount: v })} disabled={saving} className={inputClass} {...wrong.mark('net_amount')} />
+              {wrong.why('net_amount')}
             </div>
             <div>
               <label htmlFor={`${id}-vat`} className={labelClass}>{t('projects.expense.vatRate')}</label>
@@ -90,7 +95,8 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
             </label>
             <div>
               <label htmlFor={`${id}-markup`} className={labelClass}>{t('projects.expense.markup')}</label>
-              <MoneyInput id={`${id}-markup`} value={values.markup_percent} onValueChange={v => set({ markup_percent: v })} disabled={saving || !values.billable} className={inputClass} />
+              <MoneyInput id={`${id}-markup`} value={values.markup_percent} onValueChange={v => set({ markup_percent: v })} disabled={saving || !values.billable} className={inputClass} {...wrong.mark('markup_percent')} />
+              {wrong.why('markup_percent')}
             </div>
           </div>
           {values.billable && price !== null && (

@@ -914,15 +914,15 @@ test('the dialog: a new schedule needs one invoice, an existing one may end with
   for (const [name, over, refused] of [
     ['no end date', {}, null],
     ['in arrears, the last day of its only period', { end_date: '2026-12-31' }, null],
-    ['in arrears, a day before', { end_date: '2026-12-30' }, 'recurring.endBeforeNext'],
+    ['in arrears, a day before', { end_date: '2026-12-30' }, { field: 'end_date', why: 'recurring.endBeforeNext' }],
     ['in advance, the first day of its only period', { end_date: '2027-01-01', in_advance: true }, null],
-    ['in advance, a day before', { end_date: '2026-12-31', in_advance: true }, 'recurring.endBeforeNext'],
-    ['no date', { next_date: '', end_date: '2026-12-31' }, 'recurring.nextDateRequired'],
-    ['no name', { name: ' ' }, 'recurring.nameRequired'],
-  ] as const) assert.equal(validateSchedule(form(over), null), refused, name)
+    ['in advance, a day before', { end_date: '2026-12-31', in_advance: true }, { field: 'end_date', why: 'recurring.endBeforeNext' }],
+    ['no date', { next_date: '', end_date: '2026-12-31' }, { field: 'next_date', why: 'recurring.nextDateRequired' }],
+    ['no name', { name: ' ' }, { field: 'name', why: 'recurring.nameRequired' }],
+  ] as const) assert.deepEqual(validateSchedule(form(over), null), refused, name)
   const stored = { next_date: '2027-01-01', anchor_day: 1 }
   for (const end_date of ['2026-12-31', '2026-12-30', '2026-01-01']) assert.equal(validateSchedule(form({ end_date }), stored), null, end_date)
-  assert.equal(validateSchedule(form({ name: '' }), stored), 'recurring.nameRequired')
+  assert.equal(validateSchedule(form({ name: '' }), stored)?.why, 'recurring.nameRequired')
 })
 
 test('the form keeps the day of the month: the schedule’s own while its date stays, or the one „Ab … verrechnen“ set', () => {
@@ -1007,7 +1007,7 @@ test('a new schedule starts after the period its issued template bills itself, w
   assert.deepEqual(said(middle, { interval: 'yearly', in_advance: true }), [{ start: '2027-01-15', end: '2027-12-31' }])
   assert.deepEqual(said([], { next_date: '2027-02-01' }), [])
   // With December billed, an end date of 31 December leaves nothing to create
-  assert.equal(validateSchedule(form({ end_date: '2026-12-31' }), null, december), 'recurring.endBeforeNext')
+  assert.equal(validateSchedule(form({ end_date: '2026-12-31' }), null, december)?.why, 'recurring.endBeforeNext')
   assert.equal(validateSchedule(form({ end_date: '2027-01-31' }), null, december), null)
 })
 

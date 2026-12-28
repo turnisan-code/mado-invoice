@@ -17,11 +17,14 @@ export type ProjectValues = {
   notes: string
 }
 
-export function projectProblem(v: ProjectValues): DictKey | null {
-  if (!v.client_id) return 'projects.form.clientRequired'
-  if (!v.name.trim()) return 'projects.form.nameRequired'
-  if ([v.hourly_rate, v.budget_hours, v.budget_amount].some(n => n !== null && n < 0)) return 'projects.form.negative'
-  return null
+// What keeps a form from being saved: the field it is about, and the sentence
+type Problem<F> = { field: F; why: DictKey } | null
+
+export function projectProblem(v: ProjectValues): Problem<keyof ProjectValues> {
+  if (!v.client_id) return { field: 'client_id', why: 'projects.form.clientRequired' }
+  if (!v.name.trim()) return { field: 'name', why: 'projects.form.nameRequired' }
+  const negative = (['hourly_rate', 'budget_hours', 'budget_amount'] as const).find(field => (v[field] ?? 0) < 0)
+  return negative ? { field: negative, why: 'projects.form.negative' } : null
 }
 
 export function projectRow(v: ProjectValues) {
@@ -60,11 +63,13 @@ export type TimeEntryRow = {
   rate?: number | null
 }
 
-export function timeEntryProblem(v: { project_id: string; date: string; minutes: number | null; rate: number | null }): DictKey | null {
-  if (!v.project_id) return 'projects.time.projectRequired'
-  if (!v.date) return 'projects.time.dateRequired'
-  if (v.minutes === null) return 'projects.time.durationInvalid'
-  if (v.rate !== null && v.rate < 0) return 'projects.time.rateInvalid'
+type TimeChecked = { project_id: string; date: string; minutes: number | null; rate: number | null }
+
+export function timeEntryProblem(v: TimeChecked): Problem<keyof TimeChecked> {
+  if (!v.project_id) return { field: 'project_id', why: 'projects.time.projectRequired' }
+  if (!v.date) return { field: 'date', why: 'projects.time.dateRequired' }
+  if (v.minutes === null) return { field: 'minutes', why: 'projects.time.durationInvalid' }
+  if (v.rate !== null && v.rate < 0) return { field: 'rate', why: 'projects.time.rateInvalid' }
   return null
 }
 
@@ -90,11 +95,11 @@ export type ExpenseValues = {
   markup_percent: number | null
 }
 
-export function expenseProblem(v: ExpenseValues): DictKey | null {
-  if (!v.date) return 'projects.time.dateRequired'
-  if (!v.description.trim()) return 'projects.expense.descriptionRequired'
-  if (v.net_amount === null || v.net_amount <= 0) return 'projects.expense.amountRequired'
-  if (v.markup_percent !== null && (v.markup_percent < 0 || v.markup_percent > 1000)) return 'projects.expense.markupInvalid'
+export function expenseProblem(v: ExpenseValues): Problem<keyof ExpenseValues> {
+  if (!v.date) return { field: 'date', why: 'projects.time.dateRequired' }
+  if (!v.description.trim()) return { field: 'description', why: 'projects.expense.descriptionRequired' }
+  if (v.net_amount === null || v.net_amount <= 0) return { field: 'net_amount', why: 'projects.expense.amountRequired' }
+  if (v.markup_percent !== null && (v.markup_percent < 0 || v.markup_percent > 1000)) return { field: 'markup_percent', why: 'projects.expense.markupInvalid' }
   return null
 }
 

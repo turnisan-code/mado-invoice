@@ -778,7 +778,7 @@ const saveProjectTool = defineTool({
       notes: args.notes ?? current?.notes ?? '',
     }
     const problem = projectProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     if (!current) await loadClient(ctx.supabase, values.client_id)
     const { id: savedId, error } = await saveProject(ctx.supabase, projectRow(values), current?.id)
     if (error) throw error
@@ -827,7 +827,7 @@ const logTime = defineTool({
     const minutes = minutesOf(args.duration)
     const rate = args.rate ?? null
     const problem = timeEntryProblem({ project_id: project.id, date: args.date, minutes, rate })
-    if (problem || minutes === null) throw invalid(ctx.t(problem ?? 'projects.time.durationInvalid'))
+    if (problem || minutes === null) throw invalid(ctx.t(problem?.why ?? 'projects.time.durationInvalid'))
     const { entry, error } = await saveTimeEntry(ctx.supabase, { project_id: project.id, date: args.date, minutes, description: (args.description ?? '').trim(), billable: args.billable ?? true, rate })
     if (error) throw error
     if (!entry) throw notFound()
@@ -858,7 +858,7 @@ const logExpense = defineTool({
       billable: args.billable ?? true, markup_percent: args.markup_percent ?? null,
     }
     const problem = expenseProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     const { expense, error } = await saveExpense(ctx.supabase, expenseRow(project.id, values))
     if (error) throw error
     if (!expense) throw notFound()
@@ -900,7 +900,7 @@ const updateEntry = defineTool({
       const rate = p.rate !== undefined ? p.rate : entry.rate
       const date = p.date ?? entry.date
       const problem = timeEntryProblem({ project_id: entry.project_id, date, minutes, rate })
-      if (problem || minutes === null) throw invalid(ctx.t(problem ?? 'projects.time.durationInvalid'))
+      if (problem || minutes === null) throw invalid(ctx.t(problem?.why ?? 'projects.time.durationInvalid'))
       const { entry: saved, error: saveErr } = await saveTimeEntry(ctx.supabase, {
         project_id: entry.project_id, date, minutes, description: (p.description ?? entry.description).trim(), billable: p.billable ?? entry.billable, rate,
       }, entry.id)
@@ -922,7 +922,7 @@ const updateEntry = defineTool({
       markup_percent: p.markup_percent !== undefined ? p.markup_percent : expense.markup_percent,
     }
     const problem = expenseProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     const { expense: saved, error: saveErr } = await saveExpense(ctx.supabase, expenseRow(expense.project_id, values), expense.id)
     if (saveErr) throw saveErr
     if (!saved) throw invalid(BILLED)
