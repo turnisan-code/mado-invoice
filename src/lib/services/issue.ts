@@ -11,6 +11,7 @@ import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIss
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
+import { dueBeforeDate } from '@/lib/utils/issue-checks'
 import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType, IssueProblem, Settings } from '@/types'
@@ -269,6 +270,8 @@ export interface IssuePreviewDoc {
   // Billed time entries and expenses no longer on one of its lines.
   unlinked: { time: number; expenses: number } | null
   zero_total: boolean
+  // Due, or valid until, a day before the date it is issued with.
+  due_before_date: boolean
   // A credit note takes its amount off this invoice's open balance when issued.
   credits: { id: string; number: string | null } | null
   // A client a Claude session created or changed and the owner has not saved in Mado since
@@ -379,6 +382,7 @@ export async function issuePreview(
       date_kept: plan.dateKept,
       unlinked: d.type === 'invoice' ? await lostEntries(supabase, d.id) : null,
       zero_total: gross === 0,
+      due_before_date: dueBeforeDate(d.type, plan.date, plan.due),
       credits,
       claude_client: claudeClient ? printedRecipient(claudeClient) : null,
       claude_buyer_reference: claudeClient && d.buyer_reference == null ? await fetchBuyerReference(supabase, d, claudeClient) : null,

@@ -34,6 +34,7 @@ type CalcItems = Parameters<typeof calcTotals>[0]
 type IssuePrep = {
   status: string
   draftDate: string
+  draftDue: string | null
   staleDate: string | null
   // The due date a stale invoice or quote gets when it is issued with today's date (as in the editor).
   todayDue: string
@@ -149,7 +150,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       const numberingColumns = `${type}_number_format, ${type}_prefix, next_${type}_number, ${type}_counter_year, ${type}_number_reset_yearly`
       const [draft, settings, latest] = await Promise.all([
         supabase.from('documents')
-          .select('date, currency, tax_treatment, discount_type, discount_value, clients(payment_days), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)')
+          .select('date, due_date, currency, tax_treatment, discount_type, discount_value, clients(payment_days), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)')
           .eq('id', doc.id).single(),
         supabase.from('settings').select(`${numberingColumns}, default_payment_days, default_quote_validity_days`).maybeSingle(),
         supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null).neq('id', doc.id)
@@ -172,6 +173,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       setIssue({
         status: newStatus,
         draftDate: d.date,
+        draftDue: d.due_date,
         staleDate: d.date < todayStr ? d.date : null,
         todayDue: addDays(todayStr, termDays(type, { default_payment_days: s.default_payment_days ?? 14, default_quote_validity_days: s.default_quote_validity_days ?? 14 }, client)),
         latestIssued: latest.data?.number ? { number: latest.data.number, date: latest.data.date } : null,
@@ -427,6 +429,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         busy={busy}
         staleDate={issue?.staleDate ?? null}
         draftDate={issue?.draftDate ?? todayStr}
+        draftDue={issue?.draftDue ?? null}
         todayDue={type === 'invoice' && issue ? issue.todayDue : null}
         latestIssued={issue?.latestIssued ?? null}
         numberFor={d => (issue ? expectedNumber(issue.numbering, type, d) : '')}

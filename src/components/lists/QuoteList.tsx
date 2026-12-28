@@ -286,7 +286,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       >
         <BulkIssueNotice
           type="quote"
-          drafts={bulkConfirm ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ id: d.id, date: d.date, total: docTotal(d) })) : []}
+          drafts={bulkConfirm ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ ...d, total: docTotal(d) })) : []}
           latest={latest}
           today={todayStr}
           redate={redate}

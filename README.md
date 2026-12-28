@@ -123,6 +123,8 @@ browser never sends one.
 Issuing stores the document's PDF once, in the `documents` bucket (the archive copy). Every later
 copy is that file: the download in Mado, emails and reminders, the client portal, the Drive copy, the Bookamat
 attachment, the PDF inside a Peppol e-invoice and the ZIP of a period's PDFs under Reports.
+Before that the issue dialogs and what Claude prepares point out, and never refuse, a due date before the
+document's own date.
 
 A cancelled document (an invoice cancelled by its Storno credit note, a cancelled quote) is shown
 and sent with a red stamp across its first page, in the document's language: “STORNIERT” with

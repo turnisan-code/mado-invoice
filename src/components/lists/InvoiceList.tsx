@@ -343,7 +343,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
 
   // The drafts a confirmed "Mark sent" or "Mark paid" issues first.
   const bulkDrafts = bulkConfirm === 'sent' || bulkConfirm === 'paid'
-    ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ id: d.id, date: d.date, total: docTotal(d) }))
+    ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ ...d, total: docTotal(d) }))
     : []
   // … and the newest of the issued invoices "Mark paid" records money on: is the payment's day before it?
   const newestOpen = bulkConfirm === 'paid' ? selection.selectedVisible.filter(isOpen).map(d => d.date ?? '').sort().at(-1) ?? '' : ''

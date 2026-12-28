@@ -116,6 +116,12 @@ export function issueTotal(input: Pick<IssueCheckInput, 'items' | 'taxTreatment'
   return calcTotals(lines, [], null, input.taxTreatment).total
 }
 
+// Pointed out before issuing, never refused: with a due date before its own date an invoice is
+// overdue, and a quote expired, at once.
+export function dueBeforeDate(type: DocumentType, date: string | null, dueDate: string | null | undefined): boolean {
+  return type !== 'credit_note' && !!date && !!dueDate && dueDate < date
+}
+
 // Time entries and expenses billed on an invoice whose line is gone (a link lost before line ids
 // were kept): the invoice may bill less than their projects show as billed, so issuing warns.
 export function unlinkedEntries<T extends { document_item_id: string | null }>(billed: readonly T[], lineIds: readonly string[]): T[] {
