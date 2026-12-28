@@ -414,6 +414,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     settings?.google_last_error ? { message: settings.google_last_error, code: null, at: settings.google_last_error_at } : null)
   const [testing, setTesting] = useState<'google' | 'bookamat' | null>(null)
   const [confirmBookamatDisconnect, setConfirmBookamatDisconnect] = useState(false)
+  // Nothing is booked without these two (isBookamatConfigured)
+  const bookamatReady = bookamatBankId !== '' && bookamatCostId !== ''
   const bookamatIds = [bookamatBankId, bookamatCashId, bookamatCostId, bookamatVat0, bookamatVatRc, bookamatVatNonEu, bookamatVat10, bookamatVat13, bookamatVat20]
   const bookamatIdSetters = [setBookamatBankId, setBookamatCashId, setBookamatCostId, setBookamatVat0, setBookamatVatRc, setBookamatVatNonEu, setBookamatVat10, setBookamatVat13, setBookamatVat20]
   // What is saved, so Cancel in edit mode can go back to it.
@@ -899,7 +901,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setBookamatApiKey('')
     setBookamatAccounts(null)
     setEditingBookamat(false)
-    toast.success(t('settings.integrations.bookamat.connected'))
+    if (bookamatReady) toast.success(t('settings.integrations.bookamat.connected'))
+    else toast.warning(t('books.errors.not_configured'))
   }
 
   async function removeBookamatKey() {
@@ -2040,7 +2043,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   <span className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400 min-w-0">
                     <CheckCircle size={14} className="shrink-0" />
                     <span className="truncate">{bookamatUsername}</span>
-                    {bookamatBankId !== '' && <span className="text-green-600/60 dark:text-green-400/60">{t('settings.integrations.bookamat.accountsConfigured')}</span>}
+                    {bookamatReady && <span className="text-green-600/60 dark:text-green-400/60">{t('settings.integrations.bookamat.accountsConfigured')}</span>}
                   </span>
                   <span className="flex items-center gap-3">
                     <button
@@ -2088,8 +2091,9 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     {t('books.settings.lastError', { date: bookamatError.at ? formatDate(bookamatError.at, lang) : '—', error: bookamatError.message })}
                   </p>
                 )}
-                {bookamatKeySaved && bookamatBankId !== '' && bookamatCostId !== '' && <BookamatReconcile writes={bookamatWrites} />}
-                {bookamatKeySaved && bookamatBankId !== '' && bookamatCostId !== '' && (
+                {!bookamatReady && <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{t('books.errors.not_configured')}</p>}
+                {bookamatKeySaved && bookamatReady && <BookamatReconcile writes={bookamatWrites} />}
+                {bookamatKeySaved && bookamatReady && (
                   <label className="flex items-start gap-2 text-sm cursor-pointer">
                     <input
                       type="checkbox"
@@ -2156,7 +2160,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       <label className={lbl} htmlFor={`${uid}-bookamatBankId`}>{t('settings.integrations.bookamat.bankAccount')}</label>
                       <Select id={`${uid}-bookamatBankId`}
                         value={bookamatBankId}
-                        onChange={e => setBookamatBankId(Number(e.target.value))}
+                        onChange={e => setBookamatBankId(e.target.value ? Number(e.target.value) : '')}
                       >
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.bankAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
@@ -2179,7 +2183,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       <label className={lbl} htmlFor={`${uid}-bookamatCostId`}>{t('settings.integrations.bookamat.incomeAccount')}</label>
                       <Select id={`${uid}-bookamatCostId`}
                         value={bookamatCostId}
-                        onChange={e => setBookamatCostId(Number(e.target.value))}
+                        onChange={e => setBookamatCostId(e.target.value ? Number(e.target.value) : '')}
                       >
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.costAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}

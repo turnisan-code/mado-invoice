@@ -185,6 +185,16 @@ test('the settings page sends the year of its accounts and takes the answer’s'
   assert.deepEqual(names('bookamatIds').map(n => `set${n[0].toUpperCase()}${n.slice(1)}`), names('bookamatIdSetters'))
 })
 
+test('without a bank account and an income account nothing is booked: the settings page says so, not „verbunden“; a picker set back is empty', () => {
+  const page = readFileSync(join(import.meta.dirname, '..', '..', 'components', 'forms', 'SettingsForm.tsx'), 'utf8')
+  assert.match(page, /const bookamatReady = bookamatBankId !== '' && bookamatCostId !== ''/)
+  assert.match(page, /if \(bookamatReady\) toast\.success\(t\('settings\.integrations\.bookamat\.connected'\)\)\s+else toast\.warning\(t\('books\.errors\.not_configured'\)\)/)
+  assert.match(page, /\{bookamatReady && <span [^>]+>\{t\('settings\.integrations\.bookamat\.accountsConfigured'\)\}/)
+  assert.match(page, /\{!bookamatReady && <p [^>]+>\{t\('books\.errors\.not_configured'\)\}<\/p>\}/)
+  // „Auswählen …“ is no account with the number 0
+  for (const kind of ['Bank', 'Cash', 'Cost']) assert.ok(page.includes(`onChange={e => setBookamat${kind}Id(e.target.value ? Number(e.target.value) : '')}`), kind)
+})
+
 describe('„Verbindung testen“', () => {
   const env = process.env.VERCEL_ENV
   beforeEach(() => { process.env.VERCEL_ENV = 'production' })
