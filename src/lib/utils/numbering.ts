@@ -32,6 +32,13 @@ export function nextCounter(counter: number, counterYear: number | null, resetYe
   return resetYearly && hasYearToken(fmt) && counterYear !== null && year > counterYear ? 1 : counter
 }
 
+// When the yearly restart comes: with the next document, or the first one of a year. A type without a number yet knows
+// no year to end, so a next number typed for it goes to the next document, and the restart comes the year 'after' that.
+export function restartComes(counter: number, counterYear: number | null, thisYear: number): 'next' | 'after' | number {
+  if (counterYear === null) return counter === 1 ? thisYear + 1 : 'after'
+  return counterYear < thisYear ? 'next' : counterYear + 1
+}
+
 // Whether the yearly restart has begun a later year: a document dated in `year` gets no number then (MI002).
 export const closedYear = (counterYear: number | null, resetYearly: boolean, fmt: string, year: number): boolean =>
   resetYearly && hasYearToken(fmt) && counterYear !== null && year < counterYear

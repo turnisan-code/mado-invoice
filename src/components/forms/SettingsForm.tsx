@@ -24,7 +24,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { BookamatReconcile } from '@/components/bookamat/BookamatReconcile'
 import { isValidBic, isValidEmail, isValidIban, isValidVatId, normalizeBic, normalizeIban, normalizeVatId } from '@/lib/utils/validation'
 import { formatDate, getTaxNote, viennaDate } from '@/lib/utils/document'
-import { NUMBER_TOKENS, counterHintText, formatDocumentNumber, hasYearToken, nextCounter, nextNumberHint, numberFormatIssue, numberPrefixIssue } from '@/lib/utils/numbering'
+import { NUMBER_TOKENS, counterHintText, formatDocumentNumber, hasYearToken, nextCounter, nextNumberHint, numberFormatIssue, numberPrefixIssue, restartComes } from '@/lib/utils/numbering'
 import { listIssuedNumbers } from '@/lib/services/queries'
 import type { DocumentType, EmailTemplateKind, TaxTreatment, Unit, VatRate } from '@/types'
 
@@ -1329,7 +1329,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
             {/* One row per doc type */}
             {NUMBER_ROWS.map(row => {
               const yearInFormat = hasYearToken(docs[row.fmtKey])
-              const cy = counterYear(row)
+              const restart = restartComes(docs[row.numKey] ?? 1, counterYear(row), thisYear)
               const rowErrors = [docsErrors[row.prefixKey], docsErrors[row.fmtKey]].filter(Boolean)
               // The next number's error (a refused save, or a duplicate that would be) or else its
               // hint, in one place the field points to and a screen reader announces.
@@ -1385,9 +1385,11 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                             ? t('clientData.numbering.resetYearlyNeedsYear')
                             : !docs[row.resetKey]
                               ? null
-                              : cy !== null && cy < thisYear
+                              : restart === 'next'
                                 ? t('clientData.numbering.restartsNext')
-                                : t('clientData.numbering.restartsAt', { year: Math.max(cy ?? thisYear, thisYear) + 1 })}
+                                : restart === 'after'
+                                  ? t('clientData.numbering.restartsAfter')
+                                  : t('clientData.numbering.restartsAt', { year: restart })}
                         </span>
                       </span>
                     </label>

@@ -1106,6 +1106,7 @@ export const en = {
       resetYearlyNeedsYear: 'Needs {YYYY} or {YY} in the format.',
       restartsAt: 'Restarts at 1 with the first document dated {year}.',
       restartsNext: 'Restarts at 1 with the next document.',
+      restartsAfter: 'Restarts at 1 in the year after the next document.',
       numberTaken: '{number} has already been issued. Enter a higher number.',
       errorFuture: 'The document date is more than one day in the future. Change the date to issue it.',
       errorClosedYear: 'Numbering for {year} has already started, so this date can no longer get a number. Date the document in {year} or later and put the earlier period in the service date.',

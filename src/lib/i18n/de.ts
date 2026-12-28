@@ -1107,6 +1107,7 @@ export const de = {
       resetYearlyNeedsYear: 'Dafür muss {YYYY} oder {YY} im Format stehen.',
       restartsAt: 'Beginnt mit dem ersten Beleg im Jahr {year} wieder bei 1.',
       restartsNext: 'Beginnt mit dem nächsten Beleg wieder bei 1.',
+      restartsAfter: 'Beginnt im Jahr nach dem nächsten Beleg wieder bei 1.',
       numberTaken: '{number} wurde bereits vergeben. Eine höhere Nummer eingeben.',
       errorFuture: 'Das Belegdatum liegt mehr als einen Tag in der Zukunft. Zum Ausstellen das Datum ändern.',
       errorClosedYear: 'Die Nummerierung für {year} hat bereits begonnen, daher bekommt dieses Datum keine Nummer mehr. Den Beleg auf {year} oder später datieren und den früheren Zeitraum als Leistungsdatum angeben.',
