@@ -745,7 +745,8 @@ booking from another line. After „Trotzdem
 buchen“ a line is asked about the next booking it may be, also one another line is put away for, and
 is free only when there is none; no other line loses its booking by it. After an „Überspringen“ an
 equal line of the days before may come back with a question about its own booking, and after its
-„Überspringen“ the one before it: one of them may be the payment nobody booked. A booking is posted
+„Überspringen“ the one before it: one of them may be the payment nobody booked. Of equal credits, the
+one whose bank text names an invoice has the booking that names it. A booking is posted
 once: a claim per line, a journal written before the post, a lost answer looked up in Bookamat
 before anything is posted again (never a booking Mado saw there before the post, nor one recorded
 elsewhere since), the booking recorded on the line (`bookamat_bookings.bank_line_id`, unique). A receipt

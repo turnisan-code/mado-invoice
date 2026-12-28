@@ -172,6 +172,9 @@ export type PaymentRow = {
   // Mado: the name of the Zahlungsmittelkonto this money is on, when known. A booking on another
   // one (a purchase paid in cash) is never certainly this payment
   bank?: string | null
+  // Mado: the invoice numbers this credit's bank text names. A booking naming one of them is this credit's
+  // before an equal one's; one naming another still counts: a transfer may pay two invoices, booked under one
+  names?: readonly string[]
   // Mado: the bookings the owner said are not this payment („trotzdem buchen“)
   not?: ReadonlySet<number>
   // 'forward' expense rows only: a restaurant receipt (the book route: its Steuerkonto is
@@ -255,7 +258,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
   // „RN_202605943 - …“)
   const titleMatch = (!!row.title && normTitle(row.title) === normTitle(b.title)) ||
     (row.titles ?? []).some(t => normTitle(t) === normTitle(b.title)) ||
-    (row.income && !!row.invoiceKey && invoiceKey(b.title) === row.invoiceKey)
+    (row.income && !!row.invoiceKey && invoiceKey(b.title) === row.invoiceKey) ||
+    !!row.names?.includes(invoiceKey(b.title) ?? '')
   // „Bereits gebucht“ only for the day of payment and, when the row's title is known,
   // the same title: „Internet Studio“ and „Internet Home Office“ share a day and an
   // amount, and one booked must not make the other look booked. A row whose rules tie

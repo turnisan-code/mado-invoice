@@ -525,7 +525,7 @@ export function annotateDuplicates(
   const acks = lines.map(l => new Set(l.ack ?? []))
   const built = lines.map((l, k) => {
     const p = paymentRows(l)
-    return { ...p, row: { ...p.row, bank: l.bank, not: acks[k] } }
+    return { ...p, row: { ...p.row, bank: l.bank, not: acks[k], ...(l.kind === 'income' ? { names: incomeInvoiceNumbers(l.row.transaction) } : {}) } }
   })
   // A Buchungsdatum the owner moved to another day near the bank date is checked there too (as
   // Bookmatic's booking route did)
