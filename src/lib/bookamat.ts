@@ -411,30 +411,33 @@ function parsePending(value: unknown): BookamatPending[] {
     if (!Number.isInteger(o.year) || !kind || typeof o.amount !== 'number' || !(o.amount > 0)) return []
     if (typeof o.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) || typeof o.at !== 'string') return []
     const paymentId = typeof o.payment_id === 'string' && /^[0-9a-f-]{36}$/i.test(o.payment_id) ? o.payment_id : null
-    return [{ year: o.year as number, kind, payment_id: paymentId, booking_id: validId(o.booking_id), amount: o.amount, date: o.date, title: typeof o.title === 'string' ? o.title : '', at: o.at }]
+    const before = Array.isArray(o.before) ? { before: o.before.flatMap(id => validId(id) ?? []) } : {}
+    return [{ year: o.year as number, kind, payment_id: paymentId, booking_id: validId(o.booking_id), amount: o.amount, date: o.date, title: typeof o.title === 'string' ? o.title : '', at: o.at, ...before }]
   })
 }
 
 // A booking an earlier attempt may have created although its answer never arrived: the year's
-// live booking with exactly this title and date that Mado has not recorded on a document or a
-// statement line (a deleted one, or one Mado recorded, is another booking that happens to share them). When Bookamat's answer is not
-// visibly filtered by them, or two such bookings remain, only the owner can tell, so the sync stops.
-export async function findBooking(supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BookamatPending, 'year' | 'title' | 'date'>, deadline?: number): Promise<string | null> {
+// live booking with exactly this title and date that was not there before the post and that Mado
+// has not recorded on a document or a statement line (any other is another booking that happens to
+// share them). When Bookamat's answer is not visibly filtered by them, two such bookings remain, or
+// the one has another amount or direction (other money, or the owner changed it in Bookamat), only
+// the owner can tell, so the sync stops.
+export async function findBooking(supabase: SupabaseClient, creds: BookamatCredentials, entry: Pick<BookamatPending, 'year' | 'kind' | 'amount' | 'title' | 'date' | 'before'>, deadline?: number): Promise<string | null> {
   const q = (v: string) => encodeURIComponent(v).replace(/\./g, '%2E')
   const data: unknown = await bookamatFetch(creds, entry.year, `bookings/?title=${q(entry.title)}&date=${q(entry.date)}&format=json`, { deadline })
   const page = data && typeof data === 'object' && !Array.isArray(data) ? data as { results?: unknown; next?: unknown } : null
   const list = Array.isArray(data) ? data : page?.results
-  const items = Array.isArray(list) ? list as { id?: unknown; title?: unknown; date?: unknown; status?: unknown }[] : null
+  const items = Array.isArray(list) ? list as { title?: unknown; date?: unknown }[] : null
   const unknown = () => new BookamatError('unknown_outcome', `Bookamat ${entry.year} could not be searched for "${entry.title}"`, 0, { year: entry.year, title: entry.title })
   if (!entry.title || !items || page?.next || items.some(i => i?.title !== entry.title || i?.date !== entry.date)) throw unknown()
-  const ids = items.filter(i => String(i.status ?? '1') !== '3').map(i => validId(i.id)).filter((id): id is string => !!id)
-  if (!ids.length) return null
-  const { data: taken, error } = await supabase.from('bookamat_bookings').select('booking_id').eq('year', entry.year).in('booking_id', ids)
+  const since = items.flatMap(i => toBookingLite(entry.year, i) ?? []).filter(b => !entry.before?.includes(b.id))
+  if (!since.length) return null
+  const { data: taken, error } = await supabase.from('bookamat_bookings').select('booking_id').eq('year', entry.year).in('booking_id', since.map(b => b.id))
   if (error) throw new BookamatError('database', error.message)
   const recordedIds = new Set(((taken ?? []) as { booking_id: string }[]).map(r => String(r.booking_id)))
-  const free = ids.filter(id => !recordedIds.has(id))
-  if (free.length > 1) throw unknown()
-  return free[0] ?? null
+  const free = since.filter(b => !recordedIds.has(b.id))
+  if (free.length > 1 || free.some(b => Math.abs(b.total - entry.amount) >= 0.005 || b.moneyIn !== (entry.kind === 'income'))) throw unknown()
+  return free[0]?.id ?? null
 }
 
 // A year's bookings as read for one sync, shared by the syncs of one cron run.
@@ -587,8 +590,8 @@ const MIN_ATTACH_MS = 10_000
 // answer was lost). Before the first post it looks in Bookamat for a booking of the same money
 // that Mado did not make (findExternalBookings): one found, or a search that failed, books
 // nothing; `acknowledge` names bookings the owner said are other money. It then journals each post
-// before sending it. Every write is checked, and the
-// frozen PDF is attached to each booking recorded. `unattended` (the cron): a document with
+// before sending it, with the bookings of its title and date that search saw. Every write is
+// checked, and the frozen PDF is attached to each booking recorded. `unattended` (the cron): a document with
 // something from a Claude connection the owner has not confirmed (heldBack) is left as it is,
 // 'held', before anything is claimed or booked. `claudeHold` (a sync Claude prepared): the same for
 // a mark set after the action's state was compared before the run (heldSince); detail.hold says
@@ -811,9 +814,10 @@ export async function syncBookamatDocument(
       // Last before anything is posted: does Bookamat already have this money from a booking Mado
       // did not make? Then nothing is booked; the owner takes that booking over or says it is other
       // money (`acknowledge`, never given by the cron or Claude). A failed search books nothing too.
+      const cache: BookingsCache = opts.bookingsCache ?? new Map()
       const external = await findExternalBookings(supabase, creds, {
         number: doc.number!, documentDate: doc.date, kind: doc.type === 'invoice' ? 'income' : 'refund', todo, rows, total: bookable,
-        bookedYears: stored.map(b => b.year), acknowledged: opts.acknowledge, deadline: opts.deadline, t, cache: opts.bookingsCache,
+        bookedYears: stored.map(b => b.year), acknowledged: opts.acknowledge, deadline: opts.deadline, t, cache,
       })
       if (external.length) {
         const list = external.map(describeCandidate).join('; ')
@@ -823,8 +827,10 @@ export async function syncBookamatDocument(
       for (const { plan: p, body } of payloads) {
         if (opts.deadline && opts.deadline - Date.now() < MIN_POST_MS) throw new BookamatError('timeout', 'Not enough time left in this run to book', 0)
         // Written before the post: if its answer is lost (timeout, the function ends), the next
-        // sync looks the booking up in Bookamat instead of posting it again.
-        const entry: BookamatPending = { year: p.year, kind: p.kind, payment_id: p.paymentId, booking_id: null, amount: p.amount, date: p.date, title: body.title, at: new Date().toISOString() }
+        // sync looks the booking up in Bookamat instead of posting it again, and never takes one
+        // that was there already for it.
+        const before = (await cache.get(p.year) ?? []).filter(b => b.title === body.title && b.date === p.date).map(b => b.id)
+        const entry: BookamatPending = { year: p.year, kind: p.kind, payment_id: p.paymentId, booking_id: null, amount: p.amount, date: p.date, title: body.title, at: new Date().toISOString(), before }
         journal.push(entry)
         const saved = await saveJournal()
         if (saved !== 'saved') {

@@ -3,7 +3,7 @@
 // A stand-in database and a stand-in Bookamat log every call in one sequence. Synthetic data only.
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoSyncBookamat, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
+import { autoSyncBookamat, credentialsOf, findBooking, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
 import { resetGate, setGateClock } from '@/lib/bookamat-gate'
 
@@ -249,7 +249,7 @@ const inserts = (db: ReturnType<typeof setup>) =>
   db.ops.filter(o => o.table === 'bookamat_bookings' && o.action === 'insert').map(o => o.values as { payment_id: string; booking_id: string; booked_on: string; amount: number })
 const journalEntries = (db: ReturnType<typeof setup>) =>
   db.ops.filter(o => o.table === 'documents' && o.action === 'update' && Array.isArray((o.values as { bookamat_pending?: unknown }).bookamat_pending))
-    .flatMap(o => (o.values as { bookamat_pending: { payment_id: string }[] }).bookamat_pending)
+    .flatMap(o => (o.values as { bookamat_pending: { payment_id: string; booking_id: string | null; before?: string[] }[] }).bookamat_pending)
 
 test('part payments: one booking each, on its own date, named as a part', async () => {
   const db = setup({ payments: parts, status: 'sent' })
@@ -323,11 +323,7 @@ test('a lost answer is found among bookings no document has recorded, deleted on
     status: 'paid',
     bookings: [{ year: 2026, booking_id: '99001', amount: 420, kind: 'income', booked_on: '2026-06-15', pdf_attached_at: null, payment_id: P1 }],
     pending: [{ year: 2026, kind: 'income', payment_id: P2, booking_id: null, amount: 420, date: '2026-07-15', title, at: longAgo }],
-    titled: [
-      { id: 99001, status: '1', title, date: '2026-07-15' },
-      { id: 99007, status: '3', title, date: '2026-07-15' },
-      { id: 99009, status: '1', title, date: '2026-07-15' },
-    ],
+    titled: [income(99001, '2026-07-15', title, '420.00'), { ...income(99007, '2026-07-15', title, '420.00'), status: '3' }, income(99009, '2026-07-15', title, '420.00')],
     taken: ['99001'],
     years: { 2026: [income(99001, '2026-06-15', title, '420.00'), income(99009, '2026-07-15', title, '420.00')] },
     recordedElsewhere: [{ year: 2026, booking_id: '99001' }],
@@ -342,12 +338,62 @@ test('two bookings that may be the lost answer: only the owner can tell, nothing
   const title = 'RN-209906001 – Muster Client'
   const db = setup({
     pending: [{ year: 2026, kind: 'income', payment_id: P1, booking_id: null, amount: 840, date: '2026-06-15', title, at: longAgo }],
-    titled: [{ id: 99003, status: '1', title, date: '2026-06-15' }, { id: 99004, status: '1', title, date: '2026-06-15' }],
+    titled: [income(99003, '2026-06-15', title, '840.00'), income(99004, '2026-06-15', title, '840.00')],
   })
   const res = await syncBookamatDocument(db.client, settings, DOC)
   assert.equal(!res.ok && res.code, 'unknown_outcome')
   assert.deepEqual(inserts(db), [])
   assert.deepEqual(posts(), [])
+})
+
+test('a booking of its title and day that was there before the post, set aside with „trotzdem buchen“ or not, is never taken as the lost answer\'s; one of another amount made since is the owner\'s to tell', async () => {
+  const title = 'RN-209906001 – Muster Client'
+  const aside = income(71001, '2026-06-15', title, '840.00')
+  const paidOut = (id: number, amount: string) => ({ ...income(id, '2026-06-15', title, amount), amounts: [{ group: '2', amount }] })
+  const expense = paidOut(71002, '3.50')
+  const acknowledge = ['71001', '71003'].map(bookingId => ({ year: 2026, bookingId, paymentId: P1 }))
+  // The journal keeps them, and none of another day or title
+  const first = setup({ years: { 2026: [aside, expense, income(71003, '2026-06-14', title, '840.00'), income(71004, '2026-06-15', 'Honorar', '55.00')] }, postAnswer: '502' })
+  const lost = await syncBookamatDocument(first.client, settings, DOC, { acknowledge })
+  assert.equal(!lost.ok && lost.code, 'unconfirmed')
+  const [entry] = journalEntries(first)
+  assert.deepEqual(entry.before, ['71001', '71002'])
+  const next = async (there: unknown[], at = longAgo) => {
+    log = []; bodies = []
+    const db = setup({ pending: [{ ...entry, at }], titled: there, years: { 2026: there } })
+    return { db, res: await syncBookamatDocument(db.client, settings, DOC) }
+  }
+  // The one made since is the lost answer's
+  const own = income(99001, '2026-06-15', title, '840.00')
+  const found = await next([aside, expense, own])
+  assert.equal(found.res.ok, true, JSON.stringify(found.res))
+  assert.deepEqual(inserts(found.db).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+  assert.deepEqual(posts(), [])
+  // None made since: open for two minutes, then never arrived. The owner is asked again about the
+  // one they set aside; nothing is booked on it. One of another amount, or an expense: it may be the
+  // payment's, changed in Bookamat since, so it's neither taken nor is the payment booked once more
+  for (const [since, at, code] of [
+    [[], new Date().toISOString(), 'unconfirmed'], [[], longAgo, 'external_duplicate'],
+    [[income(99001, '2026-06-15', title, '843.00')], longAgo, 'unknown_outcome'], [[paidOut(99001, '840.00')], longAgo, 'unknown_outcome'],
+  ] as const) {
+    const { db, res } = await next([aside, expense, ...since], at)
+    assert.equal(!res.ok && res.code, code)
+    assert.deepEqual(inserts(db), [])
+    assert.deepEqual(posts(), [])
+  }
+  // … and with nothing to ask about, the payment is booked
+  const again = await next([expense])
+  assert.equal(again.res.ok, true, JSON.stringify(again.res))
+  assert.equal(posts().length, 1)
+  assert.deepEqual(inserts(again.db).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+})
+
+test('a refund\'s lost answer is the booking that pays its amount back', async () => {
+  const [title, date] = ['GU-209906001 – Muster Client', '2026-06-15']
+  const entry = { year: 2026, kind: 'refund', amount: 40, title, date } as const
+  const find = (amount: string) => findBooking(setup({ titled: [income(99005, date, title, amount)] }).client, credentialsOf(settings), entry)
+  assert.equal(await find('-40.00'), '99005')
+  await assert.rejects(find('40.00'), { code: 'unknown_outcome' })
 })
 
 test('a booking handed back is recorded for the payment it names, and never guessed', async () => {

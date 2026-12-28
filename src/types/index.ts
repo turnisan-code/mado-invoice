@@ -623,6 +623,9 @@ export interface BookamatPending {
   date: string
   title: string
   at: string
+  // Bookings of this title and date Bookamat had before the post, one the owner said is other money
+  // („trotzdem buchen“) too: never the one this attempt made
+  before?: string[]
 }
 
 export interface ReminderLogEntry {
