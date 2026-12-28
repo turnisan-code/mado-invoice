@@ -619,6 +619,18 @@ describe('through the server', () => {
       assert.equal(await book(), then, name)
     }
   })
+  test('a booking’s number counts in its own year: one made by hand in January is found, though Mado recorded that number in the books of 2026', async () => {
+    for (const on of ['bank_line_id', 'document_id', 'payment_id', 'cash_receipt_id']) for (const year of [2026, 2027]) {
+      const a = start(null), name = `${on}, ${year}`
+      inBookamat(a.w, 9100, '2027-01-04', 'Wolke Muster – Januar 2027')
+      a.w.mem.t.payments.push({ id: 'another', import_ref: 'k-9' } as never)
+      a.w.mem.t.bookamat_bookings.push({ id: 'b-1', year, booking_id: '9100', bank_line_id: null, document_id: on === 'payment_id' ? 'doc-1' : null, payment_id: null, cash_receipt_id: null, [on]: 'another', amount: -12.5, kind: 'expense', booked_on: `${year}-01-04`, pdf_attached_at: null } as never)
+      const { duplicate_of: d } = (await a.page()).row, { status } = await a.book()
+      if (year === 2026) assert.deepEqual([d?.id, d?.certain, d && 'cash' in d, status, a.w.bookings.length], [9100, true, false, 'duplicate', 1], name)
+      // The same number in the same books is that booking: another line's (also as a payment the statement import recorded), a document's, or paid in cash
+      else assert.deepEqual([d?.id, d?.certain, status], { bank_line_id: [undefined, undefined, 'booked'], payment_id: [undefined, undefined, 'booked'], document_id: [9100, true, 'error'], cash_receipt_id: [9100, false, 'duplicate'] }[on], name)
+    }
+  })
   test('2027 not created in Bookamat yet: January’s lines name the year, on the line and under „Zu tun“; December’s are booked', async () => {
     const w = world({ years: [2025, 2026] })
     w.mem.t.booking_rules.push(PLAIN as never)

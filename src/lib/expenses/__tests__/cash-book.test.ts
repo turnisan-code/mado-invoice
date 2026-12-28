@@ -145,6 +145,14 @@ describe('what is asked first', () => {
     w = world(); w.bookings.push(byHand(7001) as never)
     await asks('in_bookamat', w, w.photo())
   })
+  test('one like it of December, booked by hand, is asked about though a booking Mado recorded in January has its number', async () => {
+    for (const on of ['bank_line_id', 'document_id', 'cash_receipt_id']) for (const [year, ends] of [[2027, ['year', 'in_bookamat', 'booked']], [2026, ['year', 'booked']]] as const) {
+      const w = world()
+      w.bookings.push({ ...byHand(7001), date: '2026-12-31' } as never)
+      w.mem.t.bookamat_bookings.push({ id: 'b-1', year, booking_id: '7001', bank_line_id: null, document_id: null, payment_id: null, cash_receipt_id: null, [on]: 'another' } as never)
+      assert.deepEqual(await through(w, w.photo({ date: '2026-12-31' }), Date.parse('2027-01-04T10:00:00Z')), ends, `${on}, ${year}`)
+    }
+  })
   test('one more found meanwhile is asked about, not the ones answered', async () => {
     const w = world(), p = w.photo()
     w.debit(1, -44, '2026-12-22', CARD('20.12.'))
