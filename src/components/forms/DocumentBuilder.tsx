@@ -48,7 +48,7 @@ import { IssueDialog } from './builder/IssueDialog'
 import { IssueProblemList } from './builder/IssueProblems'
 import { LineEditor } from './builder/LineEditor'
 import type { LineIssues } from './builder/LineRow'
-import { PATHS, clientChangeTerms, docFields, expectedNumber, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
+import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
 import { QuickAddClient } from './builder/QuickAddClient'
 import { RepriceDialog } from './builder/RepriceDialog'
 import { useClientRates } from './builder/useClientRates'
@@ -405,7 +405,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   // the client's terms, a credit note keeps its own.
   function staleOverrides(): { date: string; dueDate?: string } {
     const d = today()
-    return type === 'credit_note' ? { date: d } : { date: d, dueDate: addDays(d, termDays(type, settings, client)) }
+    return hasDueDate(type) ? { date: d, dueDate: addDays(d, termDays(type, settings, client)) } : { date: d }
   }
 
   function confirmIssue(useToday: boolean) {
@@ -743,12 +743,14 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
             </div>
             <div className="flex-1 space-y-1.5">
               <Label htmlFor={`${uid}-date`}>{t('builder.date')}</Label>
-              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch({ date: v })} />
+              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch(doc?.number ? { date: v } : dateChangeTerms(type, settings, form, client, v))} />
             </div>
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor={`${uid}-due`}>{type === 'invoice' ? t('builder.dueDate') : t('builder.validUntil')}</Label>
-              <DateInput id={`${uid}-due`} value={dueDate} onValueChange={v => patch({ dueDate: v })} />
-            </div>
+            {hasDueDate(type) && (
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor={`${uid}-due`}>{type === 'invoice' ? t('builder.dueDate') : t('builder.validUntil')}</Label>
+                <DateInput id={`${uid}-due`} value={dueDate} onValueChange={v => patch({ dueDate: v })} />
+              </div>
+            )}
           </div>
           {!doc?.number && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('issueChecks.numberHint')}</p>}
         </div>

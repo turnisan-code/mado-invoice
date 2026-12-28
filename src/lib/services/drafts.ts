@@ -3,7 +3,7 @@
 // invoice deducts. Shared by the editor, the duplicate button and the Claude connector.
 // Browser-safe (supabase-js and the editor's pure model).
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
-import { docFields, itemsPayload, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
+import { docFields, hasDueDate, itemsPayload, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
 import { linkDeposit, unlinkDeposit, writeDeductions } from '@/lib/deposits'
 import { addDays, today } from '@/lib/utils/document'
 import { markOverdueInvoices } from '@/lib/utils/overdue'
@@ -26,7 +26,7 @@ export function draftPayload(
   const effective: FormState = {
     ...f,
     date: effectiveDate,
-    dueDate: f.dueDate || (mode === 'issue' && client ? addDays(effectiveDate, termDays(type, settings, client)) : ''),
+    dueDate: f.dueDate || (mode === 'issue' && client && hasDueDate(type) ? addDays(effectiveDate, termDays(type, settings, client)) : ''),
   }
   return { effective, fields: docFields(type, effective), items: itemsPayload(effective.lines), keepStoredDate: mode === 'auto' && !f.date }
 }
@@ -143,7 +143,7 @@ export async function duplicateDocument(supabase: SupabaseClient, id: string): P
       type: doc.type,
       client_id: doc.client_id,
       date,
-      due_date: type === 'credit_note' ? null : terms.dueDate,
+      due_date: hasDueDate(type) ? terms.dueDate : null,
       service_date: null,
       language: doc.language,
       // EUR only: a copy of an old USD/GBP document starts as a EUR draft.

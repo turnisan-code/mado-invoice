@@ -4,7 +4,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import {
-  blankLine, blankSpecial, clientChangeTerms, clientTerms, expectedNumber, UNITS,
+  blankLine, blankSpecial, clientChangeTerms, dateChangeTerms, expectedNumber, UNITS,
   type FormState, type LineItem,
 } from '@/components/forms/builder/model'
 import { loadDepositCheck, discountOf } from '@/lib/deposits'
@@ -67,14 +67,11 @@ const invalid = (message: string, details?: Record<string, unknown>) => new McpT
 
 type Terms = Pick<Settings, 'default_quote_validity_days' | 'default_payment_days' | 'default_skonto_percent' | 'default_skonto_days'>
 
-// The header arguments over the form. A new date moves nothing else (as in the editor); a new
-// document's due date follows its date (`followDate`) unless one is given.
-export function applyHeader(type: DocumentType, f: FormState, h: HeaderInput, opts: { settings: Terms; client?: Client | null; followDate?: boolean }): FormState {
+// The header arguments over the form. As in the editor a new date takes the due date along while that
+// is still the one of the client's terms (`client`: the document's until now), unless one is given.
+export function applyHeader(type: DocumentType, f: FormState, h: HeaderInput, opts: { settings: Terms; client: Client | null }): FormState {
   const next: FormState = { ...f }
-  if (h.date !== undefined) next.date = h.date
-  if (h.date !== undefined && opts.followDate && opts.client && h.due_date === undefined) {
-    next.dueDate = clientTerms(type, opts.settings, opts.client, h.date).dueDate
-  }
+  if (h.date !== undefined) Object.assign(next, dateChangeTerms(type, opts.settings, f, opts.client, h.date))
   if (h.due_date !== undefined) next.dueDate = h.due_date ?? ''
   if (h.service_date !== undefined) next.serviceDate = h.service_date ?? ''
   if (h.service_date_end !== undefined) next.serviceDateEnd = h.service_date_end ?? ''
@@ -93,8 +90,8 @@ export function applyHeader(type: DocumentType, f: FormState, h: HeaderInput, op
   return next
 }
 
-// What changing the client sets, as the editor's client picker does: its language and tax
-// treatment, its due date and (unless set by hand) its Skonto. Arguments given explicitly win.
+// What changing the client sets, as the editor's client picker does: its language and tax treatment
+// and (unless set by hand) its due date and Skonto. Arguments given explicitly win.
 export function applyClientChange(type: DocumentType, f: FormState, h: HeaderInput, settings: Terms, previous: Client | null, next: Client): FormState {
   const changed: FormState = {
     ...f,

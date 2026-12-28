@@ -275,7 +275,7 @@ const createDocument = defineTool({
     const settings = await ctx.settings()
     const pub = toPublicSettings(settings)
     const client = await loadClient(ctx.supabase, args.client_id)
-    let f = applyHeader(args.type, initialForm(args.type, pub, [client], undefined, client.id), args, { settings: pub, client, followDate: true })
+    let f = applyHeader(args.type, initialForm(args.type, pub, [client], undefined, client.id), args, { settings: pub, client })
     if (args.type === 'invoice' && args.invoice_kind) f = { ...f, invoiceKind: args.invoice_kind }
     const catalogue = await loadCatalogue(ctx.supabase, client.id, args.lines)
     f = { ...f, lines: newLines(args.lines, { language: f.language, catalogue, settings: pub }) }
@@ -293,7 +293,7 @@ const createDocument = defineTool({
 const updateDocument = defineTool({
   name: 'update_document',
   title: 'Update draft',
-  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new client brings its language, tax treatment and terms. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
+  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new date takes the due date along and a new client brings its language, tax treatment and terms, but a due date or Skonto set by hand stays. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
   scope: 'mado:write',
   inputSchema: z.object({
     id,
@@ -326,7 +326,7 @@ const updateDocument = defineTool({
 
     // The stored lines as they are: the editor's blank first line of an empty document is no line.
     let f: FormState = { ...initialForm(doc.type, pub, list, { ...doc, items: doc.document_items ?? [] }), lines: linesFromItems(doc.document_items ?? []) }
-    f = applyHeader(doc.type, f, header, { settings: pub })
+    f = applyHeader(doc.type, f, header, { settings: pub, client: previous })
     let client = previous
     if (header.client_id && header.client_id !== doc.client_id) {
       client = list.find(c => c.id === header.client_id) ?? null
