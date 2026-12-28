@@ -22,5 +22,9 @@ export async function GET(req: NextRequest) {
   // show them until an invoice covers them or the owner dismisses them.
   const overlaps = result.skipped.filter(s => s.skipped === 'overlaps')
   if (overlaps.length) console.warn(`[cron/recurring] overlapping periods skipped=${overlaps.length}`, overlaps)
+  // Drafts of a schedule that issues its invoices, left by a run that was cut off before issuing them;
+  // the schedule list names the schedule's newest invoice, a draft as such.
+  const drafts = result.skipped.filter(s => s.skipped === 'already_generated' && s.message)
+  if (drafts.length) console.warn(`[cron/recurring] still drafts=${drafts.length}`, drafts)
   return NextResponse.json(result)
 }

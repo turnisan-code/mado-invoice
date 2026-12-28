@@ -350,6 +350,7 @@ export const en = {
     recurring: {
       dateTaken: '{date}: created as a draft, not issued — today’s date is reserved for another invoice of this schedule. Issue it from its page with another date.',
       dateHeld: '{date}: another invoice of this schedule already has this date, so the invoice for this period was created as a draft dated {draftDate}. Check it and issue it from its page.',
+      stillDraft: '{date}: the invoice for this period is still a draft and was not issued. Check it and issue it from its page.',
       clientChanged: '{date}: created as a draft, not issued — the client’s details were changed from a Claude connection. Check the client and save it in Mado, then issue the invoice from its page.',
       clientChangedIssued: '{date}: issued, but no archive copy was made — the client’s details were changed from a Claude connection while it was being issued. Check the client and save it in Mado, then create the archive copy on the invoice’s page.',
       overlapSkipped: '{date}: no invoice created — {start} – {end} overlaps an invoice this schedule already created, and no day is billed twice.',

@@ -953,7 +953,10 @@ editor, for example) are not shown. A run creates at most 12 invoices per schedu
 runs, as the editor says. “Generate now” while another run is creating the same upcoming period
 creates nothing (“this period already exists”) rather than the period after it. An invoice whose
 lines could not be written holds no period: the run removes it again, or the next one does, and the
-period is created afresh (a draft the owner saved without lines stays).
+period is created afresh (a draft the owner saved without lines stays). An invoice of a schedule that
+issues them stays a draft when issuing fails twice or its run is cut off before it. No later run issues
+it, as the owner may have changed it or left it so: “Generate now” and the cron log say that it is a
+draft, and the schedule list shows it as the last invoice.
 
 A schedule bills whole periods up to its end date. In arrears those are the periods that are over by
 then, each billed by an invoice dated the day after it: with 31 December as the end date the last

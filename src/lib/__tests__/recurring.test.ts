@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecurringSchedule } from '@/types'
 import { makeT } from '@/lib/i18n'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
@@ -117,6 +118,19 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
     return { error: null }
   } })
   const issued: string[] = []
+  // As issueDocument does it: the number is taken once, a second try finds it
+  let refused = false
+  const issue = async (db: SupabaseClient, id: string) => {
+    const { data: doc, error } = await db.from('documents').select('number').eq('id', id).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (refused) throw new Error('no items')
+    if (!doc!.number) {
+      const { error } = await db.from('documents').update({ number: `R-${id}`, status: 'sent' }).eq('id', id)
+      if (error) throw new Error(error.message)
+    }
+    if (!issued.includes(id)) issued.push(id)
+    return { snapshotError: null, driveError: null }
+  }
   const run = async (day: string, force = false, hook?: Hook, minutes = 0): Promise<GenerateResult> => {
     let n = 0
     const { now } = Date
@@ -124,7 +138,7 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
     Date.now = () => clock
     try {
       return await generateDueSchedules(hook ? fakeSupabase(op => hook(n++, () => answer(op))).client : client, day, {
-        scheduleId: force ? 's1' : undefined, force, t: makeT('de'), issue: async (_, id) => { issued.push(id); return { snapshotError: null, driveError: null } },
+        scheduleId: force ? 's1' : undefined, force, t: makeT('de'), issue,
       })
     } finally { Date.now = now }
   }
@@ -143,6 +157,8 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
     invoices: own,
     lines: () => own().map(d => linesOf(d.id).map(l => l.description).join(', ')),
     failOnce: (at: (op: Op) => boolean) => { failing = at },
+    refuseIssuing: () => { refused = true },
+    clientFromClaude: () => { tables.clients[0].mcp_written_at = '2026-09-20T08:00:00Z' },
     // The invoice the list names as the last one, by its service period
     last: async () => {
       const [listed] = await listRecurringSchedules(client)
@@ -286,6 +302,10 @@ function claude(over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [],
     if (op.table === 'documents') return { data: op.single ? doc : op.columns?.startsWith('recurring_schedule_id') ? invoices : [doc] }
     return { data: op.single ? null : [] }
   })
+  return toolsOn(client)
+}
+
+function toolsOn(client: SupabaseClient) {
   const ctx = { supabase: client, settings: async () => ({}), t: makeT('en'), deadline: Date.now() + 60_000, grant: { scopes: ['mado:read'] } } as unknown as ToolContext
   return async <T>(tool: string, args: object = {}): Promise<T> => (await [...READ_TOOLS, ...DRAFT_TOOLS].find(t => t.name === tool)!.run(args as never, ctx)).data as T
 }
@@ -364,6 +384,7 @@ const project: Row[] = [
   { line_type: 'deduction', description: 'Anzahlung', service_date: null, service_date_end: null },
 ]
 const copied = 'Website, Betreuung, Hosting'
+const [september, october] = [{ start: '2026-09-01', end: '2026-09-30' }, { start: '2026-10-01', end: '2026-10-31' }]
 
 // What can go wrong at request `k` of a run
 const mishaps: [string, (k: number) => Hook][] = [
@@ -385,6 +406,18 @@ async function eachRequest(check: (k: number, on: (hook: Hook) => Hook) => Promi
   } finally { console.error = log }
 }
 
+// What the run of 1 October leaves that is cut off as soon as its invoice has the lines `lines`
+async function cutOff(over: Partial<RecurringSchedule>, lines: string) {
+  let left: ReturnType<typeof world> | undefined
+  await eachRequest(async (k, on) => {
+    const w = world(over, [], project)
+    await w.run('2026-10-01', false, on(mishaps[2][1](k)))
+    if (w.lines()[0] === lines) left ??= w
+  })
+  assert.deepEqual([left!.billed(), left!.row().next_date, left!.issued], [[sep], '2026-10-01', []])
+  return left!
+}
+
 test('whatever goes wrong in a run, each period is billed once and with its lines', async () => {
   for (const [name, mishap] of mishaps) {
     await eachRequest(async (k, on) => {
@@ -399,42 +432,35 @@ test('whatever goes wrong in a run, each period is billed once and with its line
 })
 
 test('two runs at once, the daily one and „Jetzt erstellen“: each period is billed once, also when the first one fails', async () => {
-  for (const [name, goesOn] of [['goes on', () => true], ['fails once', m => m !== 0], ['fails at its next request', m => m !== 1], ['is cut off', () => false]] as [string, (m: number) => boolean][]) {
-    await eachRequest(async (k, on) => {
-      const w = world({}, [], project)
-      await w.run('2026-10-01', false, on(async (n, land) => {
-        if (n === k) await w.run('2026-10-01', true)
-        return n < k || goesOn(n - k) ? land() : down
-      }))
-      await w.daily('2026-10-02', '2026-11-01')
-      assert.deepEqual([w.billed(), w.lines()], [[sep, oct], [copied, copied]], `the other one before request ${k}, then it ${name}`)
-    })
+  for (const [mode, day] of [['draft', '2026-10-01'], ['draft', '2026-10-05'], ['issue', '2026-10-01'], ['issue', '2026-10-05']] as const) {
+    for (const [name, goesOn] of [['goes on', () => true], ['fails once', m => m !== 0], ['fails at its next request', m => m !== 1], ['is cut off', () => false]] as [string, (m: number) => boolean][]) {
+      await eachRequest(async (k, on) => {
+        const w = world({ mode }, [], project)
+        await w.run(day, false, on(async (n, land) => {
+          if (n === k) await w.run(day, true)
+          return n < k || goesOn(n - k) ? land() : down
+        }))
+        await w.daily(shiftDays(day, 1), '2026-11-01')
+        assert.deepEqual([w.covered(), w.lines()], [[september, october], [copied, copied]], `${mode} on ${day}, the other one before request ${k}, then it ${name}`)
+      })
+    }
   }
 })
 
 test('an invoice left without its lines is made anew, unless its run is still at it or someone wanted it so', async () => {
-  // A run that is cut off once the invoice is there, before its lines are
-  const leftover = async (over: Partial<RecurringSchedule> = {}) => {
-    const w = world(over, [], project)
-    await eachRequest(async (k, on) => {
-      if (!w.billed().length) await w.run('2026-10-01', false, on(mishaps[2][1](k)))
-    })
-    assert.deepEqual([w.billed(), w.lines(), w.row().next_date], [[sep], [''], '2026-10-01'])
-    return w
-  }
   // „Jetzt erstellen“ two minutes later leaves it to that run and the schedule where it is, ten minutes later it doesn't
-  const w = await leftover()
+  const w = await cutOff({}, '')
   const { generated, skipped, errors } = await w.run('2026-10-01', true, undefined, 2)
   assert.deepEqual([generated, skipped.map(s => s.skipped), errors, w.lines(), w.row().next_date], [[], ['already_generated'], [], [''], '2026-10-01'])
   await w.run('2026-10-01', true, undefined, 10)
   assert.deepEqual([w.billed(), w.lines(), w.row().next_date], [[sep], [copied], '2026-11-01'])
   // The interval changed since: it holds none of the days
-  const edited = await leftover()
+  const edited = await cutOff({}, '')
   edited.set({ interval: 'quarterly' })
   await edited.run('2026-10-02')
   assert.deepEqual([edited.billed(), edited.lines()], [['2026-10-01: 2026-07-01 – 2026-09-30'], [copied]])
   // Cancelled it counts as billed, as any cancelled invoice does
-  const cancelled = await leftover()
+  const cancelled = await cutOff({}, '')
   cancelled.invoices()[0].status = 'cancelled'
   await cancelled.daily('2026-10-02', '2026-11-01')
   assert.deepEqual([cancelled.billed(), cancelled.lines()], [[sep, oct], ['', copied]])
@@ -464,6 +490,81 @@ test('an invoice left without its lines is made anew, unless its run is still at
   await other.run('2026-10-01')
   other.set({ next_date: '2026-10-15', anchor_day: 15 })
   assert.deepEqual((await other.run('2026-10-01', true, undefined, 2)).skipped.map(s => s.skipped), ['overlaps'])
+})
+
+test('in „Ausstellen“, whatever goes wrong: each period is billed once, and issued, or the run says that it stayed a draft', async () => {
+  const twice: typeof mishaps = [['fails twice in a row', k => (n, land) => (n === k || n === k + 1 ? down : land())]]
+  // On its day, or caught up later: then it is issued with that day's date
+  for (const day of ['2026-10-01', '2026-10-05']) {
+    for (const [name, mishap] of [...mishaps, ...twice]) {
+      await eachRequest(async (k, on) => {
+        const at = `${day}, request ${k} ${name}`
+        const w = world({ mode: 'issue' }, [], project)
+        const runs = [await w.run(day, false, on(mishap(k))), await w.run(shiftDays(day, 1))]
+        await w.run('2026-11-01')
+        assert.deepEqual([w.covered(), w.lines()], [[september, october], [copied, copied]], at)
+        const [first, second] = w.invoices()
+        assert.ok(second.number, at)
+        if (first.number) return
+        // One failed request alone leaves no draft
+        assert.ok([mishaps[2][0], twice[0][0]].includes(name), at)
+        const said = runs.flatMap(r => [...r.errors, ...r.skipped]).map(m => m.message ?? '')
+        assert.ok(said.some(m => /^2026-10-01: .*Entwurf/.test(m)), `${at}: ${said}`)
+        if (name === twice[0][0]) assert.deepEqual([first.date, first.due_date], ['2026-10-01', '2026-10-15'], at)
+      })
+    }
+  }
+})
+
+test('an invoice left a draft in „Ausstellen“ is not issued by a later run: it says so, the list and Claude show the draft', async () => {
+  const shown = async (w: ReturnType<typeof world>) => {
+    const [listed] = await listRecurringSchedules(w.client)
+    const { schedules: [told] } = await toolsOn(w.client)<{ schedules: { mode: string; next_invoice: { date: string }; last_document: { id: string; number: string | null } | null }[] }>('list_recurring')
+    assert.deepEqual([told.last_document && { id: told.last_document.id, number: told.last_document.number }, told.mode], [listed.last, 'issue'])
+    assert.equal(planNextPeriod(listed, listed.covered).date, told.next_invoice.date)
+    return [listed.last && listed.last.number, told.next_invoice.date]
+  }
+  const stillDraft = '2026-10-01: Die Rechnung für diesen Zeitraum ist noch ein Entwurf und wurde nicht ausgestellt. Bitte prüfen und auf der Rechnungsseite ausstellen.'
+  // By the daily run, and by „Jetzt erstellen“
+  for (const force of [false, true]) {
+    const w = await cutOff({ mode: 'issue' }, copied)
+    assert.deepEqual(await w.run('2026-10-02', force), { generated: [], skipped: [{ scheduleId: 's1', date: '2026-10-01', skipped: 'already_generated', message: stillDraft }], errors: [] })
+    assert.deepEqual([w.billed(), w.issued, await shown(w)], [[sep], [], [null, '2026-11-01']])
+    await w.run('2026-11-01')
+    const [first, second] = w.invoices()
+    assert.deepEqual([w.billed(), first.number, w.issued, await shown(w)], [[sep, oct], null, [second.id], [second.number, '2026-12-01']])
+  }
+  // Nothing to say while its run may still be issuing it, for a draft that is meant to be one, and once it is issued
+  const silent = [{ scheduleId: 's1', date: '2026-10-01', skipped: 'already_generated' }]
+  assert.deepEqual((await (await cutOff({ mode: 'issue' }, copied)).run('2026-10-01', true, undefined, 2)).skipped, silent)
+  assert.deepEqual((await (await cutOff({}, copied)).run('2026-10-02')).skipped, silent)
+  const issued = world({ mode: 'issue' }, [], project)
+  issued.failOnce(op => op.table === 'recurring_schedules' && op.action === 'update')
+  await issued.run('2026-10-01')
+  assert.deepEqual([(await issued.run('2026-10-02')).skipped, issued.issued.length], [silent, 1])
+  // The client can't be read: there is no draft at all, the period stays the next one and is billed the day after
+  const w = world({ mode: 'issue' }, [], project)
+  w.failOnce(op => op.table === 'clients')
+  assert.deepEqual((await w.run('2026-10-01')).errors.map(e => e.message), [makeT('de')('messages.recurringStopped')])
+  assert.deepEqual([w.billed(), await shown(w)], [[], [null, '2026-10-01']])
+  await w.run('2026-10-02')
+  assert.deepEqual([w.billed(), w.issued.length], [[sep.replace('2026-10-01', '2026-10-02')], 1])
+  // Issuing is refused: a draft with its period's date, or the nearest one before it that is free
+  const issueFailed = makeT('de')('lifecycle.recurring.issueFailed', { date: '2026-10-01', error: 'no items' })
+  for (const [others, date] of [[[], '2026-10-01'], [[{ id: 'x', recurring_schedule_id: 's1', number: 'R-9', date: '2026-10-01', service_date: '2026-05-01', service_date_end: '2026-05-31' }], '2026-09-30']] as [Row[], string][]) {
+    const incomplete = world({ mode: 'issue' }, others, project)
+    incomplete.refuseIssuing()
+    const { errors } = await incomplete.run('2026-10-05')
+    const made = incomplete.invoices().at(-1)!
+    assert.deepEqual([errors.map(e => e.message), made.number, made.date, made.due_date], [[issueFailed], null, date, shiftDays(date, 14)])
+  }
+  // One Claude changed: a draft with its period's date, on its day and later
+  for (const day of ['2026-10-01', '2026-10-05']) {
+    const held = world({ mode: 'issue' }, [], project)
+    held.clientFromClaude()
+    const { errors } = await held.run(day)
+    assert.deepEqual([held.billed(), held.issued, errors.map(e => e.message)], [[sep], [], [makeT('de')('views.recurring.clientChanged', { date: '2026-10-01' })]])
+  }
 })
 
 test('days of an unfinished period up to the end date stay on the list, until they are dismissed', async () => {

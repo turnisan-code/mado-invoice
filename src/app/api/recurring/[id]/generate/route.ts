@@ -12,8 +12,9 @@ export const maxDuration = 60
 
 // "Generate now": creates the schedule's upcoming invoice before its date (plus any missed
 // periods) and answers with the newest document id. A `warning` (worded in the UI language) says
-// what went wrong after an invoice was created, and which periods were skipped because invoices of
-// the schedule already cover part of them; when nothing was created, `notice` says the latter.
+// what went wrong after an invoice was created, which periods were skipped because invoices of the
+// schedule already cover part of them, and which invoice an earlier run left a draft instead of
+// issuing it; when nothing was created, `notice` says the latter two.
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const auth = await requireUser()

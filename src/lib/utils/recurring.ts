@@ -423,9 +423,10 @@ export async function saveScheduleEdit(
 export interface GenerateResult {
   generated: { scheduleId: string; documentId: string; date: string }[]
   // Periods that already existed (retry after a crash, overlapping runs), so the cron log shows them,
-  // and periods that overlap one an invoice of the schedule already covers ('overlaps': a schedule
-  // whose interval, next date or billing in advance changed). Those are not generated, so no day is
-  // billed twice; `message` says so (worded as `errors`).
+  // with a `message` when the schedule issues its invoices and this one is still a draft; and periods
+  // that overlap one an invoice of the schedule already covers ('overlaps': a schedule whose interval,
+  // next date or billing in advance changed). Those are not generated, so no day is billed twice;
+  // `message` says so (both worded as `errors`).
   // `uncovered`: the days of a skipped period that no invoice covers, which stay unbilled; they are
   // recorded on the schedule (notBilled).
   skipped: { scheduleId: string; date: string; skipped: 'already_generated' | 'overlaps'; message?: string; covered?: CoveredPeriod[]; uncovered?: CoveredPeriod[] }[]
@@ -463,10 +464,10 @@ function paymentDaysOf(source: SourceDocument, defaultPaymentDays: number | null
 // (the recipient block of the stored PDF, the e-invoice data) and the due date comes from its
 // terms, so a schedule that issues automatically leaves such a client's invoice a draft until the
 // owner has saved the client: no invoice is numbered with data Claude wrote without anyone
-// approving it. Read afresh before each period is issued; a client read without the column (that
-// migration not applied) has not been changed by Claude. A Claude write landing after this read is
-// caught where it would be used: issueDocument checks the mark again just before the number is
-// taken and in the read the archive copy is rendered from (`unattended`).
+// approving it. Read afresh for each period; a client read without the column (that migration not
+// applied) has not been changed by Claude. A Claude write landing after this read is caught where it
+// would be used: issueDocument checks the mark again just before the number is taken and in the read
+// the archive copy is rendered from (`unattended`).
 async function clientChangedByClaude(supabase: SupabaseClient, clientId: string): Promise<boolean> {
   const { data, error } = await supabase.from('clients').select('*').eq('id', clientId).maybeSingle()
   if (error) throw new Error(error.message)
@@ -475,11 +476,12 @@ async function clientChangedByClaude(supabase: SupabaseClient, clientId: string)
 
 // How many days before its own date a period's invoice may move when that date is taken.
 const MAX_DAYS_BACK = 6
+const datesFor = (date: string) => Array.from({ length: MAX_DAYS_BACK + 1 }, (_, back) => shiftDays(date, -back))
 
 // Longer than any run lasts (maxDuration of the daily cron and of "Generate now": one minute).
 const RUN_MS = 5 * 60_000
 
-type PeriodInvoice = { id: string; date: string; dueDate: string }
+type PeriodInvoice = { id: string; date: string }
 
 // An invoice of the schedule that covers a day of a period (createPeriodInvoice).
 type PeriodHolder = {
@@ -503,14 +505,15 @@ type PeriodOutcome =
 // edited and the period overlaps one billed before; either way nothing is created, so no day is
 // billed twice. When another invoice of the schedule already holds `date`
 // (documents_recurring_period_key: one invoice per schedule and date, e.g. one moved to today by
-// hand), the draft takes the nearest free day before it, so no period is skipped.
+// hand), the draft takes the nearest free day before it, so no period is skipped. `issueDate`: the
+// date to try before those, for an invoice issued later than its own date.
 //
 // An invoice without its lines bills nothing, so it must not hold its period: left behind by a run
 // that was cut off between its two writes, it is removed and the period created afresh. Only as that
 // run wrote it (`notes_internal`, see insertPeriodInvoice): a draft saved or cancelled since counts,
 // with lines or without. One that is younger than a run lasts is left to the run making it, and so
 // is one of this very period that has its lines: that run may still have to issue it, or remove it.
-async function createPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, defaultPaymentDays: number | null): Promise<PeriodOutcome> {
+async function createPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, defaultPaymentDays: number | null, issueDate: string | null): Promise<PeriodOutcome> {
   const period = periodOn(schedule, date)
   const paymentDays = paymentDaysOf(source, defaultPaymentDays)
 
@@ -532,8 +535,7 @@ async function createPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
   if (same) return { exists: same }
   if (rows.length) return { overlaps: rows.map(h => ({ start: h.service_date, end: h.service_date_end })) }
 
-  for (let back = 0; back <= MAX_DAYS_BACK; back++) {
-    const day = shiftDays(date, -back)
+  for (const day of issueDate ? [issueDate, ...datesFor(date)] : datesFor(date)) {
     const created = await insertPeriodInvoice(supabase, schedule, source, day, shiftDays(day, paymentDays), period)
     if (created !== 'taken') return { created }
     const { data: holder, error: holderErr } = await supabase.from('documents').select('service_date, service_date_end')
@@ -609,7 +611,7 @@ async function insertPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
     const { error: itemsErr } = await supabase.from('document_items').insert(items)
     if (itemsErr) throw await takeBack(itemsErr.message)
   }
-  return { id, date, dueDate }
+  return { id, date }
 }
 
 // Issue failures as the manual button shows them: in the UI language when the route passes t
@@ -634,6 +636,9 @@ function issueMessages({ t, describeError, describeDriveError, formatDate }: Wor
     clientChanged: (date: string) => t
       ? t('views.recurring.clientChanged', { date: day(date) })
       : `${date}: created as draft, not issued: the client was changed from a Claude connection; check it and save it in Mado, then issue the draft`,
+    stillDraft: (date: string) => t
+      ? t('views.recurring.stillDraft', { date: day(date) })
+      : `${date}: its invoice is still a draft, not issued; check it and issue it from its page`,
     overlaps: (date: string, period: CoveredPeriod, uncovered: CoveredPeriod[], ended: boolean) => {
       if (!t) return `${date}: not created, ${period.start} to ${period.end} overlaps an invoice this schedule already created${uncovered.length ? `; not billed: ${uncovered.map(p => `${p.start} to ${p.end}`).join(', ')}` : ''}`
       const vars = { date: day(date), start: day(period.start), end: day(period.end) }
@@ -714,7 +719,21 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
       break
     }
 
-    const outcome = await createPeriodInvoice(supabase, schedule, source as SourceDocument, next, defaultPaymentDays)
+    let advanced = advanceDate(next, schedule.interval, schedule.anchor_day)
+    const issues = schedule.mode === 'issue'
+    // Read before there is an invoice: a read that fails then leaves the period due, not a draft that
+    // no later run issues.
+    const clientChanged = issues && await clientChangedByClaude(supabase, (source as SourceDocument).client_id)
+    // An invoice is dated the day it is issued: a period caught up late is issued with today's date
+    // and the due date from today, and keeps the period as its service period, so it never gets a
+    // number after invoices dated later than it. The period key allows one invoice per schedule and
+    // date, so only one catch-up can take today, and none when today is a period date of the schedule
+    // itself. The others stay drafts at their period's date and are reported: issued with that date,
+    // they would be dated before the day they were issued. It is created with that date, not moved to
+    // it: moved, it would leave its own date free for an overlapping run to bill the period again.
+    const late = issues && !clientChanged && next < asOf
+    const issueDate = late && !isUpcomingPeriodDate({ ...schedule, next_date: advanced }, asOf) ? asOf : null
+    const outcome = await createPeriodInvoice(supabase, schedule, source as SourceDocument, next, defaultPaymentDays, issueDate)
     // The run making the invoice moves the schedule on itself. Moved on here, the period would never
     // be billed if that run failed and removed its invoice again.
     if ('busy' in outcome) {
@@ -723,68 +742,53 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
     }
     const created = 'created' in outcome ? outcome.created : null
     const documentId = created?.id ?? null
-    let advanced = advanceDate(next, schedule.interval, schedule.anchor_day)
     let unbilled: CoveredPeriod[] | null = null
     if (!created) {
       // Invoices of the schedule already cover the period at `next`: the very same period
-      // ('already_generated', quietly) or part of it (the schedule was edited: 'overlaps', worded,
-      // with the days left unbilled). This one and every following covered period are skipped in
-      // one step, up to the one planNextPeriod names: the date the editor, the list and
-      // list_recurring show.
+      // ('already_generated', quietly unless it was to be issued and wasn't) or part of it (the
+      // schedule was edited: 'overlaps', worded, with the days left unbilled). This one and every
+      // following covered period are skipped in one step, up to the one planNextPeriod names: the
+      // date the editor, the list and list_recurring show.
       if ('exists' in outcome && forced && !(await billedBefore(supabase, schedule, outcome.exists))) forced = false
       const covered = (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? []
       if ('overlaps' in outcome) covered.push(...outcome.overlaps)
       const plan = planNextPeriod({ ...schedule, next_date: next, end_date: null }, covered)
       if (plan.date > next) advanced = plan.date
+      // The run that made it was cut off before it was issued. No later run issues a draft it finds:
+      // the owner may have changed it or left it one on purpose.
+      const stillDraft = issues && 'exists' in outcome && outcome.exists.status === 'draft' ? messages.stillDraft(next) : null
       const skipped = plan.skipped.filter((p, k) => k === 0 || !pastEnd(schedule, p.date))
       const partly = skipped.some(p => !covered.some(c => c.start === p.start && c.end === p.end))
       if (partly || ('overlaps' in outcome && !skipped.length)) {
         const own = periodOn(schedule, next)
         const span = { start: skipped[0]?.start ?? own.start, end: skipped[skipped.length - 1]?.end ?? own.end }
         const uncovered = joinRanges(skipped.flatMap(p => uncoveredIn(p, covered)))
-        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: messages.overlaps(next, span, uncovered, pastEnd(schedule, advanced)), covered: overlapping(covered, span), uncovered })
+        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: [stillDraft, messages.overlaps(next, span, uncovered, pastEnd(schedule, advanced))].filter(Boolean).join(' '), covered: overlapping(covered, span), uncovered })
         // Kept on the schedule until an invoice covers them or the owner dismisses them (notBilled).
         if (uncovered.length) unbilled = await unbilledAfterSkip(supabase, schedule, covered, uncovered)
       } else {
-        for (const p of skipped.length ? skipped : [{ date: next }]) result.skipped.push({ scheduleId: schedule.id, date: p.date, skipped: 'already_generated' })
+        for (const p of skipped.length ? skipped : [{ date: next }]) {
+          result.skipped.push({ scheduleId: schedule.id, date: p.date, skipped: 'already_generated', ...(stillDraft && p.date === next ? { message: stillDraft } : {}) })
+        }
       }
     } else {
       periods++
       forced = false
       result.generated.push({ scheduleId: schedule.id, documentId: created.id, date: next })
-      // Why the invoice stays a draft in 'issue' mode; the log says it in either mode.
-      let held = created.date === next ? null : messages.dateHeld(next, created.date)
-      let date = created.date
-      // A client Claude changed: the draft keeps its period's dates (see clientChangedByClaude).
-      // Otherwise an invoice is dated the day it is issued: a period caught up late is issued with
-      // today's date and the due date from today, and keeps the period as its service period, so
-      // it never gets a number after invoices dated later than it. The period key allows one
-      // invoice per schedule and date, so only one catch-up can take today, and none when today is
-      // a period date of the schedule itself. The others stay drafts at their period's date and
-      // are reported: issued with that date, they would be dated before the day they were issued.
-      if (schedule.mode === 'issue' && await clientChangedByClaude(supabase, (source as SourceDocument).client_id)) {
-        held = messages.clientChanged(next)
-      } else if (schedule.mode === 'issue' && next < asOf) {
-        const later = advanceDate(next, schedule.interval, schedule.anchor_day)
-        if (isUpcomingPeriodDate({ ...schedule, next_date: later }, asOf)) {
-          held = messages.dateTaken(next)
-        } else {
-          const { error: dateErr } = await supabase.from('documents')
-            .update({ date: asOf, due_date: shiftDays(asOf, paymentDaysOf(source as SourceDocument, defaultPaymentDays)) })
-            .eq('id', created.id).is('number', null)
-          if (dateErr?.code === '23505') held = messages.dateTaken(next)
-          else if (dateErr) throw new Error(dateErr.message)
-          else {
-            date = asOf
-            held = null
-          }
-        }
-      }
+      // Why the invoice stays a draft in 'issue' mode; the log says it in either mode. For a client
+      // Claude changed the draft keeps its period's dates (see clientChangedByClaude).
+      let held: string | null = null
+      if (clientChanged) held = messages.clientChanged(next)
+      else if (late) held = created.date === asOf ? null : messages.dateTaken(next)
+      else if (created.date !== next) held = messages.dateHeld(next, created.date)
       if (held) {
         result.errors.push({ scheduleId: schedule.id, message: held })
-      } else if (schedule.mode === 'issue') {
+      } else if (issues) {
+        // A second try, as one failed read would leave the invoice a draft for good. What the first
+        // one numbered keeps its number.
+        const issueIt = () => issue(supabase, created.id, { unattended: true })
         try {
-          const { snapshotError, snapshotCode, driveError } = await issue(supabase, created.id, { unattended: true })
+          const { snapshotError, snapshotCode, driveError } = await issueIt().catch(issueIt)
           if (snapshotError) {
             result.errors.push({ scheduleId: schedule.id, message: snapshotCode === 'client_changed' ? messages.clientChangedIssued(next) : messages.snapshot(next), detail: snapshotError })
           }
@@ -793,12 +797,16 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
           // A client Claude changed after the check above: the invoice stays a draft, as held.
           const changed = !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'client_changed'
           result.errors.push({ scheduleId: schedule.id, message: changed ? messages.clientChanged(next) : messages.issue(next, err) })
-          // The draft gets its period's dates back, as a failed bulk issue does.
-          if (date !== created.date) {
-            const { error: restoreErr } = await supabase.from('documents')
-              .update({ date: created.date, due_date: created.dueDate })
-              .eq('id', created.id).is('number', null)
-            if (restoreErr) console.error(`[recurring] dates of ${created.id} not restored:`, restoreErr.message)
+          // The draft gets its period's dates, as after a failed bulk issue.
+          if (created.date !== next) {
+            for (const date of datesFor(next)) {
+              const { error: restoreErr } = await supabase.from('documents')
+                .update({ date, due_date: shiftDays(date, paymentDaysOf(source as SourceDocument, defaultPaymentDays)) })
+                .eq('id', created.id).is('number', null)
+              if (restoreErr?.code === '23505') continue
+              if (restoreErr) console.error(`[recurring] dates of ${created.id} not restored:`, restoreErr.message)
+              break
+            }
           }
         }
       }
