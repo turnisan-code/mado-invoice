@@ -11,13 +11,14 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, hasFilter, type Op } from '@/lib/__tests__/fake-supabase'
-import type { BankLineHandRead, BankLineReceiptSearch, BankLineReview, PhotoRead } from '@/types'
+import type { BankLineHandRead, BankLineReceiptSearch, BankLineReview, BookingRule, PhotoRead } from '@/types'
 import { removeLineReceipt } from '../receipt-back'
 import { bucketInbox, dropReceipt, type DropDeps, type DropRequest } from '../receipt-drop'
 import { claimHandReceipt, ReceiptError, readHandReceipt, type AccountGate } from '../receipts'
 import { dropPathOk } from '../drop-match'
 import { PDF_MAX_BYTES } from '../limits'
-import type { StoredLine } from '../lines'
+import { lineRow, receiptKept, type StoredLine } from '../lines'
+import { vendorsOf } from '../rules'
 import type { PdfInvoiceData } from '../pdf-reader'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -138,11 +139,11 @@ function setup(lines: StoredLine[] = LINES()) {
   }
   const lineOf = (id: string) => world.lines.find(l => l.id === id)!
   const json = (path: string) => JSON.parse(Buffer.from(world.files.get(path)!).toString()) as Record<string, unknown>
-  // A Beleg uploaded at the line, and read as the page does after it
-  const upload = async (id: string, bytes: Uint8Array, name: string, read = false) => {
+  // A Beleg uploaded at the line (`seen`: in place of the one there), and read as the page does after it
+  const upload = async (id: string, bytes: Uint8Array, name: string, read = false, seen?: string) => {
     const path = `${id}/hand-aaaa1111-${name}`
     await save(path, bytes, 'application/pdf')
-    await claimHandReceipt(db.client, id, { path, name }, deps)
+    await claimHandReceipt(db.client, id, { path, name }, deps, seen ? { path: seen, storage: deps.storage } : undefined)
     if (read) await readHandReceipt(db.client, id, deps, { now: () => NOW })
     return path
   }
@@ -239,6 +240,37 @@ describe('removeLineReceipt — a Beleg by hand goes back into the inbox', () =>
     down.deps.load = async () => { throw new ReceiptError('receipt_load_failed', 'Speicher', 503) }
     await assert.rejects(down.back(AMZ_ID, kept), refusal('receipt_load_failed', 503))
     assert.deepEqual([down.lineOf(AMZ_ID).receipt_path, down.inbox()], [kept, []])
+  })
+  test('one from Gmail the row dropped (another rule picked): only an upload that names it takes its place, in one step', async () => {
+    const rules = ['buero', 'studio'].map(name => ({
+      id: `r-${name}`, name: `Telefon ${name}`, match_strings: ['MUSTER TELEKOM'], active: true, skip_receipt: false, email_sender: `rechnung@${name}.example`, tax_percent: 20,
+    }) as unknown as BookingRule)
+    const rowOf = (line: StoredLine) => {
+      const built = lineRow(line, vendorsOf(rules, null), null)
+      return built.kind === 'expense' ? [built.row.status, receiptKept(line, built.row)] : null
+    }
+    const g = setup()
+    const copy = `${TEL_ID}/gmail-aaaa1111-R.pdf`
+    await g.save(copy, pdf('telekom'), 'application/pdf')
+    const candidate = { message_id: 'msg-a1', part_id: '1', file_name: 'R.pdf', subject: 's', from: 'f', date: null, amount: 23.45, why: 'unchecked', found_by: { sender: 'rechnung@buero.example', rule_ids: ['r-buero'] } }
+    g.world.lines[1] = {
+      ...g.lineOf(TEL_ID), receipt_path: copy, receipt_name: 'R.pdf', review: { rule_id: 'r-studio' },
+      receipt_gmail: { candidate, name: 'R.pdf', extracted: {}, unreadable: false, sha256: 'x', text: null } as unknown as StoredLine['receipt_gmail'],
+    }
+    g.world.claims.push({ key: 'gmail:msg-a1:1', bank_line_id: TEL_ID, label: '' })
+    assert.deepEqual(rowOf(g.lineOf(TEL_ID)), ['no_invoice', false])
+    const has = () => [g.lineOf(TEL_ID).receipt_path, g.world.files.has(copy), g.world.claims.filter(c => c.bank_line_id === TEL_ID).map(c => c.key)]
+    const kept = has()
+    for (const seen of [undefined, `${TEL_ID}/gmail-bbbb2222-R.pdf`]) await assert.rejects(g.upload(TEL_ID, pdf('bill'), 'Rechnung.pdf', false, seen), refusal('has_receipt', 409))
+    // a photo another line has: refused, and nothing is lost
+    await g.upload(AMZ_ID, JPEG, 'IMG_0001.jpg')
+    await assert.rejects(g.upload(TEL_ID, JPEG, 'IMG_0001.jpg', false, copy), refusal('claimed', 409))
+    assert.deepEqual(has(), kept)
+    const path = await g.upload(TEL_ID, pdf('bill'), 'Rechnung.pdf', false, copy)
+    assert.deepEqual([has(), rowOf(g.lineOf(TEL_ID))], [[path, false, [`sha:${shaOf(pdf('bill'))}`]], ['ready', true]])
+    // … one by hand gives way to none
+    await assert.rejects(g.upload(TEL_ID, pdf('fits'), 'Neu.pdf', false, path), refusal('has_receipt', 409))
+    assert.deepEqual([g.lineOf(TEL_ID).receipt_path, g.world.files.has(path)], [path, true])
   })
   test('„not found“, or an empty answer, for a copy that is there: the line is free, its copy stays, and one log line says of which line', async () => {
     for (const answer of [null, new Uint8Array()]) {
@@ -483,7 +515,7 @@ describe('the page and the route', () => {
   test('PATCH: no Beleg is removed without the path the page saw (a tab from before this), its answer says where it is', () => {
     const route = src('app', 'api', 'bank-lines', '[id]', 'route.ts')
     assert.match(route, /if \(typeof body\.receipt_seen !== 'string'\) throw new ReceiptError\('line_changed', RECEIPT_TEXT\.changed, 409\)\n\s+back = \(await removeLineReceipt\(supabase, id, body\.receipt_seen, /)
-    assert.match(route, /if \(receipt\) await claimHandReceipt\(supabase, id, receipt, \{ load: bucketFile\(supabase\) \}\)/)
+    assert.match(route, /const instead = typeof body\.receipt_seen === 'string' \? \{ path: body\.receipt_seen, storage: bucketStorage\(supabase\) \} : undefined\n\s+await claimHandReceipt\(supabase, id, receipt, \{ load: bucketFile\(supabase\) \}, instead\)/)
     assert.match(route, /\.\.\.\(back !== undefined \? \{ back \} : \{\}\)/)
     assert.match(route, /export const maxDuration = 60\n/)
   })
@@ -500,6 +532,12 @@ describe('the page and the route', () => {
     // … and no result there says any more that a file is attached to that line
     assert.match(src('components', 'bank', 'ReceiptDrop.tsx'),
       /void inboxPaths\(\)\.then\(paths => \{\n\s+setItems\(list => list\.filter\(i => !\(i\.result\?\.status === 'attached' && i\.result\.line_id === inboxChanges\.lineId\)\)\)\n[^}]+\}\)\n[^\n]+\n\s+\}, \[inboxChanges\]\)\n/)
+  })
+  test('a line whose Beleg from Gmail the row dropped has the upload too, which takes that one’s place', () => {
+    const page = src('components', 'bank', 'ExpenseLines.tsx')
+    assert.match(page, /const upload = !locked && !receiptAttached\(v\) && \(/)
+    assert.match(between(page, 'async function uploadReceipt(', '\n  async function readReceipt('),
+      /patchRes\(id, \{ receipt: \{ path, name: file\.name \}, \.\.\.\(p\.v\.receiptDropped \? \{ receipt_seen: p\.v\.line\.receipt_path \} : \{\}\) \}\)/)
   })
   test('a Beleg uploaded, read, dropped or removed takes a tick given before it', () => {
     const page = src('components', 'bank', 'ExpenseLines.tsx')

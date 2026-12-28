@@ -628,6 +628,17 @@ describe('a Buchungsregel\'s Beleg, attached after the post', () => {
       booked({ date: '2025-12-30', receiptError, recovered: true, title: '' }),
     ]))
   }
+  test('booked by an earlier attempt, or in the ledger already, its Beleg found for another rule than the owner picked: nothing said, „Beleg anhängen“ refuses it', async t => {
+    const world = { ...SOFTWARE, rules: [...RULES, TEAM], line: { ...BELEG, review: { rule_id: 'Software Abo' }, receipt_gmail: GMAIL } }
+    const claimed = claim.replace(`.is('receipt_gmail', null)`, `.not('receipt_gmail', 'is', null)`)
+    await t.test('an earlier attempt', t => book(t, world, [
+      [claimed, attempt(-5, { booking_id: '9001' }, SOFTWARE)], ledger, insert, mark, release, booked({ recovered: true }),
+    ]))
+    await t.test('the ledger', t => book(t, world, [
+      claimed, [ledger, { data: [{ year: 2025, booking_id: '9001', booked_on: '2025-12-30', amount: -49.9, pdf_attached_at: null }] }], mark, release,
+      booked({ date: '2025-12-30', recovered: true, title: '' }),
+    ]))
+  })
 })
 
 describe('a line that needs its Beleg: loaded before the post', () => {

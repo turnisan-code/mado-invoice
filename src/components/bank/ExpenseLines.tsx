@@ -705,7 +705,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     if (error) toast.error(t('expenses.receiptFailed', { error: error.message }))
     else if (!await saved([id])) await bucket.remove([path])
     else {
-      const res = await patchRes(id, { receipt: { path, name: file.name } })
+      // One from Gmail the row dropped gives way to it
+      const res = await patchRes(id, { receipt: { path, name: file.name }, ...(p.v.receiptDropped ? { receipt_seen: p.v.line.receipt_path } : {}) })
       attached = !!res?.ok
       if (attached) setSelection(s => without(s, [id]))
       if (attached && failed) toast.warning(t('expenses.receiptShrinkFailed'))
@@ -1611,7 +1612,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // 1. The Beleg: the one attached (read again, searched again), else „keiner“ with its upload and
     // Gmail search — unless „Zu tun › Beleg“ holds those; „Ohne Beleg buchen“ once per row
     const hasReceiptItem = todo.some(x => x.kind === 'receipt')
-    const upload = !locked && !v.line.receipt_path && (
+    const upload = !locked && !receiptAttached(v) && (
       // as the Buttons beside it: cn adds the focus ring of the input inside, and its data-slot and data-size,
       // so a phone wraps it as them
       <label data-slot="button" data-size="sm" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50')}>
