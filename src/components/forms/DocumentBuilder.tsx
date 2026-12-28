@@ -765,7 +765,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
             {showDetails ? t('builder.hideDetails') : t('builder.showDetails')}
           </button>
 
-          <div className={`grid grid-cols-2 sm:grid-cols-5 gap-3 ${showDetails ? 'block' : 'hidden'} sm:grid`}>
+          {/* Up to 70rem (an upright iPad) four columns: five leave a date no room for its year */}
+          <div className={`grid grid-cols-2 sm:grid-cols-4 min-[70rem]:grid-cols-[repeat(2,minmax(0,1fr))_minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] gap-3 ${showDetails ? 'block' : 'hidden'} sm:grid`}>
             <div className="space-y-1.5">
               <Label htmlFor={`${uid}-language`}>{t('builder.language')}</Label>
               <Select id={`${uid}-language`} value={language} onChange={e => patch({ language: e.target.value as Language })}>
@@ -780,7 +781,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
               </p>
               {currency !== 'EUR' && <p id={`${uid}-currency-note`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('issueChecks.currencyLegacy')}</p>}
             </div>
-            <div className="col-span-2 sm:col-span-1 space-y-1.5">
+            <div className="col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-tax`}>{t('builder.taxTreatment')}</Label>
               <Select id={`${uid}-tax`} value={taxTreatment} onChange={e => patch({ taxTreatment: e.target.value as TaxTreatment })}>
                 <option value="at_vat">{t('taxTreatments.at_vat')}</option>
@@ -788,12 +789,12 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
                 <option value="non_eu">{t('taxTreatments.non_eu')}</option>
               </Select>
             </div>
-            <div className="space-y-1.5">
+            <div className="sm:col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-service-from`}>{t('builder.serviceFrom')}</Label>
               <DateInput id={`${uid}-service-from`} value={form.serviceDate} onValueChange={v => patch({ serviceDate: v })}
                 aria-invalid={shownProblems.some(p => p.code === 'noServiceDate' || periodProblem(p)) || undefined} />
             </div>
-            <div className="space-y-1.5">
+            <div className="sm:col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-service-to`}>{t('builder.serviceTo')}</Label>
               <DateInput id={`${uid}-service-to`} value={form.serviceDateEnd} min={form.serviceDate || undefined} onValueChange={v => patch({ serviceDateEnd: v })}
                 aria-invalid={shownProblems.some(p => p.code === 'periodEndBeforeStart' && p.index == null) || undefined} />

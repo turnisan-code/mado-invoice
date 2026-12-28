@@ -6,8 +6,9 @@
 // hint (amber, a red part when something blocks), replaced while Gmail, Claude or a Beleg read works
 // on the line; elsewhere, grey, its Buchungsdatum where that lies in another month. Layout only: what
 // the row says is ExpenseLines' (lib/expenses/line-place.ts).
-// A phone puts the amount right with the date under it, and in „Braucht dich“ the chip at the start of
-// the hint line; „Erledigt“ rows show an icon there instead of the chip.
+// A phone and an upright iPad (below 1024 px, where a chip beside the title leaves it no room) put the
+// amount right with the date under it, and in „Braucht dich“ the chip at the start of the hint line;
+// „Erledigt“ rows show an icon there instead of the chip.
 import { Check, ChevronDown, ChevronRight, Loader2, Minus, Paperclip, Sparkles } from 'lucide-react'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
@@ -33,7 +34,7 @@ export default function ExpenseRow({ id, zone, title, titleAttr, chip, doneIcon,
   title: string
   titleAttr: string
   chip: RowChip
-  // Phone, in „Erledigt“: ✓ green (booked) / ✓ grey (found in Bookamat) / – grey
+  // Below 1024 px, in „Erledigt“: ✓ green (booked) / ✓ grey (found in Bookamat) / – grey
   doneIcon: 'booked' | 'found' | 'other' | null
   hint: RowHint[]
   // Replaces the hint, with a spinner: Gmail searched, Claude asked, a Beleg read
@@ -75,43 +76,43 @@ export default function ExpenseRow({ id, zone, title, titleAttr, chip, doneIcon,
           {expanded
             ? <ChevronDown size={14} aria-hidden className="shrink-0 mt-[3px] text-neutral-400" />
             : <ChevronRight size={14} aria-hidden className="shrink-0 mt-[3px] text-neutral-400" />}
-          <span className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_3.5rem_6.5rem] gap-x-3 items-start">
+          <span className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_auto_3.5rem_6.5rem] gap-x-3 items-start">
             <span className="min-w-0 flex flex-col">
-              {/* A phone flows the title and its markers as text (up to 2 lines, ✦ right after the last
-                  word); from 640 px the title is one truncated line with the markers beside it */}
-              <span className={`min-w-0 text-sm leading-5 break-words max-sm:line-clamp-2 sm:flex sm:items-start sm:gap-1.5`}>
-                <span title={titleAttr} className={`sm:min-w-0 sm:truncate ${done ? 'text-neutral-600 dark:text-neutral-300' : 'font-medium'}`}>{title}</span>
+              {/* Below 1024 px the title and its markers flow as text (up to 2 lines, ✦ right after the last
+                  word); from there on the title is one truncated line with the markers beside it */}
+              <span className="min-w-0 text-sm leading-5 break-words max-lg:line-clamp-2 lg:flex lg:items-start lg:gap-1.5">
+                <span title={titleAttr} className={`lg:min-w-0 lg:truncate ${done ? 'text-neutral-600 dark:text-neutral-300' : 'font-medium'}`}>{title}</span>
                 {ai && (
-                  <span className="ml-1 sm:ml-0 inline-block align-[-1px] sm:shrink-0 sm:mt-1 text-violet-600 dark:text-violet-400">
+                  <span className="ml-1 lg:ml-0 inline-block align-[-1px] lg:shrink-0 lg:mt-1 text-violet-600 dark:text-violet-400">
                     <Sparkles size={11} aria-hidden /><span className="sr-only">{t('expenses.ai.title')}</span>
                   </span>
                 )}
                 {receipt && (
-                  <span className="ml-1 sm:ml-0 inline-block align-[-1px] sm:shrink-0 sm:mt-1 text-neutral-400">
+                  <span className="ml-1 lg:ml-0 inline-block align-[-1px] lg:shrink-0 lg:mt-1 text-neutral-400">
                     <Paperclip size={12} aria-hidden /><span className="sr-only">{t('expenses.receipt')}</span>
                   </span>
                 )}
               </span>
               {/* The hint flows as text, so a long one wraps after the chip, not under it */}
               <span className="mt-0.5 block text-xs leading-5">
-                {zone === 'needs' && <span className={`sm:hidden mr-1.5 ${CHIP_CLS} ${chip.cls}`} title={chip.title}>{chip.text}</span>}
+                {zone === 'needs' && <span className={`lg:hidden mr-1.5 ${CHIP_CLS} ${chip.cls}`} title={chip.title}>{chip.text}</span>}
                 <span aria-live="polite" className="text-neutral-500 dark:text-neutral-400">
                   {live && <><Loader2 size={12} className="inline-block mr-1 align-[-2px] animate-spin" aria-hidden />{live}</>}
                 </span>
                 {!live && hint.map((h, i) => (
                   <span key={i} className={HINT_CLS[h.tone]}>{i > 0 && <><span aria-hidden className="text-neutral-400"> · </span><span className="sr-only">, </span></>}{h.text}</span>
                 ))}
-                {warnEl && <span className="sm:hidden ml-1.5">{warnEl}</span>}
+                {warnEl && <span className="lg:hidden ml-1.5">{warnEl}</span>}
               </span>
             </span>
-            <span className="hidden sm:inline-flex items-center gap-2 justify-self-end">
+            <span className="hidden lg:inline-flex items-center gap-2 justify-self-end">
               <span className={`${CHIP_CLS} ${chip.cls}`} title={chip.title}>{chip.text}</span>
               {warnEl}
             </span>
-            <span className="hidden sm:block text-xs leading-5 tabular-nums text-neutral-500 dark:text-neutral-400">{date}</span>
+            <span className="hidden lg:block text-xs leading-5 tabular-nums text-neutral-500 dark:text-neutral-400">{date}</span>
             <span className="flex flex-col items-end">
               <span className={`text-sm leading-5 tabular-nums whitespace-nowrap text-right ${done ? 'text-neutral-500 dark:text-neutral-400' : 'font-semibold'}`}>{amount}</span>
-              <span className="sm:hidden mt-0.5 inline-flex items-center gap-1 text-[11.5px] tabular-nums text-neutral-500 dark:text-neutral-400">
+              <span className="lg:hidden mt-0.5 inline-flex items-center gap-1 text-[11.5px] tabular-nums text-neutral-500 dark:text-neutral-400">
                 {done && doneIcon && (
                   <span role="img" aria-label={chip.text} title={chip.text} className={DONE_ICON_CLS[doneIcon]}><DoneIcon size={12} aria-hidden /></span>
                 )}

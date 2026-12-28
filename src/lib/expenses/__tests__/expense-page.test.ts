@@ -141,10 +141,20 @@ describe('the Ausgaben list (redesign 2/5)', () => {
     assert.match(row, /<span title=\{titleAttr\} className=\{`[^`]*`\}>\{title\}<\/span>/)
     assert.match(row, /<button type="button" id=\{`line-\$\{id\}-toggle`\} aria-expanded=\{expanded\} onClick=\{onToggle\}/)
     assert.equal(count(row, '<button'), 1)
-    assert.match(row, /\{zone === 'needs' && <span className=\{`sm:hidden /)
+    assert.match(row, /\{zone === 'needs' && <span className=\{`lg:hidden /)
     assert.match(row, /<span aria-live="polite"/)
     // a tick only where the line can be booked
     assert.match(row, /\{box && \(/)
+  })
+
+  test('below 1024 px the chip, the ⚠ count and the date leave the title its room: all of them move at one width', () => {
+    // At 768 px they left a shop's name 92 px, and 19 of 24 were cut. One of them on its own at another width would
+    // show twice or not at all.
+    const row = read('ExpenseRow.tsx').replace(/^\s*\/\/.*$/gm, '')
+    const wide = [...row.matchAll(/\b(sm|md|lg|max-sm|max-lg):(hidden|inline-flex|block|flex|grid-cols-\S+|truncate|line-clamp-2)/g)].map(m => `${m[1]}:${m[2]}`)
+    assert.deepEqual([...new Set(wide.filter(c => !c.includes('lg:')))], ['sm:flex'], 'only the spacer where a tick would be')
+    assert.equal(count(row, 'lg:hidden'), 3)
+    assert.equal(count(row, 'hidden lg:'), 2)
   })
 
   test('names a screen reader reads apart; counts legible in light mode', () => {
