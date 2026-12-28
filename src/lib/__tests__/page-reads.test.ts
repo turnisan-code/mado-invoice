@@ -12,10 +12,12 @@ import { BookamatError } from '@/lib/bookamat'
 import { loadCreditNoteSettlement } from '@/lib/credits'
 import { makeT } from '@/lib/i18n'
 import { McpToolError, readFailed } from '@/lib/mcp/errors'
+import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
 import { READ_TOOLS } from '@/lib/mcp/tools/read'
 import type { ToolContext } from '@/lib/mcp/types'
 import { getClientDetail, getProjectDetail, listClients, listDocuments, listProjectRows, listRecurringSchedules } from '@/lib/services/queries'
 import { loadClientStatement, loadDashboardFigures, loadIstReport } from '@/lib/services/reports'
+import { findDuplicateClients } from '@/lib/utils/clients'
 import { fetchBuyerReference, fetchCreditReference, fetchReference, fetchStorno } from '@/lib/utils/document-reference'
 import { fakeSupabase, hasFilter, type Answer, type Op } from './fake-supabase'
 
@@ -162,4 +164,14 @@ test('the catalogue for Claude: whichever of its three reads fails, the answer s
     await assert.rejects(tool.run(args, { supabase } as unknown as ToolContext), { message: 'down' })
     assert.deepEqual(ops.map(op => op.table), ['catalogue_items', 'catalogue_usage', 'client_rates'])
   }
+})
+
+test('Claude creates no client while nobody can tell whether there is one already; in the forms it stays a warning', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { client, ops } = fakeSupabase(op => op.action === 'select' ? { error: { code: '57014', message: 'down' } } : { data: kundin })
+  const tool = DRAFT_TOOLS.find(r => r.name === 'create_client') ?? assert.fail('the tool is gone')
+  const ctx = { supabase: client, t: makeT('en'), settings: async () => ({ country: 'AT', default_tax_treatment: 'at_vat', default_language: 'de', default_payment_days: 14 }) } as unknown as ToolContext
+  await assert.rejects(tool.run(tool.inputSchema.parse({ company: 'Kundin GmbH', email: 'kundin@example.com', country: 'AT' }), ctx), { message: 'down' })
+  assert.deepEqual(ops.map(op => op.action), ['select'])
+  assert.deepEqual(await findDuplicateClients(client, { email: 'kundin@example.com' }), [])
 })

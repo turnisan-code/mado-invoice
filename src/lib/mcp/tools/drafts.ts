@@ -174,9 +174,9 @@ function writtenAddresses(before: Pick<Client, 'email' | 'cc_emails'> | null, af
 }
 
 // A client that already has this email or VAT ID is only a warning in the client form; here the
-// call is refused until Claude confirms with allow_duplicate.
+// call is refused until Claude confirms with allow_duplicate, and fails when nobody could look.
 async function duplicatesOf(supabase: SupabaseClient, email: string | null, uid: string | null, exceptId?: string) {
-  const found = await findDuplicateClients(supabase, { email, uid }, exceptId)
+  const found = await findDuplicateClients(supabase, { email, uid }, exceptId, true)
   return found.map(d => ({ id: d.client.id, client: clientWithNumber(d.client), reasons: d.reasons }))
 }
 
