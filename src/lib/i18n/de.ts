@@ -1014,6 +1014,8 @@ export const de = {
     quote: 'Angebot',
     invoice: 'Rechnung',
     noDocuments: 'Noch keine Belege.',
+    documentsLatest: 'Die {shown} neuesten von {count} Belegen.',
+    allInvoices: 'Alle Rechnungen',
     createFirstInvoice: 'Erste Rechnung erstellen',
     details: 'Details',
     edit: 'Bearbeiten',

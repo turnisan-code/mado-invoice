@@ -389,8 +389,8 @@ export interface ClientDocument {
 export interface ClientDetail<S> {
   client: Client
   documents: ClientDocument[]
-  // With a documents page: how many documents the client has in all.
-  documentCount: number | null
+  // How many documents the client has in all
+  documentCount: number
   totalRevenue: number
   openBalance: number
   invoiceCount: number
@@ -403,8 +403,8 @@ export interface ClientDetail<S> {
 const CLIENT_DOCUMENT_COLUMNS = 'id, type, number, date, due_date, status, currency, tax_treatment, discount_type, discount_value, document_items(*), payments(*)'
 
 // The client page: the 50 latest documents with the status the lists show, the money received
-// (payments less refunds), the open balance and the invoice count over every invoice, the rate card.
-// With documentsPage (Claude's get_client) one page of the documents, newest first, and their count.
+// (payments less refunds) and the open balance over every invoice, how many are issued and not
+// cancelled, the rate card. With documentsPage (Claude's get_client) one page of the documents, newest first, and their count.
 export async function getClientDetail<S = Record<string, unknown>>(
   supabase: SupabaseClient, id: string, todayStr: string, settingsColumns: string,
   documentsPage?: { offset: number; limit: number },
@@ -413,10 +413,9 @@ export async function getClientDetail<S = Record<string, unknown>>(
   if (!client) return null
 
   // The history list shows the 50 latest documents; the stats aggregate every invoice.
-  const documentQuery = documentsPage
-    ? newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id))
-      .range(documentsPage.offset, documentsPage.offset + documentsPage.limit - 1).throwOnError()
-    : newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS).eq('client_id', id)).limit(50).throwOnError()
+  const { offset, limit } = documentsPage ?? { offset: 0, limit: 50 }
+  const documentQuery = newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id))
+    .range(offset, offset + limit - 1).throwOnError()
   const [{ data: documents, count: documentCount }, { data: invoices }, { data: settings }, { data: refunds }, { data: catalogue }, { data: rates }] = await Promise.all([
     documentQuery,
     supabase
@@ -447,7 +446,7 @@ export async function getClientDetail<S = Record<string, unknown>>(
   const openBalance = allInvoices
     .filter(d => d.status === 'sent' || d.status === 'overdue')
     .reduce((s, d) => s + docTotals(d).balance_due, 0)
-  const invoiceCount = allInvoices.length
+  const invoiceCount = allInvoices.filter(d => d.status !== 'draft' && d.status !== 'cancelled').length
 
   // A credit note is settled by its refunds and by the 'credit' rows that apply it to its invoice.
   const creditNoteIds = allDocs.filter(d => d.type === 'credit_note' && d.status === 'sent').map(d => d.id)
@@ -473,7 +472,7 @@ export async function getClientDetail<S = Record<string, unknown>>(
       }, todayStr)
       return { doc, total: totals.total, shown }
     }),
-    documentCount: documentsPage ? documentCount ?? null : null,
+    documentCount: documentCount ?? offset + allDocs.length,
     totalRevenue,
     openBalance,
     invoiceCount,

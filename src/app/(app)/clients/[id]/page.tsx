@@ -33,7 +33,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
   const detail = await getClientDetail<Parameters<typeof toClientDefaults>[0]>(supabase, id, now, CLIENT_DEFAULTS_COLUMNS)
   if (!detail) notFound()
-  const { client, documents: allDocs, totalRevenue, openBalance, invoiceCount, settings, catalogue, rates } = detail
+  const { client, documents: allDocs, documentCount, totalRevenue, openBalance, invoiceCount, settings, catalogue, rates } = detail
 
   const displayName = clientDisplayName(client)
   const subtitle = [client.client_number, client.company && client.name ? client.name : null].filter(Boolean).join(' · ')
@@ -131,6 +131,12 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
                 </Link>
               )
             })}
+            {documentCount > allDocs.length && (
+              <p className="px-5 py-3 text-xs text-neutral-500 dark:text-neutral-400">
+                {t('clients.documentsLatest', { shown: allDocs.length, count: documentCount })}{' '}
+                <Link href={`/invoices?client=${id}`} className="underline underline-offset-2">{t('clients.allInvoices')}</Link>
+              </p>
+            )}
           </div>
         </div>
       </div>

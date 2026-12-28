@@ -384,13 +384,13 @@ const getClient = defineTool({
     if (!detail) throw new McpToolError('not_found')
     if (projects.error) throw projects.error
     const projectRows = projects.data ?? []
-    const documentsTotal = detail.documentCount ?? documents_offset + detail.documents.length
+    const documentsTotal = detail.documentCount
     const projectsTotal = projects.count ?? projects_offset + projectRows.length
     const next = (offset: number, count: number, total: number) => (offset + count < total ? offset + count : null)
     const c = detail.client
     const names = new Map(detail.catalogue.map(i => [i.id, i.name_de || i.name_en]))
     return {
-      summary: `${clientDisplayName(c)} · open balance EUR ${roundCents(detail.openBalance).toFixed(2)} · ${detail.invoiceCount} invoices`,
+      summary: `${clientDisplayName(c)} · open balance EUR ${roundCents(detail.openBalance).toFixed(2)} · ${detail.invoiceCount} issued invoices`,
       data: {
         client: {
           id: c.id, client_number: c.client_number, name: clientDisplayName(c), company: c.company, contact: c.name, email: c.email,

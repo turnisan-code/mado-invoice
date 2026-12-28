@@ -1013,6 +1013,8 @@ export const en = {
     quote: 'Quote',
     invoice: 'Invoice',
     noDocuments: 'No documents yet.',
+    documentsLatest: 'The latest {shown} of {count} documents.',
+    allInvoices: 'All invoices',
     createFirstInvoice: 'Create first invoice',
     details: 'Details',
     edit: 'Edit',
