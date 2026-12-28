@@ -31,7 +31,7 @@ import type { Client, CatalogueItem, DocumentType, IssueProblem, Language, TaxTr
 import type { PublicSettings } from '@/lib/public-settings'
 import { toastApiError } from '@/lib/google/toast'
 import { GOOGLE_REAUTH_CODE } from '@/lib/google/reauth'
-import { fetchIssuedPdf, archiveErrorMessage } from '@/lib/issued-pdf'
+import { fetchIssuedPdf, archiveErrorMessage, flushPendingEdits } from '@/lib/issued-pdf'
 import { pdfFilename } from '@/lib/pdf/filename'
 import { unprintableSigns } from '@/lib/pdf/printable'
 import { logEvent } from '@/lib/events'
@@ -595,7 +595,11 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     if (!gmailPreview) return
     setGmailSending(true)
     // The e-invoice is built from the stored document: edits still waiting for the autosave first.
-    if (gmailPreview.attachEInvoice) await editor.flush()
+    if (gmailPreview.attachEInvoice && !(await flushPendingEdits(gmailPreview.documentId))) {
+      toast.error(t('messages.unsavedEdits'))
+      setGmailSending(false)
+      return
+    }
     const mail = gmailSendBody(gmailPreview)
     const sendId = (sendIds.current[JSON.stringify(mail)] ??= makeId())
     const online = navigator.onLine

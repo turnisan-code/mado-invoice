@@ -12,12 +12,14 @@ const READS = {
   'components/layout/ConvertDocumentButton.tsx': 'await fetch(',
   'components/layout/EInvoiceButton.tsx': ".from('documents')",
   'app/(app)/quotes/[id]/AdvanceInvoiceButton.tsx': 'await fetch(',
+  // The e-invoice of an email
+  'components/forms/DocumentBuilder.tsx': "await fetch('/api/gmail/send'",
 }
 
-test('a document is copied, turned into another or exported only with the last edits saved', () => {
+test('a document is copied, turned into another, exported or sent as an e-invoice only with the last edits saved', () => {
   for (const [file, read] of Object.entries(READS)) {
     const code = readFileSync(join(import.meta.dirname, '../..', file), 'utf8')
-    const saved = code.search(/if \(!\(await flushPendingEdits\(\w+\)\)\) \{\s*toast\.error\(t\('messages\.unsavedEdits'\)\)/)
+    const saved = code.search(/!\(await flushPendingEdits\([\w.]+\)\)\) \{\s*toast\.error\(t\('messages\.unsavedEdits'\)\)/)
     assert.ok(saved > 0, `${file}: saves what was typed, and says when it can't`)
     assert.match(code.slice(saved).split(read)[0], /\breturn\b/, `${file}: and stops there`)
     assert.ok(code.indexOf(read) > saved, `${file}: before it reads`)
