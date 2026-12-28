@@ -250,6 +250,10 @@ const photoHint = (p: Pick<PlaceLine, 'photoSplit'>): Key | null =>
 // only its problems are said (as the field rings and „Hinweise“ say them)
 export const booksHere = (p: Pick<PlaceLine, 'v'>): boolean => p.v.line.status === 'open' && !p.v.gate && !p.v.madoDocument
 
+// „Trotzdem buchen“ in the editor's footer: only where the booking then takes the owner's word (book.ts
+// prepareLine) — whatever they say, it refuses a line Mado does not book, a Mado document's money and a refund
+export const bookAnywayDue = (p: Pick<PlaceLine, 'v' | 'dup' | 'refund'>): boolean => !!p.dup && booksHere(p) && !p.refund
+
 // Before the rest of the hint, „Noch für 2026?“ where a tick on the closed row would book it into January
 // (or nothing else is open); after it the first blocking problem, short, red (§3.1 notes)
 function withProblem(p: PlaceLine, said: HintPart[], kind: NeedsKind): HintPart[] {

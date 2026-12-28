@@ -413,6 +413,8 @@ describe('the book bar and the Ergebnis card (redesign 4/5)', () => {
     assert.match(card, /\{present\(r\.id\) && \(/)
     assert.match(card, /disabled=\{busy \|\| lineBusy\(r\.id\)\} onClick=\{\(\) => onBookAnyway\(r\.id, r\.existing\.id\)\}/)
     assert.match(page, /onBookAnyway=\{ackDuplicate\}/)
+    // in the editor's footer only where the booking takes it (book.test.ts)
+    assert.match(page, /\{!inRow\.has\('bookAnyway'\) && bookAnywayDue\(p\) && <Button /)
   })
 
   test('an amount in the card is never broken', () => {

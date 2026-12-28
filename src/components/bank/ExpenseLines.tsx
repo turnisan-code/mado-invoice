@@ -79,7 +79,7 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, bookAnywayDue, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
   type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
@@ -1988,7 +1988,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         )}
         {!inRow.has('skip') && v.line.status === 'open' && !p.pendingLine && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => void setStatus(p, 'skipped')}>{t('expenses.skip')}</Button>}
         {!inRow.has('reopen') && v.line.status === 'skipped' && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void setStatus(p, 'open')}>{t('expenses.reopen')}</Button>}
-        {!inRow.has('bookAnyway') && p.dup && v.line.status === 'open' && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, p.dup!.id)}>{t('expenses.bookAnyway')}</Button>}
+        {!inRow.has('bookAnyway') && bookAnywayDue(p) && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, p.dup!.id)}>{t('expenses.bookAnyway')}</Button>}
         {v.line.status === 'booked' && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setForget(v)}>{t('expenses.forget')}</Button>}
         {!inRow.has('discard') && p.pendingLine && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void discardAttempt(v)}>{t('expenses.discard')}</Button>}
       </div>

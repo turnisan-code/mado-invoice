@@ -15,6 +15,8 @@ import {
 } from '../book'
 import { bucketReceipt } from '../receipt-load'
 import { analyseStored } from '../statement'
+import { lineOnPage } from '../line-state'
+import { bookAnywayDue } from '../line-place'
 import { OUT_OF_TIME_CODES } from '../statement-page'
 import { mcpPaymentRef } from '@/lib/services/payments'
 import { BookamatError } from '@/lib/bookamat'
@@ -335,6 +337,34 @@ test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is 
   const db = setup({ lines: [twin('l-a', [7001]), twin('l-b')], window: [booking(7001, 'Studio Miete 06/2026', '700.00')] })
   assert.deepEqual((await book(db, ['l-a', 'l-b'])).map(r => r.status), ['booked', 'duplicate'])
   assert.equal(posted.length, 1)
+})
+
+test('„Trotzdem buchen“ is offered where the booking then takes it, and nowhere else: not for a Mado document\'s money, a refund or a line Mado does not book', async () => {
+  const credit = (id: string, text: string, amount: number) =>
+    bankLine(id, `Gutschrift Überweisung|BKAUATWWXXX AT0000000000000000${text}`, amount, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const refunded = bankLine('l-back', 'Abbuchung Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Rückzahlung', -120,
+    { review: { override: { cost_account_id: '12', purchasetax_account_id: '21', tax_percent: '20' }, no_receipt: true } })
+  const its = booking(7001, 'Studio Miete 06/2026', '700.00')
+  const document = (id: string) => [{ year: 2026, booking_id: id, bank_line_id: null, document_id: 'd1' }]
+  const rows: [what: string, line: BankLine, window: ReturnType<typeof booking>, offered: boolean, then: string, world?: Partial<World>, settings?: Partial<LineSettings>][] = [
+    ['booked already', RENT, its, true, 'booked'],
+    ['perhaps booked', RENT, booking(7001, 'Lager', '700.00', '2', '2026-06-13'), true, 'booked'],
+    ['a Mado invoice\'s payment', credit('l-in', '03 Agentur Beispiel GmbH|Honorar', 840), booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1'), false, 'mado_booking', { recorded: document('8001') }],
+    ['a Mado credit note\'s refund', refunded, booking(8002, 'GS-209906002 – Agentur Beispiel GmbH', '120.00'), false, 'mado_booking', { recorded: document('8002') }],
+    ['a refund of the Sozialversicherung', credit('l-ref', '10 Sozialversicherungsansta|Beitragsgutschrift 2/2026', 412), booking(8003, 'Gutschrift', '412.00', '1'), false, 'skipped'],
+    ['before the switch-over', RENT, its, false, 'before_switch', {}, { expenses_from: '2026-07-01' }],
+    ['another account', bankLine('l-priv', RENT_TEXT, -700, {}, 'DE89370400440532013000'), its, false, 'not_business_account'],
+    ['another currency', bankLine('l-usd', RENT_TEXT, -700, {}, OWN, 'USD'), its, false, 'currency'],
+  ]
+  for (const [what, line, window, offered, then, world, own] of rows) {
+    const settings = { ...SETTINGS, ...own }
+    const page = await analyseStored(setup({ lines: [line], window: [window], ...world }).client, settings, [line])
+    const p = lineOnPage(page.lines[0], line.review, year => page.accounts[year] ?? null, String)
+    assert.deepEqual([p.dup?.id, bookAnywayDue(p)], [window.id, offered], what)
+    const said = { ...line, review: { ...line.review, ack_duplicate_ids: [window.id] } }
+    const [r] = await book(setup({ lines: [said], window: [window], ...world }), [line.id], settings)
+    assert.equal(r.status === 'error' ? r.code : r.status, then, what)
+  }
 })
 
 test('a line skipped as booked already leaves its booking a question for its twin, never „bereits gebucht“', async () => {
