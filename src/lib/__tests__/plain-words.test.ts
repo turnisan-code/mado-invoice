@@ -10,6 +10,7 @@ import { bookamatMessage } from '@/lib/bookamat'
 import { makeT } from '@/lib/i18n'
 
 const src = join(import.meta.dirname, '..', '..')
+const pages = ['app', 'components'].flatMap(dir => readdirSync(join(src, dir), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.tsx')).map(f => join(dir, f)))
 
 test('Bookamat is down and answers with a web page: its title, never its HTML', () => {
   assert.equal(bookamatMessage('<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body><center><h1>502 Bad Gateway</h1></center></body></html>'), '502 Bad Gateway')
@@ -22,7 +23,8 @@ test('Bookamat is down and answers with a web page: its title, never its HTML', 
 test('an upload that got no answer is told as no connection, a refusal in the words of the storage', () => {
   const t = makeT('de')
   assert.equal(uploadErrorMessage(t, { name: 'StorageUnknownError', message: 'Failed to fetch' }), t('messages.network'))
-  assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'The object exceeded the maximum allowed size' }), 'The object exceeded the maximum allowed size')
+  assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'Bad Gateway', status: 502 }), t('messages.network'))
+  assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'The object exceeded the maximum allowed size', status: 413 }), 'The object exceeded the maximum allowed size')
   for (const file of ['ExpenseLines', 'ReceiptDrop']) {
     const source = readFileSync(join(src, 'components/bank', `${file}.tsx`), 'utf8')
     assert.match(source, /expenses\.receiptFailed', \{ error: uploadErrorMessage\(t, error\) \}/, file)
@@ -31,16 +33,15 @@ test('an upload that got no answer is told as no connection, a refusal in the wo
 })
 
 test('no page shows the database’s own text', () => {
-  const pages = readdirSync(join(src, 'components'), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.tsx'))
-  assert.ok(pages.length > 100)
-  for (const file of pages) assert.doesNotMatch(readFileSync(join(src, 'components', file), 'utf8'), /toast\.error\((error|\w+Error)\.message\)/, file)
+  assert.ok(pages.length > 150)
+  for (const file of pages) assert.doesNotMatch(readFileSync(join(src, file), 'utf8'), /toast\.error\((error|\w+Error)\.message\)/, file)
 })
 
 test('without a connection every button that sends something becomes usable again', () => {
   // A request that is neither caught on the spot nor sent from within a try leaves its button „Wird erstellt …“ for good
   const open: string[] = []
-  for (const file of readdirSync(join(src, 'components'), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.tsx'))) {
-    const source = ts.createSourceFile(file, readFileSync(join(src, 'components', file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  for (const file of pages) {
+    const source = ts.createSourceFile(file, readFileSync(join(src, file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && node.expression.getText() === 'fetch' && !answered(node)) open.push(file)
       ts.forEachChild(node, visit)
@@ -48,7 +49,7 @@ test('without a connection every button that sends something becomes usable agai
     visit(source)
   }
   // postJson: its callers catch
-  assert.deepEqual(open, ['forms/DocumentBuilder.tsx'])
+  assert.deepEqual(open, ['components/forms/DocumentBuilder.tsx'])
 })
 
 function answered(request: ts.Node): boolean {

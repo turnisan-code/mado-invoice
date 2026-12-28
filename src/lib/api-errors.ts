@@ -62,9 +62,9 @@ export function requestErrorMessage(t: TFn, err: unknown): string {
   return err instanceof TypeError ? t('messages.network') : t('messages.generic')
 }
 
-// A failed upload: no answer at all is no connection, a refusal is the storage's own text
-export function uploadErrorMessage(t: TFn, error: { name?: string; message: string }): string {
-  return error.name === 'StorageUnknownError' ? t('messages.network') : error.message
+// A failed upload: no answer at all, or a storage that is down (5xx), is no connection; a refusal is its own text
+export function uploadErrorMessage(t: TFn, error: { name?: string; message: string; status?: number }): string {
+  return error.name === 'StorageUnknownError' || (error.status ?? 0) >= 500 ? t('messages.network') : error.message
 }
 
 // A Supabase call from the browser. Offline it does not throw: it answers with an error without a

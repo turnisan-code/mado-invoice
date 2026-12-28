@@ -155,6 +155,10 @@ test('what Claude prepared counts as changed only when the books say so, not whe
   const failed = [{ code: '57014', message: 'canceling statement' }, { code: '', message: 'fetch failed' }, new Error('Settings not found'), new BookamatError('database', 'down')]
   for (const err of failed) assert.equal(readFailed(err, t), true)
   for (const err of [new McpToolError('not_found'), new McpToolError('state_changed'), { code: 'MI031', message: 'nothing' }, new BookamatError('not_issued', '')]) assert.equal(readFailed(err, t), false)
+  // Both places that would say „geändert“ ask it first
+  for (const file of ['lib/mcp/confirm.ts', 'app/mcp/approve/[id]/page.tsx']) {
+    assert.match(readFileSync(join(import.meta.dirname, '../..', file), 'utf8'), /catch \(err\) \{\s*if \(readFailed\(err, ctx\.t\)\) throw err\n/, file)
+  }
 })
 
 test('an error of the database is worded for a list that could not be read as well as for a change that could not be saved', () => {
