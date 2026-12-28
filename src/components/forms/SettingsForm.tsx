@@ -1139,7 +1139,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmRemoveLogo(true)}
                     aria-label={t('settings.company.removeLogo')}
-                    className="absolute -top-2.5 -right-2.5 h-7 w-7 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900 transition-colors"
+                    className="absolute -top-2.5 -right-2.5 h-7 w-7 after:absolute after:-inset-2 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900 transition-colors"
                   >
                     <X size={12} className="text-neutral-600 dark:text-neutral-300" />
                   </button>

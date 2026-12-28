@@ -147,7 +147,7 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
       <span className="block font-medium">{t(FIELD_LABEL[name])}</span>
       <Input ref={opts.inputRef} value={value} disabled={frozen} onChange={e => onChange(e.target.value)}
         {...invalidProps(name, !!opts.hint && idOf(`hint-${name}`))} />
-      {opts.hint && <span id={idOf(`hint-${name}`)} className="block text-[11px] text-neutral-400">{opts.hint}</span>}
+      {opts.hint && <span id={idOf(`hint-${name}`)} className="block text-[11px] text-neutral-500 dark:text-neutral-400">{opts.hint}</span>}
     </label>
   )
 
@@ -181,7 +181,7 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
         <span className="block font-medium">{t('bookingRules.keywords')}</span>
         <Textarea rows={2} value={keywords} disabled={frozen} onChange={e => setKeywords(e.target.value)}
           {...invalidProps('match_strings', idOf('keywords-hint'), short.length > 0 && idOf('keywords-short'), fits > 0 && idOf('keywords-fits'))} />
-        <span id={idOf('keywords-hint')} className="block text-[11px] text-neutral-400">{t('bookingRules.keywordsHint')}</span>
+        <span id={idOf('keywords-hint')} className="block text-[11px] text-neutral-500 dark:text-neutral-400">{t('bookingRules.keywordsHint')}</span>
       </label>
       {(short.length > 0 || fits > 0) && (
         <div className="space-y-1">

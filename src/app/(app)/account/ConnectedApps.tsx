@@ -251,7 +251,7 @@ export default function ConnectedApps({ connectorUrl, grants, calls, pendingCoun
                   <span className="min-w-0 truncate font-mono">{call.tool}</span>
                   <span className={call.ok ? 'text-neutral-500 dark:text-neutral-400' : 'text-red-600 dark:text-red-400'}>
                     {call.ok ? t('mcp.connectedApps.callOk') : t('mcp.connectedApps.callFailed', { code: call.error_code ?? '?' })}
-                    {call.ms != null && <span className="text-neutral-400"> · {call.ms} ms</span>}
+                    {call.ms != null && <span className="text-neutral-500 dark:text-neutral-400"> · {call.ms} ms</span>}
                   </span>
                   <span className="col-start-2 col-span-2 min-w-0 truncate text-neutral-500 dark:text-neutral-400">{call.client}</span>
                 </li>

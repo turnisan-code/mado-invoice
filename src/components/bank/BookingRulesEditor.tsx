@@ -156,14 +156,14 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
       <span className="block font-medium">{label}</span>
       <Input value={value ?? ''} onChange={e => onChange(e.target.value)} />
-      {opts.hint && <span className="block text-[11px] text-neutral-400">{opts.hint}</span>}
+      {opts.hint && <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{opts.hint}</span>}
     </label>
   )
   const numberField = (label: string, value: number | null, onChange: (v: number | null) => void, hint?: string) => (
     <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
       <span className="block font-medium">{label}</span>
       <MoneyInput value={value} onValueChange={onChange} />
-      {hint && <span className="block text-[11px] text-neutral-400">{hint}</span>}
+      {hint && <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{hint}</span>}
     </label>
   )
 
@@ -184,7 +184,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
           <span className="block font-medium">{t('bookingRules.keywords')}</span>
           <Textarea rows={2} value={d.match_strings.join('\n')} onChange={e => set('match_strings', e.target.value.split(/\r?\n/))} />
-          <span className="block text-[11px] text-neutral-400">{t('bookingRules.keywordsHint')}</span>
+          <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{t('bookingRules.keywordsHint')}</span>
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {titleSelect(t('bookingRules.costAccount'), d.cost_account, lists?.cost_accounts ?? [], v => set('cost_account', v), t('expenses.choose'))}
@@ -257,7 +257,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
           return (
             <div key={r.id} className="px-4 sm:px-6 py-3 flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{r.name}{!r.active && <span className="ml-2 text-xs text-neutral-400">{t('bookingRules.inactive')}</span>}</p>
+                <p className="text-sm font-medium">{r.name}{!r.active && <span className="ml-2 text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.inactive')}</span>}</p>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('bookingRules.summary', { keywords: r.match_strings.join(', ') || '—', cost: r.cost_account || '—', tax: r.tax_account || '—', rate: r.tax_percent, ba: r.ba_amount, baTax: r.ba_tax })}
                   {r.amount_min !== null || r.amount_max !== null ? ` · ${t('bookingRules.range', { min: r.amount_min ?? '—', max: r.amount_max ?? '—' })}` : ''}
@@ -275,19 +275,19 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
       </section>
 
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 sm:p-6 space-y-3">
-        <h2 className="text-sm font-semibold">{t('bookingRules.switchTitle')}</h2>
+        <h2 id="rules-switch" className="text-sm font-semibold">{t('bookingRules.switchTitle')}</h2>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.switchHint')}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Input type="date" value={switchDate} onChange={e => setSwitchDate(e.target.value)} className="w-auto" />
+          <Input type="date" aria-labelledby="rules-switch" value={switchDate} onChange={e => setSwitchDate(e.target.value)} className="w-auto" />
           <Button type="button" variant="outline" disabled={busy || switchDate === (expensesFrom ?? '')} onClick={() => void saveSwitch()}>{t('common.save')}</Button>
           {!expensesFrom && <span className="text-xs text-neutral-500">{t('bookingRules.switchNone')}</span>}
         </div>
       </section>
 
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 sm:p-6 space-y-3">
-        <h2 className="text-sm font-semibold">{t('bookingRules.ibansTitle')}</h2>
+        <h2 id="rules-ibans" className="text-sm font-semibold">{t('bookingRules.ibansTitle')}</h2>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.ibansHint', { iban: invoiceIban || '—' })}</p>
-        <Textarea rows={3} value={ibans} onChange={e => setIbans(e.target.value)} placeholder="AT.. .... .... .... ...." />
+        <Textarea rows={3} aria-labelledby="rules-ibans" value={ibans} onChange={e => setIbans(e.target.value)} placeholder="AT.. .... .... .... ...." />
         <Button type="button" variant="outline" disabled={busy} onClick={() => void saveIbans()}>{t('common.save')}</Button>
       </section>
 

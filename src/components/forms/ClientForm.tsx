@@ -67,7 +67,7 @@ function TagInput({ value, onChange }: { value: string[]; onChange: (tags: strin
         {value.map(tag => (
           <span key={tag} className="flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
             {tag}
-            <button type="button" onClick={() => onChange(value.filter(x => x !== tag))} aria-label={t('clients.form.removeTag', { tag })} className="h-5 w-5 -mr-1 flex items-center justify-center rounded-full text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-100">
+            <button type="button" onClick={() => onChange(value.filter(x => x !== tag))} aria-label={t('clients.form.removeTag', { tag })} className="relative h-5 w-5 -mr-1 flex items-center justify-center rounded-full text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-100 after:absolute after:-inset-1.5">
               <X size={10} />
             </button>
           </span>
