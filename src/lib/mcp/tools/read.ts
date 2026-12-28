@@ -17,7 +17,7 @@ import { issueProblemMessage, issueProblems, type IssueCheckInput } from '@/lib/
 import { coveredPeriods, notBilled, planNextPeriod, scheduleState } from '@/lib/utils/recurring'
 import { makePeriod } from '@/app/(app)/reports/period'
 import {
-  filterDocuments, getClientDetail, getDocumentDetail, getProjectDetail, invoiceShownStatus, listClients, listDocuments, listProjectRows,
+  countedPage, filterDocuments, getClientDetail, getDocumentDetail, getProjectDetail, invoiceShownStatus, listClients, listDocuments, listProjectRows,
   listRecurringSchedules, summarizeDocument,
 } from '@/lib/services/queries'
 import { dashboardInvoiceTotals, loadClientStatement, loadDashboardFigures, loadIstReport } from '@/lib/services/reports'
@@ -378,12 +378,14 @@ const getClient = defineTool({
   async run({ id, documents_limit, documents_offset, projects_limit, projects_offset }, ctx) {
     const [detail, projects] = await Promise.all([
       getClientDetail(ctx.supabase, id, today(), 'id', { offset: documents_offset, limit: documents_limit }),
-      ctx.supabase.from('projects').select('id, name, status, hourly_rate', { count: 'exact' }).eq('client_id', id)
-        .order('created_at', { ascending: false }).order('id').range(projects_offset, projects_offset + projects_limit - 1),
+      countedPage<Pick<Project, 'id' | 'name' | 'status' | 'hourly_rate'>>(
+        ctx.supabase.from('projects').select('id, name, status, hourly_rate', { count: 'exact' }).eq('client_id', id)
+          .order('created_at', { ascending: false }).order('id').range(projects_offset, projects_offset + projects_limit - 1).throwOnError(),
+        () => ctx.supabase.from('projects').select('id', { count: 'exact', head: true }).eq('client_id', id).throwOnError(),
+      ),
     ])
     if (!detail) throw new McpToolError('not_found')
-    if (projects.error) throw projects.error
-    const projectRows = projects.data ?? []
+    const projectRows = projects.rows
     const documentsTotal = detail.documentCount
     const projectsTotal = projects.count ?? projects_offset + projectRows.length
     const next = (offset: number, count: number, total: number) => (offset + count < total ? offset + count : null)

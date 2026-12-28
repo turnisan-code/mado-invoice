@@ -400,6 +400,20 @@ export interface ClientDetail<S> {
   rates: { id: string; client_id: string; catalogue_item_id: string; price: number; note: string | null }[]
 }
 
+// One page of rows and how many there are in all. Asked for the count, PostgREST refuses an offset past the end
+// (PGRST103) instead of answering with no rows: then there are none, and the count is read on its own.
+export async function countedPage<T>(
+  page: PromiseLike<{ data: unknown; count: number | null }>, countOnly: () => PromiseLike<{ count: number | null }>,
+): Promise<{ rows: T[]; count: number | null }> {
+  try {
+    const { data, count } = await page
+    return { rows: data as T[], count }
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'PGRST103') throw err
+    return { rows: [], count: (await countOnly()).count }
+  }
+}
+
 const CLIENT_DOCUMENT_COLUMNS = 'id, type, number, date, due_date, status, currency, tax_treatment, discount_type, discount_value, document_items(*), payments(*)'
 
 // The client page: the 50 latest documents with the status the lists show, the money received
@@ -416,8 +430,8 @@ export async function getClientDetail<S = Record<string, unknown>>(
   const { offset, limit } = documentsPage ?? { offset: 0, limit: 50 }
   const documentQuery = newestFirst(supabase.from('documents').select(CLIENT_DOCUMENT_COLUMNS, { count: 'exact' }).eq('client_id', id))
     .range(offset, offset + limit - 1).throwOnError()
-  const [{ data: documents, count: documentCount }, { data: invoices }, { data: settings }, { data: refunds }, { data: catalogue }, { data: rates }] = await Promise.all([
-    documentQuery,
+  const [documents, { data: invoices }, { data: settings }, { data: refunds }, { data: catalogue }, { data: rates }] = await Promise.all([
+    countedPage<ClientDocRow>(documentQuery, () => supabase.from('documents').select('id', { count: 'exact', head: true }).eq('client_id', id).throwOnError()),
     supabase
       .from('documents')
       .select('status, tax_treatment, discount_type, discount_value, document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value), payments(amount, kind)')
@@ -431,7 +445,7 @@ export async function getClientDetail<S = Record<string, unknown>>(
     supabase.from('client_rates').select('id, client_id, catalogue_item_id, price, note').eq('client_id', id).throwOnError(),
   ])
 
-  const allDocs = inNumberOrder(documents as unknown as ClientDocRow[])
+  const allDocs = inNumberOrder(documents.rows)
   const allInvoices = invoices as unknown as (Totaled & { status: string; payments: { amount: number; kind?: string | null }[] | null })[]
   const docTotals = (d: { document_items: ListItem[] | null; payments: { amount: number; kind?: string | null }[] | null; discount_type?: string | null; discount_value?: number | null; tax_treatment?: string | null }) => calcTotals(
     d.document_items ?? [],
@@ -472,7 +486,7 @@ export async function getClientDetail<S = Record<string, unknown>>(
       }, todayStr)
       return { doc, total: totals.total, shown }
     }),
-    documentCount: documentCount ?? offset + allDocs.length,
+    documentCount: documents.count ?? offset + allDocs.length,
     totalRevenue,
     openBalance,
     invoiceCount,
