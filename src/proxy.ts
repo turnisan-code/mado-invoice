@@ -15,6 +15,10 @@ const PUBLIC_PREFIXES = ['/portal/', '/api/portal/', '/api/cron/', '/api/gmail/c
 // Exact paths only. The consent page stays behind sign-in and the second factor.
 const SELF_AUTHENTICATED = new Set(['/api/mcp', '/api/oauth/token', '/api/oauth/revoke', '/oauth/authorize'])
 
+// How long the Auth server has to say who is signed in. Without a limit one that never answers leaves the page
+// blank, and the library asks one that is down for 25 s before it gives up: as long as Vercel waits for the proxy
+const CHECK_MS = 6_000
+
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.includes(pathname) || PUBLIC_PREFIXES.some(prefix => pathname.startsWith(prefix))
 }
@@ -31,6 +35,7 @@ export async function proxy(request: NextRequest) {
 
   let response = NextResponse.next({ request })
 
+  const limit = AbortSignal.timeout(CHECK_MS)
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -45,6 +50,11 @@ export async function proxy(request: NextRequest) {
           cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
         },
       },
+      // Over the limit it counts as the server's own failure: after no answer at all the library would ask again
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: limit }).catch(err => {
+        if (limit.aborted) return new Response(null, { status: 500 })
+        throw err
+      }) },
     },
   )
 

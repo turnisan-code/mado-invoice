@@ -2,10 +2,11 @@
 // let in, but nobody is told to sign in again either: the session is most likely fine.
 import { makeT, type UiLang } from '@/lib/i18n'
 
-// Why getUser() names no user: true when the server gave no answer (no status), failed itself or was asked
-// too often. A session it refuses is a 4xx, one that isn't there a 400 of the library's own.
+// Why getUser() names no user: true when the server gave no answer (no status), failed itself, took too long
+// (408), was asked too often (429) or was renewing this very session for another request (409). A session it
+// refuses is another 4xx, one that isn't there a 400 of the library's own.
 export function signInUnchecked(error: { status?: number } | null | undefined): boolean {
-  return !!error && (!error.status || error.status >= 500 || error.status === 429)
+  return !!error && (!error.status || error.status >= 500 || [408, 409, 429].includes(error.status))
 }
 
 // The page shown then. The proxy answers with it itself, so it brings its own few styles. An empty href is the
