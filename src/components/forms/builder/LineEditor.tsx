@@ -59,7 +59,8 @@ export function LineEditor({ lines, setLines, updateLine, settings, currency, la
     const target = refocus.current
     if (!target) return
     refocus.current = null
-    const row = listRef.current?.querySelector(`[data-line="${target.id}"]`)
+    // By its place: a new document's first line has one id from the server and another here
+    const row = listRef.current?.children[lines.findIndex(l => l.id === target.id)]
     if (target.control === 'handle') {
       row?.querySelector<HTMLElement>('[draggable="true"]')?.focus()
       return
@@ -84,7 +85,7 @@ export function LineEditor({ lines, setLines, updateLine, settings, currency, la
           {/* aria-invalid is not defined for a group or a button, so the message is tied in by aria-describedby */}
           <div ref={listRef} role="group" aria-labelledby={`${uid}-caption`} aria-describedby={error ? `${uid}-error` : undefined} className="linerow:space-y-1">
             {lines.map((line, idx) => (
-              <div key={line.id} data-line={line.id}>
+              <div key={line.id}>
                 <LineRow
                   line={line}
                   index={idx}
