@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { AlertTriangle } from 'lucide-react'
+import { signInUnchecked } from '@/app/auth/unchecked'
 import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
 import { isGoogleExpired } from '@/lib/public-settings'
@@ -11,7 +12,8 @@ import PhotosWaiting from '@/components/receipts/PhotosWaiting'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (!user && signInUnchecked(error)) throw error
   if (!user) redirect('/login')
 
   // A revoked or expired Google grant (invalid_grant) stops Gmail sending, Drive archiving and

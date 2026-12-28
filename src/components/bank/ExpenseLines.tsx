@@ -261,7 +261,7 @@ const SAVE_DELAY_MS = 600
 // Lines per booking request: each request stays well inside the server's time
 const BOOK_CHUNK = 15
 // Codes the app words itself; the expense routes' own refusals come worded in `error`
-const GENERIC_CODES = new Set(['invalid_request', 'invalid_json', 'unauthorized', 'mfa_required', 'settings_missing', 'database', 'not_found', 'server_error', 'invalid_status'])
+const GENERIC_CODES = new Set(['invalid_request', 'invalid_json', 'unauthorized', 'mfa_required', 'sign_in_unchecked', 'settings_missing', 'database', 'not_found', 'server_error', 'invalid_status'])
 
 const lookup = (list?: BookamatAccount[] | null): AccountLookup => {
   const m = new Map((list ?? []).map(a => [a.id, a]))

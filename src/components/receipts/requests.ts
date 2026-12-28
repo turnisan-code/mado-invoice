@@ -46,8 +46,8 @@ async function call<T>(path: string, body?: unknown, keepalive = false): Promise
   const got = res?.ok ? await res.json().catch(() => null) as T | null : null
   if (got) return { ok: true, body: got }
   const code = typeof said?.code === 'string' ? said.code : ''
-  // An answer cut off is none
-  const failed: Failed = !res || res.ok ? 'offline' : res.status === 401 || code === 'mfa_required' ? 'auth' : { error: await failText(t, res) }
+  // An answer cut off is none, nor is one from a server that could not ask who is signed in
+  const failed: Failed = !res || res.ok || code === 'sign_in_unchecked' ? 'offline' : res.status === 401 || code === 'mfa_required' ? 'auth' : { error: await failText(t, res) }
   return { ok: false, code, current: said?.current, failed }
 }
 

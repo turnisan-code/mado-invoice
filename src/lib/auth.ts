@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { User } from '@supabase/supabase-js'
+import { signInUnchecked } from '@/app/auth/unchecked'
 import { createClient } from '@/lib/supabase/server'
 import { ServiceError } from '@/lib/services/errors'
 import { asDbError } from '@/lib/status'
@@ -49,7 +50,8 @@ export function settingsUnavailable(error: { message: string; code?: string | nu
 // from getUser() (the Auth server), so one added on another device counts at once.
 export async function requireUser(): Promise<AuthResult> {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (!user && signInUnchecked(error)) return { ok: false, response: apiError(503, 'sign_in_unchecked', 'The sign-in could not be checked') }
   if (!user) return { ok: false, response: apiError(401, 'unauthorized', 'Unauthorized') }
   const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
   const needsSecondFactor = aal?.nextLevel === 'aal2' || !!user.factors?.some(f => f.status === 'verified')

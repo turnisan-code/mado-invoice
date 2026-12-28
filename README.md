@@ -89,6 +89,11 @@ Authentication → URL Configuration:
 Turn off public sign-ups (Authentication → Providers → Email); only the owner is listed in
 `app_users` anyway. Two-factor sign-in (TOTP) is optional and set up under Account.
 
+Mado asks the Auth server on every request who is signed in. When it does not answer or fails, nobody is
+let in, but nobody is told to sign in again either: a page offers „Erneut versuchen“, a request of the
+app gets the code `sign_in_unchecked`, and a session that could not be renewed just then is kept
+(`src/app/auth/unchecked.ts`).
+
 ## Google
 
 Create an OAuth client (type “Web application”) in Google Cloud and register
