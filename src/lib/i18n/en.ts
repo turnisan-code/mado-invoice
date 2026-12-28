@@ -145,6 +145,7 @@ export const en = {
   errors: {
     somethingWrong: 'Something went wrong',
     pageNotLoaded: 'This page could not be loaded. Nothing was lost — try again, or go back to the dashboard.',
+    dashboardNotLoaded: 'The dashboard could not be loaded. Nothing was lost — please try again.',
     rootNotLoaded: 'The page could not be loaded. Nothing was lost — try again, or go back to the dashboard.',
     appNotLoaded: 'Mado Invoice could not be loaded. Nothing was lost — try again, or reload the page.',
     signInUnchecked: 'Mado Invoice could not check just now whether you are signed in. Nothing was lost — try again in a moment.',

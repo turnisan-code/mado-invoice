@@ -89,7 +89,8 @@ export async function loadDashboardFigures(supabase: SupabaseClient, now: string
   const invoiceCols = `id, number, status, due_date, currency, tax_treatment, discount_type, discount_value, clients(name, company), ${items}, payments(amount, kind)`
 
   const [{ data: activeInvoices }, { data: received }, { data: refundRows }, { data: paidPayments }, { data: quotes }, { data: responseEvents }, unapplied, { data: unarchived, count: unarchivedCount }] = await Promise.all([
-    supabase.from('documents').select(invoiceCols).eq('type', 'invoice').in('status', ['sent', 'overdue']).throwOnError(),
+    // The one due longest first: Claude lists the overdue ones
+    supabase.from('documents').select(invoiceCols).eq('type', 'invoice').in('status', ['sent', 'overdue']).order('due_date').order('id').throwOnError(),
     // Revenue is cash-based (Ist-Besteuerung): every money payment counts on the day it arrived,
     // whatever the invoice status; Skonto and write-offs close invoices without revenue.
     supabase.from('payments').select('amount, date, document_id, documents!inner(type)').eq('documents.type', 'invoice').eq('kind', 'payment').gte('date', since).throwOnError(),

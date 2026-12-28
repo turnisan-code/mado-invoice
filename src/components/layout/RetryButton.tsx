@@ -25,6 +25,22 @@ export default function RetryButton({ retry, className, children }: { retry: Err
     pressed = false
     button.current?.focus()
   }, [trying])
+  // Next takes an error page away only for another path. The menu's link to this very page, and Back to another period
+  // of it, loaded everything and left the error standing: they count as a try too
+  useEffect(() => {
+    const path = window.location.pathname
+    const again = () => { if (window.location.pathname === path) startTransition(retry) }
+    const tapped = (e: MouseEvent) => {
+      const link = e.defaultPrevented && e.target instanceof Element ? e.target.closest('a') : null
+      if (link?.origin === window.location.origin && link.pathname === path) again()
+    }
+    window.addEventListener('click', tapped)
+    window.addEventListener('popstate', again)
+    return () => {
+      window.removeEventListener('click', tapped)
+      window.removeEventListener('popstate', again)
+    }
+  }, [retry])
   return (
     <button ref={button} type="button" onClick={() => { pressed = true; startTransition(retry) }} disabled={trying} aria-busy={trying} className={className}>
       <RotateCw size={14} className={trying ? 'animate-spin' : ''} aria-hidden="true" /> {children}

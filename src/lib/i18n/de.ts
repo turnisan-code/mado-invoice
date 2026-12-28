@@ -147,6 +147,7 @@ export const de = {
   errors: {
     somethingWrong: 'Etwas ist schiefgelaufen',
     pageNotLoaded: 'Diese Seite konnte nicht geladen werden. Es ist nichts verloren gegangen — erneut versuchen oder zurück zum Dashboard.',
+    dashboardNotLoaded: 'Das Dashboard konnte nicht geladen werden. Es ist nichts verloren gegangen — bitte erneut versuchen.',
     rootNotLoaded: 'Die Seite konnte nicht geladen werden. Es ist nichts verloren gegangen — erneut versuchen oder zurück zum Dashboard.',
     appNotLoaded: 'Mado Invoice konnte nicht geladen werden. Es ist nichts verloren gegangen — erneut versuchen oder die Seite neu laden.',
     signInUnchecked: 'Mado Invoice konnte gerade nicht prüfen, ob du angemeldet bist. Es ist nichts verloren gegangen — in einem Moment erneut versuchen.',

@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { makePeriod } from '@/app/(app)/reports/period'
 import { BookamatError } from '@/lib/bookamat'
 import { loadCreditNoteSettlement } from '@/lib/credits'
+import { loadQuoteDeposits } from '@/lib/deposits'
 import { makeT } from '@/lib/i18n'
 import { McpToolError, readFailed } from '@/lib/mcp/errors'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
@@ -36,7 +37,7 @@ function books(op: Op) {
   const rows = (): object[] => {
     const kind = op.filters.find(f => f[0] === 'eq' && f[1] === 'kind')?.[2]
     switch (op.table) {
-      case 'documents': return hasFilter(op, 'eq', 'type', 'credit_note') ? [creditNote] : documents
+      case 'documents': return hasFilter(op, 'eq', 'type', 'credit_note') ? [creditNote] : hasFilter(op, 'eq', 'converted_from_id', 'q1') ? [{ ...invoice, final_invoice_id: 'i9' }] : documents
       case 'payments': return [{ id: 'z1', kind, amount: 10, date: '2026-12-05', method: 'bank', document_id: 'i1', credit_note_id: 'g1', documents: kind === 'refund' ? creditNote : invoice }]
       case 'clients': return [kundin]
       case 'projects': return [{ id: 'p1', client_id: 'k1', name: 'Projekt', clients: kundin, time_entries: [], project_expenses: [] }]
@@ -68,6 +69,7 @@ const LOADERS: [string, number, (s: SupabaseClient) => Promise<unknown>][] = [
   ['the invoice a credit note corrects', 1, s => fetchCreditReference(s, { ...creditNote, cancels_document_id: null })],
   ['the buyer reference of that invoice', 1, s => fetchBuyerReference(s, creditNote, null)],
   ['the Storno of an invoice', 1, s => fetchStorno(s, 'i2')],
+  ['the advance invoices of a quote', 3, s => loadQuoteDeposits(s, 'q1')],
 ]
 // Only these may fail without a word on the page: the hint that a credit note could still be applied. The ZM comes back
 // with its error, and the report says so in its place.
@@ -120,8 +122,8 @@ function queries(source: string): string[] {
 }
 
 // These do without what they read: „Konto“ from before the connector's tables were there, the consent page for what it
-// preselects, the frame of every page for its Google banner
-const OPTIONAL = ['app/(app)/account/page.tsx', 'app/oauth/consent/page.tsx', 'app/(app)/layout.tsx']
+// preselects, the frame of every page for its Google banner, and „Belege“ for the photo taken at the till
+const OPTIONAL = ['app/(app)/account/page.tsx', 'app/oauth/consent/page.tsx', 'app/(app)/layout.tsx', 'app/(app)/receipts/page.tsx']
 
 test('what a page reads for itself throws too, and an address without an id is not looked up', () => {
   const root = join(import.meta.dirname, '..', '..')
