@@ -315,7 +315,8 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
     const parts: string[] = []
     if (needsNumber(s)) parts.push(t('statusBar.confirmNumber', { number: t(`docTypeNumber.${type}` as DictKey), status: statusLabel(s) }))
     if (recordsPayment(s)) parts.push(t('statusBar.confirmPayment'))
-    if (DESTRUCTIVE.has(s)) parts.push(t('statusBar.confirmDestructive'))
+    // No step leads on from cancelled; a rejected quote can still be accepted.
+    if (DESTRUCTIVE.has(s)) parts.push(t(s === 'cancelled' ? 'documents.cannotUndo' : 'statusBar.confirmDestructive'))
     // An issued document's PDF carries the cancelled stamp from then on (src/lib/pdf/stamp.ts).
     if (s === 'cancelled' && doc.number) parts.push(t('statusBar.confirmCancelStamp'))
     return parts.join(' ')
