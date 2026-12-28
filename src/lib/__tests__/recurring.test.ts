@@ -11,6 +11,7 @@ import { buildEInvoice } from '@/lib/einvoice/common'
 import { toEbInterface } from '@/lib/einvoice/ebinterface'
 import { toUbl } from '@/lib/einvoice/ubl'
 import { makeT } from '@/lib/i18n'
+import { scheduleStopped } from '@/lib/mcp/recurring'
 import { DRAFT_TOOLS } from '@/lib/mcp/tools/drafts'
 import { READ_TOOLS } from '@/lib/mcp/tools/read'
 import type { ToolContext } from '@/lib/mcp/types'
@@ -20,8 +21,8 @@ import { listRecurringSchedules } from '@/lib/services/queries'
 import { today } from '@/lib/utils/document'
 import { issueProblems } from '@/lib/utils/issue-checks'
 import {
-  defaultNextDate, definitionStartingOn, dismissUnbilled, generateDueSchedules, isUpcomingPeriodDate, notBilled, ownPeriod, pastEnd, planNextPeriod, rangeText, saveScheduleEdit, scheduleState, shiftDays, todayIsPeriodDate,
-  type CoveredPeriod, type GenerateResult,
+  defaultNextDate, definitionStartingOn, dismissUnbilled, generateDueSchedules, isUpcomingPeriodDate, notBilled, ownPeriod, pastEnd, planNextPeriod, planOf, rangeText, saveScheduleEdit, scheduleState, shiftDays, todayIsPeriodDate,
+  type CoveredPeriod, type GenerateResult, type ScheduleState,
 } from '@/lib/utils/recurring'
 import { besideOthers, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, validateSchedule, type OtherSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { initialForm, type FormState } from '@/components/forms/builder/model'
@@ -34,8 +35,11 @@ const schedule = (over: Partial<RecurringSchedule>): RecurringSchedule => ({
   next_date: '2026-10-01', end_date: null, active: true, in_advance: false, mode: 'draft', last_generated_at: null, last_document_id: null, unbilled: [], ...over,
 })
 
+// The template of a schedule, unless it is cancelled
+const uncancelled = { status: 'sent' }
+
 // As the list, the invoice page and Claude name it
-const stateOf = (s: RecurringSchedule, covered: readonly CoveredPeriod[] = []) => scheduleState(s, planNextPeriod(s, covered))
+const stateOf = (s: RecurringSchedule, covered: readonly CoveredPeriod[] = [], source = uncancelled) => scheduleState(s, planOf(s, covered, source), source)
 
 // What becomes of a run's request number `n`: `land` carries it out and gives its answer
 type Hook = (n: number, land: () => Answer) => Answer | Promise<Answer>
@@ -154,8 +158,9 @@ function world(s: Partial<RecurringSchedule>, invoices: Row[] = [], lines: Row[]
   const covered = () => own().map(d => ({ start: d.service_date, end: d.service_date_end }) as CoveredPeriod)
   return {
     client, run, daily, issued, row, covered,
-    state: () => stateOf(row(), covered()),
+    state: () => stateOf(row(), covered(), tables.documents[0] as { status: string }),
     set: (over: Partial<RecurringSchedule>) => { Object.assign(tables.recurring_schedules[0], over) },
+    setTemplate: (over: Row) => { Object.assign(tables.documents[0], over) },
     // In the editor, once a run has read the schedule
     editDuringRuns: (over: Partial<RecurringSchedule>) => { meanwhile = () => { Object.assign(tables.recurring_schedules[0], over) } },
     billed: () => own().map(d => `${d.date}: ${d.service_date} – ${d.service_date_end}`),
@@ -299,13 +304,13 @@ test('the end date moved while a run is at its last invoice, or past it: the sch
 
 // Claude's tools, with one schedule, its template and the periods its invoices cover
 const template = '00000000-0000-4000-8000-000000000001'
-function claude(over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], number: string | null = 'R-1') {
+function claude(over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], number: string | null = 'R-1', status = number ? 'sent' : 'draft') {
   const row = schedule({ source_document_id: template, ...over })
-  const doc = { id: template, type: 'invoice', number, status: number ? 'sent' : 'draft', date: '2026-09-15', client_id: 'k1', currency: 'EUR', tax_treatment: 'at_vat', document_items: [], payments: [], clients: { id: 'k1', name: 'Anna Beispiel', company: null } }
+  const doc = { id: template, type: 'invoice', number, status, date: '2026-09-15', client_id: 'k1', currency: 'EUR', tax_treatment: 'at_vat', document_items: [], payments: [], clients: { id: 'k1', name: 'Anna Beispiel', company: null } }
   const invoices = covered.map((c, i) => ({ id: `d${i}`, recurring_schedule_id: 's1', service_date: c.start, service_date_end: c.end }))
   const { client } = fakeSupabase(op => {
     if (op.table === 'recurring_schedules') return { data: op.single ? selected(op, [row])[0] : [{ ...row, documents: [] }] }
-    if (op.table === 'documents') return { data: op.single ? doc : op.columns?.startsWith('recurring_schedule_id') ? invoices : [doc] }
+    if (op.table === 'documents') return { data: op.single ? doc : op.columns?.startsWith('recurring_schedule_id') ? invoices : selected(op, [doc]) }
     return { data: op.single ? null : [] }
   })
   return toolsOn(client)
@@ -340,6 +345,71 @@ test('active, paused or ended: the same in the schedule list, on the invoice pag
     const { recurring_template } = await run<{ recurring_template: { state: string; next_invoice: unknown } }>('get_document', { id: template })
     assert.deepEqual([recurring_template.state, recurring_template.next_invoice], [expected, listed.next_invoice], `${name}, get_document`)
   }
+})
+
+test('a cancelled template stops its schedule: said at once, still after the run that switches it off, and never „Pausiert“', async () => {
+  const cancelled = { status: 'cancelled' }
+  const [o, n] = [{ start: '2026-10-01', end: '2026-10-31' }, { start: '2026-11-01', end: '2026-11-30' }]
+  // The list as it reads its rows, with the word it shows
+  const listed = async (w: ReturnType<typeof world>) => {
+    const [s] = await listRecurringSchedules(w.client)
+    const plan = planOf(s, s.covered, s.source, '2027-03-05')
+    return [makeT('de')(`recurring.statuses.${scheduleState(s, plan, s.source)}`), plan.ended ? null : plan.date, plan.due]
+  }
+  const w = world({ next_date: '2026-12-01' })
+  await w.run('2026-12-01')
+  assert.deepEqual(await listed(w), ['Aktiv', '2027-01-01', 3])
+  w.setTemplate(cancelled)
+  assert.deepEqual(await listed(w), ['Gestoppt', null, 0])
+  const { errors } = await w.run('2027-01-01')
+  assert.deepEqual([errors.map(e => e.code), w.row().active, w.billed()], [['template_cancelled'], false, [nov]])
+  assert.deepEqual(await listed(w), ['Gestoppt', null, 0])
+  // Neither resuming nor an end date brings another invoice; dates and pauses of before change no word
+  for (const over of [{ active: true }, { end_date: '2027-12-31' }, { active: false }, { end_date: '2026-11-30' }]) {
+    w.set(over)
+    assert.deepEqual(await listed(w), ['Gestoppt', null, 0], JSON.stringify(over))
+  }
+  for (const lang of ['de', 'en'] as const) for (const state of ['active', 'paused', 'ended', 'template_cancelled'] as ScheduleState[]) {
+    assert.notEqual(makeT(lang)(`recurring.statuses.${state}`), `recurring.statuses.${state}`)
+  }
+  // Claude is told the same, and what can be done
+  for (const [number, over] of [['R-1', {}], ['R-1', { active: false }], [null, {}], ['R-1', { end_date: '2026-11-30' }]] as [string | null, Partial<RecurringSchedule>][]) {
+    const run = claude({ next_date: '2027-01-01', ...over }, [o, n], number, 'cancelled')
+    const { schedules: [told] } = await run<{ schedules: { state: string; next_invoice: unknown; template: { status: string } }[] }>('list_recurring')
+    assert.deepEqual([told.state, told.next_invoice, told.template.status], ['template_cancelled', null, 'cancelled'])
+    const { recurring_template } = await run<{ recurring_template: { state: string; next_invoice: unknown; note: string } }>('get_document', { id: template })
+    assert.deepEqual([recurring_template.state, recurring_template.next_invoice], ['template_cancelled', null])
+    assert.match(recurring_template.note, /is cancelled.*cannot be resumed.*duplicate_document it/)
+  }
+})
+
+test('before an invoice is cancelled, only the active schedule that copies it is named as stopping', async () => {
+  const stops = async (over: Partial<RecurringSchedule>, doc = { id: 'template', status: 'sent' }) => (await scheduleStopped(world({ next_date: '2027-01-01', ...over }).client, doc))?.name ?? null
+  assert.equal(await stops({}), 'Betreuung')
+  assert.equal(await stops({ end_date: '2026-12-31' }), 'Betreuung')
+  assert.equal(await stops({}, { id: 'template', status: 'draft' }), 'Betreuung')
+  assert.equal(await stops({ active: false }), null)
+  assert.equal(await stops({ end_date: '2026-11-30' }), null)
+  assert.equal(await stops({}, { id: 'another', status: 'sent' }), null)
+  await assert.rejects(scheduleStopped(fakeSupabase(() => ({ error: { message: 'down' } })).client, { id: 'template', status: 'sent' }), { message: 'down' })
+})
+
+test('a schedule whose template is cancelled bills nothing more a new one of the copy would bill twice', async () => {
+  const w = world({ next_date: '2026-12-01' })
+  // R-1 bills December itself; the schedule bills up to November
+  w.setTemplate({ number: 'R-1', service_date: '2026-12-01', service_date_end: '2026-12-31' })
+  await w.run('2026-12-01')
+  const said = async (values: Partial<ScheduleFormValues> = {}) =>
+    besideOthers(formDefinition(form(values), null), [], await listRecurringSchedules(w.client)).map(o => [o.until, o.short, o.paused])
+  assert.deepEqual(await said(), [[null, false, false]])
+  w.setTemplate({ status: 'cancelled' })
+  assert.deepEqual(await said(), [])
+  // A month later the days since its last invoice are open
+  assert.deepEqual(await said({ next_date: '2027-02-01' }), [['2026-11-30', true, false]])
+  await w.run('2027-01-01')
+  assert.deepEqual(await said({ next_date: '2027-02-01' }), [['2026-11-30', true, false]])
+  // What it has billed stays billed
+  assert.deepEqual(await said({ next_date: '2026-12-01' }), [['2026-11-30', false, false]])
 })
 
 test('Claude is told where a new price goes: into a template that is a draft, never into an issued one', async () => {
@@ -688,7 +758,7 @@ test('the editor: an end date ends the schedule, resumes it, or leaves it as it 
     const result = await saveScheduleEdit(w.client, s, { ...s, end_date }, w.covered())
     assert.ok(result.ok)
     // The list says so after the save
-    assert.equal(scheduleState(result, result.plan), w.state())
+    assert.equal(scheduleState(result, result.plan, uncancelled), w.state())
     assert.equal(w.row().active, w.state() === 'active')
     return `${w.state()}, next ${w.row().next_date}`
   }
@@ -897,7 +967,7 @@ test('a new price: the old schedule ends, a copy goes on, and every day is bille
     const old = world({ end_date: '2026-12-31', ...over })
     await old.daily('2026-10-01', day)
     const own = billedByTemplate ? [{ start: billedByTemplate, end: '2026-12-31' }] : []
-    const others: OtherSchedule[] = [{ ...old.row(), own, covered: old.covered() }]
+    const others: OtherSchedule[] = [{ ...old.row(), source: uncancelled, own, covered: old.covered() }]
     const def = formDefinition(form({ next_date: defaultNextDate(day), ...values }), null)
     const [note] = besideOthers(def, [], others)
     assert.equal(note ? (note.short ? 'short' : 'both') : null, says, name)
@@ -915,7 +985,7 @@ test('a new price: the old schedule ends, a copy goes on, and every day is bille
 
 test('the client’s other schedules are named when they bill days of the first period too, or stop shortly before it', () => {
   const december = formDefinition(form({}), null)
-  const other = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], own: CoveredPeriod[] = []): OtherSchedule => ({ ...schedule({ id: over.name ?? 's1', next_date: '2027-01-01', ...over }), own, covered })
+  const other = (over: Partial<RecurringSchedule>, covered: CoveredPeriod[] = [], own: CoveredPeriod[] = []): OtherSchedule => ({ ...schedule({ id: over.name ?? 's1', next_date: '2027-01-01', ...over }), source: uncancelled, own, covered })
   const said = (others: OtherSchedule[], own: CoveredPeriod[] = [], def = december) =>
     besideOthers(def, own, others).map(o => `${o.name}${o.paused ? ' (paused)' : ''} ${o.short ? 'only up to' : 'too, until'} ${o.until}`)
   const month = (m: string, last: number): CoveredPeriod => ({ start: `${m}-01`, end: `${m}-${last}` })

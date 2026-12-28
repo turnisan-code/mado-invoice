@@ -7,7 +7,7 @@ import { listRecurringSchedules } from '@/lib/services/queries'
 import type { RecurringInterval, RecurringMode, RecurringSchedule } from '@/types'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { orderItems, today } from '@/lib/utils/document'
-import { anchorDayFor, defaultNextDate, definitionStartingOn, overlapping, ownPeriod, periodOn, periodsBilled, planNextPeriod, scheduleState, shiftDays, type CoveredPeriod, type PeriodDefinition, type PeriodPlan } from '@/lib/utils/recurring'
+import { anchorDayFor, defaultNextDate, definitionStartingOn, overlapping, ownPeriod, periodOn, periodsBilled, planNextPeriod, planOf, scheduleState, shiftDays, type CoveredPeriod, type PeriodDefinition, type PeriodPlan, type ScheduleTemplate } from '@/lib/utils/recurring'
 
 export interface ScheduleFormValues {
   name: string
@@ -65,8 +65,9 @@ export function newSchedule(values: ScheduleFormValues, own: readonly CoveredPer
   return { ...def, name: values.name.trim(), mode: values.mode, next_date: planNextPeriod(def, billedUpTo(own, def)).date }
 }
 
-// Another schedule of the same client, with the period its template bills itself and those its invoices cover
-export type OtherSchedule = PeriodDefinition & Pick<RecurringSchedule, 'id' | 'name' | 'active'> & { own: CoveredPeriod[]; covered: CoveredPeriod[] }
+// Another schedule of the same client, with its template, the period that one bills itself and those its
+// invoices cover
+export type OtherSchedule = PeriodDefinition & Pick<RecurringSchedule, 'id' | 'name' | 'active'> & { source: ScheduleTemplate; own: CoveredPeriod[]; covered: CoveredPeriod[] }
 
 // What "Make recurring" opens with: the form's proposal, the period the invoice bills itself and the
 // client's other schedules. Read as the dialog opens: the editor on the same page may have changed the
@@ -120,11 +121,12 @@ export function gapToSay(plan: Pick<PeriodPlan, 'gap' | 'period' | 'skipped'>, s
 // bill something else.
 export function besideOthers(def: PeriodDefinition, own: readonly CoveredPeriod[], others: readonly OtherSchedule[]): OtherNote[] {
   const { period } = planNextPeriod(def, billedUpTo(own, def))
-  const billed = (o: OtherSchedule, until: string) => [...o.own, ...periodsBilled(o, o.covered, until)]
+  const billed = (o: OtherSchedule, until: string) => [...o.own, ...periodsBilled(o, o.covered, o.source, until)]
   return others.flatMap((o): OtherNote[] => {
-    const ends = o.active && !o.end_date ? [] : billed(o, o.end_date ?? period.end).map(p => p.end)
+    const state = scheduleState(o, planOf(o, o.covered, o.source), o.source)
+    const ends = state === 'active' && !o.end_date ? [] : billed(o, o.end_date ?? period.end).map(p => p.end)
     const until = ends.length ? ends.reduce((a, b) => (a > b ? a : b)) : null
-    const note = { id: o.id, name: o.name, until, paused: scheduleState(o, planNextPeriod(o, o.covered)) === 'paused' }
+    const note = { id: o.id, name: o.name, until, paused: state === 'paused' }
     if (overlapping(billed(o, period.end), period).length) return [{ ...note, short: false }]
     const from = until && shiftDays(until, 1)
     if (!from || from >= period.start || from < shiftDays(period.start, -SHORT_BY_DAYS)) return []

@@ -6,6 +6,7 @@
 // with the schedule named.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecurringSchedule } from '@/types'
+import { coveredPeriods, planOf, scheduleState } from '@/lib/utils/recurring'
 
 export type TemplateSchedule = Pick<RecurringSchedule, 'id' | 'name' | 'active' | 'source_document_id'>
 
@@ -37,6 +38,22 @@ export async function issueSchedulesOfClient(supabase: SupabaseClient, clientId:
   if (templatesErr) throw templatesErr
   const ids = new Set(((templates ?? []) as { id: string }[]).map(d => d.id))
   return schedules.filter(s => ids.has(s.source_document_id)).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+// The schedule that copies this document (one at most), with what it creates next.
+export async function scheduleOf(supabase: SupabaseClient, document: { id: string; status: string }) {
+  const { data: schedule, error } = await supabase.from('recurring_schedules')
+    .select('id, name, mode, active, next_date, interval, anchor_day, in_advance, end_date').eq('source_document_id', document.id).maybeSingle()
+  if (error) throw error
+  if (!schedule) return null
+  const plan = planOf(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [], document)
+  return { id: schedule.id as string, name: schedule.name as string, mode: schedule.mode as string, plan, state: scheduleState(schedule, plan, document) }
+}
+
+// What cancelling this document stops: the active schedule that copies it.
+export async function scheduleStopped(supabase: SupabaseClient, document: { id: string; status: string }): Promise<{ id: string; name: string } | null> {
+  const schedule = await scheduleOf(supabase, document)
+  return schedule?.state === 'active' ? { id: schedule.id, name: schedule.name } : null
 }
 
 // The refusal as the database words it (errors.ts maps MI045), naming the schedule.

@@ -969,6 +969,11 @@ dismissed. Past its last invoice a schedule is ended; an existing one can also b
 billed so far, by an end date before its next period is over (in advance: before it starts). Whether an
 invoice still comes is decided in one place, `pastEnd` in `src/lib/utils/recurring.ts`.
 
+Cancelling its template (with a Storno, or as a draft) stops a schedule for good. The dialog says so
+before, and from then on the schedule list, the invoice page and `list_recurring` say that it stopped and
+why, instead of naming a next invoice. It can't be resumed or get another template: another invoice, e.g.
+a copy, is made recurring.
+
 A new price: a template that is still a draft is edited, and the next invoice has the new price. An
 issued template stays as it is, because editing it changes that invoice's own amount in Mado: end its
 schedule with the last day at the old price, duplicate it, change the price in the copy and make the

@@ -19,6 +19,7 @@ export const STATUS_BADGE: Record<string, string> = {
   // Recurring schedules.
   paused: 'text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300',
   ended: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
+  template_cancelled: 'text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300',
 }
 
 // The same colours as plain text, where a status is a word rather than a badge (the status menu).

@@ -21,7 +21,7 @@ import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import type { RecurringSchedule } from '@/types'
-import { coveredPeriods, planNextPeriod, scheduleState } from '@/lib/utils/recurring'
+import { coveredPeriods, planOf, scheduleState } from '@/lib/utils/recurring'
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -53,8 +53,8 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const schedule = (scheduleRow ?? null) as RecurringSchedule | null
   // The invoice the schedule really creates next (past periods its invoices already cover) and its
   // state, as the schedule list, its editor and list_recurring say.
-  const schedulePlan = schedule && planNextPeriod(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [])
-  const scheduleStatus = schedule && schedulePlan && scheduleState(schedule, schedulePlan)
+  const schedulePlan = schedule && planOf(schedule, (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? [], doc)
+  const scheduleStatus = schedule && schedulePlan && scheduleState(schedule, schedulePlan, doc)
   const publicSettings = toPublicSettings(settings)
   const payments = doc.payments ?? []
   const docWithItems = { ...doc, items: doc.document_items ?? [], payments }
@@ -85,14 +85,14 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                       {/* A price changed in this draft applies to that whole period */}
                       {!doc.number && `, ${t('recurring.nextFor', { start: formatDate(schedulePlan.period.start, lang), end: formatDate(schedulePlan.period.end, lang) })}`}
                     </>
-                  : t('recurring.templateBannerInactive', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), status: t(`recurring.statuses.${scheduleStatus}` as DictKey) })}
+                  : t(scheduleStatus === 'template_cancelled' ? 'recurring.templateBannerCancelled' : 'recurring.templateBannerInactive', { interval: t(`recurring.intervals.${schedule.interval}` as DictKey), status: t(`recurring.statuses.${scheduleStatus}` as DictKey) })}
               </Link>
             )}
           </>
         }
         info={
           <>
-            <DocumentStatusBar document={doc} />
+            <DocumentStatusBar document={doc} stopsSchedule={scheduleStatus === 'active' ? schedule?.name : undefined} />
             {doc.pdf_path && <IssuedPdfLink documentId={doc.id} driveFileId={doc.drive_file_id} cancelled={!!doc.number && doc.status === 'cancelled'} />}
             {doc.number && <ShareLinkButton documentId={doc.id} number={doc.number} kind="invoice" invoiceKind={doc.invoice_kind} language={doc.language} initialToken={doc.share_token ?? null} driveReady={publicSettings.drive_configured} />}
           </>

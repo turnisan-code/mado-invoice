@@ -58,9 +58,11 @@ interface Props {
   }
   /** A state the page derived itself (a settled credit note); otherwise derived here. */
   display?: DisplayStatus
+  /** The active schedule that copies this invoice, by name: it stops when the invoice is cancelled. */
+  stopsSchedule?: string
 }
 
-export default function DocumentStatusBar({ document: doc, display }: Props) {
+export default function DocumentStatusBar({ document: doc, display, stopsSchedule }: Props) {
   const [status, setStatus] = useState(doc.status)
   const [seenStatus, setSeenStatus] = useState(doc.status)
   const [open, setOpen] = useState(false)
@@ -383,7 +385,14 @@ export default function DocumentStatusBar({ document: doc, display }: Props) {
       <ConfirmDialog
         open={!!confirm}
         title={confirm ? (createsStorno(confirm) ? t('lifecycle.stornoTitle', { number: doc.number ?? '' }) : t('statusBar.markAsTitle', { status: statusLabel(confirm) })) : ''}
-        description={confirm ? confirmText(confirm) : undefined}
+        description={confirm ? (
+          <>
+            {confirmText(confirm)}
+            {confirm === 'cancelled' && stopsSchedule && (
+              <span className="block mt-2 text-foreground break-words">{t('statusBar.confirmStopsSchedule', { name: stopsSchedule })}</span>
+            )}
+          </>
+        ) : undefined}
         confirmLabel={busy ? t('common.working') : t('common.confirm')}
         destructive={!!confirm && DESTRUCTIVE.has(confirm)}
         busy={busy}

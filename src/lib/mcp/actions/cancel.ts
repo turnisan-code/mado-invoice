@@ -9,6 +9,7 @@ import type { DocumentStatus, DocumentType } from '@/types'
 import { documentUrl } from '../config'
 import { McpToolError } from '../errors'
 import { cents, exact, fingerprintOf } from '../fingerprint'
+import { scheduleStopped } from '../recurring'
 import { defineAction, type ServiceContext } from '../types'
 import { codedError, ITEMS_STATE_EMBED, itemsState, notice, refuse } from './common'
 import { clip, entries, money, word, type Worded } from './words'
@@ -49,6 +50,7 @@ async function loadCancel(ctx: ServiceContext, id: string) {
   const released = doc.type === 'invoice'
     ? { time: await ids(ctx, 'time_entries', 'invoiced_document_id', id), expenses: await ids(ctx, 'project_expenses', 'invoiced_document_id', id), deposits: await ids(ctx, 'documents', 'final_invoice_id', id) }
     : { time: [], expenses: [], deposits: [] }
+  const stops = doc.type === 'invoice' ? await scheduleStopped(ctx.supabase, doc) : null
   const discount = doc.discount_type && doc.discount_value ? { type: doc.discount_type, value: doc.discount_value } : null
   const gross = calcTotals(doc.document_items ?? [], [], discount, doc.tax_treatment).total
   const client = clip(clientDisplayName(doc.clients))
@@ -57,8 +59,9 @@ async function loadCancel(ctx: ServiceContext, id: string) {
     id: doc.id, type: doc.type, number: doc.number, status: doc.status, released,
     client_id: doc.client_id, client, currency: doc.currency ?? 'EUR', tax_treatment: doc.tax_treatment,
     discount: { type: doc.discount_type, value: exact(doc.discount_value) }, items: itemsState(doc.document_items), gross: cents(gross),
+    ...(stops ? { schedule: stops.id } : {}),
   })
-  return { doc, released, gross, client, fingerprint }
+  return { doc, released, stops, gross, client, fingerprint }
 }
 
 const argsSchema = z.object({ document_id: z.uuid() })
@@ -68,12 +71,13 @@ export const cancelAction = defineAction<Args>({
   kind: 'cancel',
   argsSchema,
   async prepare(ctx, args) {
-    const { doc, released, gross, client, fingerprint } = await loadCancel(ctx, args.document_id)
+    const { doc, released, stops, gross, client, fingerprint } = await loadCancel(ctx, args.document_id)
     const notices: Worded[] = [notice('mcp.approve.notices.cancelFinal')]
     // An issued quote: its PDF carries the cancelled stamp from then on (src/lib/pdf/stamp.ts).
     if (doc.number) notices.push(notice('mcp.approve.notices.cancelStamped', { number: doc.number }))
     if (released.time.length || released.expenses.length) notices.push(notice('mcp.approve.notices.releasesEntries', { entries: entries(released.time.length, released.expenses.length) }))
     if (released.deposits.length) notices.push(notice(released.deposits.length === 1 ? 'mcp.approve.notices.releasesDepositsOne' : 'mcp.approve.notices.releasesDeposits', { count: released.deposits.length }))
+    if (stops) notices.push(notice('mcp.approve.notices.stopsSchedule', { name: clip(stops.name) }))
     const summary = doc.number
       ? notice('mcp.approve.labels.cancelIssued', { type: { docType: doc.type }, number: doc.number, client })
       : notice('mcp.approve.labels.cancelDraft', { type: { docType: doc.type }, client, gross: money(gross, doc.currency) })

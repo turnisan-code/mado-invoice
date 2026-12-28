@@ -9,7 +9,7 @@ import { createClient } from '@/lib/supabase/client'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { formatDate, today } from '@/lib/utils/document'
-import { dismissUnbilled, notBilled, planNextPeriod, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
+import { dismissUnbilled, notBilled, planOf, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
 import { ScheduleFormFields } from '@/components/recurring/MakeRecurringDialog'
 import { formDefinition, validateSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { StatusBadge } from '@/components/lists/StatusBadge'
@@ -20,7 +20,7 @@ import { apiErrorMessage } from '@/lib/api-errors'
 import type { RecurringSchedule } from '@/types'
 
 export interface ScheduleRow extends RecurringSchedule {
-  source: { id: string; number: string | null; client: string } | null
+  source: { id: string; number: string | null; status: string; client: string } | null
   last: { id: string; number: string | null } | null
   // The service periods its invoices already cover (listRecurringSchedules).
   covered: CoveredPeriod[]
@@ -54,7 +54,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     if (!res) { toast.error(`${t('recurring.generateFailed')} ${t('messages.network')}`); return }
     if (!res.ok) {
       if (data.code === 'template_cancelled') {
-        // The generator paused the schedule; refresh so the row shows it.
+        // Cancelled since the list was loaded; refresh so the row says so.
         toast.error(t('recurring.templateCancelled'))
         router.refresh()
         return
@@ -109,7 +109,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       if (result.changed) { setEditing(null); router.refresh() }
       return
     }
-    const after = scheduleState(result, result.plan)
+    const after = scheduleState(result, result.plan, editing.source)
     toast.success(t(after === before ? 'recurring.saved' : after === 'ended' ? 'recurring.savedEnded' : 'recurring.savedActive'))
     setEditing(null)
     router.refresh()
@@ -130,11 +130,11 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   // days no invoice of the schedule covers: just before it, and those a run skipped that neither an
   // invoice of the schedule nor one it still creates covers (notBilled).
   const asOf = today()
-  const plans = new Map(schedules.map(s => [s.id, planNextPeriod(s, s.covered, asOf)]))
+  const plans = new Map(schedules.map(s => [s.id, planOf(s, s.covered, s.source, asOf)]))
   // From the row itself: the one in the editor may be gone from the list
-  const stateOf = (s: ScheduleRow) => scheduleState(s, planNextPeriod(s, s.covered))
-  // null: the schedule creates no further invoice (ended), as its editor and list_recurring
-  // (next_invoice: null) say.
+  const stateOf = (s: ScheduleRow) => scheduleState(s, planOf(s, s.covered, s.source), s.source)
+  // null: the schedule creates no further invoice (ended, or its template is cancelled), as its editor
+  // and list_recurring (next_invoice: null) say.
   const nextDate = (s: ScheduleRow) => {
     const plan = plans.get(s.id)!
     return plan.ended ? null : plan.date
@@ -142,10 +142,12 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   function planNote(s: ScheduleRow) {
     const plan = plans.get(s.id)!
     const open = !plan.ended
+    const stopped = stateOf(s) === 'template_cancelled'
     const unbilled = notBilled(s.unbilled, s.covered, s, plan)
-    if (!open && !unbilled.ranges.length) return null
+    if (!open && !stopped && !unbilled.ranges.length) return null
     return (
       <>
+        {stopped && <span className="block">{t('recurring.templateCancelledHint')}</span>}
         {open && <span className="block">{t('recurring.nextFor', { start: formatDate(plan.period.start, lang), end: formatDate(plan.period.end, lang) })}</span>}
         {unbilled.ranges.length > 0 && (
           <span className="block text-amber-700 dark:text-amber-400">
@@ -183,14 +185,17 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
         <button type="button" onClick={() => generate(s)} disabled={busy || status !== 'active'} title={t('recurring.generateNow')} aria-label={t('recurring.generateNow')} className={actionClass}>
           <Zap size={15} />
         </button>
-        {status !== 'ended' && (
+        {(status === 'active' || status === 'paused') && (
           s.active
             ? <button type="button" onClick={() => setActive(s, false)} disabled={busy} title={t('recurring.pause')} aria-label={t('recurring.pause')} className={actionClass}><Pause size={15} /></button>
             : <button type="button" onClick={() => setActive(s, true)} disabled={busy} title={t('recurring.resume')} aria-label={t('recurring.resume')} className={actionClass}><Play size={15} /></button>
         )}
-        <button type="button" onClick={() => openEdit(s)} disabled={busy} title={t('common.edit')} aria-label={t('common.edit')} className={actionClass}>
-          <Pencil size={15} />
-        </button>
+        {/* With its template cancelled, no date in the editor brings another invoice */}
+        {status !== 'template_cancelled' && (
+          <button type="button" onClick={() => openEdit(s)} disabled={busy} title={t('common.edit')} aria-label={t('common.edit')} className={actionClass}>
+            <Pencil size={15} />
+          </button>
+        )}
         <button type="button" onClick={() => setDeleting(s)} disabled={busy} title={t('common.delete')} aria-label={t('common.delete')} className={`${actionClass} hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30`}>
           <Trash2 size={15} />
         </button>
@@ -323,7 +328,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       <ConfirmDialog
         open={!!deleting}
         title={t('recurring.deleteTitle')}
-        description={<>{t('recurring.deleteDesc')}{deleting && stateOf(deleting) !== 'ended' && ` ${t('recurring.deleteReplace')}`}</>}
+        description={<>{t('recurring.deleteDesc')}{deleting && stateOf(deleting) !== 'ended' && ` ${t(stateOf(deleting) === 'template_cancelled' ? 'recurring.deleteReplaceFirst' : 'recurring.deleteReplace')}`}</>}
         confirmLabel={saving ? t('common.deleting') : t('common.delete')}
         destructive
         busy={saving}

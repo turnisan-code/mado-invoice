@@ -59,13 +59,18 @@ export function pastEnd(schedule: Pick<RecurringSchedule, 'end_date' | 'in_advan
   return !!schedule.end_date && (schedule.in_advance ? date : shiftDays(date, -1)) > schedule.end_date
 }
 
-export type ScheduleState = 'active' | 'paused' | 'ended'
+export type ScheduleState = 'active' | 'paused' | 'ended' | 'template_cancelled'
 
-// As the schedule list, the invoice page and Claude's tools name it. Ended: its plan (planNextPeriod)
-// names no further invoice, whether or not a run has switched it off yet; e.g. also when an invoice's
-// service period was extended over the last period. Any other inactive one is paused: by hand, or by
-// a run because its template was cancelled.
-export function scheduleState(schedule: Pick<RecurringSchedule, 'active'>, plan: Pick<PeriodPlan, 'ended'>): ScheduleState {
+// The status of the invoice a schedule copies
+export type ScheduleTemplate = { status: string } | null
+
+// As the schedule list, the invoice page and Claude's tools name it. Template cancelled: nothing is copied
+// from it any more, and cancelled is final, so neither resuming nor a later end date brings another
+// invoice. Ended: its plan (planOf) names no further invoice; e.g. also when an invoice's service period
+// was extended over the last period. Both whether or not a run has switched it off yet. Any other
+// inactive one is paused.
+export function scheduleState(schedule: Pick<RecurringSchedule, 'active'>, plan: Pick<PeriodPlan, 'ended'>, template: ScheduleTemplate): ScheduleState {
+  if (template?.status === 'cancelled') return 'template_cancelled'
   return plan.ended ? 'ended' : schedule.active ? 'active' : 'paused'
 }
 
@@ -194,7 +199,8 @@ export interface PeriodPlan {
   // The days between the last covered period before `period` and `period` that no invoice of the
   // schedule covers; null when `period` follows on directly or nothing came before it.
   gap: CoveredPeriod | null
-  // `date` is past the end date (pastEnd): the schedule creates no further invoice.
+  // `date` is past the end date (pastEnd), or the template is cancelled (planOf): the schedule creates
+  // no further invoice.
   ended: boolean
   // With an end date: the last invoice the schedule creates; null once it is ended (and when the end
   // date is further off than the walk goes).
@@ -263,6 +269,12 @@ export function planNextPeriod(def: PeriodDefinition, covered: readonly CoveredP
     ? { start: partly[0].start, end: partly[partly.length - 1].end, uncovered: joinRanges(partly.flatMap(p => uncoveredIn(p, covered))) }
     : null
   return { date, period, skipped, gap, ended, last, rest, beyond, due, later }
+}
+
+// The plan of a stored schedule: with its template cancelled it creates no further invoice either.
+export function planOf(schedule: PeriodDefinition, covered: readonly CoveredPeriod[], template: ScheduleTemplate, asOf?: string): PeriodPlan {
+  const plan = planNextPeriod(schedule, covered, asOf)
+  return template?.status === 'cancelled' ? { ...plan, ended: true, last: null, due: 0 } : plan
 }
 
 // The next date and anchor day that make the schedule's next period start on `start` (the editor's
@@ -337,17 +349,18 @@ function periodsAhead(def: PeriodDefinition, covered: readonly CoveredPeriod[], 
 }
 
 // The service period an issued invoice bills itself, made the template of a schedule: the schedule
-// starts after it. A draft bills nothing, and a single service day says nothing about its month.
-export function ownPeriod(doc: { number: string | null; service_date: string | null; service_date_end: string | null }): CoveredPeriod[] {
-  const { number, service_date: start, service_date_end: end } = doc
-  return number && start && end && end > start ? [{ start, end }] : []
+// starts after it. A draft bills nothing, nor does a cancelled one, and a single service day says
+// nothing about its month.
+export function ownPeriod(doc: { number: string | null; status?: string; service_date: string | null; service_date_end: string | null }): CoveredPeriod[] {
+  const { number, status, service_date: start, service_date_end: end } = doc
+  return number && status !== 'cancelled' && start && end && end > start ? [{ start, end }] : []
 }
 
 // The periods a schedule has billed and, while it is active, those it still bills, as far as `until`:
 // what a new schedule of the same client would bill a second time (besideOthers in schedule-form.ts).
-export function periodsBilled(schedule: PeriodDefinition & Pick<RecurringSchedule, 'active'>, covered: readonly CoveredPeriod[], until: string): CoveredPeriod[] {
+export function periodsBilled(schedule: PeriodDefinition & Pick<RecurringSchedule, 'active'>, covered: readonly CoveredPeriod[], template: ScheduleTemplate, until: string): CoveredPeriod[] {
   if (!schedule.active) return [...covered]
-  return [...covered, ...periodsAhead(schedule, covered, planNextPeriod(schedule, covered), until)]
+  return [...covered, ...periodsAhead(schedule, covered, planOf(schedule, covered, template), until)]
 }
 
 // The list's "Dismiss": forgets the recorded days. Only while the next date is still the one the list

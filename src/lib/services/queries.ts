@@ -576,7 +576,7 @@ export async function listProjectRows(supabase: SupabaseClient): Promise<Project
 export interface RecurringRow extends RecurringSchedule {
   // Whom its template bills
   client_id: string | null
-  source: { id: string; number: string | null; client: string } | null
+  source: { id: string; number: string | null; status: string; client: string } | null
   last: { id: string; number: string | null } | null
   // The service period its template bills itself (ownPeriod), and those its invoices already cover
   // (planNextPeriod), both in src/lib/utils/recurring.ts.
@@ -584,7 +584,7 @@ export interface RecurringRow extends RecurringSchedule {
   covered: CoveredPeriod[]
 }
 
-type DocRef = { id: string; number: string | null; client_id: string; service_date: string | null; service_date_end: string | null; clients: { name: string; company: string | null } | null }
+type DocRef = { id: string; number: string | null; status: string; client_id: string; service_date: string | null; service_date_end: string | null; clients: { name: string; company: string | null } | null }
 
 // The recurring page, "Make recurring" and Claude's list_recurring: every schedule by next date, with
 // its template, last generated document and the periods its invoices cover (what the generator skips,
@@ -608,7 +608,7 @@ export async function listRecurringSchedules(supabase: SupabaseClient): Promise<
   // Without generated DB types supabase-js types the to-one `clients` embed as an array.
   const [docs, covered] = await Promise.all([
     ids.length
-      ? supabase.from('documents').select('id, number, client_id, service_date, service_date_end, clients(name, company)').in('id', ids).then(r => {
+      ? supabase.from('documents').select('id, number, status, client_id, service_date, service_date_end, clients(name, company)').in('id', ids).then(r => {
           if (r.error) throw r.error
           return (r.data ?? []) as unknown as DocRef[]
         })
@@ -623,7 +623,7 @@ export async function listRecurringSchedules(supabase: SupabaseClient): Promise<
       ...s,
       last_generated_at: last?.created_at ?? null,
       client_id: source?.client_id ?? null,
-      source: source ? { id: source.id, number: source.number, client: clientDisplayName(source.clients) || '—' } : null,
+      source: source ? { id: source.id, number: source.number, status: source.status, client: clientDisplayName(source.clients) || '—' } : null,
       last: last ? { id: last.id, number: last.number } : null,
       own: source ? ownPeriod(source) : [],
       covered: covered.get(s.id) ?? [],
