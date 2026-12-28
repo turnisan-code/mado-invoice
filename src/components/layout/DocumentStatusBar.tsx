@@ -10,6 +10,7 @@ import { StatusBadge, STATUS_TEXT } from '@/components/lists/StatusBadge'
 import { Select } from '@/components/ui/select'
 import { fieldClass } from '@/components/ui/control'
 import { toastApiError } from '@/lib/google/toast'
+import { ANSWER_MS } from '@/lib/utils/button-lock'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { discountOf } from '@/lib/deposits'
 import { logEvent } from '@/lib/events'
@@ -226,6 +227,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       if (recordsPayment(newStatus)) {
         const res = await fetch('/api/invoices/bulk', {
           method: 'PATCH',
+          signal: AbortSignal.timeout(ANSWER_MS),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: [doc.id], status: 'paid', paidDate, method: paidMethod }),
         })
@@ -235,7 +237,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         if (!data.updated) { toast.error(t('statusBar.cannotMarkPaid')); return }
       } else {
         // Issuing (number, archive copy, Drive) runs on the server and moves a draft to 'sent'.
-        const res = await fetch(`/api/documents/${doc.id}/issue`, { method: 'POST' })
+        const res = await fetch(`/api/documents/${doc.id}/issue`, { method: 'POST', signal: AbortSignal.timeout(ANSWER_MS) })
         const data = await res.json().catch(() => ({}))
         if (res.status === 422 && isIssueProblems(data.problems)) { showProblems(data.problems); return }
         if (!res.ok) { toast.error(apiErrorMessage(t, data, t('messages.api.issue_failed'))); return }
@@ -275,6 +277,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         if (!(await flushPendingEdits(doc.id))) { toast.error(t('messages.unsavedEdits')); return }
         const res = await fetch(`/api/invoices/${doc.id}/convert-to-credit-note`, {
           method: 'POST',
+          signal: AbortSignal.timeout(ANSWER_MS),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ cancel: true, reason: stornoReason.trim() || undefined }),
         })
@@ -291,6 +294,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       if (recordsPayment(newStatus)) {
         const res = await fetch('/api/invoices/bulk', {
           method: 'PATCH',
+          signal: AbortSignal.timeout(ANSWER_MS),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: [doc.id], status: 'paid', paidDate, method: paidMethod }),
         })

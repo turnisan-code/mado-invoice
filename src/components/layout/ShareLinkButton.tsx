@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n/client'
 import { formatDate } from '@/lib/utils/document'
 import { isShareExpired } from '@/lib/share'
+import { ANSWER_MS } from '@/lib/utils/button-lock'
 import { docTitle, documentLanguage, documentT } from '@/lib/document-labels'
 import type { DocumentKind, InvoiceKind } from '@/types'
 
@@ -65,6 +66,7 @@ export default function ShareLinkButton({ documentId, number, kind, invoiceKind,
     try {
       res = await fetch(`/api/documents/${documentId}/share`, {
         method,
+        signal: AbortSignal.timeout(ANSWER_MS),
         ...(action ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) } : {}),
       })
     } catch (err) {
@@ -121,7 +123,7 @@ export default function ShareLinkButton({ documentId, number, kind, invoiceKind,
   async function revokeLink() {
     setLoading(true)
     try {
-      const res = await fetch(`/api/documents/${documentId}/share`, { method: 'DELETE' })
+      const res = await fetch(`/api/documents/${documentId}/share`, { method: 'DELETE', signal: AbortSignal.timeout(ANSWER_MS) })
       if (!res.ok) {
         const reason = knownApiError(t, await res.json().catch(() => ({})))
         toast.error(reason ? `${t('share.revokeFailed')}: ${reason}` : t('share.revokeFailed'))
@@ -158,7 +160,7 @@ export default function ShareLinkButton({ documentId, number, kind, invoiceKind,
   async function uploadToDrive() {
     setDriveUploading(true)
     try {
-      const res = await fetch(`/api/documents/${documentId}/drive-pdf`, { method: 'POST' })
+      const res = await fetch(`/api/documents/${documentId}/drive-pdf`, { method: 'POST', signal: AbortSignal.timeout(ANSWER_MS) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         toastApiError(t, data, t('share.driveFailedPrefix'))

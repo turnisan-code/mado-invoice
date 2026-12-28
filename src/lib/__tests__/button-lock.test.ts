@@ -143,6 +143,14 @@ test('issuing, the archive copy and an e-invoice end with it as well: they lock 
   assert.match(code('../layout/EInvoiceButton.tsx'), /\/einvoice\?format=\$\{format\}`, \{ signal: AbortSignal\.timeout\(ANSWER_MS\) \}/)
 })
 
+test('so does every request of the share dialog and of the status menu: it locks its dialog, the way out too', () => {
+  for (const [file, requests] of [['ShareLinkButton', 3], ['DocumentStatusBar', 4]] as const) {
+    const source = code(`../layout/${file}.tsx`)
+    assert.equal(source.match(/\bfetch\(/g)?.length, requests, file)
+    assert.equal(source.match(/signal: AbortSignal\.timeout\(ANSWER_MS\)/g)?.length, requests, file)
+  }
+})
+
 // Until the refreshed page is there, the editor still holds the draft: a tap on „Drive“ after „PDF“ asked once more
 // whether to issue the invoice, and confirming wrote today's date onto one issued with an earlier one.
 test('what was issued here counts as issued at once, before the refreshed page says so', () => {
