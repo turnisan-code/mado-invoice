@@ -214,12 +214,9 @@ export default function PaymentPanel({
         : kind === 'skonto' ? t('payments.skontoRecorded')
         : kind === 'writeoff' ? (rows[0].note === t('payments.bankFeesNote') ? t('payments.bankFeesRecorded') : t('payments.writtenOffRecorded'))
         : t('payments.paymentRecorded')
-      if (settled) {
-        if (statusError) toast.error(dbErrorMessage(t, statusError))
-        toast.success(t('payments.recordedAndPaid', { label }))
-      } else {
-        toast.success(t('payments.recorded', { label }))
-      }
+      // One message: a second one would cover the first.
+      if (statusError) toast.error(t('payments.recordedNotPaid', { label, error: dbErrorMessage(t, statusError) }), { duration: 8000 })
+      else toast.success(t(settled ? 'payments.recordedAndPaid' : 'payments.recorded', { label }))
       // Each payment is booked when it arrives (D2), a part payment too. A rest the panel offers to
       // close (Skonto, bank charges) waits for the owner first, so a payment that settles the
       // invoice is not booked as a part; after that row the money is offered.

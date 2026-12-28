@@ -1895,6 +1895,7 @@ export const de = {
     writtenOffRecorded: 'Restbetrag abgeschrieben',
     paymentRecorded: 'Zahlung erfasst',
     recordedAndPaid: '{label} — Rechnung als bezahlt markiert.',
+    recordedNotPaid: '{label}, aber die Rechnung ist nicht als bezahlt markiert. {error}',
     recorded: '{label}.',
     issueBeforePayment: 'Rechnung ausstellen, bevor eine Zahlung erfasst wird.',
     cancelledInvoice: 'Diese Rechnung ist storniert — Zahlungen auf der Ersatzrechnung erfassen.',

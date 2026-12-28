@@ -1895,6 +1895,7 @@ export const en = {
     writtenOffRecorded: 'Remaining balance written off',
     paymentRecorded: 'Payment recorded',
     recordedAndPaid: '{label} — invoice marked as paid.',
+    recordedNotPaid: '{label}, but the invoice is not marked as paid. {error}',
     recorded: '{label}.',
     issueBeforePayment: 'Issue the invoice before recording a payment.',
     cancelledInvoice: 'This invoice is cancelled — record payments on the replacement invoice.',
