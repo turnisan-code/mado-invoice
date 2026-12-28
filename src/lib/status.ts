@@ -104,6 +104,11 @@ export function paymentState(total: number, payments: PaymentRow[]): PaymentStat
   return sum(payments.filter(p => p.kind === 'writeoff')) >= SMALL_DIFFERENCE ? 'written_off' : 'paid'
 }
 
+// Nothing is left to pay, so „Bezahlt“ adds no payment
+export function nothingOpen(total: number, payments: PaymentRow[]): boolean {
+  return !['unpaid', 'partially_paid'].includes(paymentState(total, payments))
+}
+
 // An issued credit note is settled once what it credits has been applied to its invoice or
 // paid back to the client.
 export function creditNoteSettled(total: number, applied: number, refunded: number): boolean {

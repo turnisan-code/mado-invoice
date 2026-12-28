@@ -90,6 +90,7 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
           creditNoteId={doc.id}
           issued={!!doc.number}
           number={doc.number}
+          issuedOn={doc.date}
           total={settlement.total}
           currency={doc.currency ?? 'EUR'}
           invoice={settlement.invoice}

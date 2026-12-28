@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fakeSupabase } from '@/lib/__tests__/fake-supabase'
 import { makeT } from '@/lib/i18n'
 import { recordInvoicePayments } from '@/lib/services/payments'
+import { nothingOpen } from '@/lib/status'
 
 const panel = readFileSync(join(import.meta.dirname, '..', '..', 'components/layout/PaymentPanel.tsx'), 'utf8')
 const DOWN = { code: '', message: 'TypeError: Load failed' }
@@ -33,6 +34,25 @@ test('"marked as paid" is said only when that step worked; the payment stays rec
   assert.equal(panel.match(/'payments\.recordedAndPaid'/g)?.length, 1)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.recordedNotPaid', { label: makeT(lang)('payments.paymentRecorded'), error: '…' })), [
     'Zahlung erfasst, aber die Rechnung ist nicht als bezahlt markiert. …', 'Payment recorded, but the invoice is not marked as paid. …',
+  ])
+})
+
+test('„Bezahlt“ in the status menu, after that step failed, promises no second payment', () => {
+  const paid = (amount: number, kind = 'payment') => ({ amount, kind })
+  for (const [name, total, payments, nothing] of [
+    ['nothing paid', 1200, [], false], ['part of it', 1200, [paid(500)], false], ['a cent short', 1200, [paid(1199.99)], false],
+    ['all of it', 1200, [paid(500), paid(700)], true], ['more than that', 1200, [paid(1250)], true],
+    ['the rest written off', 1200, [paid(900), paid(300, 'writeoff')], true], ['a fee is no payment', 1200, [paid(1200, 'fee')], false],
+    ['an invoice of zero', 0, [], true],
+  ] as const) assert.equal(nothingOpen(total, [...payments]), nothing, name)
+
+  const menu = readFileSync(join(import.meta.dirname, '..', '..', 'components/layout/DocumentStatusBar.tsx'), 'utf8')
+  // A draft's lines may have edits that aren't stored yet: it is asked for its payment as before
+  assert.match(menu, /const onlyMarked = !!doc\.number && total !== undefined && !!doc\.payments && nothingOpen\(total, doc\.payments\)/)
+  assert.match(menu, /if \(recordsPayment\(s\)\) parts\.push\(t\(onlyMarked \? 'statusBar\.confirmPaidOnly' : 'statusBar\.confirmPayment'\)\)/)
+  assert.match(menu, /\{confirm && recordsPayment\(confirm\) && !onlyMarked && paymentFields\(doc\.date\)\}/)
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.confirmPaidOnly')), [
+    'Es ist nichts mehr offen: Die Rechnung wird nur als bezahlt markiert, ohne weitere Zahlung.', 'Nothing is left to pay: the invoice is only marked as paid, no payment is added.',
   ])
 })
 

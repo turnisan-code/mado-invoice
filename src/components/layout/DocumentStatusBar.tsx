@@ -17,7 +17,7 @@ import { flushPendingEdits } from '@/lib/issued-pdf'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { addDays, calcTotals, formatDate, formatMoney, today } from '@/lib/utils/document'
 import { clientUidMissing } from '@/lib/utils/issue-checks'
-import { asksForDecember, displayStatus, paidBeforeInvoice, statusLabelKey, statusMenuTargets } from '@/lib/status'
+import { asksForDecember, displayStatus, nothingOpen, paidBeforeInvoice, statusLabelKey, statusMenuTargets } from '@/lib/status'
 import { setDocumentStatus } from '@/lib/services/lifecycle'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey } from '@/lib/i18n'
@@ -95,18 +95,21 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
     setStatus(doc.status)
   }
 
+  const total = doc.document_items ? calcTotals(
+    doc.document_items,
+    [],
+    doc.discount_type && doc.discount_value ? { type: doc.discount_type as 'percent' | 'fixed', value: doc.discount_value } : null,
+    doc.tax_treatment,
+  ).total : undefined
   const shown: DisplayStatus = status !== doc.status ? status as DocumentStatus : display ?? displayStatus({
     type,
     status,
     due_date: doc.due_date ?? null,
-    total: doc.document_items ? calcTotals(
-      doc.document_items,
-      [],
-      doc.discount_type && doc.discount_value ? { type: doc.discount_type as 'percent' | 'fixed', value: doc.discount_value } : null,
-      doc.tax_treatment,
-    ).total : undefined,
+    total,
     payments: doc.payments ?? undefined,
   }, todayStr)
+  // The money is recorded, only the step to „Bezahlt“ failed; a draft may have edits this total doesn't know
+  const onlyMarked = !!doc.number && total !== undefined && !!doc.payments && nothingOpen(total, doc.payments)
 
   useEffect(() => {
     if (!open) return
@@ -314,7 +317,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
     if (createsStorno(s)) return t('statusBar.confirmStorno', { number: doc.number ?? '' })
     const parts: string[] = []
     if (needsNumber(s)) parts.push(t('statusBar.confirmNumber', { number: t(`docTypeNumber.${type}` as DictKey), status: statusLabel(s) }))
-    if (recordsPayment(s)) parts.push(t('statusBar.confirmPayment'))
+    if (recordsPayment(s)) parts.push(t(onlyMarked ? 'statusBar.confirmPaidOnly' : 'statusBar.confirmPayment'))
     // No step leads on from cancelled; a rejected quote can still be accepted.
     if (DESTRUCTIVE.has(s)) parts.push(t(s === 'cancelled' ? 'documents.cannotUndo' : 'statusBar.confirmDestructive'))
     // An issued document's PDF carries the cancelled stamp from then on (src/lib/pdf/stamp.ts).
@@ -406,7 +409,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         onConfirm={() => { if (confirm) void applyStatus(confirm) }}
         onCancel={() => setConfirm(null)}
       >
-        {confirm && recordsPayment(confirm) && paymentFields(doc.date)}
+        {confirm && recordsPayment(confirm) && !onlyMarked && paymentFields(doc.date)}
         {confirm && createsStorno(confirm) && (
           <div className="space-y-1">
             <label htmlFor={`${uid}-storno-reason`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('lifecycle.storno.reason')}</label>

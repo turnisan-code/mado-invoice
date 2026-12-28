@@ -14,7 +14,7 @@ import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents, today } from '@/lib/utils/document'
-import { asksForDecember, creditNoteOpen, creditNoteSettled, paymentDateIssue } from '@/lib/status'
+import { asksForDecember, creditNoteOpen, creditNoteSettled, paidBeforeInvoice, paymentDateIssue } from '@/lib/status'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import {
   BOOKING_COLUMNS, bookamatErrorMessage, bookamatState, bookingOfRow, duplicateCandidates, formatBookings, planBookings, requestBookamatAdopt,
@@ -36,6 +36,8 @@ interface Props {
   issued: boolean
   /** The credit note's number once issued (the Bookamat sync needs it). */
   number?: string | null
+  /** The credit note's own date. */
+  issuedOn: string
   total: number
   currency: Currency
   /** The invoice the credit note corrects, with what is still open on it. */
@@ -49,7 +51,7 @@ interface Props {
 // How an issued credit note is settled: applied to the open balance of its invoice (automatic on
 // issue) and/or paid back to the client. Refunds are money and reduce the VAT report's turnover
 // in the period they were paid; each is booked in Bookamat from here once recorded (D2).
-export default function CreditNoteSettlement({ creditNoteId, issued, number = null, total, currency, invoice, applied, refunds, bookamatConfigured = false }: Props) {
+export default function CreditNoteSettlement({ creditNoteId, issued, number = null, issuedOn, total, currency, invoice, applied, refunds, bookamatConfigured = false }: Props) {
   const [date, setDate] = useState(today())
   const wrong = useWrongField<'date' | 'amount'>()
   const [amount, setAmount] = useState<number | null>(null)
@@ -72,6 +74,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
   const applyAmount = invoice ? roundCents(Math.min(open, invoice.open)) : 0
   const invoiceLabel = invoice?.number ?? t('common.draft')
   const december = asksForDecember(date, today())
+  const early = paidBeforeInvoice(date, issuedOn)
 
   // The corrected invoice is an advance invoice an issued final invoice deducts with the money
   // received on it: refunds would change that money, so none is recorded or removed (MI022).
@@ -408,7 +411,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               value={date}
               onChange={e => { setDate(e.target.value); wrong.clear() }}
               className="flex-1 min-w-0"
-              {...wrong.mark('date', december ? `${uid}-december` : undefined)}
+              {...wrong.mark('date', early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined)}
             />
             <MoneyInput
               aria-label={t('lifecycle.credit.refundAmount', { currency })}
@@ -421,6 +424,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
           </div>
           {wrong.why('date')}
           {wrong.why('amount')}
+          {early && <p id={`${uid}-early`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('lifecycle.credit.refundBefore', { date: formatDate(issuedOn, lang) })}</p>}
           {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('lifecycle.credit.refundInDecember')}</p>}
           <div className="flex gap-2">
             <Select

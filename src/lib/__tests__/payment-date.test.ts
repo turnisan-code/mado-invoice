@@ -68,11 +68,12 @@ test('a payment dated before its invoice is pointed out under the date and taken
     // An issued invoice's own date; for a draft the one it is issued with
     ['components/layout/DocumentStatusBar.tsx', [/paymentFields\(doc\.date\)/, /paymentFields\(issueDate\)/]],
     // Of several invoices the newest the money is recorded on; paid ones and drafts have no say
+    ['components/layout/CreditNoteSettlement.tsx', [/early = paidBeforeInvoice\(date, issuedOn\)/]],
     ['components/lists/InvoiceList.tsx', [/early = paidBeforeInvoice\(paidDate, newestOpen\)/, /newestOpen = bulkConfirm === 'paid' \? selection\.selectedVisible\.filter\(isOpen\)\.map\(d => d\.date \?\? ''\)\.sort\(\)\.at\(-1\)/]],
   ] as const) {
     const code = readFileSync(join(root, file), 'utf8')
     for (const date of invoiceDates) assert.match(code, date, file)
-    assert.match(code, /\{early && <p id=\{`\$\{uid\}-early`\} [^>]*>\{t\('payments\.beforeInvoice', /, file)
+    assert.match(code, /CreditNote/.test(file) ? /\{early && <p id=\{`\$\{uid\}-early`\} [^>]*>\{t\('lifecycle\.credit\.refundBefore', / : /\{early && <p id=\{`\$\{uid\}-early`\} [^>]*>\{t\('payments\.beforeInvoice', /, file)
     // Read out with the field, with December's when both stand there
     assert.match(code, /(?:\{\.\.\.wrong\.mark\('date', |aria-describedby=\{).*early \? `\$\{uid\}-early\$\{december \? ` \$\{uid\}-december` : ''\}` : /, file)
   }
@@ -82,4 +83,8 @@ test('a payment dated before its invoice is pointed out under the date and taken
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.beforeInvoice', { date: '12.12.2026' })), [
     'Liegt vor dem Rechnungsdatum 12.12.2026. Stimmen Tag und Jahr?', 'Before the invoice date, 12.12.2026. Are the day and year right?',
   ])
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('lifecycle.credit.refundBefore', { date: '12.12.2026' })), [
+    'Liegt vor dem Datum der Gutschrift 12.12.2026. Stimmen Tag und Jahr?', 'Before the credit note’s date, 12.12.2026. Are the day and year right?',
+  ])
+  assert.match(readFileSync(join(root, 'app/(app)/credit-notes/[id]/page.tsx'), 'utf8'), /<CreditNoteSettlement[^>]* issuedOn=\{doc\.date\}/)
 })
