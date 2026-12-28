@@ -753,7 +753,7 @@ const saveProjectTool = defineTool({
     client_id: id.optional(),
     name: z.string().max(160).optional(),
     status: z.enum(PROJECT_STATUSES as ['active', 'done', 'archived']).optional(),
-    hourly_rate: z.number().min(0).max(100_000).nullable().optional().describe('Net EUR for time entries without a rate of their own.'),
+    hourly_rate: z.number().min(0).max(100_000).nullable().optional().describe('Net EUR for time entries without a rate of their own, those logged and not billed yet included.'),
     budget_hours: z.number().min(0).max(1_000_000).nullable().optional().describe('0 or null: no budget.'),
     budget_amount: z.number().min(0).max(MAX_AMOUNT).nullable().optional().describe('Net EUR; 0 or null: no budget.'),
     notes: z.string().max(10_000).optional(),

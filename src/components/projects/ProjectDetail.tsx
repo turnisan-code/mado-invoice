@@ -11,7 +11,7 @@ import { listCardClass, listCardsClass, listTableClass } from '@/components/list
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
-import { budgetUse, entryAmount, entryRate, expensePrice, formatDuration, isUnbilled, projectTotals } from '@/lib/projects'
+import { budgetUse, entryAmount, entryRate, expensePrice, formatDuration, isUnbilled, minutesAtProjectRate, projectTotals } from '@/lib/projects'
 import { statusLabelKey } from '@/lib/status'
 import { deleteProject as removeProject } from '@/lib/services/lifecycle'
 import { deleteEntry, releaseEntries } from '@/lib/services/projects'
@@ -451,7 +451,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
       </div>
 
-      {editing && <ProjectDialog project={project} clients={clients} lockClient={hasBilled} onClose={() => setEditing(false)} />}
+      {editing && <ProjectDialog project={project} clients={clients} lockClient={hasBilled} openMinutes={minutesAtProjectRate(entries)} onClose={() => setEditing(false)} />}
       {timeDialog && (
         <TimeEntryDialog
           projects={[{ id: project.id, name: project.name, client: clientName, hourly_rate: project.hourly_rate }]}

@@ -747,6 +747,7 @@ export const en = {
       namePlaceholder: 'e.g. Album production',
       status: 'Status',
       hourlyRate: 'Hourly rate (net)',
+      rateRepriced: 'Also applies to the {hours} not billed yet that have no rate of their own.',
       budgetHours: 'Budget in hours',
       budgetAmount: 'Budget (net)',
       optional: 'optional',

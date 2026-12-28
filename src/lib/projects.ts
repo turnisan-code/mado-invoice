@@ -68,6 +68,10 @@ export function expensePrice(expense: ExpenseAmounts): number {
 export const isBilled = (row: BillingState) => row.invoiced_document_id !== null
 export const isUnbilled = (row: BillingState) => row.billable && row.invoiced_document_id === null
 
+// What a new rate of the project also changes: the time still to bill without a rate of its own.
+export const minutesAtProjectRate = (entries: readonly (BillingState & Pick<TimeEntry, 'minutes' | 'rate'>)[]) =>
+  entries.reduce((sum, e) => sum + (isUnbilled(e) && e.rate == null ? e.minutes : 0), 0)
+
 export interface ProjectTotals {
   minutes: number
   billableMinutes: number

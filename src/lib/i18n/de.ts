@@ -748,6 +748,7 @@ export const de = {
       namePlaceholder: 'z. B. Albumproduktion',
       status: 'Status',
       hourlyRate: 'Stundensatz (netto)',
+      rateRepriced: 'Gilt auch für die noch nicht verrechneten {hours} ohne eigenen Satz.',
       budgetHours: 'Budget in Stunden',
       budgetAmount: 'Budget (netto)',
       optional: 'optional',

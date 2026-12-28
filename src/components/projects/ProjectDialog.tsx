@@ -8,7 +8,7 @@ import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { clientLabel, type NamedClient } from '@/lib/utils/clients'
-import { PROJECT_STATUSES } from '@/lib/projects'
+import { formatDuration, PROJECT_STATUSES } from '@/lib/projects'
 import { projectProblem, projectRow, saveProject, type ProjectValues } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
 import type { Project, ProjectStatus } from '@/types'
@@ -33,12 +33,14 @@ function initialValues(project: Project | undefined, defaultClientId: string | u
 
 // Creates a project (and opens it) or edits one. Mount it only while open, so it starts from the
 // project as it is now.
-export default function ProjectDialog({ project, clients, defaultClientId, lockClient = false, onClose }: {
+export default function ProjectDialog({ project, clients, defaultClientId, lockClient = false, openMinutes = 0, onClose }: {
   project?: Project
   clients: ClientOption[]
   defaultClientId?: string
   // Billed entries keep the project with its client.
   lockClient?: boolean
+  // The project's time a new rate changes as well (minutesAtProjectRate).
+  openMinutes?: number
   onClose: () => void
 }) {
   const router = useRouter()
@@ -48,6 +50,7 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
   const [values, setValues] = useState(() => initialValues(project, defaultClientId))
   const [saving, setSaving] = useState(false)
   const set = (patch: Partial<Values>) => setValues(v => ({ ...v, ...patch }))
+  const repriced = openMinutes > 0 && project?.hourly_rate != null && values.hourly_rate !== project.hourly_rate
 
   async function save() {
     const invalid = projectProblem(values)
@@ -96,7 +99,8 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
           )}
           <div>
             <label htmlFor={`${id}-rate`} className={labelClass}>{t('projects.form.hourlyRate')} {optional}</label>
-            <MoneyInput id={`${id}-rate`} value={values.hourly_rate} onValueChange={v => set({ hourly_rate: v })} disabled={saving} className={inputClass} />
+            <MoneyInput id={`${id}-rate`} value={values.hourly_rate} onValueChange={v => set({ hourly_rate: v })} aria-describedby={repriced ? `${id}-repriced` : undefined} disabled={saving} className={inputClass} />
+            {repriced && <p id={`${id}-repriced`} className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('projects.form.rateRepriced', { hours: t('projects.hours', { hours: formatDuration(openMinutes) }) })}</p>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
