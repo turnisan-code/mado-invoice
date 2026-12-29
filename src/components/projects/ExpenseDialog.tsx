@@ -12,6 +12,7 @@ import { formatMoney, today } from '@/lib/utils/document'
 import { expensePrice } from '@/lib/projects'
 import { expenseProblem, expenseRow, saveExpense, type ExpenseValues } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { ProjectExpense, VatRate } from '@/types'
 import { Select } from '@/components/ui/select'
 import { CONTROL_HEIGHT } from '@/components/ui/control'
@@ -50,7 +51,7 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
     setSaving(true)
     const { expense: saved, error } = await saveExpense(supabase, expenseRow(projectId, values), expense?.id)
     setSaving(false)
-    if (error || !saved) { toast.error(t('projects.expense.saveFailed')); return }
+    if (error || !saved) { toast.error(apiErrorMessage(t, error, t('projects.expense.saveFailed'))); return }
     toast.success(t('projects.expense.saved'))
     onClose()
     router.refresh()

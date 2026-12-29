@@ -17,7 +17,7 @@ import { SearchInput } from '@/components/ui/SearchInput'
 import type { CatalogueItem, CatalogueUsage, Unit, VatRate } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
-import { dbErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, dbErrorMessage } from '@/lib/api-errors'
 import { dropIndex, moveItem, type DropEdge } from './builder/model'
 import { useReorder } from './builder/useReorder'
 
@@ -253,7 +253,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
     if (error) {
       setItems(previous)
       console.error('[catalogue] order not saved:', error.code, error.message)
-      toast.error(t('catalogue.orderFailed'))
+      toast.error(apiErrorMessage(t, error, t('catalogue.orderFailed')))
     }
   }
 

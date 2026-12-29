@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { formatDuration, readTimer, timerEntry, timerKey } from '@/lib/projects'
 import { saveTimeEntry } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
+import { knownApiError } from '@/lib/api-errors'
 import type { TimeEntry } from '@/types'
 
 // Same-tab changes; other tabs hear the storage event.
@@ -70,7 +71,7 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     const { date, minutes, capped } = timerEntry(startedAt, Date.now())
     const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes, description: '', billable: true })
     setSaving(false)
-    if (error || !data) { toast.error(t('projects.timer.failed')); return }
+    if (error || !data) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
     writeTimer(projectId, null)
     if (capped) toast.warning(t('projects.timer.capped'))
     else toast.success(t('projects.timer.stopped', { duration: formatDuration(minutes) }))

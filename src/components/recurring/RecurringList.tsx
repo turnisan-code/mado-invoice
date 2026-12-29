@@ -91,7 +91,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     const { error } = await supabase.from('recurring_schedules').update({ active }).eq('id', s.id)
     setBusyId(null)
     setResuming(null)
-    if (error) { toast.error(t('recurring.updateFailed')); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.updateFailed'))); return }
     toast.success(active ? t('recurring.resumedToast') : t('recurring.pausedToast'))
     router.refresh()
   }
@@ -120,7 +120,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     const result = await saveScheduleEdit(supabase, editing, { name: form.name.trim(), mode: form.mode, ...formDefinition(form, editing) }, editing.covered)
     setSaving(false)
     if (!result.ok) {
-      toast.error(result.changed ? t('recurring.changedMeanwhile') : t('recurring.updateFailed'))
+      toast.error(result.changed ? t('recurring.changedMeanwhile') : apiErrorMessage(t, result.error, t('recurring.updateFailed')))
       if (result.changed) { setEditing(null); router.refresh() }
       return
     }
@@ -136,7 +136,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     setBusyId(s.id)
     const result = await dismissUnbilled(supabase, s)
     setBusyId(null)
-    if (!result.ok) toast.error(result.changed ? t('recurring.unbilledChanged') : t('recurring.updateFailed'))
+    if (!result.ok) toast.error(result.changed ? t('recurring.unbilledChanged') : apiErrorMessage(t, result.error, t('recurring.updateFailed')))
     else toast.success(t('recurring.unbilledDismissed'))
     router.refresh()
   }
@@ -187,7 +187,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     setSaving(true)
     const { error } = await supabase.from('recurring_schedules').delete().eq('id', deleting.id)
     setSaving(false)
-    if (error) { toast.error(t('recurring.deleteFailed')); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.deleteFailed'))); return }
     toast.success(t('recurring.deleted'))
     setDeleting(null)
     router.refresh()

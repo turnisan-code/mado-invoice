@@ -12,6 +12,7 @@ import { formatMoney, today } from '@/lib/utils/document'
 import { formatDuration, parseDuration } from '@/lib/projects'
 import { saveTimeEntry, timeEntryProblem } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { TimeEntry } from '@/types'
 import { Select } from '@/components/ui/select'
 import { CONTROL_HEIGHT } from '@/components/ui/control'
@@ -66,7 +67,7 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
     // A billed entry is never changed, even from a page that does not know it was billed yet.
     const { entry: saved, error } = await saveTimeEntry(supabase, row, entry?.id)
     setSaving(false)
-    if (error || !saved) { toast.error(t('projects.time.saveFailed')); return }
+    if (error || !saved) { toast.error(apiErrorMessage(t, error, t('projects.time.saveFailed'))); return }
     toast.success(entry ? t('projects.time.saved') : t('projects.time.added', { duration: formatDuration(minutes) }))
     onSaved?.()
     onClose()

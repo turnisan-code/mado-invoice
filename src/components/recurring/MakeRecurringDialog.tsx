@@ -16,6 +16,7 @@ import { flushPendingEdits } from '@/lib/issued-pdf'
 import { besideOthers, billedTwice, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, twiceText, validateSchedule, type OtherSchedule, type ScheduleFormValues } from './schedule-form'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { RecurringInterval, RecurringMode } from '@/types'
 
 export const INTERVALS: RecurringInterval[] = ['weekly', 'monthly', 'quarterly', 'half_yearly', 'yearly']
@@ -203,7 +204,7 @@ export default function MakeRecurringDialog({ invoiceId }: { invoiceId: string }
     if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const { error } = await supabase.from('recurring_schedules').insert({ source_document_id: invoiceId, ...newSchedule(form.values, form.own) })
-    if (error) { toast.error(t('recurring.createFailed')); setSaving(false); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.createFailed'))); setSaving(false); return }
     toast.success(t('recurring.created'))
     router.push('/recurring')
   }

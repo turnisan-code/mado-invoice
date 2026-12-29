@@ -40,6 +40,25 @@ test('no page shows the database’s own text', () => {
   for (const file of pages) assert.doesNotMatch(readFileSync(join(src, file), 'utf8'), /toast\.error\((error|\w+Error)\.message\)/, file)
 })
 
+test('a save that failed is told with its reason where Mado knows it: without a session „Neu anmelden“, not only that it failed', () => {
+  // `if (error) toast.error(t('…'))` had the reason and kept it to itself
+  const silent: string[] = []
+  for (const file of pages) {
+    const text = readFileSync(join(src, file), 'utf8')
+    // What the Auth server answers has words of its own
+    if (text.includes('.auth.')) continue
+    const visit = (node: ts.Node) => {
+      if (ts.isIfStatement(node) && /^((copy\.)?error|\w+Error)\b|^!result\.ok$/.test(node.expression.getText())) {
+        const then = ts.isBlock(node.thenStatement) ? [...node.thenStatement.statements] : [node.thenStatement]
+        if (then.some(line => /^toast\.error\((?![^]*rror(Message)?\(t, )/.test(line.getText()))) silent.push(`${file}: ${node.getText()}`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX))
+  }
+  assert.deepEqual(silent, [])
+})
+
 test('without a connection every button that sends something becomes usable again', () => {
   // A request that is neither caught on the spot nor sent from within a try leaves its button „Wird erstellt …“ for good
   const open: string[] = []

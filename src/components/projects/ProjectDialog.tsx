@@ -12,6 +12,7 @@ import { clientLabel, type NamedClient } from '@/lib/utils/clients'
 import { formatDuration, PROJECT_STATUSES } from '@/lib/projects'
 import { projectProblem, projectRow, saveProject, type ProjectValues } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { Project, ProjectStatus } from '@/types'
 import { Select } from '@/components/ui/select'
 import { inputClass, labelClass, textareaClass } from './ui'
@@ -62,14 +63,14 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
     if (project) {
       const { error } = await saveProject(supabase, row, project.id)
       setSaving(false)
-      if (error) { toast.error(t('projects.form.saveFailed')); return }
+      if (error) { toast.error(apiErrorMessage(t, error, t('projects.form.saveFailed'))); return }
       toast.success(t('projects.form.saved'))
       onClose()
       router.refresh()
       return
     }
     const { id: createdId, error } = await saveProject(supabase, row)
-    if (error || !createdId) { setSaving(false); toast.error(t('projects.form.saveFailed')); return }
+    if (error || !createdId) { setSaving(false); toast.error(apiErrorMessage(t, error, t('projects.form.saveFailed'))); return }
     toast.success(t('projects.form.created'))
     router.push(`/projects/${createdId}`)
   }

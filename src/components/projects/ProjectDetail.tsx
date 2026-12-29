@@ -17,6 +17,7 @@ import { deleteProject as removeProject } from '@/lib/services/lifecycle'
 import { deleteEntry, releaseEntries } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { Project, ProjectExpense, TimeEntry, VatRate } from '@/types'
 import ProjectDialog, { type ClientOption } from './ProjectDialog'
 import TimeEntryDialog from './TimeEntryDialog'
@@ -109,7 +110,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       expenseIds: releasing.kind === 'expense' ? [releasing.id] : [],
     })
     setBusy(false)
-    if (error || !released) { toast.error(t('projects.entries.releaseFailed')); return }
+    if (error || !released) { toast.error(apiErrorMessage(t, error, t('projects.entries.releaseFailed'))); return }
     toast.success(t('projects.entries.released'))
     setReleasing(null)
     router.refresh()
@@ -120,7 +121,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     setBusy(true)
     const { deleted, error } = await deleteEntry(supabase, deleting.kind, deleting.id)
     setBusy(false)
-    if (error || !deleted) { toast.error(t('projects.entries.deleteFailed')); return }
+    if (error || !deleted) { toast.error(apiErrorMessage(t, error, t('projects.entries.deleteFailed'))); return }
     toast.success(t('projects.entries.deleted'))
     setDeleting(null)
     router.refresh()
@@ -133,7 +134,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       setBusy(false)
       // projects_delete_guard: entries were billed since the page loaded.
       if (billed) { setDeletingProject(false); toast.info(t('projects.form.deleteBilled')); router.refresh(); return }
-      toast.error(t('projects.form.deleteFailed'))
+      toast.error(apiErrorMessage(t, error, t('projects.form.deleteFailed')))
       return
     }
     clearProjectTimer(project.id)

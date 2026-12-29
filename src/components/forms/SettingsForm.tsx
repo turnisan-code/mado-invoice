@@ -1001,7 +1001,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setUploadingLogo(true)
     const path = `logo.${ext}`
     const { error } = await supabase.storage.from('logos').upload(path, file, { upsert: true, contentType: file.type })
-    if (error) { toast.error(t(error.name === 'StorageUnknownError' ? 'messages.network' : 'messages.generic')); setUploadingLogo(false); return }
+    if (error) { toast.error(error.name === 'StorageUnknownError' ? t('messages.network') : apiErrorMessage(t, { code: error.statusCode })); setUploadingLogo(false); return }
     const { data } = supabase.storage.from('logos').getPublicUrl(path)
     const url = `${data.publicUrl}?t=${Date.now()}`
     const { error: saveError } = await supabase.from('settings').update({ logo_url: url }).eq('id', settings.id)
@@ -1016,7 +1016,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setRemovingLogo(true)
     const { error } = await supabase.from('settings').update({ logo_url: null }).eq('id', settings.id)
     setRemovingLogo(false)
-    if (error) { toast.error(t('messages.logo.removeFailed')); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('messages.logo.removeFailed'))); return }
     setConfirmRemoveLogo(false)
     setLogoUrl('')
     toast.success(t('settings.company.logoRemoved'))
