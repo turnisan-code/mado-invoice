@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as nodeModule from 'node:module'
 import { join } from 'node:path'
+import { forgetSendIds, sendIdOf } from '@/components/forms/builder/send-id'
 import { fakeSupabase, type Op } from './fake-supabase'
 
 const ID = '00000000-0000-4000-8000-000000000001'
@@ -137,14 +138,27 @@ test('the same email tried again goes out once; a changed one, one of a new dial
   assert.deepEqual([await send(b), world.mails.length], [200, 5])
 })
 
+// An invoice made and emailed under „Neue Rechnung“ moves to its own page once the dialog is closed, with an editor of its
+// own: the same email went out from there as a new one
+test('an email keeps its id in every editor, until one of its document is known to be out', () => {
+  const mail = { to: 'kundin@example.com', cc: '', bcc: '', subject: 'Rechnung R-7', body: 'Anbei.', documentId: ID, einvoice: null }
+  const changed = { ...mail, body: 'Anbei!' }, other = { ...mail, documentId: ID.replace(/1$/, '2') }, id = sendIdOf(mail)
+  assert.match(id, /^[0-9a-f-]{36}$/)
+  assert.deepEqual([sendIdOf({ ...mail }) === id, sendIdOf(changed) === id, sendIdOf(other) === id], [true, false, false])
+  forgetSendIds(other.documentId)
+  assert.equal(sendIdOf(mail), id, 'another document\'s email says nothing about this one')
+  forgetSendIds(ID)
+  assert.notEqual(sendIdOf(mail), id)
+})
+
 const code = (f: string) => readFileSync(join(import.meta.dirname, '../../components', f), 'utf8')
 
 test('both dialogs send what makes a second try known, end each request, and do not say that nothing was sent', () => {
   const editor = code('forms/DocumentBuilder.tsx'), dunning = code('layout/ReminderButton.tsx')
-  assert.match(editor, /const sendId = \(sendIds\.current\[JSON\.stringify\(mail\)\] \?\?= makeId\(\)\)[^]{0,250}signal: AbortSignal\.timeout\(ANSWER_MS\)[^]{0,150}JSON\.stringify\(\{ \.\.\.mail, sendId \}\)/)
+  assert.match(editor, /const sendId = sendIdOf\(mail\)[^]{0,250}signal: AbortSignal\.timeout\(ANSWER_MS\)[^]{0,150}JSON\.stringify\(\{ \.\.\.mail, sendId \}\)/)
   // Only an email known to be out starts anew: not a dialog closed after a lost answer and opened again
-  assert.equal((editor.match(/sendIds\.current = /g) ?? []).length, 1)
-  assert.match(editor, /sendIds\.current = \{\}\s+toast\.success\(t\('builder\.emailSent'\)\)/)
+  assert.equal((editor.match(/forgetSendIds\(/g) ?? []).length, 1)
+  assert.match(editor, /forgetSendIds\(mail\.documentId\)\s+toast\.success\(t\('builder\.emailSent'\)\)/)
   assert.match(editor, /if \(online\) toast\.error\(t\('messages\.sendUnanswered'\)[^\n]*\n\s+else toast\.error\(t\('builder\.emailFailed'\), \{ description: t\('messages\.network'\) \}\)/)
   assert.match(dunning, /lastSentAt: draft\.lastSentAt/)
   assert.match(dunning, /if \(mode === 'gmail' && online\) toast\.error\(t\('messages\.sendUnanswered'\)/)

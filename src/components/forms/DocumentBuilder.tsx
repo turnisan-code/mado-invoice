@@ -50,9 +50,10 @@ import { IssueDialog } from './builder/IssueDialog'
 import { IssueProblemList } from './builder/IssueProblems'
 import { LineEditor } from './builder/LineEditor'
 import type { LineIssues } from './builder/LineRow'
-import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, makeId, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
+import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
 import { QuickAddClient } from './builder/QuickAddClient'
 import { RepriceDialog } from './builder/RepriceDialog'
+import { forgetSendIds, sendIdOf } from './builder/send-id'
 import { useClientRates } from './builder/useClientRates'
 import { TotalsPanel } from './builder/TotalsPanel'
 import { useDeposits } from './builder/useDeposits'
@@ -117,8 +118,6 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const [quickAdd, setQuickAdd] = useState<string | null>(null)
   const [gmailPreview, setGmailPreview] = useState<GmailPreview | null>(null)
   const [gmailSending, setGmailSending] = useState(false)
-  // An id for each email tried since the last one known to be out: tried again unchanged, it is the same one
-  const sendIds = useRef<Record<string, string>>({})
   // Files are prepared one at a time, the button tapped shows it, and nothing is issued meanwhile. The
   // preview waits for none of that and holds up nothing.
   const [preparing, setPreparing] = useState<Outgoing | null>(null)
@@ -605,7 +604,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       return
     }
     const mail = gmailSendBody(gmailPreview)
-    const sendId = (sendIds.current[JSON.stringify(mail)] ??= makeId())
+    const sendId = sendIdOf(mail)
     const online = navigator.onLine
     const res = await fetch('/api/gmail/send', {
       method: 'POST',
@@ -640,7 +639,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       return
     }
 
-    sendIds.current = {}
+    forgetSendIds(mail.documentId)
     toast.success(t('builder.emailSent'))
     if (gmailPreview.uploadToDrive) void prepare('drive', signal => saveIssuedToDrive(gmailPreview.documentId, signal))
     closeGmailPreview()

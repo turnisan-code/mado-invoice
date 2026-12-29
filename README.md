@@ -126,7 +126,8 @@ browser never sends one.
 
 “Senden” tapped again because the first answer got lost sends nothing twice, nor the next level of a
 reminder under the same text: an email from the editor is known by the id its history keeps, a
-reminder by the last one recorded.
+reminder by the last one recorded. Once the page is loaded anew that id is forgotten, and an email goes
+out again; the history on the page then shows the first one.
 
 ## Issued PDFs
 
