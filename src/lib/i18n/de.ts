@@ -1854,6 +1854,7 @@ export const de = {
     skonto: 'Skonto',
     writtenOff: 'Abgeschrieben',
     removePayment: 'Zahlung über {amount} vom {date} entfernen',
+    removedBefore: 'Die Zahlung war schon entfernt.',
     settleSkonto: 'Rest von {amount} als Skonto verbuchen',
     writeOff: 'Rest von {amount} abschreiben',
     issueFirst: 'Rechnung ausstellen, bevor Zahlungen erfasst werden.',

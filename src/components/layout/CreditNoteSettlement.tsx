@@ -22,7 +22,7 @@ import {
   requestBookamatSync, unbookedPlan, type BookingRow,
 } from '@/lib/bookamat-client'
 import { loadMoneyLock } from '@/lib/deposits'
-import { recordRefund, removePayment } from '@/lib/services/payments'
+import { recordRefund, removedBefore, removePayment } from '@/lib/services/payments'
 import { useT } from '@/lib/i18n/client'
 import type { BookamatPending, Currency, PaymentMethod } from '@/types'
 import type { BookingCandidate, BookingRef } from '@/lib/bookamat-search'
@@ -253,7 +253,8 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
         reopen: false,
         removed: { amount: refund.amount, date: refund.date, kind: 'refund', method: refund.method },
       })
-      if (error) { toast.error(dbErrorMessage(t, error)); return }
+      if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); return }
+      if (error) toast.info(t('payments.removedBefore'))
       setPendingRemove(null)
       router.refresh()
     } catch (err) {

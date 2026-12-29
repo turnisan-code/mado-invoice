@@ -209,6 +209,10 @@ export async function removePayment(
   return { reopened, error: null }
 }
 
+// The payment is gone: a try whose answer got lost removed it, or another device did. No further try can work then
+export const removedBefore = (error: { code?: string | null; message: string }): boolean =>
+  error.code === 'P0001' && /^payment \S+ not found$/.test(error.message)
+
 // Whether removing a payment reopens the invoice: it was paid and the rest no longer settles it.
 export function reopensOnRemoval(status: string, total: number, remaining: { amount: number; kind?: string | null }[]): boolean {
   return status === 'paid' && settledSum(remaining) < total - 0.005

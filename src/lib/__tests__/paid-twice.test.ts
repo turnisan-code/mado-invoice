@@ -8,7 +8,7 @@ import * as nodeModule from 'node:module'
 import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
 import { closingPaymentId } from '@/lib/services/closing-payment'
-import { paidBefore } from '@/lib/services/payments'
+import { paidBefore, removedBefore } from '@/lib/services/payments'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
 
 type Pay = { id: string; document_id: string; amount: number; kind: string; date: string; method: string }
@@ -163,4 +163,19 @@ test('nothing left to do: done when the payment is stored as confirmed, otherwis
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.paidOtherwise')), [
     'Schon als bezahlt erfasst, aber mit anderem Datum oder anderer Zahlungsart. Bitte unter „Zahlungen“ prüfen.', 'Already recorded as paid, but with another date or method. Check it under “Payments”.',
   ])
+})
+
+// Removed by a try whose answer got lost, or on another device: „Das hat nicht geklappt. Bitte noch einmal versuchen.“ was
+// said then, on every further try too
+test('a payment that is gone already is said to be, and the page shows what is stored', () => {
+  const read = (path: string) => readFileSync(join(import.meta.dirname, '../../..', path), 'utf8')
+  assert.match(read('supabase/schema.sql'), /raise exception 'payment % not found', p_payment_id;/)
+  const gone = { code: 'P0001', message: `payment ${A} not found` }
+  assert.deepEqual([gone, { ...gone, message: `payment ${A} is booked` }, { code: '', message: 'TypeError: Failed to fetch' }].map(removedBefore), [true, false, false])
+  for (const [card, closes] of [['PaymentPanel', 'setRemoving(false); return }'], ['CreditNoteSettlement', 'return }']]) {
+    const code = read(`src/components/layout/${card}.tsx`)
+    const after = code.split(`if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); ${closes}\n`)[1] ?? ''
+    assert.match(after, /^\s+if \(error\) toast\.info\(t\('payments\.removedBefore'\)\)\n[^}]*?setPendingRemove\(null\)\s+router\.refresh\(\)/, card)
+  }
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.removedBefore')), ['Die Zahlung war schon entfernt.', 'The payment was already removed.'])
 })

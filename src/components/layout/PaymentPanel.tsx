@@ -29,7 +29,7 @@ import { BookamatDuplicateDialog } from '@/components/bookamat/BookamatDuplicate
 import { BookamatForgetDialog } from '@/components/bookamat/BookamatForgetDialog'
 import { loadMoneyLock } from '@/lib/deposits'
 import { isBankFee } from '@/lib/bank/match'
-import { paymentRows, recordInvoicePayments, removePayment as removePaymentRow, reopensOnRemoval, settledSum, settlementRow, skontoOffered } from '@/lib/services/payments'
+import { paymentRows, recordInvoicePayments, removedBefore, removePayment as removePaymentRow, reopensOnRemoval, settledSum, settlementRow, skontoOffered } from '@/lib/services/payments'
 
 interface Payment {
   id: string
@@ -288,7 +288,8 @@ export default function PaymentPanel({
     const next = payments.filter(p => p.id !== id)
     setRemoving(true)
     const { error } = await removePaymentRow(supabase, documentId, id, { reopen: reopensOnRemoval(status, total, next), removed })
-    if (error) { toast.error(dbErrorMessage(t, error)); setRemoving(false); return }
+    if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); setRemoving(false); return }
+    if (error) toast.info(t('payments.removedBefore'))
     setPayments(next)
 
     setRemoving(false)

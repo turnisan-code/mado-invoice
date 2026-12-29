@@ -1854,6 +1854,7 @@ export const en = {
     skonto: 'Skonto',
     writtenOff: 'Written off',
     removePayment: 'Remove payment of {amount} from {date}',
+    removedBefore: 'The payment was already removed.',
     settleSkonto: 'Settle remaining {amount} as Skonto',
     writeOff: 'Write off remaining {amount}',
     issueFirst: 'Issue the invoice before recording payments.',
