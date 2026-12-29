@@ -59,8 +59,8 @@ export default function StatementFile({ statement, onStatement, readUntil }: { s
             <Upload size={20} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500" />
             <div className="min-w-0">
               <p className="text-sm font-medium">{t('bankImport.dropzone')}</p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('bankImport.dropzoneHint')}</p>
-              {readUntil && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('bankImport.readUntil', { date: formatDate(readUntil, lang) })}</p>}
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">{t('bankImport.dropzoneHint')}</p>
+              {readUntil && <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">{t('bankImport.readUntil', { date: formatDate(readUntil, lang) })}</p>}
             </div>
             <Button type="button" onClick={() => fileInput.current?.click()} className="px-4 sm:ml-auto shrink-0">{t('bankImport.chooseFile')}</Button>
           </div>

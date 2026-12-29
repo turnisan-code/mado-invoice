@@ -274,7 +274,7 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
             onValueChange={v => update({ service_date_end: v || null })} />
           {(line.service_date || line.service_date_end) && (
             <button type="button" onClick={() => { update({ service_date: null, service_date_end: null }); setPopover(null) }}
-              className="text-xs py-2 -my-1 text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+              className="text-xs py-2 -my-1 text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors">
               {t('builder.clearDate')}
             </button>
           )}

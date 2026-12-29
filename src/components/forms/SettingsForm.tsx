@@ -1915,7 +1915,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
                     disabled={disconnecting}
-                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
+                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
                   >
                     {disconnecting ? t('settings.integrations.google.disconnecting') : t('settings.integrations.google.disconnect')}
                   </button>
@@ -1957,7 +1957,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
                     disabled={disconnecting}
-                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
+                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
                   >
                     {disconnecting ? t('common.removing') : t('settings.integrations.google.remove')}
                   </button>
@@ -2062,7 +2062,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         type="button"
                         onClick={() => setConfirmRemoveKey(true)}
                         disabled={savingBookamat}
-                        className="text-xs px-2 py-2 -my-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                        className="text-xs px-2 py-2 -my-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                       >
                         {t('settings.integrations.bookamat.removeKey')}
                       </button>
@@ -2071,7 +2071,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       type="button"
                       onClick={() => setConfirmBookamatDisconnect(true)}
                       disabled={savingBookamat}
-                      className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                      className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                     >
                       {t('books.settings.disconnect')}
                     </button>
@@ -2140,7 +2140,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         type="button"
                         onClick={() => setConfirmRemoveKey(true)}
                         disabled={savingBookamat}
-                        className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                        className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                       >
                         {t('settings.integrations.bookamat.removeSavedKey')}
                       </button>
@@ -2246,7 +2246,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       type="button"
                       onClick={() => setConfirmBookamatDisconnect(true)}
                       disabled={savingBookamat}
-                      className="text-xs px-2 py-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                      className="text-xs px-2 py-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                     >
                       {t('books.settings.disconnect')}
                     </button>

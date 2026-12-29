@@ -597,12 +597,12 @@ export default function PaymentPanel({
                 </button>
               )}
               {bookings.length > 0 && (
-                <button type="button" onClick={() => setForget('booking')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-500 dark:hover:text-red-400`}>
+                <button type="button" onClick={() => setForget('booking')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-600 dark:hover:text-red-400`}>
                   {t('payments.forgetBooking')}
                 </button>
               )}
               {unsettled.length > 0 && (
-                <button type="button" onClick={() => setForget('unsettled')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-500 dark:hover:text-red-400`}>
+                <button type="button" onClick={() => setForget('unsettled')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-600 dark:hover:text-red-400`}>
                   {t('payments.discardUnsettled')}
                 </button>
               )}

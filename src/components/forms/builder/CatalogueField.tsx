@@ -177,7 +177,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
                 className={`w-full text-left px-3 py-2.5 sm:py-2 text-sm flex justify-between items-center gap-3 ${highlight === i ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
               >
                 <span className="min-w-0 truncate">{catalogueName(item, language)}</span>
-                <span className="text-xs text-neutral-500 dark:text-neutral-400 shrink-0 text-right">
+                <span className="text-xs text-neutral-600 dark:text-neutral-400 shrink-0 text-right">
                   {formatMoney(cataloguePrice(item, rates))}/{t(`units.${item.unit}` as DictKey)}
                   {rates[item.id] !== undefined && <span className="block text-[11px]">{t('rates.clientRate')}</span>}
                 </span>

@@ -104,7 +104,7 @@ export function ClientPicker({ id, clients, value, onChange, onCreate, invalid, 
                     className={`w-full text-left px-3 py-2.5 sm:py-2 text-sm flex items-center justify-between gap-3 ${i === highlight ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'} ${c.id === value ? 'font-medium' : ''}`}
                   >
                     <span className="min-w-0 truncate">{clientLabel(c)}</span>
-                    {c.client_number && <span className="text-xs text-neutral-500 dark:text-neutral-400 shrink-0">{c.client_number}</span>}
+                    {c.client_number && <span className="text-xs text-neutral-600 dark:text-neutral-400 shrink-0">{c.client_number}</span>}
                   </button>
                 )
               })}

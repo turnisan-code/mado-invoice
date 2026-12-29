@@ -354,7 +354,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               type="button"
               onClick={() => setForget('booking')}
               disabled={syncing}
-              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
             >
               {t('payments.forgetBooking')}
             </button>
@@ -364,7 +364,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               type="button"
               onClick={() => setForget('unsettled')}
               disabled={syncing}
-              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
             >
               {t('payments.discardUnsettled')}
             </button>

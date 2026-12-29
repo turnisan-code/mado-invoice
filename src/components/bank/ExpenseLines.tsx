@@ -1631,8 +1631,8 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex flex-wrap items-center gap-1.5 text-xs px-2 py-1 rounded-md bg-neutral-100 dark:bg-neutral-800">
           <Paperclip size={12} /> {v.line.receipt_name ?? t('expenses.receipt')}
-          {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
-          {handTag && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {handTag}</span>}
+          {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-600 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
+          {handTag && <span className="text-[10px] text-neutral-600 dark:text-neutral-400">· {handTag}</span>}
           {v.receiptDropped && <span className="text-[10px] text-amber-700 dark:text-amber-400">· {t('expenses.receiptDropped')}</span>}
           <a href={`/api/bank-lines/${v.line.id}/receipt`} target="_blank" rel="noopener noreferrer"
             aria-label={t('expenses.receiptViewOf', { file: v.line.receipt_name ?? t('expenses.receipt') })}

@@ -1,5 +1,6 @@
 // Words stay readable in light and dark: every colour set on words has a contrast of at least 4.5 to 1 (WCAG 2.1 AA) against
-// the background named with it, else against the white page or the dark card. Icons are left out: they may be paler.
+// the background named with it or round it, else against the white page or the dark card, under the mouse too. Icons are left
+// out: they may be paler.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -51,13 +52,33 @@ function onlyIcon(source: string, from: number, to: number, classes: string): bo
     || /(\bicon: |\bcolor: |_ICON_CLS = [^\n]*)$/.test(source.slice(source.lastIndexOf('\n', from), from))
 }
 
+// The light backgrounds of the element nearest round a place: a chip, a row while it is highlighted
+function round(file: string, source: string) {
+  const found: { from: number; to: number; backs: string[] }[] = []
+  const visit = (n: ts.Node) => {
+    if (ts.isJsxElement(n)) {
+      const backs = [...n.openingElement.getText().matchAll(/(?<=[\s"'`])bg-([a-z]+-\d+|white|black)(?=[\s"'`])/g)].map(m => m[1])
+      if (backs.length) found.push({ from: n.openingElement.end, to: n.closingElement.pos, backs })
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX))
+  return (at: number) => found.findLast(g => g.from <= at && at < g.to)?.backs
+}
+
 function pale(file: string, source = readFileSync(file, 'utf8')): Pale[] {
-  const out: Pale[] = []
+  const out: Pale[] = [], backsRound = round(file, source)
   for (const m of source.matchAll(/(["'`])((?:(?!\1)[^\n])*?\btext-[a-z]+-\d+(?:(?!\1)[^\n])*)\1/g)) {
     if (onlyIcon(source, m.index, m.index + m[0].length, m[2]) || PALE.some(p => source.startsWith(p, m.index))) continue
     const tokens = m[2].split(/[\s"'`]+/), pick = (re: RegExp) => tokens.map(x => re.exec(x)?.[1]).find(Boolean)
     const light = pick(/^text-([a-z]+-\d+|white|black)(?:\/\d+)?$/), dark = pick(/^dark:text-([a-z]+-\d+|white|black)(?:\/\d+)?$/) ?? light
-    const sides = [['light', light, pick(/^bg-([a-z]+-\d+|white|black)$/) ?? 'white'], ['dark', dark, pick(/^dark:bg-([a-z]+-\d+|white|black)$/) ?? 'neutral-900']] as const
+    // Of two looks in one class text (chosen, or else) the second is the one that changes under the mouse
+    const mouse = pick(/^hover:text-([a-z]+-\d+)$/), own = tokens.flatMap(x => /^bg-([a-z]+-\d+|white|black)$/.exec(x)?.[1] ?? [])
+    const on = (back?: string) => (back ? [back] : backsRound(m.index) ?? ['white'])
+    const sides = [
+      ...on(own[0]).map(b => ['light', light, b] as const), ...on(own.at(-1)).map(b => ['light', mouse, b] as const),
+      ['dark', dark, pick(/^dark:bg-([a-z]+-\d+|white|black)$/) ?? 'neutral-900'] as const,
+    ]
     const see = tokens.some(x => /^(dark:)?text-[a-z]+-\d+\/\d+$/.test(x)) // see-through words are paler than their colour
     for (const [theme, words, back] of sides) {
       if (!words || !colours.has(words) || !colours.has(back) || (theme === 'dark' && LIGHT_ONLY.test(file))) continue
@@ -90,6 +111,11 @@ test('the look at the classes sees pale words and leaves icons alone', () => {
   assert.deepEqual(at('<Info size={14} className="text-neutral-400" /><button className="h-8 w-8 flex items-center justify-center text-neutral-400"><X size={12} /></button>'), [])
   assert.deepEqual(at('<span className="text-neutral-400"><Clip size={12} aria-hidden /></span><span aria-hidden className="text-neutral-400">·</span>'), [])
   assert.equal(pale(join(SRC, 'app/portal/x.tsx'), '<p className="text-neutral-900">x</p>').length, 0)
+  // On the chip or the row round them, and in the colour they take under the mouse
+  assert.deepEqual(at('<span className="bg-neutral-100 dark:bg-neutral-800"><b className="text-neutral-500 dark:text-neutral-400">von Hand</b></span>'), ['light neutral-500 on neutral-100'])
+  const number = '<i className="text-neutral-500 dark:text-neutral-400">K-12</i>'
+  assert.deepEqual(at(`<li className={\`px-3 \${on ? 'bg-neutral-100' : 'hover:bg-neutral-50'}\`}>${number}</li>${number}`), ['light neutral-500 on neutral-100'])
+  assert.deepEqual(at('<button className="text-neutral-600 hover:text-red-500 dark:text-neutral-400">Trennen</button>'), ['light red-500 on white'])
 })
 
 // ── Under the mouse ──────────────────────────────────────────────────────────
