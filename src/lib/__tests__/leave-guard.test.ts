@@ -32,4 +32,14 @@ describe('unsaved entries', () => {
     assert.match(source('forms/ClientForm.tsx'), /<LeaveGuard when=\{isDirty\} \/>/)
     assert.match(source('forms/ClientForm.tsx'), /<Link href="\/clients" data-leaves=""/)
   })
+
+  it('the booking rules do not ask once an entry is saved, also while the page still loads anew, nor for a keyword typed and taken out', () => {
+    const rules = source('bank/BookingRulesEditor.tsx')
+    assert.match(rules, /const unsaved = draftChanged \|\| hintsChanged \|\| switchDate !== saved\.from \|\| lines\(ibans\)\.join\('\\n'\) !== saved\.ibans\n/)
+    assert.match(rules, /setSaved\(s => \(\{ \.\.\.s, ibans: list\.join\('\\n'\) \}\)\)\n\s*toast\.success\(t\('bookingRules\.ibansSaved'\)\)/)
+    assert.match(rules, /setSaved\(s => \(\{ \.\.\.s, from: switchDate \}\)\)\n\s*toast\.success\(t\('bookingRules\.switchSaved'\)\)/)
+    // A new rule starts with no keyword: the empty box must not count as one that is blank
+    assert.match(rules, /const EMPTY: Draft = \{[^}]* match_strings: \[\],/)
+    assert.match(rules, /set\('match_strings', e\.target\.value \? e\.target\.value\.split\(\/\\r\?\\n\/\) : \[\]\)/)
+  })
 })

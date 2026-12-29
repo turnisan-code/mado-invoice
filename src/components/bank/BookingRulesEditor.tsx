@@ -66,8 +66,10 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
   const [ibans, setIbans] = useState(ownIbans.join('\n'))
   const [switchDate, setSwitchDate] = useState(expensesFrom ?? '')
   const [hintsChanged, setHintsChanged] = useState(false)
+  // Both as last saved here: the page's own reload, which brings them too, may take a while or fail
+  const [saved, setSaved] = useState({ ibans: ownIbans.join('\n'), from: expensesFrom ?? '' })
   const draftChanged = !!draft && JSON.stringify(draft) !== JSON.stringify(draft.id ? rules.find(r => r.id === draft.id) : EMPTY)
-  const unsaved = draftChanged || hintsChanged || switchDate !== (expensesFrom ?? '') || lines(ibans).join('\n') !== ownIbans.join('\n')
+  const unsaved = draftChanged || hintsChanged || switchDate !== saved.from || lines(ibans).join('\n') !== saved.ibans
 
   useEffect(() => {
     let active = true
@@ -123,6 +125,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     setBusy(false)
     if (error) { saveFailed(error); return }
     setIbans(list.join('\n'))
+    setSaved(s => ({ ...s, ibans: list.join('\n') }))
     toast.success(t('bookingRules.ibansSaved'))
     router.refresh()
   }
@@ -134,6 +137,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     const { error } = await createClient().from('settings').update({ expenses_from: switchDate || null }).eq('id', settingsId)
     setBusy(false)
     if (error) { saveFailed(error); return }
+    setSaved(s => ({ ...s, from: switchDate }))
     toast.success(t('bookingRules.switchSaved'))
     router.refresh()
   }
@@ -183,7 +187,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         </div>
         <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
           <span className="block font-medium">{t('bookingRules.keywords')}</span>
-          <Textarea rows={2} value={d.match_strings.join('\n')} onChange={e => set('match_strings', e.target.value.split(/\r?\n/))} />
+          <Textarea rows={2} value={d.match_strings.join('\n')} onChange={e => set('match_strings', e.target.value ? e.target.value.split(/\r?\n/) : [])} />
           <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{t('bookingRules.keywordsHint')}</span>
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
