@@ -197,6 +197,9 @@ test('the reason for 0 % is found in the words an invoice has for it, not in wor
     'Übergang der Steuerschuld auf den Leistungsempfänger', 'Reverse Charge', 'innergemeinschaftliche Lieferung',
     'unecht befreit', 'Durchlaufposition', 'Preisgeld, nicht steuerbar', 'Danke für den Auftrag, es fällt keine USt an', 'Danke! Hotel Graz in Ihrem Namen gebucht',
     'exempt', '0% VAT: exempt', 'Thank you! Permit paid on your behalf',
+    // Of the price or after a thank-you in the same sentence, but it says why
+    'Preise ohne USt, da nicht steuerbar', 'Der Preis unterliegt nicht der Umsatzsteuer', 'Preise in EUR, keine USt da Leistungsort im Ausland', 'The price is not subject to VAT',
+    'Danke für den Auftrag – Gebühr in Ihrem Namen bezahlt', 'Many thanks, paid on your behalf',
     'tax-free', 'exempt from Austrian VAT', 'not subject to VAT', 'not taxable in Austria', 'out of scope of VAT', 'VAT does not apply (damages)', 'Hotel, paid in the client’s name', 'paid on your behalf',
   ]) assert.deepEqual(asked(reason), [false, false], reason)
   for (const none of [
@@ -205,6 +208,7 @@ test('the reason for 0 % is found in the words an invoice has for it, not in wor
     'Verzugszinsen gemäß § 456 UGB', 'Auftragsverarbeitung nach Art. 28 DSGVO', 'Rechnung gemäß § 11 Abs. 1 UStG', 'Alle Preise zzgl. USt.', 'Zahlbar ohne Abzug, USt-ID ATU12345678',
     // Nor what the prices include, or a thank-you
     'Preise ohne USt', 'Umsatzsteuer nicht im Preis enthalten', 'MwSt. nicht enthalten', 'Prices do not include VAT', 'VAT not included', 'Vielen Dank im Namen des gesamten Teams!', 'Thank you on behalf of the studio',
+    'Alle Preise in EUR, ohne USt', 'Preise sind nicht inklusive Umsatzsteuer', 'Vielen Dank für Ihr Vertrauen, auch im Namen des Teams',
     'Artikel 5 der Kollektion', 'Kurzfilm namens „Aurora“', 'Fernsteuerbare Kamera', 'Durchlauf 2 der Korrektur', 'Befreiung der Räume', 'Work outside the scope of the original brief', 'Client has no VAT number',
   ]) assert.deepEqual(asked(none), [true, true], none)
 })

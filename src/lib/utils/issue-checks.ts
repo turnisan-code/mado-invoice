@@ -147,7 +147,8 @@ export function clientUidMissing({ type, items, discount, taxTreatment, client }
 // Why a line has 0 %, as an invoice may say it. „befreit“ or „nicht“ count only beside the tax they speak of, and a
 // paragraph only with the law on VAT: „Kilometergeld (§ 26 EStG)“ or „Durchlauf 2 der Korrektur“ give no reason
 const TAX = String.raw`(?:(?:\b|umsatz|mehrwert)steuer(?:bar\w*|pflichtig\w*)?|\bust|\bmwst|\bvat|\btax(?:able)?)\b(?![ -]?(?:id|nr|no\b|num|reg))`
-// Nor do „Preise ohne USt“ or „Vielen Dank im Namen des Teams“: not after these words in the same sentence
+// Nor do „Preise ohne USt“ or „Vielen Dank im Namen des Teams“: not after these words in the same sentence, unless it goes
+// on to say why („…, da nicht steuerbar“, „… – Gebühr in Ihrem Namen bezahlt“)
 const notAfter = (words: string) => String.raw`(?<!\b(?:${words})\b[^.:!;\n]{0,40})`
 const ZERO_RATE_REASON = new RegExp([
   // steuerfrei, USt.-frei, Steuerbefreiung, VAT exempt
@@ -155,6 +156,9 @@ const ZERO_RATE_REASON = new RegExp([
   // nicht steuerbar, keine USt, unterliegt nicht der Umsatzsteuer, outside the scope of VAT; USt entfällt
   String.raw`${notAfter('preise?|prices?')}\b(?:nicht|keine?|ohne|befreit|not|no|without|free|outside|out of)\b[^.,;\n]{0,30}?${TAX}`,
   String.raw`${TAX}\.?[^.,;\n]{0,20}?\b(?:nicht|entfällt|befreit|not)\b(?![^.,;\n]{0,30}(?:enthalt|includ))`,
+  // the same after „Preis“ and „Danke“, where it can only be a reason
+  String.raw`\b(?:nicht|not) (?:(?:umsatz)?steuer|tax)(?:bar|able)|\b(?:nicht de[rm]|not subject to) [^.,;\n]{0,20}?${TAX}`,
+  String.raw`\b(?:keine?|ohne|no|without) ${TAX}\.?,? (?:da|weil|wegen|as|because)\b|\b(?:in (?:ihrem|deinem|eurem) namen|on your behalf)\b`,
   // durchlaufender Posten, im Namen und auf Rechnung des Kunden, on your behalf, in the client's name
   String.raw`durchlauf(?:end|pos)|durchl\. ?posten|${notAfter('danke?|thanks?')}\bi[mn] (?!eigene|meine|unsere)(?:\w+ )?namen\b|\bnamens (?:und|de[sr])\b|\bauf rechnung de[sr]\b`,
   String.raw`disbursement|pass.through|${notAfter('danke?|thanks?')}\bbehalf\b|\bin (?:your |their |the (?:\S+['’]s? )?)name\b`,
