@@ -225,6 +225,7 @@ describe('classifyExpense — one classification by Claude Opus 5.6 (PR 9c)', ()
     const cases: [Error, string][] = [
       [new Anthropic.APIConnectionTimeoutError(), 'Zeitüberschreitung'],
       [new Anthropic.APIConnectionError({ message: undefined }), 'keine Verbindung zu Claude, später erneut fragen'],
+      [new TypeError('terminated'), 'keine Verbindung zu Claude, später erneut fragen'],
       [api(529, 'overloaded_error', 'Overloaded'), 'Claude ist gerade überlastet, später erneut fragen'],
       [api(429, 'rate_limit_error', 'Too many requests'), 'zu viele Anfragen in kurzer Zeit, gleich erneut fragen'],
       [api(401, 'authentication_error', 'invalid x-api-key'), 'Anthropic nimmt den Schlüssel nicht an (ANTHROPIC_API_KEY)'],

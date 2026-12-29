@@ -62,7 +62,8 @@ export function aiFailureText(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e)
   const said = typeof error?.error?.message === 'string' ? error.error.message : null
   if (/^Request (timed out|was aborted)\.$/.test(message)) return 'Zeitüberschreitung'
-  if (message === 'Connection error.') return 'keine Verbindung zu Claude, später erneut fragen'
+  // „terminated“ is fetch's own, for an answer that broke off half way: the SDK passes it on as it is
+  if (message === 'Connection error.' || message === 'terminated') return 'keine Verbindung zu Claude, später erneut fragen'
   if (status === 529 || /overloaded/i.test(message)) return 'Claude ist gerade überlastet, später erneut fragen'
   if (status === 429) return 'zu viele Anfragen in kurzer Zeit, gleich erneut fragen'
   if (status === 401) return 'Anthropic nimmt den Schlüssel nicht an (ANTHROPIC_API_KEY)'
