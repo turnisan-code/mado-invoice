@@ -17,12 +17,23 @@ export function tryIds() {
   }
 }
 
-// A new row under the id its page made for it (`newId`). When a first try was stored and only its answer got lost, this
-// one changes that row to what was typed last and stores no second one.
-export async function insertOnce(supabase: SupabaseClient, table: string, row: object, newId?: string) {
+// What each new row was sent as so far, by the id its page made for it
+const sent = new Map<string, Record<string, unknown>[]>()
+
+// A new row under the id its page made for it (`newId`). When an earlier try was stored and only its answer got lost,
+// this one stores no second row. It changes that one, and only in what was typed differently since: another device may
+// have changed the rest meanwhile. A page loaded anew knows of no earlier try and writes all of it. `unbilled`: an entry
+// billed by now stays as it was billed, and no row comes back.
+export async function insertOnce(supabase: SupabaseClient, table: string, row: object, newId?: string, unbilled = false) {
+  const before = (newId && sent.get(newId)) || []
+  if (newId) sent.set(newId, [...before, row as Record<string, unknown>])
   const first = await supabase.from(table).insert(newId ? { id: newId, ...row } : row).select('*')
   if (!newId || first.error?.code !== '23505') return first
-  const again = await supabase.from(table).update(row).eq('id', newId).select('*')
+  const typed = Object.entries(row).filter(([column, value]) => !before.length || before.some(was => JSON.stringify(was[column]) !== JSON.stringify(value)))
+  const change = supabase.from(table).update(Object.fromEntries(typed)).eq('id', newId)
+  const again = typed.length
+    ? await (unbilled ? change.is('invoiced_document_id', null) : change).select('*')
+    : await supabase.from(table).select('*').eq('id', newId)
   // Nothing under this id: another unique column refused the row
-  return again.error || again.data.length ? again : first
+  return unbilled || again.error || again.data.length ? again : first
 }

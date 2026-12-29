@@ -69,7 +69,8 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     if (startedAt === null) return
     setSaving(true)
     const { date, minutes, capped } = timerEntry(startedAt, Date.now())
-    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes, billable: true }, undefined, timerEntryId(projectId, startedAt))
+    // An entry is billable by default. Not sent: after a lost answer it may have been unticked elsewhere
+    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes }, undefined, timerEntryId(projectId, startedAt))
     setSaving(false)
     if (error) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
     writeTimer(projectId, null)

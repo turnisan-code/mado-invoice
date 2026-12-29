@@ -75,8 +75,9 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   `list-order.test.ts` holds every read to it.
 - Money, hours, clients and projects the page stores itself get their `id` there (`tryIds`, `newId`). An
   answer can get lost after the row was stored: pressed again, the button finds that row and stores no
-  second one. The payment “Bezahlt” records gets an `id` that follows from the invoice and the payments
-  counted (`closingPaymentId`), so two requests at the same moment store it once.
+  second one. To hours, clients and projects it writes only what was typed differently since. The payment
+  “Bezahlt” records gets an `id` that follows from the invoice and the payments counted
+  (`closingPaymentId`), so two requests at the same moment store it once.
 
 ## Supabase Auth
 

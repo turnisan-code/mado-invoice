@@ -79,13 +79,12 @@ export type EntryKind = 'time' | 'expense'
 
 const ENTRY_TABLE: Record<EntryKind, 'time_entries' | 'project_expenses'> = { time: 'time_entries', expense: 'project_expenses' }
 
-// A new entry, or a change to an unbilled one; `entry` is null when an update matched nothing
-// (billed or deleted meanwhile). `newId` is what the page made for a new one: when a first try was
-// stored and only its answer got lost, this one changes that entry and stores no second one.
+// A new entry (`newId`: insertOnce), or a change to an unbilled one; `entry` is null when an update
+// matched nothing (billed or deleted meanwhile).
 async function saveEntry<T>(supabase: SupabaseClient, kind: EntryKind, row: object, id?: string, newId?: string): Promise<{ entry: T | null; error: PostgrestError | null }> {
-  const change = (entry: string) => supabase.from(ENTRY_TABLE[kind]).update(row).eq('id', entry).is('invoiced_document_id', null).select('*')
-  const first = id ? await change(id) : await supabase.from(ENTRY_TABLE[kind]).insert(newId ? { id: newId, ...row } : row).select('*')
-  const { data, error } = newId && first.error?.code === '23505' ? await change(newId) : first
+  const { data, error } = id
+    ? await supabase.from(ENTRY_TABLE[kind]).update(row).eq('id', id).is('invoiced_document_id', null).select('*')
+    : await insertOnce(supabase, ENTRY_TABLE[kind], row, newId, true)
   return { entry: ((data ?? [])[0] as T | undefined) ?? null, error }
 }
 

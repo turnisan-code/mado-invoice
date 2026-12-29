@@ -105,16 +105,59 @@ test('hours and a project expense saved again after a lost answer are one entry,
   }
 })
 
+test('what another device has changed in the row a lost try stored stays, except where something else is typed now', async () => {
+  for (const [table, save, first, elsewhere, corrected] of [
+    ['clients', saveClient, { company: 'Gamma', email: '', payment_days: null }, { email: 'office@gamma.example', payment_days: 30 }, { company: 'Gamma GmbH' }],
+    ['projects', saveProject, { name: 'Podcast', hourly_rate: 90, notes: null }, { hourly_rate: 120, notes: 'Vertrag' }, { name: 'Podcast 2027' }],
+    ['time_entries', saveTimeEntry, { minutes: 90, description: 'Schnitt', billable: true }, { minutes: 150, billable: false }, { description: 'Schnitt und Ton' }],
+    ['project_expenses', saveExpense, { net_amount: 80, description: 'Zug', billable: true }, { net_amount: 88 }, { description: 'Zug nach Graz' }],
+  ] as [string, unknown, Row, Row, Row][]) {
+    const db = database(), offline = fakeSupabase(() => ({ error: LOST })).client, newId = crypto.randomUUID()
+    const write = async (row: Row, to: unknown = db.client) => {
+      const { error, id, client, entry, expense } = await (save as (...args: unknown[]) => Promise<Row>)(to, row, undefined, newId)
+      return error ?? id ?? ((client ?? entry ?? expense) as Row).id
+    }
+    assert.equal(await write(first), LOST)
+    Object.assign(db.stored(table)[0], elsewhere)
+    assert.equal(await write(first), newId, table)
+    assert.deepEqual(db.stored(table), [{ id: newId, ...first, ...elsewhere }])
+    // A correction whose first try never arrived is still to be written, and so is what was typed at first after it
+    assert.equal(await write({ ...first, ...corrected }, offline), LOST)
+    for (const [typed, now] of [[{ ...first, ...corrected }, corrected], [first, {}]]) {
+      assert.equal(await write(typed), newId, table)
+      assert.deepEqual(db.stored(table), [{ id: newId, ...first, ...elsewhere, ...now }])
+    }
+  }
+})
+
+test('hours and a project expense billed after a lost answer count as saved when the same is saved again', async () => {
+  for (const [table, save, row] of [
+    ['time_entries', saveTimeEntry, { project_id: 'p1', date: '2026-12-28', minutes: 60, description: '', billable: true }],
+    ['project_expenses', saveExpense, { project_id: 'p1', date: '2026-12-28', description: 'Zug', net_amount: 40, vat_rate: 10, billable: true, markup_percent: null }],
+  ] as [string, unknown, Row][]) {
+    const db = database(), newId = crypto.randomUUID()
+    const write = () => (save as (...args: unknown[]) => Promise<Row>)(db.client, row, undefined, newId)
+    assert.equal((await write()).error, LOST)
+    db.stored(table)[0].invoiced_document_id = 'd9'
+    const { error, entry, expense } = await write()
+    assert.deepEqual([error, entry ?? expense], [null, { id: newId, ...row, invoiced_document_id: 'd9' }])
+    assert.equal(db.stored(table).length, 1)
+  }
+})
+
 test('a timer stopped again after a lost answer makes its one entry longer and leaves its text', async () => {
   const project = '7f4a1c2e-90ab-4cde-8f01-23456789abcd', startedAt = Date.parse('2026-12-28T09:00:00Z')
   const id = timerEntryId(project, startedAt)
   assert.ok(isUuid(id), id)
   assert.equal(new Set([id, timerEntryId(project, startedAt), timerEntryId(project, startedAt + 1), timerEntryId(project.replace('7', '8'), startedAt)]).size, 3)
   const db = database()
-  await saveTimeEntry(db.client, { project_id: project, date: '2026-12-28', minutes: 60, billable: true }, undefined, id)
+  await saveTimeEntry(db.client, { project_id: project, date: '2026-12-28', minutes: 60 }, undefined, id)
   db.stored('time_entries')[0].description = 'typed on the project page'
-  await saveTimeEntry(db.client, { project_id: project, date: '2026-12-28', minutes: 65, billable: true }, undefined, id)
+  await saveTimeEntry(db.client, { project_id: project, date: '2026-12-28', minutes: 65 }, undefined, id)
   assert.deepEqual(db.stored('time_entries').map(e => [e.minutes, e.description]), [[65, 'typed on the project page']])
+  // Unticked meanwhile, it stays unbillable even when the page was loaded anew, which knows of no earlier stop: the timer
+  // leaves that column to the database
+  assert.match(readFileSync(join(import.meta.dirname, '../../../supabase/schema.sql'), 'utf8'), /create table time_entries \([^;]*?\n\s*billable\s+boolean not null default true,/)
 })
 
 test('a client and a project saved again after a lost answer are one, as typed last', async () => {
@@ -153,5 +196,5 @@ test('the pages give what is typed its id, and forget it once it is stored', () 
   assert.match(quick, /findDuplicateClients\(supabase, \{.*\}, newId\)[^]*saveClient\(supabase, quickClientPayload\(\{.*\}\), undefined, newId\)/)
   assert.match(quick, /setDuplicates\(null\)\n\s*setNewId\(crypto\.randomUUID\(\)\)/)
   assert.ok(project.includes('saveProject(supabase, row, undefined, newId)'))
-  assert.match(read('projects/ProjectTimer.tsx'), /saveTimeEntry\(supabase, \{ project_id: projectId, date, minutes, billable: true \}, undefined, timerEntryId\(projectId, startedAt\)\)/)
+  assert.match(read('projects/ProjectTimer.tsx'), /saveTimeEntry\(supabase, \{ project_id: projectId, date, minutes \}, undefined, timerEntryId\(projectId, startedAt\)\)/)
 })
