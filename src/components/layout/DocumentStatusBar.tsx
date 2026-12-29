@@ -313,7 +313,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       setStatus(newStatus)
       setConfirm(null)
       router.refresh()
-      toast.success(recordsPayment(newStatus) ? t('statusBar.markedPaid') : t('statusBar.statusUpdated', { status: statusLabel(newStatus) }))
+      toast.success(recordsPayment(newStatus) && !onlyMarked ? t('statusBar.markedPaid') : t('statusBar.statusUpdated', { status: statusLabel(newStatus) }))
     } catch (err) {
       toast.error(requestErrorMessage(t, err))
     } finally {

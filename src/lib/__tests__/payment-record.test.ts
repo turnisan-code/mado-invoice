@@ -51,6 +51,8 @@ test('„Bezahlt“ in the status menu, after that step failed, promises no seco
   assert.match(menu, /const onlyMarked = !!doc\.number && total !== undefined && !!doc\.payments && nothingOpen\(total, doc\.payments\)/)
   assert.match(menu, /if \(recordsPayment\(s\)\) parts\.push\(t\(onlyMarked \? 'statusBar\.confirmPaidOnly' : 'statusBar\.confirmPayment'\)\)/)
   assert.match(menu, /\{confirm && recordsPayment\(confirm\) && !onlyMarked && paymentFields\(doc\.date\)\}/)
+  // Nor does the message after it say that one was recorded; a draft gets its payment together with its number
+  assert.match(menu, /toast\.success\(recordsPayment\(newStatus\) && !onlyMarked \? t\('statusBar\.markedPaid'\) : t\('statusBar\.statusUpdated'/)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.confirmPaidOnly')), [
     'Es ist nichts mehr offen: Die Rechnung wird nur als bezahlt markiert, ohne weitere Zahlung.', 'Nothing is left to pay: the invoice is only marked as paid, no payment is added.',
   ])
