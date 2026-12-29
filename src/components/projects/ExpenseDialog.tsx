@@ -42,6 +42,7 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
     markup_percent: expense?.markup_percent ?? null,
   }))
   const [saving, setSaving] = useState(false)
+  const [newId] = useState(() => crypto.randomUUID())
   const wrong = useWrongField<keyof Values>()
   const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
 
@@ -49,7 +50,7 @@ export default function ExpenseDialog({ projectId, expense, defaultVatRate, onCl
     const problem = expenseProblem(values)
     if (problem) { wrong.say(problem); return }
     setSaving(true)
-    const { expense: saved, error } = await saveExpense(supabase, expenseRow(projectId, values), expense?.id)
+    const { expense: saved, error } = await saveExpense(supabase, expenseRow(projectId, values), expense?.id, newId)
     setSaving(false)
     if (error || !saved) { toast.error(apiErrorMessage(t, error, t('projects.expense.saveFailed'))); return }
     toast.success(t('projects.expense.saved'))

@@ -73,18 +73,22 @@ export function timeEntryProblem(v: TimeChecked): Problem<keyof TimeChecked> {
   return null
 }
 
+export type EntryKind = 'time' | 'expense'
+
+const ENTRY_TABLE: Record<EntryKind, 'time_entries' | 'project_expenses'> = { time: 'time_entries', expense: 'project_expenses' }
+
 // A new entry, or a change to an unbilled one; `entry` is null when an update matched nothing
-// (billed or deleted meanwhile).
-export async function saveTimeEntry(
-  supabase: SupabaseClient,
-  row: TimeEntryRow | Partial<TimeEntryRow>,
-  id?: string,
-): Promise<{ entry: TimeEntry | null; error: PostgrestError | null }> {
-  const { data, error } = id
-    ? await supabase.from('time_entries').update(row).eq('id', id).is('invoiced_document_id', null).select('*')
-    : await supabase.from('time_entries').insert(row).select('*')
-  return { entry: ((data ?? [])[0] as TimeEntry | undefined) ?? null, error }
+// (billed or deleted meanwhile). `newId` is what the page made for a new one: when a first try was
+// stored and only its answer got lost, this one changes that entry and stores no second one.
+async function saveEntry<T>(supabase: SupabaseClient, kind: EntryKind, row: object, id?: string, newId?: string): Promise<{ entry: T | null; error: PostgrestError | null }> {
+  const change = (entry: string) => supabase.from(ENTRY_TABLE[kind]).update(row).eq('id', entry).is('invoiced_document_id', null).select('*')
+  const first = id ? await change(id) : await supabase.from(ENTRY_TABLE[kind]).insert(newId ? { id: newId, ...row } : row).select('*')
+  const { data, error } = newId && first.error?.code === '23505' ? await change(newId) : first
+  return { entry: ((data ?? [])[0] as T | undefined) ?? null, error }
 }
+
+export const saveTimeEntry = (supabase: SupabaseClient, row: TimeEntryRow | Partial<TimeEntryRow>, id?: string, newId?: string) =>
+  saveEntry<TimeEntry>(supabase, 'time', row, id, newId)
 
 export type ExpenseValues = {
   date: string
@@ -119,16 +123,11 @@ export async function saveExpense(
   supabase: SupabaseClient,
   row: ReturnType<typeof expenseRow>,
   id?: string,
+  newId?: string,
 ): Promise<{ expense: ProjectExpense | null; error: PostgrestError | null }> {
-  const { data, error } = id
-    ? await supabase.from('project_expenses').update(row).eq('id', id).is('invoiced_document_id', null).select('*')
-    : await supabase.from('project_expenses').insert(row).select('*')
-  return { expense: ((data ?? [])[0] as ProjectExpense | undefined) ?? null, error }
+  const { entry, error } = await saveEntry<ProjectExpense>(supabase, 'expense', row, id, newId)
+  return { expense: entry, error }
 }
-
-export type EntryKind = 'time' | 'expense'
-
-const ENTRY_TABLE: Record<EntryKind, 'time_entries' | 'project_expenses'> = { time: 'time_entries', expense: 'project_expenses' }
 
 // `deleted` is false when the entry was billed or is gone already.
 export async function deleteEntry(supabase: SupabaseClient, kind: EntryKind, id: string): Promise<{ deleted: boolean; error: PostgrestError | null }> {

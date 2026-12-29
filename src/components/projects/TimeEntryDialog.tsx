@@ -46,6 +46,7 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
     rate: entry?.rate ?? null,
   }))
   const [saving, setSaving] = useState(false)
+  const [newId] = useState(() => crypto.randomUUID())
   const wrong = useWrongField<'project_id' | 'date' | 'minutes' | 'rate'>()
   const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
   const project = projects.find(p => p.id === values.project_id)
@@ -65,7 +66,7 @@ export default function TimeEntryDialog({ projects, projectId, entry, onClose, o
       rate: values.rate,
     }
     // A billed entry is never changed, even from a page that does not know it was billed yet.
-    const { entry: saved, error } = await saveTimeEntry(supabase, row, entry?.id)
+    const { entry: saved, error } = await saveTimeEntry(supabase, row, entry?.id, newId)
     setSaving(false)
     if (error || !saved) { toast.error(apiErrorMessage(t, error, t('projects.time.saveFailed'))); return }
     toast.success(entry ? t('projects.time.saved') : t('projects.time.added', { duration: formatDuration(minutes) }))

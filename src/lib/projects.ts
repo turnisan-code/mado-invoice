@@ -263,6 +263,10 @@ export function readTimer(projectId: string): number | null {
   }
 }
 
+// The id of the entry a timer becomes: the project's, with the start as its last part. It is the
+// same at every stop, so one whose answer got lost is changed by the next and not stored twice.
+export const timerEntryId = (projectId: string, startedAt: number) => projectId.slice(0, 24) + startedAt.toString(16).padStart(12, '0')
+
 // The entry a timer stopped at `now` becomes: dated the (Vienna) day it started, at least a minute
 // and at most a day long; `capped` when it ran longer than that.
 export function timerEntry(startedAt: number, now: number): { date: string; minutes: number; capped: boolean } {

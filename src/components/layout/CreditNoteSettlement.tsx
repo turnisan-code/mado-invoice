@@ -14,6 +14,7 @@ import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents, today } from '@/lib/utils/document'
+import { tryIds } from '@/lib/utils/try-ids'
 import { asksForDecember, creditNoteOpen, creditNoteSettled, paidBeforeInvoice, paymentDateIssue } from '@/lib/status'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import {
@@ -59,6 +60,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const [tries] = useState(tryIds)
   const [confirmOver, setConfirmOver] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<Refund | null>(null)
   const router = useRouter()
@@ -228,9 +230,10 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
     setConfirmOver(false)
     setSaving(true)
     try {
-      const row = { date, amount: amt, method, reference: reference.trim() || null, note: note.trim() || null }
+      const [row] = tries.give([{ date, amount: amt, method, reference: reference.trim() || null, note: note.trim() || null }], refunds)
       const { error } = await recordRefund(supabase, creditNoteId, row)
       if (error) { toast.error(dbErrorMessage(t, error)); return }
+      tries.stored()
       toast.success(t('lifecycle.credit.refundRecorded'))
       setAmount(null)
       setReference('')

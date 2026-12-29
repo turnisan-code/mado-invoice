@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { formatDate, formatMoney, today, roundCents, settlesBalance } from '@/lib/utils/document'
+import { tryIds } from '@/lib/utils/try-ids'
 import { Trash2, Plus, CheckCircle2, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -96,6 +97,7 @@ export default function PaymentPanel({
   const [reference, setReference] = useState('')
   const [method, setMethod] = useState<PaymentMethod>('bank')
   const [saving, setSaving] = useState(false)
+  const [tries] = useState(tryIds)
   const [overpay, setOverpay] = useState<{ amount: number; choice: 'fee' | 'payment' } | null>(null)
   const [writingOff, setWritingOff] = useState(false)
   const [writeOffReason, setWriteOffReason] = useState('')
@@ -204,10 +206,11 @@ export default function PaymentPanel({
     setSaving(true)
     try {
       let next = payments
-      const { error, settled, statusError } = await recordInvoicePayments(supabase, { id: documentId, status, total, payments }, rows, {
+      const { error, settled, statusError } = await recordInvoicePayments(supabase, { id: documentId, status, total, payments }, tries.give(rows, payments), {
         onInserted: added => { next = [...payments, ...added]; setPayments(next) },
       })
       if (error) { toast.error(dbErrorMessage(t, error)); return false }
+      tries.stored()
 
       const fee = rows.find(r => r.kind === 'fee')
       const kind = rows[0].kind

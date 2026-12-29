@@ -5,7 +5,7 @@ import { Play, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
-import { formatDuration, readTimer, timerEntry, timerKey } from '@/lib/projects'
+import { formatDuration, readTimer, timerEntry, timerEntryId, timerKey } from '@/lib/projects'
 import { saveTimeEntry } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
 import { knownApiError } from '@/lib/api-errors'
@@ -69,10 +69,12 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     if (startedAt === null) return
     setSaving(true)
     const { date, minutes, capped } = timerEntry(startedAt, Date.now())
-    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes, description: '', billable: true })
+    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes, billable: true }, undefined, timerEntryId(projectId, startedAt))
     setSaving(false)
-    if (error || !data) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
+    if (error) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
     writeTimer(projectId, null)
+    // An earlier stop was stored, only its answer got lost, and that entry is billed by now
+    if (!data) return
     if (capped) toast.warning(t('projects.timer.capped'))
     else toast.success(t('projects.timer.stopped', { duration: formatDuration(minutes) }))
     onStopped(data)
