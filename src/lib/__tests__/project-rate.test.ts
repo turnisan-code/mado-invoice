@@ -23,7 +23,7 @@ test('the hours the sentence names are the ones a new rate changes', () => {
 
 test('the dialog says it when the rate is changed, not when it is set for the first time', () => {
   const code = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', 'components', 'projects', file), 'utf8')
-  assert.match(code('ProjectDialog.tsx'), /const repriced = openMinutes > 0 && project\?\.hourly_rate != null && values\.hourly_rate !== project\.hourly_rate/)
+  assert.match(code('ProjectDialog.tsx'), /const repriced = openMinutes > 0 && opened\?\.hourly_rate != null && values\.hourly_rate !== opened\.hourly_rate/)
   assert.match(code('ProjectDialog.tsx'), /wrong\.mark\('hourly_rate', repriced \? (`\$\{id\}-repriced`) : undefined\)[^\n]*\n[^\n]*\n\s*\{repriced && <p id=\{\1\} [^>]*>\{t\('projects\.form\.rateRepriced', \{ hours: /)
   assert.match(code('ProjectDetail.tsx'), /<ProjectDialog project=\{project\}[^>]* openMinutes=\{minutesAtProjectRate\(entries\)\}/)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('projects.form.rateRepriced', { hours: '3:00 h' })),

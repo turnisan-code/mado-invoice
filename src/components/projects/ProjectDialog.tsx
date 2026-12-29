@@ -59,7 +59,7 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
   const [newId] = useState(() => crypto.randomUUID())
   const wrong = useWrongField<keyof Values>()
   const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
-  const repriced = openMinutes > 0 && project?.hourly_rate != null && values.hourly_rate !== project.hourly_rate
+  const repriced = openMinutes > 0 && opened?.hourly_rate != null && values.hourly_rate !== opened.hourly_rate
 
   async function save() {
     const invalid = projectProblem(values)
