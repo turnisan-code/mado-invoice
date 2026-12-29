@@ -163,7 +163,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
     if (!bookamatConfigured) return <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t('expenses.notConfigured')}</p>
     if (!easybank) return <p className="text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4">{t('expenses.easybankOnly')}</p>
     if (error && !view) return <p className="flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400 px-4 sm:px-6 py-4"><AlertTriangle size={14} /> {error}</p>
-    if (loading && !view) return <p className="flex items-center gap-2 text-sm text-neutral-500 px-4 sm:px-6 py-4"><Loader2 size={14} className="animate-spin" /> {t('expenses.loading')}</p>
+    if (loading && !view) return <p className="flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400 px-4 sm:px-6 py-4"><Loader2 size={14} className="animate-spin" /> {t('expenses.loading')}</p>
     return null
   }
   // What keeps the lines from being current or booked: above the credits, under the debits' summary

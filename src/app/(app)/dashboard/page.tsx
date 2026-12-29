@@ -53,7 +53,7 @@ export default async function DashboardPage() {
       value: outstandingCount,
       amount: outstanding,
       sub: overdue.length > 0 ? t('dashboard.overdueCount', { count: overdue.length }) : null,
-      subColor: overdue.length > 0 ? 'text-red-500' : undefined,
+      subColor: overdue.length > 0 ? 'text-red-600 dark:text-red-400' : undefined,
       icon: Wallet,
       color: 'text-amber-600 bg-amber-50 dark:bg-amber-950',
       href: '/invoices?status=outstanding',

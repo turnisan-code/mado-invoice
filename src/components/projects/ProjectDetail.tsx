@@ -150,7 +150,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     }
     return state === 'unbilled'
       ? <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300">{t('projects.entries.unbilled')}</span>
-      : <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400">{t('projects.entries.nonBillable')}</span>
+      : <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400">{t('projects.entries.nonBillable')}</span>
   }
 
   function rowActions(row: Row, target: Target, edit: () => void) {
@@ -170,7 +170,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     )
   }
 
-  const description = (text: string) => text || <span className="text-neutral-500 dark:text-neutral-500">{t('projects.entries.noDescription')}</span>
+  const description = (text: string) => text || <span className="text-neutral-500 dark:text-neutral-400">{t('projects.entries.noDescription')}</span>
   const th = 'px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 text-left'
   const thRight = 'px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 text-right'
   const entryCount = (count: number) => n(count, t('projects.entries.entryOne', { count }), t('projects.entries.entryOther', { count }))
@@ -205,7 +205,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
   }
 
   const emptyRows = (empty: string) => (
-    <p className="px-4 py-10 text-center text-sm text-neutral-500 dark:text-neutral-500">{filtersActive ? t('projects.entries.noMatch') : empty}</p>
+    <p className="px-4 py-10 text-center text-sm text-neutral-500 dark:text-neutral-400">{filtersActive ? t('projects.entries.noMatch') : empty}</p>
   )
 
   return (
@@ -258,7 +258,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
         <div className={`${cardClass} p-4`}>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('projects.detail.unbilled')}</p>
-          <p className={`text-lg font-semibold tabular-nums ${totals.unbilledAmount > 0 ? 'text-amber-600' : ''}`}>{formatMoney(totals.unbilledAmount)}</p>
+          <p className={`text-lg font-semibold tabular-nums ${totals.unbilledAmount > 0 ? 'text-amber-700 dark:text-amber-400' : ''}`}>{formatMoney(totals.unbilledAmount)}</p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{t('projects.hours', { hours: formatDuration(totals.unbilledMinutes) })}</p>
         </div>
         <div className={`${cardClass} p-4`}>
@@ -268,7 +268,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
         <div className={`${cardClass} p-4 space-y-2`}>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('projects.detail.budget')}</p>
-          {use.hours === null && use.amount === null && <p className="text-sm text-neutral-500 dark:text-neutral-500">{t('projects.detail.noBudget')}</p>}
+          {use.hours === null && use.amount === null && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('projects.detail.noBudget')}</p>}
           {use.hours !== null && budgetBar(use.hours, t('projects.detail.budgetHours', { used: formatDuration(totals.minutes), budget: formatDuration((project.budget_hours ?? 0) * 60) }))}
           {use.amount !== null && budgetBar(use.amount, t('projects.detail.budgetAmount', { used: formatMoney(totals.value), budget: formatMoney(project.budget_amount ?? 0) }))}
         </div>
@@ -293,7 +293,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
               className={`flex-1 sm:flex-none px-5 h-11 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === key ? 'border-neutral-900 dark:border-white text-neutral-900 dark:text-white' : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}
             >
               {key === 'time' ? t('projects.detail.time') : t('projects.detail.expenses')}
-              <span className="ml-1.5 text-xs text-neutral-500 dark:text-neutral-500 tabular-nums">{key === 'time' ? entries.length : expenses.length}</span>
+              <span className="ml-1.5 text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{key === 'time' ? entries.length : expenses.length}</span>
             </button>
           ))}
         </div>
@@ -430,21 +430,21 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                   {t('projects.entries.totalExpenses', { count: expenseCount(shownExpenses.length), amount: formatMoney(shownExpenseAmount) })}
                 </p>
               )}
-              <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-500">{t('projects.detail.vatNote')}</p>
+              <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-400">{t('projects.detail.vatNote')}</p>
             </>
           )}
-          {hasBilled && <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-500">{t('projects.entries.locked')}</p>}
+          {hasBilled && <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-400">{t('projects.entries.locked')}</p>}
         </div>
       </div>
 
       {/* Invoices */}
       <div className={`${cardClass} overflow-hidden`}>
         <p className="px-5 py-4 text-sm font-medium border-b border-neutral-100 dark:border-neutral-800">{t('projects.detail.invoices')}</p>
-        {invoices.length === 0 && <p className="px-5 py-6 text-sm text-neutral-500 dark:text-neutral-500">{t('projects.detail.noInvoices')}</p>}
+        {invoices.length === 0 && <p className="px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400">{t('projects.detail.noInvoices')}</p>}
         <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
           {invoices.map(inv => (
             <Link key={inv.id} href={`/invoices/${inv.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
-              <span className="text-sm font-medium flex-1 min-w-0">{inv.number ?? <span className="font-normal text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</span>
+              <span className="text-sm font-medium flex-1 min-w-0">{inv.number ?? <span className="font-normal text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}</span>
               <span className="text-xs text-neutral-500 dark:text-neutral-400">{formatDate(inv.date, lang)}</span>
               <StatusBadge status={inv.status} label={t(statusLabelKey(inv.status))} />
             </Link>

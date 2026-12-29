@@ -163,7 +163,7 @@ export default function MobileHeader() {
             <button
               type="button"
               onClick={signOut}
-              className="flex w-full items-center gap-3 px-3 py-3 rounded-xl text-sm text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+              className="flex w-full items-center gap-3 px-3 py-3 rounded-xl text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
             >
               <LogOut size={18} />
               {t('nav.signOut')}

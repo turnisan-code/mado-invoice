@@ -1156,7 +1156,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 </div>
               ) : (
                 <div className="h-16 w-16 rounded-xl border-2 border-dashed border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0">
-                  <span className="text-[10px] text-neutral-500 dark:text-neutral-500 text-center leading-tight px-1">{t('settings.company.noLogo')}</span>
+                  <span className="text-[10px] text-neutral-500 dark:text-neutral-400 text-center leading-tight px-1">{t('settings.company.noLogo')}</span>
                 </div>
               )}
               <div className="space-y-1.5">
@@ -1589,7 +1589,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 <button key={type} type="button"
                   aria-pressed={footerDocTab === type}
                   onClick={() => { forgetFocused(); setFooterDocTab(type) }}
-                  className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${footerDocTab === type ? 'bg-white dark:bg-neutral-900 shadow-sm text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}>
+                  className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${footerDocTab === type ? 'bg-white dark:bg-neutral-900 shadow-sm text-neutral-900 dark:text-neutral-100' : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}>
                   {type === 'invoice' ? t('settings.footer.invoice') : type === 'quote' ? t('settings.footer.quote') : t('settings.footer.creditNote')}
                 </button>
               ))}
@@ -1767,7 +1767,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   className={`px-3 h-7 text-xs font-medium rounded-md transition-colors ${
                     activeDocTab === type
                       ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                   }`}
                 >
                   {t(DOC_TAB_LABEL[type])}
@@ -1786,7 +1786,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   className={`px-3 h-6 text-xs font-medium rounded-md transition-colors ${
                     activeLang === lang
                       ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                   }`}
                 >
                   {lang === 'de' ? 'DE' : 'EN'}
@@ -1840,7 +1840,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       className={`px-3 h-6 text-xs font-medium rounded-md transition-colors ${
                         previewLevel === level
                           ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                       }`}
                     >
                       {reminderTitle(level, activeLang)}
@@ -1994,7 +1994,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
             ) : (
               <div className="space-y-3">
                 {!driveScopeGranted && (
-                  <p className="text-xs text-amber-600 dark:text-amber-500">
+                  <p className="text-xs text-amber-700 dark:text-amber-500">
                     {t('settings.integrations.drive.notConfirmed')}
                     <a href="/api/gmail/auth" className="underline">{t('settings.integrations.drive.reconnectLink')}</a>
                   </p>
@@ -2013,7 +2013,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 </div>
                 <div className="flex items-center gap-3">
                   {driveSaved.id && !driveDirty && (
-                    <span className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
+                    <span className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400">
                       <CheckCircle size={13} />
                       {driveSaved.name || driveSaved.id}
                     </span>
@@ -2047,7 +2047,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   <span className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400 min-w-0">
                     <CheckCircle size={14} className="shrink-0" />
                     <span className="truncate">{bookamatUsername}</span>
-                    {bookamatReady && <span className="text-green-600/60 dark:text-green-400/60">{t('settings.integrations.bookamat.accountsConfigured')}</span>}
+                    {bookamatReady && <span>{t('settings.integrations.bookamat.accountsConfigured')}</span>}
                   </span>
                   <span className="flex items-center gap-3">
                     <button

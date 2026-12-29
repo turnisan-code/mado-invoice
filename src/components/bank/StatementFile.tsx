@@ -82,7 +82,7 @@ export default function StatementFile({ statement, onStatement, readUntil }: { s
             </p>
           </div>
           {privacyToggle('shrink-0 min-h-11 sm:min-h-8 text-sm text-neutral-500 dark:text-neutral-400')}
-          <button type="button" onClick={() => onStatement(null)} aria-label={t('bankImport.changeFile')} title={t('bankImport.changeFile')} className="h-11 w-11 -mr-3 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
+          <button type="button" onClick={() => onStatement(null)} aria-label={t('bankImport.changeFile')} title={t('bankImport.changeFile')} className="h-11 w-11 -mr-3 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
             <X size={16} />
           </button>
         </div>

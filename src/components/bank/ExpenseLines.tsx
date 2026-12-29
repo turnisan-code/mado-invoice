@@ -185,7 +185,7 @@ const PILL_CLS: Record<Pill, string> = {
   failed: 'text-red-700 bg-red-100 dark:bg-red-950 dark:text-red-300',
   blocked: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300',
   unknown: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300',
-  skipped: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
+  skipped: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
 // „Erledigt“: chips are text only, grey, or green for „Gebucht #id“
 const CHIP_DONE = 'text-neutral-500 dark:text-neutral-400'
@@ -1639,7 +1639,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
             className="ml-1 inline-flex items-center gap-1 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100">
             <Eye size={12} aria-hidden /> {t('expenses.receiptView')}
           </a>
-          {!locked && <button type="button" aria-label={t('expenses.receiptRemove')} onClick={() => void removeReceipt(p)} className="relative ml-1 text-neutral-500 hover:text-red-600 after:absolute after:-inset-x-2 after:-inset-y-2.5"><X size={12} /></button>}
+          {!locked && <button type="button" aria-label={t('expenses.receiptRemove')} onClick={() => void removeReceipt(p)} className="relative ml-1 text-neutral-500 dark:text-neutral-400 hover:text-red-600 after:absolute after:-inset-x-2 after:-inset-y-2.5"><X size={12} /></button>}
         </span>
         {canRead && (
           <Button type="button" variant="outline" size="sm" disabled={locked} aria-busy={reading[v.line.id] || undefined} onClick={() => void readReceipt(v.line.id)}>

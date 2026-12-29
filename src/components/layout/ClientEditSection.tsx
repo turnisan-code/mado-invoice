@@ -121,7 +121,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
       {client.reminders_opt_out && (
         <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
           <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('clients.automaticReminders')}</span>
-          <span className="text-xs font-medium text-amber-600 dark:text-amber-400">{t('clients.off')}</span>
+          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">{t('clients.off')}</span>
         </div>
       )}
 
@@ -134,7 +134,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
       {client.tags?.length > 0 && (
         <div className="flex gap-1.5 flex-wrap mt-4 pt-4 border-t border-neutral-100 dark:border-neutral-800">
           {client.tags.map((tag: string) => (
-            <span key={tag} className="text-xs px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">{tag}</span>
+            <span key={tag} className="text-xs px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">{tag}</span>
           ))}
         </div>
       )}
@@ -145,7 +145,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-[10px] text-neutral-500 dark:text-neutral-500 uppercase tracking-wide mb-1">{label}</p>
+      <p className="text-[10px] text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-1">{label}</p>
       <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">{value}</p>
     </div>
   )

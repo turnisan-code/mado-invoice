@@ -115,7 +115,7 @@ export function SelectToggle({ checked, onToggle, label, large = false, disabled
       disabled={disabled}
       aria-pressed={checked}
       aria-label={label}
-      className={`${large ? 'shrink-0 h-11 w-11 -ml-3' : 'h-8 w-8'} -my-2 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors disabled:opacity-40 disabled:pointer-events-none`}
+      className={`${large ? 'shrink-0 h-11 w-11 -ml-3' : 'h-8 w-8'} -my-2 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors disabled:opacity-40 disabled:pointer-events-none`}
     >
       {checked ? <CheckSquare size={size} className="text-blue-500" /> : <Square size={size} />}
     </button>

@@ -200,7 +200,7 @@ export default function ShareLinkButton({ documentId, number, kind, invoiceKind,
           onClick={openDialog}
           title={t('share.active')}
           aria-label={t('share.activeAria')}
-          className={`${triggerBtn} text-blue-500 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950`}
+          className={`${triggerBtn} text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950`}
         >
           <Link2 size={15} />
         </button>

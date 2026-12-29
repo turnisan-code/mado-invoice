@@ -77,7 +77,7 @@ export function DepositPanel({ deposits, kind, onKind, docId, issued, currency }
                       <Link href={`/invoices/${d.id}`} className="font-medium hover:underline">{describe(d)}</Link>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
                         {t('deposits.builder.deducts', { amount: money(deductibleAmount(d)) })}
-                        {open > 0.005 && <span className="text-amber-600 dark:text-amber-400"> · {t('deposits.builder.open', { amount: money(open) })}</span>}
+                        {open > 0.005 && <span className="text-amber-700 dark:text-amber-400"> · {t('deposits.builder.open', { amount: money(open) })}</span>}
                       </p>
                     </div>
                     {!issued && (

@@ -189,7 +189,7 @@ test('without a bank account and an income account nothing is booked: the settin
   const page = readFileSync(join(import.meta.dirname, '..', '..', 'components', 'forms', 'SettingsForm.tsx'), 'utf8')
   assert.match(page, /const bookamatReady = bookamatBankId !== '' && bookamatCostId !== ''/)
   assert.match(page, /if \(bookamatReady\) toast\.success\(t\('settings\.integrations\.bookamat\.connected'\)\)\s+else toast\.warning\(t\('books\.errors\.not_configured'\)\)/)
-  assert.match(page, /\{bookamatReady && <span [^>]+>\{t\('settings\.integrations\.bookamat\.accountsConfigured'\)\}/)
+  assert.match(page, /\{bookamatReady && <span[^>]*>\{t\('settings\.integrations\.bookamat\.accountsConfigured'\)\}/)
   assert.match(page, /\{!bookamatReady && <p [^>]+>\{t\('books\.errors\.not_configured'\)\}<\/p>\}/)
   // „Auswählen …“ is no account with the number 0
   for (const kind of ['Bank', 'Cash', 'Cost']) assert.ok(page.includes(`onChange={e => setBookamat${kind}Id(e.target.value ? Number(e.target.value) : '')}`), kind)

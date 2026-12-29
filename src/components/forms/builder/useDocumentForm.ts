@@ -413,9 +413,9 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
 
   const needsClient = !docId && !form.clientId && contentKey !== initialKeys.content
   const saveStatus = saveError
-    ? { text: t('builder.notSaved', { error: saveError }), cls: 'text-red-500' }
+    ? { text: t('builder.notSaved', { error: saveError }), cls: 'text-red-600 dark:text-red-400' }
     : autoSaving ? { text: t('common.saving'), cls: '' }
-    : needsClient ? { text: t('issueChecks.chooseClientToSave'), cls: 'text-amber-600 dark:text-amber-400' }
+    : needsClient ? { text: t('issueChecks.chooseClientToSave'), cls: 'text-amber-700 dark:text-amber-400' }
     : lastSaved ? { text: t('builder.saved', { time: lastSaved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), cls: '' }
     : null
 

@@ -129,7 +129,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   )
   // An issued invoice should have its frozen PDF; without it the archive copy is missing.
   const noArchiveMarker = (
-    <span title={t('exports.lists.noArchive')} className="inline-flex text-amber-500 dark:text-amber-400">
+    <span title={t('exports.lists.noArchive')} className="inline-flex text-amber-600 dark:text-amber-400">
       <FileWarning size={13} aria-hidden="true" />
       <span className="sr-only">{t('exports.lists.noArchive')}</span>
     </span>
@@ -442,14 +442,14 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                       {markers(doc)}
                     </p>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{clientLabel(doc) || '—'}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                       {listDate(doc.date, lang)}{doc.due_date && <span className="hidden sm:inline"> · {t('invoices.due')} {listDate(doc.due_date, lang)}</span>}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1.5 ml-auto shrink-0">
                     <p className="font-semibold text-sm">{formatMoney(docTotal(doc), doc.currency ?? undefined)}</p>
                     {isOpen(doc) && balance !== docTotal(doc) && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance, doc.currency ?? undefined) })}</p>
+                      <p className="text-xs text-amber-700 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance, doc.currency ?? undefined) })}</p>
                     )}
                     {statusBadge(doc)}
                     {bookamatBadge(doc)}
@@ -479,7 +479,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <Link href={`/invoices/${doc.id}`} className="font-medium hover:underline">
-                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}
+                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}
                     </Link>
                     {markers(doc)}
                   </div>
@@ -488,7 +488,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{listDate(doc.date, lang)}</td>
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{listDate(doc.due_date, lang)}</td>
                 <td className="px-4 py-3 text-right font-medium">{formatMoney(docTotal(doc), doc.currency ?? undefined)}</td>
-                <td className={`px-4 py-3 text-right ${isOpen(doc) && docBalance(doc) > 0 ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-500'}`}>
+                <td className={`px-4 py-3 text-right ${isOpen(doc) && docBalance(doc) > 0 ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
                   {doc.status === 'draft' || doc.status === 'cancelled' ? '—' : formatMoney(docBalance(doc), doc.currency ?? undefined)}
                 </td>
                 <td className="px-4 py-3">
@@ -508,7 +508,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 </td>
                 <td className="px-4 py-2.5 text-right font-semibold">{formatMoney(totals.total, currency)}</td>
                 <td className="px-4 py-2.5 text-right font-semibold">{formatMoney(totals.open, currency)}</td>
-                <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-500">{t('invoices.open')}</td>
+                <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400">{t('invoices.open')}</td>
               </tr>
             </tfoot>
           )}

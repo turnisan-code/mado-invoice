@@ -64,7 +64,7 @@ export default function AdvanceInvoiceButton({ quoteId, quoteTotal, advanced }: 
   const toggle = (m: Mode) =>
     `flex-1 h-9 sm:h-8 rounded-md text-sm transition-colors ${mode === m
       ? 'bg-white dark:bg-neutral-900 shadow-sm font-medium'
-      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`
+      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`
 
   return (
     <>

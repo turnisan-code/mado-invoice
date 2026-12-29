@@ -268,7 +268,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
         <h2 id="credit-settlement" className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('lifecycle.credit.title')}</h2>
         {issued && (settled
           ? <StatusBadge status="settled" label={t('lifecycle.states.settled')} />
-          : <span className="text-sm font-semibold text-amber-600">{t('lifecycle.credit.open', { amount: formatMoney(open, currency) })}</span>)}
+          : <span className="text-sm font-semibold text-amber-700 dark:text-amber-400">{t('lifecycle.credit.open', { amount: formatMoney(open, currency) })}</span>)}
       </div>
 
       {!issued ? (
@@ -322,7 +322,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
                   type="button"
                   onClick={() => setPendingRemove(r)}
                   aria-label={t('lifecycle.credit.removeRefund', { amount: formatMoney(r.amount, currency), date: formatDate(r.date, lang) })}
-                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
                 >
                   <Trash2 size={14} />
                 </button>

@@ -281,7 +281,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <div className="flex flex-wrap items-center gap-2">
           <Input type="date" aria-labelledby="rules-switch" value={switchDate} onChange={e => setSwitchDate(e.target.value)} className="w-auto" />
           <Button type="button" variant="outline" disabled={busy || switchDate === (expensesFrom ?? '')} onClick={() => void saveSwitch()}>{t('common.save')}</Button>
-          {!expensesFrom && <span className="text-xs text-neutral-500">{t('bookingRules.switchNone')}</span>}
+          {!expensesFrom && <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.switchNone')}</span>}
         </div>
       </section>
 

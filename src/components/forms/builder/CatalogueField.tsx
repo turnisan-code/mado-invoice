@@ -196,7 +196,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
                 onMouseDown={e => e.preventDefault()}
                 onMouseEnter={() => setHighlight(matches.length)}
                 onClick={() => setAdding(true)}
-                className={`w-full text-left px-3 py-2.5 text-xs text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5 ${highlight === matches.length ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
+                className={`w-full text-left px-3 py-2.5 text-xs text-neutral-600 dark:text-neutral-400 flex items-center gap-1.5 ${highlight === matches.length ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
               >
                 <Plus size={12} /> {t('builder.newCatalogueItem')}
               </button>

@@ -66,7 +66,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         </div>
         <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4">
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('clients.openBalance')}</p>
-          <p className={`text-lg font-semibold ${openBalance > 0 ? 'text-amber-600' : ''}`}>
+          <p className={`text-lg font-semibold ${openBalance > 0 ? 'text-amber-700 dark:text-amber-400' : ''}`}>
             {formatMoney(openBalance, client.currency)}
           </p>
         </div>
@@ -107,7 +107,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
             {allDocs.length === 0 && (
               <div className="px-5 py-12 text-center">
-                <p className="text-sm text-neutral-500 dark:text-neutral-500">{t('clients.noDocuments')}</p>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('clients.noDocuments')}</p>
                 <Link href={`/invoices/new?client=${id}`} className="mt-2 inline-block text-sm text-neutral-600 dark:text-neutral-400 underline underline-offset-2">
                   {t('clients.createFirstInvoice')}
                 </Link>
@@ -122,9 +122,9 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
                 >
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium">
-                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500 font-normal">{t('common.draft')}</span>}
+                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400 font-normal">{t('common.draft')}</span>}
                     </div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">{t(`docTypes.${doc.type}` as DictKey)} · {formatDate(doc.date, lang)}</div>
+                    <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{t(`docTypes.${doc.type}` as DictKey)} · {formatDate(doc.date, lang)}</div>
                   </div>
                   <span className="text-sm font-medium shrink-0">{formatMoney(total, doc.currency)}</span>
                   <StatusBadge status={shown} label={t(statusLabelKey(shown))} className="shrink-0" />

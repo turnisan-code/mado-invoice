@@ -50,7 +50,7 @@ export default async function CreditNoteDetailPage({ params }: { params: Promise
         backLabel={t('documents.backToCreditNotes')}
         title={
           <>
-            <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</h1>
+            <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}</h1>
             {doc.issued_at && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.issued', { date: formatDate(doc.issued_at, lang) })}</p>}
             {reference && reference.kind !== 'correction' && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.stornoOf', { number: reference.number })}</p>}
           </>

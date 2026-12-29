@@ -64,7 +64,7 @@ export function TotalsPanel({ totals, currency, taxTreatment, discountType, disc
               <span>{t('builder.paid')}</span>
               <span>−{formatMoney(totals.total_paid, currency)}</span>
             </div>
-            <div className={`flex justify-between font-semibold ${totals.balance_due > 0.005 ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'}`}>
+            <div className={`flex justify-between font-semibold ${totals.balance_due > 0.005 ? 'text-amber-700 dark:text-amber-400' : 'text-green-700 dark:text-green-400'}`}>
               <span>{t('builder.balanceDue')}</span>
               <span>{formatMoney(totals.balance_due, currency)}</span>
             </div>

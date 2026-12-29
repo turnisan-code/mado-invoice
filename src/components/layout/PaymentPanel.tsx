@@ -388,7 +388,7 @@ export default function PaymentPanel({
           ) : (
             <>
               <span>
-                {t('payments.balance')} <span className={overpaid ? 'text-red-600 dark:text-red-400 font-semibold' : state === 'written_off' ? 'text-orange-600 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-600 font-semibold' : 'font-semibold text-amber-600'}>
+                {t('payments.balance')} <span className={overpaid ? 'text-red-600 dark:text-red-400 font-semibold' : state === 'written_off' ? 'text-orange-700 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-700 dark:text-green-400 font-semibold' : 'font-semibold text-amber-700 dark:text-amber-400'}>
                   {overpaid ? t('payments.overpaidBy', { amount: formatMoney(-balanceDue, currency) })
                     : state === 'written_off' ? t('lifecycle.payments.writtenOff', { amount: formatMoney(writtenOff, currency) })
                     : fullyPaid ? t('payments.paidInFull') : formatMoney(balanceDue, currency)}
@@ -411,7 +411,7 @@ export default function PaymentPanel({
                   {p.note ? t('lifecycle.payments.creditNote', { number: p.note }) : t('lifecycle.payments.creditNotePlain')}
                 </Link>
               ) : kindLabel[p.kind] && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 shrink-0">{kindLabel[p.kind]}</span>
+                <span className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 shrink-0">{kindLabel[p.kind]}</span>
               )}
               {p.method === 'cash' && (p.kind === 'payment' || p.kind === 'fee') && (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 shrink-0">{t('payments.cashBadge')}</span>
@@ -444,7 +444,7 @@ export default function PaymentPanel({
                   type="button"
                   onClick={() => setPendingRemove(p)}
                   aria-label={t('payments.removePayment', { amount: formatMoney(p.amount, currency), date: formatDate(p.date, lang) })}
-                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -566,7 +566,7 @@ export default function PaymentPanel({
         <div className="space-y-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
           <div className="flex items-center justify-between gap-x-3 gap-y-1 flex-wrap">
             {synced ? (
-              <span className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400 min-w-0">
+              <span className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400 min-w-0">
                 <CheckCircle2 size={13} className="shrink-0" />
                 <span className="break-words">{bookings.length ? t('books.sync.synced', { bookings: formatBookings(t, bookings) }) : t('payments.synced')}</span>
               </span>
