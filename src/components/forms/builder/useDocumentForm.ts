@@ -13,9 +13,10 @@ import type { PublicSettings } from '@/lib/public-settings'
 import { addDays, today } from '@/lib/utils/document'
 import { draftPayload, saveDraft as writeDraft, type DraftSaveMode } from '@/lib/services/drafts'
 import {
-  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, dateChangeTerms, initialForm, lineValues, savedKeyOf, settleDue, storedKeyOf, termDays,
+  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, dateChangeTerms, initialForm, itemsPayload, savedKeyOf, settleDue, storedKeyOf, termDays,
   type EditorDocument, type FormState, type LineItem, type SettledDue,
 } from './model'
+import { STORED_COLUMNS, goesOnFrom, mergeForms, shownAsStored, storedForm, type Known, type LeftEditor, type StoredDocument } from './stored'
 import { BUYER_REFERENCE_EVENT, ISSUE_DATE_EVENT, type BuyerReferenceDetail, type IssueDateDetail } from './events'
 
 // Unsaved edits kept on this device per document ('new' until the draft exists). `base` is the
@@ -42,6 +43,13 @@ function writeBackup(key: string, backup: Backup) {
 function removeBackup(key: string) {
   try { window.localStorage.removeItem(key) } catch { /* storage blocked */ }
 }
+
+// Coming back to the page, what is stored is looked at again, but not each time within these seconds;
+// and nothing waits longer than that for the answer.
+const LOOK_MS = 5000
+
+// The editors left in this tab, by document: see goOn.
+const leftEditors = new Map<string, LeftEditor & { written: Promise<void> }>()
 
 // persist() words its own failures: a database error by its code (the deposit guards MI019–MI021
 // included) or as no connection when offline, never by its text. Anything else thrown on the way
@@ -86,6 +94,8 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const [restoreOffer, setRestoreOffer] = useState<Backup | null>(null)
   // Save draft (or Cmd+S) without a client: the picker shows why, next to it.
   const [clientRequested, setClientRequested] = useState(false)
+  // How often the form took over what was changed elsewhere: what was asked or loaded for it before is out of date.
+  const [taken, setTaken] = useState(0)
   // Whether the due date follows the date and the client, as settled when it was last set
   const client = clients.find(c => c.id === form.clientId)
   const [lastDue, setLastDue] = useState(() => settleDue(type, settings, form, client))
@@ -98,6 +108,8 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
 
   const formRef = useRef(form)
   const docIdRef = useRef<string | null>(doc?.id ?? null)
+  // What is stored, as this page last loaded or saved it. Null until a new draft has its lines too.
+  const knownRef = useRef<Known | null>(doc ? { doc, form } : null)
   const savedKeyRef = useRef(initialKeys.saved)
   // The document date the database holds; an autosave never replaces it with an empty field.
   const storedDateRef = useRef<string | null>(doc?.date ?? null)
@@ -112,6 +124,15 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const issuingRef = useRef(false)
   const mountedRef = useRef(false)
   const offerPendingRef = useRef(false)
+  // The backup found on opening, until it is known what is stored; and what the offered one started from.
+  const foundRef = useRef<Backup | null>(null)
+  const offeredOnRef = useRef<FormState | null>(null)
+  // When it was last looked at, whether that ever succeeded, and the number of saves and looks begun.
+  const lookedAtRef = useRef(0)
+  const lookedRef = useRef(false)
+  const turnRef = useRef(0)
+  // The page as it was loaded, when the form goes on from something newer.
+  const olderRef = useRef<EditorDocument | null>(null)
 
   const patch = (p: Partial<FormState>) => setForm(f => ({ ...f, ...p }))
   const setLines = (fn: (lines: LineItem[]) => LineItem[]) => setForm(f => ({ ...f, lines: fn(f.lines) }))
@@ -162,11 +183,74 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     if (mountedRef.current && window.location.pathname === newPath) window.history.replaceState(null, '', `/${PATHS[type]}/${id}`)
   }
 
+  function know(stored: Partial<StoredDocument>, now: FormState) {
+    knownRef.current = { doc: stored, form: now }
+    storedDateRef.current = now.date
+    savedKeyRef.current = savedKeyOf(type, now)
+    savedOnceRef.current = true
+  }
+
+  // The form takes over what was changed elsewhere since `base`; what was typed here since then stays,
+  // unless it is to become `now` as a whole. True when that changed it.
+  function takeOver(base: FormState, now: FormState, whole = false): boolean {
+    const merged = (f: FormState) => whole ? now : mergeForms(type, base, f, now)
+    const cur = formRef.current
+    const next = merged(cur)
+    if (next === cur) return false
+    formRef.current = next
+    setForm(merged)
+    // Settled anew, as on opening it; an empty date field is one being typed in
+    if (now.date !== base.date || next.dueDate !== cur.dueDate || next.clientId !== cur.clientId) {
+      setLastDue(settleDue(type, settings, { ...next, date: next.date || now.date }, clients.find(x => x.id === next.clientId)))
+    }
+    setTaken(n => n + 1)
+    return true
+  }
+
+  // This page was open before: what the editor of then knew, or is still writing, is newer than what the
+  // page was loaded with. The form goes on from there, so nothing jumps back and nothing typed is lost.
+  function goOn() {
+    const left = leftEditors.get(docIdRef.current ?? '')
+    const f = goesOnFrom(left, doc)
+    if (!left || !f) return
+    const known = left.known.current
+    if (known) know(known.doc, known.form)
+    if (left.writing) {
+      // The backup on the device holds the same
+      foundRef.current = null
+      offerPendingRef.current = false
+      writeChain.current = Promise.race([left.written, new Promise<void>(done => setTimeout(done, LOOK_MS))])
+    }
+    if (savedKeyOf(type, f) !== initialKeys.saved) olderRef.current = doc ?? null
+    formRef.current = f
+    setForm(f)
+    setLastDue(settleDue(type, settings, f, clients.find(x => x.id === f.clientId)))
+    // Not for this very editor: in development React mounts each one twice
+    lookedRef.current = left.known !== knownRef
+  }
+
+  function sayTaken() {
+    if (mountedRef.current) toast.info(t('builder.changedElsewhere'))
+  }
+
+  // The number, status and payments beside the form come from the server, on the document's own page.
+  function reloadPage() {
+    if (!mountedRef.current) return
+    if (doc) router.refresh()
+    else router.replace(`/${PATHS[type]}/${docIdRef.current}`)
+  }
+
   // The one write path: header + items of `f` (writeDraft), inserting the draft once for a new
-  // document. Throws on failure; returns the document id.
+  // document. What was changed elsewhere meanwhile stays and goes into the form. Throws on failure;
+  // returns the document id.
   async function persist(f: FormState, mode: PersistMode = 'auto'): Promise<string> {
+    offerBackup(true)
     const c = clients.find(x => x.id === f.clientId)
     const { effective, fields, items, keepStoredDate } = draftPayload(type, f, { mode, settings, client: c })
+    const known = knownRef.current
+    const sent: FormState = keepStoredDate && storedDateRef.current ? { ...effective, date: storedDateRef.current } : effective
+    let now = sent
+    turnRef.current++
     pendingWritesRef.current++
     try {
       if (!docIdRef.current) {
@@ -174,6 +258,13 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
         if (!fields.client_id) throw new SaveError(t('builder.selectClient'))
       }
       const saved = await writeDraft(supabase, { id: docIdRef.current, type, fields, items, keepStoredDate }, {
+        page: known ? {
+          known: known.doc,
+          lines: stored => {
+            now = mergeForms(type, known.form, sent, storedForm(type, settings, clients, stored, known.form.lines))
+            return itemsPayload(now.lines)
+          },
+        } : undefined,
         onHeaderSaved: (newId, inserted) => {
           if (inserted || !keepStoredDate) storedDateRef.current = fields.date
           if (inserted) adoptId(newId)
@@ -189,12 +280,20 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
         else if (storedDateRef.current) applyOverrides({ date: storedDateRef.current })
         throw new SaveError(t('messages.recurringDateTaken'))
       }
+      if (saved.error?.kind === 'draft_only') {
+        // Issued elsewhere meanwhile, or deleted: nothing was written.
+        const { data, error } = await supabase.from('documents').select(STORED_COLUMNS).eq('id', docIdRef.current!).maybeSingle()
+        if (error) throw dbSaveError(error, t)
+        if (!data) throw new SaveError(t('messages.api.not_found'))
+        looked(data as StoredDocument, mode === 'auto')
+        if (mode === 'auto') return data.id
+        throw new SaveError(t('builder.changedElsewhere'))
+      }
       if (saved.error) throw saved.error.kind === 'database' ? dbSaveError(saved.error.error, t) : new SaveError(t('common.unknownError'))
       const id = saved.id!
-
-      // A cleared date counts as saved: the stored one stays until a new date is entered.
-      savedKeyRef.current = JSON.stringify([{ ...fields, date: storedDateRef.current ?? fields.date }, lineValues(effective.lines)])
-      savedOnceRef.current = true
+      // A cleared date counts as saved: the stored one stays until a new date is entered. Issuing comes
+      // next and gives the number, so from here on it is open whether the document has one.
+      know({ ...(saved.stored ?? { ...fields, date: now.date, number: null }), ...(mode === 'issue' ? { number: undefined } : {}) }, now)
       // Saving or issuing shows the date and due date that were filled in, and keeps the snapshot
       // in step so the next flush does not write the empty values back. An autosave leaves the
       // fields alone: a date input is empty while it is being typed in.
@@ -203,6 +302,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
         formRef.current = { ...cur, date: cur.date || effective.date, dueDate: cur.dueDate || effective.dueDate }
         setForm(s => ({ ...s, date: s.date || effective.date, dueDate: s.dueDate || effective.dueDate }))
       }
+      const changed = takeOver(sent, now)
       saveErrorRef.current = null
       setSaveError(null)
       setLastSaved(new Date())
@@ -212,10 +312,75 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       // What is open on an issued invoice, its status, its reminders and its history follow at once: the payment card and
       // „Bezahlt“ go by them.
       if (mountedRef.current && (saved.statusChanged || (type === 'invoice' && !!doc?.number))) router.refresh()
+      else if (changed && doc) reloadPage()
+      lookedAtRef.current = Date.now()
+      // Nothing is issued that was not on the screen when it was asked for.
+      if (changed && mode === 'issue') throw new SaveError(t('builder.changedCheck'))
+      if (changed) sayTaken()
+      lookedRef.current = true
       return id
     } finally {
       pendingWritesRef.current--
     }
+  }
+
+  // Reads what is stored now: a page shown again on Back holds what it was first loaded with, and one
+  // left open what was stored then. It follows whatever is still being written, and a save begun since
+  // knows better. Nothing waits for it, and without an answer all goes on as it was.
+  async function look() {
+    const id = docIdRef.current
+    if (!id || !knownRef.current || issuingRef.current || Date.now() - lookedAtRef.current < LOOK_MS) return
+    lookedAtRef.current = Date.now()
+    await writeChain.current
+    if (pendingWritesRef.current) return
+    const turn = ++turnRef.current
+    const { data, error } = await supabase.from('documents').select(STORED_COLUMNS).eq('id', id).abortSignal(AbortSignal.timeout(LOOK_MS)).maybeSingle()
+    if (turn !== turnRef.current || !mountedRef.current) return
+    if (error) {
+      lookedAtRef.current = 0
+      latest.current.offerBackup(false)
+      return
+    }
+    // What the first look at a page just loaded finds is how it opens: nothing is said.
+    latest.current.looked(data as StoredDocument | null, lookedRef.current)
+    lookedRef.current = true
+  }
+
+  function looked(stored: StoredDocument | null, say: boolean) {
+    const known = knownRef.current
+    if (!known) return
+    const cur = formRef.current
+    const unsaved = isDirty(cur)
+    // Deleted elsewhere: the page says so, but not while it holds something that is stored nowhere.
+    if (!stored) {
+      if (!unsaved) reloadPage()
+      return
+    }
+    const now = storedForm(type, settings, clients, stored, known.form.lines)
+    const issued = known.doc.number === null && !!stored.number
+    know(stored, now)
+    // What was typed into a draft does not go into the invoice it became elsewhere: it is offered.
+    const aside = issued && unsaved
+    if (aside) {
+      const b: Backup = { savedAt: Date.now(), base: savedKeyRef.current, form: mergeForms(type, known.form, cur, now) }
+      writeBackup(backupKey(stored.id), b)
+      foundRef.current = null
+      offer(b)
+    }
+    const changed = takeOver(known.form, now, aside)
+    offerBackup(true)
+    if (isDirty(formRef.current)) backupNow()
+    else {
+      // Also a save that failed here only because its answer got lost
+      saveErrorRef.current = null
+      setSaveError(null)
+      if (!offerPendingRef.current) removeBackup(backupKey(stored.id))
+    }
+    if (changed && say) sayTaken()
+    if (doc ? changed || !shownAsStored(type, now, stored, doc) : issued) reloadPage()
+    // Only what this device saved is missing beside the form: this page alone is loaded again, the
+    // others one can go back to stay.
+    else if (doc && doc === olderRef.current && mountedRef.current) router.replace(window.location.pathname + window.location.search, { scroll: false })
   }
 
   // Writes pending edits now (autosave timer, leaving the page, the status menu, Cmd+S).
@@ -239,6 +404,16 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       .finally(() => setAutoSaving(false))
   }
 
+  // Leaving the page writes what is still unsaved.
+  function leave() {
+    const writing = pendingWritesRef.current > 0 || isDirty(formRef.current)
+    const written = flush()
+    if (!docIdRef.current) return
+    const left = { page: doc, form: formRef.current, known: knownRef, written, writing }
+    leftEditors.set(docIdRef.current, left)
+    void written.then(() => { left.writing = false })
+  }
+
   async function saveDraft() {
     if (!formRef.current.clientId) {
       setClientRequested(true)
@@ -260,9 +435,33 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     }
   }
 
+  function offer(b: Backup) {
+    offerPendingRef.current = true
+    offeredOnRef.current = b.base === null ? null : knownRef.current?.form ?? null
+    setRestoreOffer(b)
+  }
+
+  // Edits an earlier visit left on this device are offered while what is stored is still what they
+  // started from. Until that was looked at (`sure`), others are kept.
+  function offerBackup(sure: boolean) {
+    const b = foundRef.current
+    if (!b) return
+    const merged = { ...formRef.current, ...b.form, currency: formRef.current.currency }
+    const newer = docIdRef.current
+      ? (b.base === null || b.base === savedKeyRef.current) && storedKeyOf(type, merged, storedDateRef.current) !== savedKeyRef.current
+      : contentKeyOf(merged) !== initialKeys.content
+    if (!newer && !sure) return
+    foundRef.current = null
+    if (newer) { offer(b); return }
+    offerPendingRef.current = false
+    if (!isDirty(formRef.current)) removeBackup(backupKey(docIdRef.current))
+  }
+
   function restoreBackup() {
     if (!restoreOffer) return
-    const f: FormState = { ...formRef.current, ...restoreOffer.form, currency: form.currency }
+    const edited: FormState = { ...formRef.current, ...restoreOffer.form, currency: form.currency }
+    // What was changed elsewhere or typed here since the offer stays where the edits left it alone.
+    const f = offeredOnRef.current ? mergeForms(type, offeredOnRef.current, edited, formRef.current) : edited
     const lines = f.lines.map(l => ({ ...l, service_date_end: l.service_date_end ?? null }))
     setForm({ ...f, lines: adoptLineIds(lines, formRef.current.lines) })
     setLastDue(settleDue(type, settings, f, clients.find(c => c.id === f.clientId), restoreOffer.due))
@@ -301,10 +500,10 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
 
   // Listeners, timers and the actions that run after issuing call the latest render's functions
   // and read the latest form (the issue dialog may have changed the date since the click).
-  const latest = useRef({ flush, saveDraft, isDirty, persist, serialized, applyOverrides, cancelAutoSave })
+  const latest = useRef({ flush, saveDraft, isDirty, persist, serialized, applyOverrides, cancelAutoSave, look, looked, offerBackup, goOn, leave })
   useEffect(() => {
     formRef.current = form
-    latest.current = { flush, saveDraft, isDirty, persist, serialized, applyOverrides, cancelAutoSave }
+    latest.current = { flush, saveDraft, isDirty, persist, serialized, applyOverrides, cancelAutoSave, look, looked, offerBackup, goOn, leave }
   })
 
   // An earlier visit left edits on this device that the server copy does not have.
@@ -316,16 +515,11 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       router.replace(window.location.pathname + window.location.search)
       return
     }
-    const key = backupKey(docIdRef.current)
-    const b = readBackup(key)
-    if (!b) return
-    const merged = { ...formRef.current, ...b.form, currency: formRef.current.currency }
-    const newer = docIdRef.current
-      ? (b.base === null || b.base === initialKeys.saved) && storedKeyOf(type, merged, storedDateRef.current) !== initialKeys.saved
-      : contentKeyOf(merged) !== initialKeys.content
-    if (!newer) { removeBackup(key); return }
+    foundRef.current = readBackup(backupKey(docIdRef.current))
+    if (!foundRef.current) return
     offerPendingRef.current = true
-    setRestoreOffer(b)
+    // For a stored document the first look decides.
+    if (!docIdRef.current) offerBackup(true)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -347,11 +541,13 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   }, [formKey, form.date])
 
   // Leaving never drops edits: hiding the tab, closing it and unmounting flush the autosave
-  // instead of cancelling it, and closing with unsaved work asks first.
+  // instead of cancelling it, and closing with unsaved work asks first. Opening the page and coming
+  // back to it look at what is stored by then.
   useEffect(() => {
     mountedRef.current = true
     const flushNow = () => { void latest.current.flush() }
-    const onVisibility = () => { if (document.visibilityState === 'hidden') flushNow() }
+    const lookNow = () => { void latest.current.look() }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flushNow(); else lookNow() }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (pendingWritesRef.current > 0 || latest.current.isDirty(formRef.current)) {
         e.preventDefault()
@@ -359,16 +555,27 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pageshow', lookNow)
+    window.addEventListener('focus', lookNow)
     window.addEventListener('pagehide', flushNow)
     window.addEventListener('beforeunload', onBeforeUnload)
+    latest.current.goOn()
+    lookNow()
     return () => {
       mountedRef.current = false
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pageshow', lookNow)
+      window.removeEventListener('focus', lookNow)
       window.removeEventListener('pagehide', flushNow)
       window.removeEventListener('beforeunload', onBeforeUnload)
-      flushNow()
+      latest.current.leave()
     }
   }, [])
+
+  // Issued by the status menu, the page brings the number along: that was not elsewhere.
+  useEffect(() => {
+    if (doc?.number && knownRef.current) knownRef.current = { ...knownRef.current, doc: { ...knownRef.current.doc, number: doc.number } }
+  }, [doc?.number])
 
   // The status menu issues this document from outside the builder; edits still waiting for the
   // autosave are written first, so the frozen PDF the server renders includes them. When its
@@ -382,6 +589,8 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       waitUntil(latest.current.flush().then(() => {
         if (latest.current.isDirty(formRef.current)) throw new Error('Pending edits not saved')
       }))
+      // The caller acts on what is stored: something changed elsewhere is on the screen by then.
+      void latest.current.look()
     }
     function onIssueDate(e: Event) {
       const { documentId, date, dueDate, waitUntil } = (e as CustomEvent<IssueDateDetail>).detail
@@ -426,7 +635,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     : null
 
   return {
-    form, formKey, patch, setLines, updateLine,
+    form, formKey, patch, setLines, updateLine, taken,
     docId, saving, setSaving, saveStatus, clientRequested,
     restoreOffer, restoreBackup, discardBackup,
     formRef, docIdRef, savedKeyRef, issuingRef,

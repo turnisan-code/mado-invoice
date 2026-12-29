@@ -293,7 +293,7 @@ const createDocument = defineTool({
 const updateDocument = defineTool({
   name: 'update_document',
   title: 'Update draft',
-  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new date takes the due date along and a new client brings its language, tax treatment and terms, but a due date or Skonto set by hand stays. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
+  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new date takes the due date along and a new client brings its language, tax treatment and terms, but a due date or Skonto set by hand stays. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, it takes the change over; only what they are changing there at that moment stays theirs. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
   scope: 'mado:write',
   inputSchema: z.object({
     id,

@@ -3,11 +3,12 @@
 // invoice deducts. Shared by the editor, the duplicate button and the Claude connector.
 // Browser-safe (supabase-js and the editor's pure model).
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
-import { docFields, hasDueDate, itemsPayload, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
+import { docFields, hasDueDate, itemsPayload, linesFromItems, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
+import { STORED_COLUMNS, changedColumns, type StoredDocument } from '@/components/forms/builder/stored'
 import { linkDeposit, unlinkDeposit, writeDeductions } from '@/lib/deposits'
 import { addDays, today } from '@/lib/utils/document'
 import { markOverdueInvoices } from '@/lib/utils/overdue'
-import type { Client, DocumentType, Settings } from '@/types'
+import type { Client, Document, DocumentType, Settings } from '@/types'
 
 export type DraftSaveMode = 'auto' | 'save' | 'issue'
 
@@ -47,8 +48,15 @@ export type SaveDraftError =
   | { kind: 'database'; error: PostgrestError }
   // draftOnly: the document has a number or is no draft (or is gone); nothing was written. Also a
   // Claude session's lines refused because the document was issued after its header was saved
-  // (document_items_mcp_guard, MI044).
+  // (document_items_mcp_guard, MI044), and an open page's draft that has a number by now or is gone.
   | { kind: 'draft_only' }
+
+// The editor's page: the document as it last knew it, and the lines to write once it is known what
+// is stored now.
+export interface OpenPage {
+  known: Partial<Document>
+  lines: (stored: StoredDocument) => DraftItems
+}
 
 export interface SavedDraft {
   // Set once the header is written (an inserted draft's new id), even when the items failed.
@@ -57,6 +65,8 @@ export interface SavedDraft {
   error: SaveDraftError | null
   // An issued invoice the save moved between 'sent' and 'overdue' (its due date, or what it bills).
   statusChanged?: boolean
+  // For an open page: the document with the header as saved and its lines as they were before.
+  stored?: StoredDocument
 }
 
 // An open issued invoice (sent or overdue; never a paid or cancelled one) takes the status its
@@ -74,24 +84,38 @@ async function followDueDate(supabase: SupabaseClient, id: string): Promise<bool
   }
 }
 
+// Only what differs from the document as the page knew it, answered with all that is stored now. An
+// update without a column answers with nothing, so then the document is only read.
+function updateChanged(supabase: SupabaseClient, id: string, fields: Partial<DraftFields>, known: Partial<Document>) {
+  const changes = changedColumns(fields, known)
+  if (!Object.keys(changes).length) return supabase.from('documents').select(STORED_COLUMNS).eq('id', id)
+  const query = supabase.from('documents').update(changes).eq('id', id)
+  return (known.number === null ? query.is('number', null) : query).select(STORED_COLUMNS)
+}
+
 // Header, then items: a new document is inserted as an unnumbered EUR draft once, an existing one
 // updated; replace_document_items keeps every line under the id it carries, so what is billed on a
 // line stays linked to it. `onHeaderSaved` runs as soon as the header is written, before the items.
 // `draftOnly` refuses a document that has a number or is not a draft any more (the update does not
-// check that on its own; replace_document_items does only for a Claude session). Saving an open
-// issued invoice also moves its status as its due date says (followDueDate).
+// check that on its own; replace_document_items does only for a Claude session). With `page` what
+// was changed elsewhere since that page knew the document stays: only the columns that differ are
+// written, `page.lines` says which lines, and lines that are stored already are not written again.
+// Saving an open issued invoice also moves its status as its due date says (followDueDate).
 export async function saveDraft(
   supabase: SupabaseClient,
   { id, type, fields, items, keepStoredDate = false }: DraftWrite,
-  opts: { draftOnly?: boolean; onHeaderSaved?: (id: string, inserted: boolean) => void } = {},
+  opts: { draftOnly?: boolean; onHeaderSaved?: (id: string, inserted: boolean) => void; page?: OpenPage } = {},
 ): Promise<SavedDraft> {
   const inserted = !id
   let openInvoice = false
+  let stored: StoredDocument | undefined
   if (id) {
     const update: Partial<DraftFields> = { ...fields }
     if (keepStoredDate) delete update.date
     const query = supabase.from('documents').update(update).eq('id', id)
-    const { data, error } = opts.draftOnly
+    const { data, error } = opts.page
+      ? await updateChanged(supabase, id, update, opts.page.known)
+      : opts.draftOnly
       ? await query.is('number', null).eq('status', 'draft').select('id')
       : await query.select('type, number, status')
     if (error) {
@@ -101,8 +125,12 @@ export async function saveDraft(
       }
       return { id, inserted: false, error: { kind: 'database', error } }
     }
-    if (opts.draftOnly && !(data as unknown[] | null)?.length) return { id, inserted: false, error: { kind: 'draft_only' } }
+    if ((opts.draftOnly || opts.page) && !(data as unknown[] | null)?.length) return { id, inserted: false, error: { kind: 'draft_only' } }
     const row = (data as { type?: string; number?: string | null; status?: string }[] | null)?.[0]
+    if (opts.page) {
+      if (opts.page.known.number === null && row!.number) return { id, inserted: false, error: { kind: 'draft_only' } }
+      stored = row as StoredDocument
+    }
     openInvoice = !opts.draftOnly && row?.type === 'invoice' && !!row.number && (row.status === 'sent' || row.status === 'overdue')
     opts.onHeaderSaved?.(id, false)
   } else {
@@ -113,10 +141,13 @@ export async function saveDraft(
     id = data.id as string
     opts.onHeaderSaved?.(id, true)
   }
-  const { error: itemsErr } = await supabase.rpc('replace_document_items', { p_document_id: id, p_items: items })
-  if (itemsErr?.code === 'MI044') return { id, inserted, error: { kind: 'draft_only' } }
-  if (itemsErr) return { id, inserted, error: { kind: 'database', error: itemsErr } }
-  return { id, inserted, error: null, statusChanged: openInvoice ? await followDueDate(supabase, id) : false }
+  const lines = stored ? opts.page!.lines(stored) : items
+  if (!stored || JSON.stringify(lines) !== JSON.stringify(itemsPayload(linesFromItems(stored.document_items)))) {
+    const { error: itemsErr } = await supabase.rpc('replace_document_items', { p_document_id: id, p_items: lines })
+    if (itemsErr?.code === 'MI044') return { id, inserted, error: { kind: 'draft_only' } }
+    if (itemsErr) return { id, inserted, error: { kind: 'database', error: itemsErr } }
+  }
+  return { id, inserted, error: null, statusChanged: openInvoice ? await followDueDate(supabase, id) : false, stored }
 }
 
 export type DuplicateResult =

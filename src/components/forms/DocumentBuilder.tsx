@@ -127,7 +127,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const locked = saving || preparing !== null
   // What was just issued here: `doc` has its number only once the refreshed page has arrived
   const issuedRef = useRef<{ number: string; id: string } | null>(null)
-  const [pendingIssue, setPendingIssue] = useState<{ run: (overrides: Partial<FormState> | null) => Promise<void>; staleDate: string | null; zeroTotal: string | null } | null>(null)
+  const [pendingIssue, setPendingIssue] = useState<{ run: (overrides: Partial<FormState> | null) => Promise<void>; staleDate: string | null; zeroTotal: string | null; taken: number } | null>(null)
   const [latestIssued, setLatestIssued] = useState<{ number: string; date: string } | null>(null)
   const [checking, setChecking] = useState(false)
   // What the server refused, for the form state it checked; any edit clears it.
@@ -138,6 +138,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const [clientTried, setClientTried] = useState(false)
 
   if (serverProblems && serverProblems.key !== formKey) setServerProblems(null)
+  // What was changed elsewhere is on the screen before it is issued
+  if (pendingIssue && pendingIssue.taken !== editor.taken) setPendingIssue(null)
 
   // A credit note without a reference of its own prints its invoice's (fetchBuyerReference).
   const sourceId = type === 'credit_note' ? doc?.cancels_document_id ?? doc?.converted_from_id ?? null : null
@@ -157,7 +159,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const taxNote = getTaxNote(taxTreatment, language as 'de' | 'en', settings)
   // A final invoice's deduction lines stay below the lines being edited; the totals panel shows
   // the whole service, the deduction block what remains.
-  const deposits = useDeposits({ type, doc, docId: editor.docId, form, setLines, setKind: k => editor.applyOverrides({ invoiceKind: k }), flush: editor.flush })
+  const deposits = useDeposits({ type, doc, docId: editor.docId, form, taken: editor.taken, setLines, setKind: k => editor.applyOverrides({ invoiceKind: k }), flush: editor.flush })
   // A final invoice and the invoices it deducts belong to one client.
   const clientLocked = deposits.linked.length > 0 || !!deposits.self?.final_invoice_id
   const isDeduction = (l: LineItem) => l.line_type === 'deduction'
@@ -414,7 +416,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     // A zero total is allowed but asked about; a negative one is refused above.
     const total = calcTotals(f.lines, [], documentDiscount(f), f.taxTreatment).total
     setLatestIssued(null)
-    setPendingIssue({ run, staleDate: effectiveDate < today() ? effectiveDate : null, zeroTotal: total === 0 ? formatMoney(0, currency) : null })
+    setPendingIssue({ run, staleDate: effectiveDate < today() ? effectiveDate : null, zeroTotal: total === 0 ? formatMoney(0, currency) : null, taken: editor.taken })
     void loadLatestIssued()
   }
 

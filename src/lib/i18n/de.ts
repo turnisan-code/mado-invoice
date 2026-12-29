@@ -2845,6 +2845,8 @@ export const de = {
     attachByHand: '{filename} geladen — bitte im E-Mail-Programm anhängen.',
     issued: '{number} ausgestellt.',
     notSavedToast: 'Nicht gespeichert: {error}',
+    changedElsewhere: 'Anderswo geändert: neuester Stand geladen.',
+    changedCheck: 'Anderswo geändert: neuester Stand geladen. Bitte prüfen und nochmals ausstellen.',
     removeLine: 'Position entfernen',
     description: 'Beschreibung',
     descriptionPlaceholder: 'Beschreibung…',

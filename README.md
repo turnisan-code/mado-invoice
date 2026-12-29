@@ -131,6 +131,13 @@ reminder under the same text: an email from the editor is known by the id its hi
 reminder by the last one recorded. Once the page is loaded anew that id is forgotten, and an email goes
 out again; the history on the page then shows the first one.
 
+## A document open in the editor
+
+The editor saves two seconds after a change and writes only what was changed on that page. What another device, another
+tab or Claude changed meanwhile stays, and the open page takes it over, field by field and line by line, and says so; it
+looks at what is stored when the document is opened and when one comes back to it, at most every five seconds. A draft
+issued elsewhere meanwhile takes nothing more: what was typed is offered under „Wiederherstellen“.
+
 ## Issued PDFs
 
 Issuing stores the document's PDF once, in the `documents` bucket (the archive copy). Every later

@@ -21,12 +21,14 @@ const amountsKey = (lines: readonly LineItem[]) =>
 // The advance and partial invoices an invoice deducts or could deduct (the client's issued ones),
 // and the other invoices made from the quote it came from. A draft final invoice keeps its deduction lines in step with them; an issued one keeps the
 // deduction it was issued with. `setKind` changes the kind in the form at once (the snapshot the
-// next save writes included).
-export function useDeposits({ type, doc, docId, form, setLines, setKind, flush }: {
+// next save writes included). Each time the form took over what was changed elsewhere (`taken`), the
+// invoices are loaded anew: measured against the old ones, deductions added there would go again.
+export function useDeposits({ type, doc, docId, form, taken, setLines, setKind, flush }: {
   type: DocumentType
   doc?: EditorDocument
   docId: string | null
   form: FormState
+  taken: number
   setLines: (fn: (lines: LineItem[]) => LineItem[]) => void
   setKind: (kind: InvoiceKind) => void
   flush: () => Promise<void>
@@ -35,7 +37,7 @@ export function useDeposits({ type, doc, docId, form, setLines, setKind, flush }
   const { t } = useT()
   const enabled = type === 'invoice'
   const issued = !!doc?.number
-  const [loaded, setLoaded] = useState<{ clientId: string; invoices: DepositInvoice[]; fromQuote: QuoteInvoice[] } | null>(null)
+  const [loaded, setLoaded] = useState<{ clientId: string; taken: number; invoices: DepositInvoice[]; fromQuote: QuoteInvoice[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [version, setVersion] = useState(0)
 
@@ -46,17 +48,17 @@ export function useDeposits({ type, doc, docId, form, setLines, setKind, flush }
     let current = true
     const supabase = createClient()
     Promise.all([loadClientDeposits(supabase, clientId), docId ? loadQuoteInvoices(supabase, sourceId, docId) : []])
-      .then(([list, fromQuote]) => { if (current) setLoaded({ clientId, invoices: list, fromQuote }) })
+      .then(([list, fromQuote]) => { if (current) setLoaded({ clientId, taken, invoices: list, fromQuote }) })
       .catch(e => {
         if (!current) return
         console.error('[deposits] not loaded:', e)
         toast.error(t('deposits.builder.loadFailed'), { description: dbErrorMessage(t, asDbError(e)) })
-        setLoaded({ clientId, invoices: [], fromQuote: [] })
+        setLoaded({ clientId, taken, invoices: [], fromQuote: [] })
       })
     return () => { current = false }
-  }, [enabled, clientId, sourceId, docId, t, version])
+  }, [enabled, clientId, sourceId, docId, t, version, taken])
 
-  const invoices = useMemo(() => (loaded && loaded.clientId === clientId ? loaded.invoices : null), [loaded, clientId])
+  const invoices = useMemo(() => (loaded && loaded.clientId === clientId && loaded.taken === taken ? loaded.invoices : null), [loaded, clientId, taken])
   const linked = useMemo(
     () => (invoices && docId && form.invoiceKind === 'final' ? invoices.filter(d => d.final_invoice_id === docId) : []),
     [invoices, docId, form.invoiceKind],

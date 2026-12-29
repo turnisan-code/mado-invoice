@@ -66,7 +66,7 @@ test('„Bezahlt“ in the status menu, after that step failed, promises no seco
 // recorded one, and the old amount entered on the payment card made the invoice paid, with the rest still open
 test('what is changed on an issued invoice reaches the payment card and „Bezahlt“ with that save', () => {
   const hook = readFileSync(join(import.meta.dirname, '..', '..', 'components/forms/builder/useDocumentForm.ts'), 'utf8')
-  assert.match(hook, /if \(mountedRef\.current && \(saved\.statusChanged \|\| \(type === 'invoice' && !!doc\?\.number\)\)\) router\.refresh\(\)\s+return id/)
+  assert.match(hook, /if \(mountedRef\.current && \(saved\.statusChanged \|\| \(type === 'invoice' && !!doc\?\.number\)\)\) router\.refresh\(\)\n[\s\S]+?\n {6}return id\n/)
 })
 
 test('every red on the payment card has its lighter one for dark mode', () => {

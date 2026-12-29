@@ -2842,6 +2842,8 @@ export const en = {
     attachByHand: '{filename} downloaded — please attach it in your email app.',
     issued: 'Issued {number}.',
     notSavedToast: 'Not saved: {error}',
+    changedElsewhere: 'Changed elsewhere: latest version loaded.',
+    changedCheck: 'Changed elsewhere: latest version loaded. Please check it and issue it again.',
     removeLine: 'Remove line',
     description: 'Description',
     descriptionPlaceholder: 'Description…',
