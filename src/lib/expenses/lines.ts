@@ -426,8 +426,12 @@ export async function checkDuplicates(
     const beside = invoices.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id) && !invoices.has(b.id))) : left
     // The same assignment without what the owner said: a document's booking stays its own line's, also once that
     // one is skipped. An equal line is then only asked about it: held for it, it would be booked by nobody
-    const bare = annotateDuplicates([...skipped, ...analysed].map(a => ({ ...a, ack: [] })), index).slice(skipped.length)
-    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(yearKey(m)) ? m : null))
+    const unsaid = [...skipped, ...analysed].map(a => ({ ...a, ack: [] }))
+    const bare = annotateDuplicates(unsaid, index).slice(skipped.length)
+    // Given another booking of its amount there (a purchase paid in cash, say), a skipped one may be a document's
+    // money all the same: that is seen where only the documents' bookings are given
+    const ofSkipped = new Set(annotateDuplicates(unsaid, index.filter(b => recorded.onDocuments.has(yearKey(b)))).slice(0, skipped.length).flatMap(r => (r.duplicate_of ? [yearKey(r.duplicate_of)] : [])))
+    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(yearKey(m)) && !ofSkipped.has(yearKey(m)) ? m : null))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
     const byId = new Map(bookings.map(b => [b.id, b]))

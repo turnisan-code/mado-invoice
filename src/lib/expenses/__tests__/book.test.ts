@@ -541,6 +541,21 @@ test('the invoice\'s own credit skipped: an equal one is asked about its booking
   }
 })
 
+test('the refund\'s own debit skipped, and an equal purchase paid in cash: a third debit is asked about, never „Über Mado“ for good', async () => {
+  const debit = (id: string, text: string, o: Partial<BankLine> = {}) => bankLine(id, text, -120, o)
+  const refund = (o: Partial<BankLine> = {}) => debit('l-a', 'Abbuchung Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Rückzahlung', o)
+  const rent = (...ack: number[]) => debit('l-b', RENT_TEXT, { review: { ack_duplicate_ids: ack } })
+  const on = (id: number, title: string, day: string, name: string) => { const b = booking(id, title, '120.00', '2', `2026-06-${day}`); return { ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id: 41, name } })) } }
+  // Recorded for the day before its debit, so that the purchase of the debits' own day is nearer to that one
+  const window = [on(8002, 'GS-209906002 – Agentur Beispiel GmbH', '14', 'Geschäftskonto - Easybank'), on(7002, 'Einkauf bar', '15', 'Barzahlung')]
+  const recorded = [{ year: 2026, booking_id: '8002', bank_line_id: null, document_id: 'd1' }]
+  const said = async (...lines: BankLine[]) => { const [r] = await book(setup({ lines, window, recorded }), ['l-b']); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain] : r.status === 'error' ? r.code : r.status }
+  assert.deepEqual(await said(refund({ status: 'skipped' }), rent()), [7002, false])
+  assert.deepEqual(await said(refund({ status: 'skipped' }), rent(7002)), [8002, false])
+  assert.equal(posted.length, 0)
+  assert.equal(await said(refund({ status: 'skipped' }), rent(7002, 8002)), 'booked')
+})
+
 test('the ledger is read page by page: a booking recorded on a line after the first thousand is still that line\'s', async () => {
   const twin = (id: string) => bankLine(id, RENT_TEXT, -700)
   const many = Array.from({ length: 1000 }, (_, i) => ({ year: 2026, booking_id: String(50000 + i), bank_line_id: null, document_id: `d${i}` }))
