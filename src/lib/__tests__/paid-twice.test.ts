@@ -139,7 +139,7 @@ test('the id of the closing payment is a free one, the same for the same payment
 // After a lost answer the second try finds nothing left to do. That is no refusal: the invoice is paid. With the date or the
 // method corrected in between it is not what the owner confirmed, though: said as done, the money stood in the wrong UVA month
 test('nothing left to do: done when the payment is stored as confirmed, otherwise the owner is told to look at it', async () => {
-  const before = (date: string, method: 'bank' | 'cash', id = A) => paidBefore(world.client(), id, { date, method })
+  const before = async (date: string, method: 'bank' | 'cash', id = A) => (await paidBefore(world.client(), id, { date, method })).before
   for (const together of [1, 2]) {
     world.reset(together)
     const tries = [() => paid([A], '2026-11-28'), () => paid([A], '2026-12-02', 'cash')]
@@ -149,14 +149,17 @@ test('nothing left to do: done when the payment is stored as confirmed, otherwis
     assert.deepEqual(await Promise.all([before('2026-11-28', 'bank'), before('2026-12-02', 'cash')]), stored.method === 'bank' ? ['done', 'otherwise'] : ['otherwise', 'done'])
     assert.deepEqual(await Promise.all([before(stored.date, stored.method === 'bank' ? 'cash' : 'bank'), before('2026-12-10', 'bank', B)]), ['otherwise', null])
     // Nothing was open, so nothing was asked
-    assert.equal(await paidBefore(world.client(), A, null), 'done')
+    assert.equal((await paidBefore(world.client(), A, null)).before, 'done')
   }
-  const kinds = async (...payments: object[]) => paidBefore(fakeSupabase(() => ({ data: { status: 'paid', payments } })).client, A, { date: '2026-12-10', method: 'bank' })
+  const kinds = async (...payments: object[]) => (await paidBefore(fakeSupabase(() => ({ data: { status: 'paid', payments } })).client, A, { date: '2026-12-10', method: 'bank' })).before
   assert.deepEqual([await kinds(), await kinds({ kind: 'skonto', date: '2026-12-10', method: 'bank' })], ['done', 'otherwise'], 'an invoice of zero has no payment, a Skonto is none')
+  // No answer to that question either: the menu said the invoice couldn't be marked as paid, and it was paid
+  const lost = { code: '', message: 'TypeError: Failed to fetch' }
+  assert.deepEqual(await paidBefore(fakeSupabase(() => ({ error: lost })).client, A, null), { before: null, error: lost })
 
   const menu = readFileSync(join(import.meta.dirname, '../../components/layout/DocumentStatusBar.tsx'), 'utf8')
   assert.equal(menu.match(/if \(!data\.updated && await refused\(\)\) return/g)?.length, 2)
-  assert.match(menu, /await paidBefore\(supabase, doc\.id, onlyMarked \? null : \{ date: paidDate, method: paidMethod \}\)\s+if \(before === 'done'\) return false\s+if \(before\) \{ setConfirm\(null\); setIssue\(null\); router\.refresh\(\) \}\s+toast\.error\(t\(before \? 'statusBar\.paidOtherwise' : 'statusBar\.cannotMarkPaid'\)/)
+  assert.match(menu, /const \{ before, error \} = await paidBefore\(supabase, doc\.id, onlyMarked \? null : \{ date: paidDate, method: paidMethod \}\)\s+if \(before === 'done'\) return false\s+if \(before\) \{ setConfirm\(null\); setIssue\(null\); router\.refresh\(\) \}\s+toast\.error\(error \? dbErrorMessage\(t, error\) : t\(before \? 'statusBar\.paidOtherwise' : 'statusBar\.cannotMarkPaid'\)/)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.paidOtherwise')), [
     'Schon als bezahlt erfasst, aber mit anderem Datum oder anderer Zahlungsart. Bitte unter „Zahlungen“ prüfen.', 'Already recorded as paid, but with another date or method. Check it under “Payments”.',
   ])

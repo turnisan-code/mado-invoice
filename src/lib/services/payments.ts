@@ -135,17 +135,19 @@ export async function markPaid(
 }
 
 // „Bezahlt“ found nothing left to do: a try whose answer got lost, or another device, did it before. 'done' when the money
-// is stored as confirmed here (null: nothing was open), 'otherwise' with another date or method; null: it isn't paid.
+// is stored as confirmed here (null: nothing was open), 'otherwise' with another date or method; null: it isn't paid,
+// or with an error, nobody knows.
 export async function paidBefore(
   supabase: SupabaseClient,
   invoiceId: string,
   confirmed: Pick<NewPayment, 'date' | 'method'> | null,
-): Promise<'done' | 'otherwise' | null> {
-  const { data } = await supabase.from('documents').select('status, payments(date, method, kind)').eq('id', invoiceId).maybeSingle()
-  if (data?.status !== 'paid') return null
+): Promise<{ before: 'done' | 'otherwise' | null; error: PostgrestError | null }> {
+  const { data, error } = await supabase.from('documents').select('status, payments(date, method, kind)').eq('id', invoiceId).maybeSingle()
+  if (data?.status !== 'paid') return { before: null, error }
   const rows = data.payments as Pick<NewPayment, 'date' | 'method' | 'kind'>[]
   // An invoice of zero is paid without a payment
-  return !confirmed || !rows.length || rows.some(p => p.kind === 'payment' && p.date === confirmed.date && p.method === confirmed.method) ? 'done' : 'otherwise'
+  const done = !confirmed || !rows.length || rows.some(p => p.kind === 'payment' && p.date === confirmed.date && p.method === confirmed.method)
+  return { before: done ? 'done' : 'otherwise', error: null }
 }
 
 export interface PayableInvoice {

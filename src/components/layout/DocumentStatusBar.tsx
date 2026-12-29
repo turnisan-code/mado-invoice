@@ -131,10 +131,10 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
   // Nothing left for the server to do is no refusal when a try whose answer got lost, or another device, did it. With
   // another date or method than confirmed here the page shows the payment that counts. True: said, and over.
   const refused = async () => {
-    const before = await paidBefore(supabase, doc.id, onlyMarked ? null : { date: paidDate, method: paidMethod })
+    const { before, error } = await paidBefore(supabase, doc.id, onlyMarked ? null : { date: paidDate, method: paidMethod })
     if (before === 'done') return false
     if (before) { setConfirm(null); setIssue(null); router.refresh() }
-    toast.error(t(before ? 'statusBar.paidOtherwise' : 'statusBar.cannotMarkPaid'), { duration: 8000 })
+    toast.error(error ? dbErrorMessage(t, error) : t(before ? 'statusBar.paidOtherwise' : 'statusBar.cannotMarkPaid'), { duration: 8000 })
     return true
   }
   // An issued invoice is cancelled with a Storno document, never by just flipping the status.
