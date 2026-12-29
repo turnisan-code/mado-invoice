@@ -67,3 +67,9 @@ test('the client\'s web page: every amount stands at the right edge, with a subt
   assert.equal(descriptions.length, 3)
   for (const l of descriptions) assert.match(l, / wrap-anywhere"/)
 })
+
+test('the button for the first reminder says on a phone, too, what it does: its card has room for the words, or a line below', () => {
+  const code = (file: string) => readFileSync(join(import.meta.dirname, '../../components/layout', file), 'utf8')
+  assert.match(code('ReminderButton.tsx'), /<Bell size=\{14\} aria-hidden="true" \/>\n\s*\{gmailConfigured \? t\('reminders\.sendNext', \{ title: nextTitle \}\)/)
+  assert.match(code('InvoicePageClient.tsx'), /<div className="flex flex-wrap [^"]*">\n\s*<h2 [^\n]*\{t\('reminders\.title'\)\}<\/h2>/)
+})

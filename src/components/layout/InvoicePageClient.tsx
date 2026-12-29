@@ -72,7 +72,7 @@ export default function InvoicePageClient({
       />
       {(showReminder || reminderLog.length > 0) && (
         <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-6 space-y-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('reminders.title')}</h2>
             {showReminder && (
               // Keyed by the stored level: one that changed elsewhere (an extended due date starts

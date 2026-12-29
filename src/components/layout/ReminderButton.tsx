@@ -205,7 +205,7 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
   ) : (
     <Button type="button" variant="outline" onClick={openDialog} disabled={!!busy}>
       <Bell size={14} aria-hidden="true" />
-      <span className="sr-only sm:not-sr-only">{gmailConfigured ? t('reminders.sendNext', { title: nextTitle }) : t('dunning.prepareNext', { title: nextTitle })}</span>
+      {gmailConfigured ? t('reminders.sendNext', { title: nextTitle }) : t('dunning.prepareNext', { title: nextTitle })}
     </Button>
   )
 
