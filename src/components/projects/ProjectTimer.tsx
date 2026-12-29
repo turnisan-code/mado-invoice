@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
 import { Play, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
@@ -57,9 +56,8 @@ function elapsedLabel(ms: number): string {
 }
 
 // Start/stop on the project page. Stopping saves the time as a billable entry dated the day the
-// timer started and hands it over for a description.
+// timer started and hands it over for a description; the page loads it once that window is closed.
 export default function ProjectTimer({ projectId, onStopped }: { projectId: string; onStopped: (entry: TimeEntry) => void }) {
-  const router = useRouter()
   const supabase = createClient()
   const { t } = useT()
   const startedAt = useProjectTimer(projectId)
@@ -76,7 +74,6 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     writeTimer(projectId, null)
     if (capped) toast.warning(t('projects.timer.capped'))
     else toast.success(t('projects.timer.stopped', { duration: formatDuration(minutes) }))
-    router.refresh()
     onStopped(data)
   }
 

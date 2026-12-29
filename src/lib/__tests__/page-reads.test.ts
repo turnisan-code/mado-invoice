@@ -151,6 +151,14 @@ test('a result told only once (an import, notes on issuing) comes back with „E
   assert.match(source('lists/QuoteList.tsx'), /const \[issueNotes, setIssueNotes\] = useShownOnce<IssuedNote\[\]>\('quotes', quotes\)/)
 })
 
+// Its entry is saved by then: a load that failed while the owner types took the window away with the description
+test('a stopped timer asks for its description first, and the page loads anew once that window is closed', () => {
+  const source = (file: string) => readFileSync(join(import.meta.dirname, '../../components/projects', file), 'utf8')
+  assert.doesNotMatch(source('ProjectTimer.tsx'), /refresh/)
+  assert.match(source('ProjectDetail.tsx'), /onStopped=\{entry => setTimeDialog\(\{ entry, stopped: true \}\)\}/)
+  assert.match(source('ProjectDetail.tsx'), /onClose=\{\(\) => \{ setTimeDialog\(null\); if \(timeDialog\.stopped\) router\.refresh\(\) \}\}/)
+})
+
 test('what Claude prepared counts as changed only when the books say so, not when they could not be read', () => {
   const t = makeT('de')
   // The last one is how the two kinds that book in Bookamat say it
