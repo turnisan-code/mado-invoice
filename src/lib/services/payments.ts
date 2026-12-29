@@ -211,9 +211,13 @@ export async function removePayment(
   return { reopened, error: null }
 }
 
-// The payment is gone: a try whose answer got lost removed it, or another device did. No further try can work then
-export const removedBefore = (error: { code?: string | null; message: string }): boolean =>
-  error.code === 'P0001' && /^payment \S+ not found$/.test(error.message)
+// The payment is gone: a try whose answer got lost removed it, or another device did. No further try can work then.
+// The database says the same of a payment it doesn't show, to a sign-in that lacks its code: that one sees no document either
+export async function removedBefore(supabase: SupabaseClient, documentId: string, error: { code?: string | null; message: string }): Promise<boolean> {
+  if (error.code !== 'P0001' || !/^payment \S+ not found$/.test(error.message)) return false
+  const { data } = await supabase.from('documents').select('id').eq('id', documentId).maybeSingle()
+  return !!data
+}
 
 // Whether removing a payment reopens the invoice: it was paid and the rest no longer settles it.
 export function reopensOnRemoval(status: string, total: number, remaining: { amount: number; kind?: string | null }[]): boolean {

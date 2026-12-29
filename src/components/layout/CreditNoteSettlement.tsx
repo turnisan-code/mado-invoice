@@ -253,7 +253,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
         reopen: false,
         removed: { amount: refund.amount, date: refund.date, kind: 'refund', method: refund.method },
       })
-      if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); return }
+      if (error && !(await removedBefore(supabase, creditNoteId, error))) { toast.error(dbErrorMessage(t, error)); return }
       if (error) toast.info(t('payments.removedBefore'))
       setPendingRemove(null)
       router.refresh()

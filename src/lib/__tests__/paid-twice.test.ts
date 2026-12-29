@@ -207,14 +207,17 @@ test('marked without a payment of its own is not told as recorded: the menu look
 
 // Removed by a try whose answer got lost, or on another device: „Das hat nicht geklappt. Bitte noch einmal versuchen.“ was
 // said then, on every further try too
-test('a payment that is gone already is said to be, and the page shows what is stored', () => {
+test('a payment that is gone already is said to be, and the page shows what is stored', async () => {
   const read = (path: string) => readFileSync(join(import.meta.dirname, '../../..', path), 'utf8')
   assert.match(read('supabase/schema.sql'), /raise exception 'payment % not found', p_payment_id;/)
   const gone = { code: 'P0001', message: `payment ${A} not found` }
-  assert.deepEqual([gone, { ...gone, message: `payment ${A} is booked` }, { code: '', message: 'TypeError: Failed to fetch' }].map(removedBefore), [true, false, false])
-  for (const [card, closes] of [['PaymentPanel', 'setRemoving(false); return }'], ['CreditNoteSettlement', 'return }']]) {
+  const said = (error: { code: string; message: string }, row: object | null = { id: A }) => removedBefore(fakeSupabase(() => ({ data: row })).client, A, error)
+  assert.deepEqual(await Promise.all([gone, { ...gone, message: `payment ${A} is booked` }, { code: '', message: 'TypeError: Failed to fetch' }].map(error => said(error))), [true, false, false])
+  // Signed in without the code from the authenticator app, one sees neither the payment nor its invoice: it is still there
+  assert.equal(await said(gone, null), false)
+  for (const [card, id, closes] of [['PaymentPanel', 'documentId', 'setRemoving(false); return }'], ['CreditNoteSettlement', 'creditNoteId', 'return }']]) {
     const code = read(`src/components/layout/${card}.tsx`)
-    const after = code.split(`if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); ${closes}\n`)[1] ?? ''
+    const after = code.split(`if (error && !(await removedBefore(supabase, ${id}, error))) { toast.error(dbErrorMessage(t, error)); ${closes}\n`)[1] ?? ''
     assert.match(after, /^\s+if \(error\) toast\.info\(t\('payments\.removedBefore'\)\)\n[^}]*?setPendingRemove\(null\)\s+router\.refresh\(\)/, card)
   }
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.removedBefore')), ['Die Zahlung war schon entfernt.', 'The payment was already removed.'])

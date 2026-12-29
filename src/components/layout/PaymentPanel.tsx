@@ -288,7 +288,7 @@ export default function PaymentPanel({
     const next = payments.filter(p => p.id !== id)
     setRemoving(true)
     const { error } = await removePaymentRow(supabase, documentId, id, { reopen: reopensOnRemoval(status, total, next), removed })
-    if (error && !removedBefore(error)) { toast.error(dbErrorMessage(t, error)); setRemoving(false); return }
+    if (error && !(await removedBefore(supabase, documentId, error))) { toast.error(dbErrorMessage(t, error)); setRemoving(false); return }
     if (error) toast.info(t('payments.removedBefore'))
     setPayments(next)
 
