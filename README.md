@@ -136,7 +136,8 @@ attachment, the PDF inside a Peppol e-invoice and the ZIP of a period's PDFs und
 Before that the issue dialogs and what Claude prepares point out, and never refuse, a due date before the
 document's own date or already over, and a business without its UID on an invoice of more than €10,000 with Austrian VAT
 (§ 11 UStG; a final invoice counts with the whole service, before its deductions). The editor, the status menu
-and Claude also point out a line with 0 % beside Austrian VAT whose reason stands in none of the invoice's texts.
+and Claude also point out a line with 0 % beside Austrian VAT whose reason stands neither in the invoice's lines nor
+in its notes (the PDF footer is not read).
 
 A cancelled document (an invoice cancelled by its Storno credit note, a cancelled quote) is shown
 and sent with a red stamp across its first page, in the document's language: “STORNIERT” with
