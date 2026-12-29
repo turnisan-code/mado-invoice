@@ -147,9 +147,13 @@ export function isGmailAuthError(e: unknown): boolean {
 /** Why Gmail gave no answer, as the row says it: what happens now and then in words, anything else as Google wrote it. */
 export function gmailFailureText(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e)
+  const status = statusOf((e as ErrorShape | null)?.status) ?? 0
   if (isGmailAuthError(e)) return 'Google ist nicht mehr verbunden: in den Einstellungen neu verbinden'
-  if (/^request to \S+ failed\b/.test(message)) return 'keine Verbindung zu Google'
-  if (/\bquota\b|rate limit/i.test(message)) return 'zu viele Anfragen in kurzer Zeit'
-  if (/^(backend error|internal error)|service (is )?(currently )?unavailable/i.test(message)) return 'Gmail antwortet gerade nicht'
+  // The second: the answer broke off half way
+  if (/^request to \S+ failed\b|^Invalid response body\b/.test(message)) return 'keine Verbindung zu Google'
+  // Our own limit for one call (GMAIL_CALL_TIMEOUT_MS)
+  if (/^The operation was aborted\b/.test(message)) return 'Zeitüberschreitung'
+  if (status === 429 || /\bquota\b|rate limit/i.test(message)) return 'zu viele Anfragen in kurzer Zeit'
+  if (status >= 500 || /^(backend error|internal error)|service (is )?(currently )?unavailable/i.test(message)) return 'Gmail antwortet gerade nicht'
   return message.slice(0, 120)
 }

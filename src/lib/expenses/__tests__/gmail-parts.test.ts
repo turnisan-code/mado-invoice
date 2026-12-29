@@ -297,6 +297,11 @@ test('gmailFailureText — what happens now and then in words, anything else as 
     [new Error('request to https://oauth2.googleapis.com/token failed, reason: getaddrinfo ENOTFOUND oauth2.googleapis.com'), 'keine Verbindung zu Google'],
     [new Error("Quota exceeded for quota metric 'Queries' and limit 'Queries per minute per user'"), 'zu viele Anfragen in kurzer Zeit'],
     [new Error('Backend Error'), 'Gmail antwortet gerade nicht'],
+    // As Google's client words them: our own time limit, an answer broken off, a 429, a 502 with a page of HTML
+    [new Error('The operation was aborted.'), 'Zeitüberschreitung'],
+    [new Error('Invalid response body while trying to fetch https://gmail.googleapis.com/gmail/v1/users/me/messages?q=x: aborted'), 'keine Verbindung zu Google'],
+    [Object.assign(new Error('Too many concurrent requests for user.'), { status: 429 }), 'zu viele Anfragen in kurzer Zeit'],
+    [Object.assign(new Error('<!DOCTYPE html>\n<html lang=en>\n<title>Error 502 (Server Error)!!1</title>'), { status: 502 }), 'Gmail antwortet gerade nicht'],
     [new Error('Invalid id value'), 'Invalid id value'],
     ['x'.repeat(200), 'x'.repeat(120)],
   ] as const) assert.equal(gmailFailureText(e), words)
