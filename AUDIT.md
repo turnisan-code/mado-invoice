@@ -2,6 +2,38 @@
 
 _Generated 2026-10-19 from a multi-agent code audit of branch `claude/thirsty-williams-211a6b` (includes the open PR #22 reverse-charge fix)._
 
+## State on 29 December 2026
+
+Every claim was checked again against today's code. Behind its number in the appendix stands what became of it; everything else below describes October.
+
+| | Claims |
+|---|---|
+| done | 283 |
+| no longer applies | 7 |
+| waits for a decision | 12 |
+| left, on purpose or for later | 20 |
+
+**Waits for a decision**
+
+- An issued document can still be changed in the editor (bug-p4-24, bug-p4-15).
+- On documents: English ones print dates as 03/02/2027 (ux-merge-12), the tax note is small, grey and in italics (ux-merge-24), no line names the number as „Verwendungszweck“ (ux-merge-97), the client's number is not printed (missing-merge-38), and a paid invoice carries no „Bezahlt“ (missing-merge-19).
+- A partial credit note is headed „Gutschrift“, not „Rechnungskorrektur“ (bug-p3-56).
+- Emails name only the Gmail address as sender and for answers (missing-merge-15), and the built-in quote email has no link to the online page (missing-merge-59).
+- An issued invoice shows „Gesendet“, also when it was never emailed (missing-merge-11).
+- One invoice alone cannot be taken out of the automatic reminders (missing-merge-39, needs SQL).
+
+**Left, on purpose or for later**
+
+- Needs SQL: an older invoice's online page and e-invoice use today's addresses (bug-p4-2), and a quote, deposit invoice or credit note cannot belong to a project (missing-merge-80).
+- Ideas: turnover per client and over several years, a backup that runs by itself, clients from a file (missing-merge-34); versions of a quote and who answered it (missing-merge-23); month and quarter as a filter, one search over everything (missing-merge-22); an own colour, letterhead, the AGB attached (missing-merge-17); the PDF through the iPhone's share sheet (missing-merge-86); a link that opens the booking in Bookamat (ux-merge-78).
+- Small: nothing says that a booking in Bookamat keeps the old amount (missing-merge-57), some links look unlike the other buttons (ux-merge-109), icon buttons are small on an iPad (ux-merge-103), section titles are no headings for a screen reader (ux-merge-92), a failed connection to Google does not say why (ux-merge-88), uneven capitals in the English interface (ux-merge-111), the address does not fit every envelope's window (ux-merge-29).
+- Only in the code: quality-merge-12, quality-merge-31, quality-merge-35, quality-merge-41, quality-merge-49.
+
+**No longer applies**
+
+- Mado invoices in EUR only (bug-p2-30, bug-p4-12). The row with the settings is only missing if someone deletes it by hand (bug-p2-46). In the installed iPhone app nothing stands under the status bar (bug-p5-17).
+- Not needed for a handful of clients with a bank account in Europe: payment by card (missing-merge-62), more filters and columns for clients (missing-merge-26), bulk actions for every list (missing-merge-24).
+
 ## How to read this
 
 - 24 finder agents (13 subsystem readers + 11 Austrian-compliance/UX lenses) produced **822 raw claims**, de-duplicated to **322**.
@@ -943,7 +975,7 @@ Legend: ✓ verified by an independent agent · ○ finder evidence only · ? ve
 
 ### Bugs (146)
 
-#### ? [critical] Issued (numbered/sent/paid) invoices can be hard-deleted singly or in bulk, cascading items and payments, and the delete offers to roll the number counter back so the number is reused  <sub>bug-p4-11</sub>
+#### ? [critical] Issued (numbered/sent/paid) invoices can be hard-deleted singly or in bulk, cascading items and payments, and the delete offers to roll the number counter back so the number is reused  <sub>bug-p4-11 · done</sub>
 
 `src/components/layout/DeleteDocumentButton.tsx:20` · found by: lens:small-business-tax, lens:e-invoicing-archival, lens:lifecycle-integrity, builder-doc, payments-status, lens:rechnungsmerkmale, lens:ux-flows
 
@@ -955,7 +987,7 @@ Fix: Allow hard delete only when `number IS NULL` (drafts); for issued documents
 
 Merged with: [bug] Deleting an issued invoice is allowed and offers to re-use its number; [bug] Issued (numbered, sent/paid) invoices can be hard-deleted with no status check and their number re-used; [ux] Issued and paid invoices can be deleted; counter 'restore' prompt re-uses a number that may already be with a client
 
-#### ? [critical] RLS grants full access to ANY authenticated Supabase user; nothing binds data to the owner  <sub>bug-p3-32</sub>
+#### ? [critical] RLS grants full access to ANY authenticated Supabase user; nothing binds data to the owner  <sub>bug-p3-32 · done</sub>
 
 `supabase/schema.sql:191` · found by: data-security, clients-catalogue
 
@@ -967,7 +999,7 @@ Fix: Pin policies to the owner (`using (auth.uid() = '<owner-uuid>')` or an `app
 
 Merged with: [quality] RLS grants every authenticated account full access (not owner-scoped)
 
-#### ? [high] document_items are never ordered by sort_order in any query or consumer; sections, subtotals and PDF line order can scramble after autosave  <sub>bug-p1-1</sub>
+#### ? [high] document_items are never ordered by sort_order in any query or consumer; sections, subtotals and PDF line order can scramble after autosave  <sub>bug-p1-1 · done</sub>
 
 `src/app/(app)/invoices/[id]/page.tsx:18` · found by: builder-items, pdf, portal
 
@@ -979,7 +1011,7 @@ Fix: Add `.order('sort_order', { referencedTable: 'document_items', ascending: t
 
 Merged with: [bug] Line items rendered in database order, not sort_order (portal page and portal PDF)
 
-#### ? [high] Quote conversion burns a sequential invoice number on a draft, breaking the app's own 'number only when sent' rule and enabling numbering gaps/duplicates  <sub>bug-p1-48</sub>
+#### ? [high] Quote conversion burns a sequential invoice number on a draft, breaking the app's own 'number only when sent' rule and enabling numbering gaps/duplicates  <sub>bug-p1-48 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:16` · found by: dashboard-reports, payments-status, lens:e-invoicing-archival, lens:lifecycle-integrity
 
@@ -991,7 +1023,7 @@ Fix: Insert the converted invoice with number: null (like the credit-note route)
 
 Merged with: [bug] Conversion consumes an invoice number while the invoice is still a draft; [bug] Quote-to-invoice conversion consumes an invoice number for a draft and has no type/status/duplicate guard
 
-#### ? [high] Quote -> invoice conversion drops document discount, section discounts, line_type and service_date, so headings/text/subtotals disappear and the invoice total differs from the accepted quote  <sub>bug-p1-8</sub>
+#### ? [high] Quote -> invoice conversion drops document discount, section discounts, line_type and service_date, so headings/text/subtotals disappear and the invoice total differs from the accepted quote  <sub>bug-p1-8 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:39` · found by: builder-items, pdf, dashboard-reports, payments-status, data-security, lens:rechnungsmerkmale, lens:lifecycle-integrity, lens:freelancer-workflows, lens:ux-flows
 
@@ -1003,7 +1035,7 @@ Fix: Copy discount_type/discount_value on the document and line_type, service_da
 
 Merged with: [bug] Quote → invoice conversion drops the document discount, line_type, item service_date and section discounts; [bug] Quote→invoice conversion drops line_type, service dates and section/document discounts; invoice→credit-note drops per-line service dates; [bug] Quote → invoice conversion drops discounts, section rows and service dates; [quality] Three divergent document/item-cloning code paths copy different column sets
 
-#### ? [high] Accepted quotes cannot be converted from the UI - the portal and the status dropdown set 'accepted', which hides the Convert button  <sub>bug-p1-47</sub>
+#### ? [high] Accepted quotes cannot be converted from the UI - the portal and the status dropdown set 'accepted', which hides the Convert button  <sub>bug-p1-47 · done</sub>
 
 `src/app/(app)/quotes/[id]/page.tsx:40` · found by: dashboard-reports, portal, payments-status, lens:lifecycle-integrity
 
@@ -1015,7 +1047,7 @@ Fix: Show the button for 'accepted' quotes (hide only when an invoice with conve
 
 Merged with: [bug] Quote accepted by the client via the portal can no longer be converted to an invoice; [bug] Quote accepted through the client portal can no longer be converted to an invoice
 
-#### ? [high] Credit notes never reduce the UVA figures, dashboard revenue or client balances  <sub>bug-p4-7</sub>
+#### ? [high] Credit notes never reduce the UVA figures, dashboard revenue or client balances  <sub>bug-p4-7 · done</sub>
 
 `src/app/(app)/reports/page.tsx:20` · found by: lens:small-business-tax, lens:lifecycle-integrity, lens:freelancer-workflows, dashboard-reports, lens:rechnungsmerkmale, clients-catalogue
 
@@ -1027,7 +1059,7 @@ Fix: Include `type in ('invoice','credit_note')` with status sent in reports/das
 
 Merged with: [bug] VAT report ignores credit notes, so issued Gutschriften never reduce the reported turnover/USt; [bug] Credit notes never reduce the corrected invoice or the VAT report; invoice stays fully outstanding; [bug] Client revenue and open balance ignore credit notes; [missing] Credit notes are absent from the VAT report and the dashboard
 
-#### ? [high] UVA report is Soll-based (invoice date, includes unpaid invoices) with no Ist-Besteuerung option, and 'Zahllast' omits Vorsteuer  <sub>bug-p4-22</sub>
+#### ? [high] UVA report is Soll-based (invoice date, includes unpaid invoices) with no Ist-Besteuerung option, and 'Zahllast' omits Vorsteuer  <sub>bug-p4-22 · done</sub>
 
 `src/app/(app)/reports/page.tsx:21` · found by: lens:dunning-payment-terms, lens:freelancer-workflows, dashboard-reports, lens:small-business-tax, lens:dates-money-i18n
 
@@ -1039,7 +1071,7 @@ Fix: Add a Soll/Ist setting (default Ist); in Ist mode select payments(*) and at
 
 Merged with: [missing] No cash-basis (Ist-Besteuerung) VAT reporting: the UVA report is always by invoice date while Bookamat books by payment date
 
-#### ? [high] VAT report ignores document-level and section discounts, overstating Bemessungsgrundlage and USt  <sub>bug-p2-1</sub>
+#### ? [high] VAT report ignores document-level and section discounts, overstating Bemessungsgrundlage and USt  <sub>bug-p2-1 · done</sub>
 
 `src/app/(app)/reports/page.tsx:36` · found by: dashboard-reports, lens:small-business-tax, lens:dates-money-i18n
 
@@ -1051,7 +1083,7 @@ Fix: Select discount_type/discount_value and item line_type/discount_* and aggre
 
 Merged with: [bug] VAT report ignores document-level and section discounts; [bug] VAT report (UVA) ignores document/section discounts and credit notes, overstating the tax base
 
-#### ? [high] Multi-currency is nominal: exchange_rate is always 1, no ECB rates, and USD/GBP amounts flow unconverted into the UVA report, dashboard, client balances and Bookamat  <sub>bug-p4-12</sub>
+#### ? [high] Multi-currency is nominal: exchange_rate is always 1, no ECB rates, and USD/GBP amounts flow unconverted into the UVA report, dashboard, client balances and Bookamat  <sub>bug-p4-12 · no longer applies</sub>
 
 `src/app/(app)/reports/page.tsx:36` · found by: lens:small-business-tax, lens:e-invoicing-archival, lens:lifecycle-integrity, lens:freelancer-workflows, dashboard-reports, clients-catalogue, data-security, lens:dates-money-i18n, builder-items, builder-doc, pdf, bookamat, lens:rechnungsmerkmale
 
@@ -1063,7 +1095,7 @@ Fix: Expose an editable EUR exchange rate on non-EUR documents (prefilled from a
 
 Merged with: [bug] Mixed-currency documents are summed 1:1 and labelled as EUR (or an arbitrary currency) on the dashboard, VAT report and client page; exchange_rate is never used; [bug] VAT report sums non-EUR invoices as EUR; exchange_rate column is never populated; [bug] Non-EUR documents are summed as if they were EUR; exchange_rate is hard-coded to 1 and never used; [missing] Foreign-currency documents have no exchange rate (hard-coded 1, no UI), no EUR VAT amount on the PDF, and are summed 1:1 as EUR in reports/dashboard and Bookamat
 
-#### ? [high] UVA 'Kennzahl 000' includes reverse-charge and non-EU turnover  <sub>bug-p4-5</sub>
+#### ? [high] UVA 'Kennzahl 000' includes reverse-charge and non-EU turnover  <sub>bug-p4-5 · done</sub>
 
 `src/app/(app)/reports/page.tsx:38` · found by: lens:small-business-tax, dashboard-reports, lens:dates-money-i18n
 
@@ -1075,7 +1107,7 @@ Fix: Only add `net` to the KZ 000 subtotal when `doc.tax_treatment === 'at_vat'`
 
 Merged with: [bug] KZ 000 includes non-taxable reverse-charge and non-EU turnover; [bug] Report's 'Kennzahl 000' includes non-taxable reverse-charge and non-EU turnover; 'Zahllast' row is only output VAT
 
-#### ? [high] Unpaid, draft or non-invoice documents can be synced as received income dated on the invoice date  <sub>bug-p2-57</sub>
+#### ? [high] Unpaid, draft or non-invoice documents can be synced as received income dated on the invoice date  <sub>bug-p2-57 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:71` · found by: bookamat
 
@@ -1087,7 +1119,7 @@ Fix: In the route require doc.type === 'invoice', doc.number, and balance_due <=
 
 Merged with: [ux] Bookamat modal claims 'This invoice is fully paid' even when it is not
 
-#### ✓ [high] Non-EUR invoices are booked as EUR amounts (currency and exchange_rate ignored)  <sub>bug-p2-56</sub>
+#### ✓ [high] Non-EUR invoices are booked as EUR amounts (currency and exchange_rate ignored)  <sub>bug-p2-56 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:83` · found by: bookamat
 
@@ -1099,7 +1131,7 @@ Fix: Refuse sync (400 with a clear message) when doc.currency !== 'EUR' unless a
 
 Verifier (confirmed, high): src/app/api/bookamat/sync/route.ts:48-53 computes `calcTotals(doc.document_items ?? [], doc.payments ?? [], ..., doc.tax_treatment)` and :77-88 posts `amount: (g.base + g.amount).toFixed(2)` per VAT group; the payload at :102-109 (`title, date, date_invoice, v… — Code behaviour is certain; that Bookamat bookings are EUR-only cannot be verified from the repo but is the normal case for an Austrian account. Since exchange_rate is hard-coded to 1 and never editabl…
 
-#### ✓ [high] No frozen copy of an issued invoice: PDFs are regenerated from live client/settings data and the Drive archive is overwritten in place  <sub>bug-p4-2</sub>
+#### ✓ [high] No frozen copy of an issued invoice: PDFs are regenerated from live client/settings data and the Drive archive is overwritten in place  <sub>bug-p4-2 · left</sub>
 
 `src/app/api/documents/[id]/drive-pdf/route.ts:20` · found by: lens:rechnungsmerkmale, lens:e-invoicing-archival, lens:lifecycle-integrity, clients-catalogue
 
@@ -1113,7 +1145,7 @@ Merged with: [bug] Documents render live client data; editing a client silently 
 
 Verifier (confirmed, high): Every render path joins live rows: src/app/api/documents/[id]/drive-pdf/route.ts:20 `.select('*, document_items(*), payments(*), clients(*)')`, :29 `const client = doc.clients as unknown as Client`, :51 `const taxNote = getTaxNote(doc.tax_treatment ?? 'at_vat'… — Verified as described. Worth sharpening: the gap is broader than client/settings joins — src/components/forms/DocumentBuilder.tsx:604-628 autosaves line items, dates and amounts of any loaded document…
 
-#### ✓ [high] Drive archive is overwritten by name-based dedup: drafts upload as 'document.pdf', adopted files are never renamed  <sub>bug-p2-49</sub>
+#### ✓ [high] Drive archive is overwritten by name-based dedup: drafts upload as 'document.pdf', adopted files are never renamed  <sub>bug-p2-49 · done</sub>
 
 `src/app/api/documents/[id]/drive-pdf/route.ts:78` · found by: google
 
@@ -1125,7 +1157,7 @@ Fix: Refuse Drive upload for unnumbered documents (return 400 'Issue a number fi
 
 Verifier (confirmed, high): Chain verified step by step. src/app/(app)/invoices/[id]/page.tsx:47 renders `<ShareLinkButton …>` for every status; src/app/api/documents/[id]/share/route.ts:9-27 only reads/sets `share_token` with no status/number check. src/components/layout/ShareLinkButton… — Severity high because the overwrite of an issued invoice's archive PDF is silent and the Drive checkbox defaults on; partial mitigation is Google Drive's revision history (prior content may be recover…
 
-#### ✓ [high] Reminder emails demand the full invoice total, ignoring recorded partial payments ({{balance_due}} == total)  <sub>bug-p4-17</sub>
+#### ✓ [high] Reminder emails demand the full invoice total, ignoring recorded partial payments ({{balance_due}} == total)  <sub>bug-p4-17 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:44` · found by: lens:dunning-payment-terms, lens:freelancer-workflows, google, payments-status
 
@@ -1139,7 +1171,7 @@ Merged with: [bug] Reminder emails state the full invoice total, ignoring paymen
 
 Verifier (confirmed, high): src/app/api/invoices/[id]/reminder/route.ts:24-28 selects `'*, document_items(*), clients(*)'` (no payments) and :44 `const totals = calcTotals(invoice.document_items ?? [], [], docDiscount, invoice.tax_treatment)`, :49 `amount: formatMoney(totals.total, …)`. … — Verified exactly as claimed. Fix: select `payments(*)` in both routes, pass them to calcTotals, map `{{balance_due}}`/`{{amount}}` to `totals.balance_due`, `{{total}}` to `totals.total`, skip invoices…
 
-#### ✓ [high] Bulk 'Mark Sent' issues invoices without assigning an invoice number  <sub>bug-p1-37</sub>
+#### ✓ [high] Bulk 'Mark Sent' issues invoices without assigning an invoice number  <sub>bug-p1-37 · done</sub>
 
 `src/app/api/invoices/bulk/route.ts:21` · found by: lists
 
@@ -1151,7 +1183,7 @@ Fix: In PATCH, when status === 'sent', reject (or skip) rows whose `number` is n
 
 Verifier (confirmed, high): src/app/api/invoices/bulk/route.ts:14-23 accepts `status` in `['draft','sent','paid','overdue','cancelled']` and runs `.update({ status: body.status }).in('id', body.ids).eq('type', 'invoice')` — no number assignment, no due_date, no draft check. The UI expose… — Verified. Sharpening: the same gap exists in the single-document status dropdown — src/components/layout/DocumentStatusBar.tsx `applyStatus` writes `{ status: newStatus }` directly, so choosing 'sent'…
 
-#### ✓ [high] Catalogue EditForm is defined inside the parent component and remounts on every keystroke (focus jumps to Name DE)  <sub>bug-p2-19</sub>
+#### ✓ [high] Catalogue EditForm is defined inside the parent component and remounts on every keystroke (focus jumps to Name DE)  <sub>bug-p2-19 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:145` · found by: clients-catalogue, lens:ux-mobile, lens:ux-a11y-forms, lists
 
@@ -1165,7 +1197,7 @@ Merged with: [bug] CatalogueManager's EditForm is declared inside the component,
 
 Verifier (confirmed, high): src/components/forms/CatalogueManager.tsx:19 `export default function CatalogueManager(...)` and :145 `function EditForm({ d, setD, onSave, onCancel, autoFocusName = true }: {` is declared inside that function body, so each parent render creates a new function… — Verified; this makes the inline edit/add form unusable beyond one character in any field other than Name (DE) (and even that loses the caret on remount). Fix: hoist `EditForm` to module scope and pass…
 
-#### ✓ [high] Saving a new credit note redirects to /invoices/{id}; the credit note is then edited as an invoice and would receive an invoice number  <sub>bug-p1-7</sub>
+#### ✓ [high] Saving a new credit note redirects to /invoices/{id}; the credit note is then edited as an invoice and would receive an invoice number  <sub>bug-p1-7 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:269` · found by: builder-items, builder-doc, payments-status, lens:ux-flows
 
@@ -1179,7 +1211,7 @@ Merged with: [bug] New credit note saved from /credit-notes/new redirects to the
 
 Verifier (confirmed, high): Exact code at src/components/forms/DocumentBuilder.tsx:269 `const basePath = type === 'invoice' ? 'invoices' : type === 'quote' ? 'quotes' : 'invoices'`, used at :315 `router.push(`/${basePath}/${newDoc.id}`)` for every new-document save (Save draft and the Ma… — Rated high (not critical) because the mis-route itself is deterministic but the wrong-number outcome needs the user to also press 'Mark as sent' on the invoice page (whose dialog says 'issue a new inv…
 
-#### ✓ [high] Download PDF / Save to Drive / Send via Gmail are not disabled while saving and ensureNumberAndSave has no re-entrancy guard - a double click issues two numbers or creates two documents  <sub>bug-p1-6</sub>
+#### ✓ [high] Download PDF / Save to Drive / Send via Gmail are not disabled while saving and ensureNumberAndSave has no re-entrancy guard - a double click issues two numbers or creates two documents  <sub>bug-p1-6 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:359` · found by: builder-items, builder-doc
 
@@ -1193,7 +1225,7 @@ Merged with: [ux] Preview/PDF/Drive/Gmail buttons give no loading or disabled fe
 
 Verifier (confirmed, high): src/components/forms/DocumentBuilder.tsx:358-366 `async function ensureNumberAndSave() { if (doc?.number) return { number: doc.number } ... setSaving(true); const { data: numData, error: numErr } = await supabase.rpc('next_document_number', { doc_type: type })… — Guard with a ref (`issuingRef`), cache the issued number in state so later calls reuse it, and add `disabled={saving || pdfBusy}` to all action-bar buttons.
 
-#### ✓ [high] Download PDF / Save to Drive / Send via Gmail issue the number and set status 'sent' before the user confirms; cancelling the save picker or the Gmail review dialog leaves the document issued (and a new doc stranded on /new)  <sub>bug-p1-11</sub>
+#### ✓ [high] Download PDF / Save to Drive / Send via Gmail issue the number and set status 'sent' before the user confirms; cancelling the save picker or the Gmail review dialog leaves the document issued (and a new doc stranded on /new)  <sub>bug-p1-11 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:552` · found by: builder-items, builder-doc, pdf, google, lens:lifecycle-integrity, lens:ux-flows
 
@@ -1207,7 +1239,7 @@ Merged with: [bug] Gmail send issues the number and marks the document 'sent' be
 
 Verifier (confirmed, high): All three export actions issue before any user confirmation: src/components/forms/DocumentBuilder.tsx:423-424 `async function saveToDrive() { const saved = await ensureNumberAndSave()`, :462-463 `async function savePdf() { const saved = await ensureNumberAndSa… — Rated high rather than critical: no amounts/tax are wrong, but it produces phantom 'sent' documents, numbering gaps on every cancel, and stranded duplicate rows for new documents. Separate 'issue' fro…
 
-#### ✓ [high] Issued (sent/paid) invoices remain fully editable and are silently rewritten by the 2-second autosave — no lock, no warning  <sub>bug-p4-24</sub>
+#### ✓ [high] Issued (sent/paid) invoices remain fully editable and are silently rewritten by the 2-second autosave — no lock, no warning  <sub>bug-p4-24 · waits for a decision</sub>
 
 `src/components/forms/DocumentBuilder.tsx:604` · found by: lens:e-invoicing-archival, lens:lifecycle-integrity, lens:freelancer-workflows, builder-doc, payments-status, lens:rechnungsmerkmale, lens:ux-flows, builder-items, pdf, data-security
 
@@ -1221,7 +1253,7 @@ Merged with: [bug] Issued (sent/paid) documents remain fully editable and are si
 
 Verifier (confirmed, high): src/components/forms/DocumentBuilder.tsx:604-618 `const autoSave = useCallback(async () => { if (!doc || !clientId || saving) return ... await supabase.from('documents').update({ client_id: clientId, date, service_date: ..., tax_treatment: taxTreatment, ... })… — Rated high: real silent-rewrite path on issued documents, but it is an absent lock rather than a mis-computation. Suggested fix stands: `readOnly = !!doc && doc.status !== 'draft'` in the builder (dis…
 
-#### ✓ [high] Autosave and save() replace line items with a non-atomic delete + insert, ignore both errors and still show 'Saved'; overlapping writes duplicate or lose items and server renders in the window produce an empty PDF  <sub>bug-p1-2</sub>
+#### ✓ [high] Autosave and save() replace line items with a non-atomic delete + insert, ignore both errors and still show 'Saved'; overlapping writes duplicate or lose items and server renders in the window produce an empty PDF  <sub>bug-p1-2 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:614` · found by: builder-items, builder-doc, pdf, data-security, lens:e-invoicing-archival, lens:ux-flows, lens:ux-a11y-forms
 
@@ -1235,7 +1267,7 @@ Merged with: [bug] Autosave deletes and re-inserts items non-atomically and race
 
 Verifier (confirmed, high): Non-atomic replace in three places: src/components/forms/DocumentBuilder.tsx:614-615 `await supabase.from('document_items').delete().eq('document_id', doc.id); await supabase.from('document_items').insert(buildItemsPayload(doc.id))` inside autoSave, where neit… — Rated high: data-loss path in the hottest loop with no error surfacing. Move the replace into a single Postgres function (`replace_document_items(doc_id, items jsonb)`) or upsert by stable ids, check …
 
-#### ? [high] Money/quantity fields are type="number" + parseFloat||0 with no inputMode="decimal": comma decimals and invalid intermediate input are silently zeroed and iOS shows the wrong keyboard  <sub>bug-p5-19</sub>
+#### ? [high] Money/quantity fields are type="number" + parseFloat||0 with no inputMode="decimal": comma decimals and invalid intermediate input are silently zeroed and iOS shows the wrong keyboard  <sub>bug-p5-19 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1260` · found by: lens:ux-mobile, lens:ux-a11y-forms, builder-items, builder-doc, payments-status, clients-catalogue, shell-ui
 
@@ -1247,7 +1279,7 @@ Fix: Use `type="text" inputMode="decimal"` (and `inputMode="numeric"` for intege
 
 Merged with: [ux] Numeric fields (qty, price, discount, payment amount, catalogue price) use type=number + parseFloat||0: reject comma decimals, snap to 0, restrictive step; [missing] No numeric input that accepts Austrian comma decimals
 
-#### ? [high] Saving empty optional-looking fields violates NOT NULL constraints and fails with a raw Postgres error  <sub>bug-p2-33</sub>
+#### ? [high] Saving empty optional-looking fields violates NOT NULL constraints and fails with a raw Postgres error  <sub>bug-p2-33 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:301` · found by: settings, data-security
 
@@ -1259,7 +1291,7 @@ Fix: Either save '' for NOT NULL columns (drop the `|| null` for those keys) or 
 
 Merged with: [bug] Settings form writes NULL into NOT NULL text columns when a field is cleared
 
-#### ? [high] Variable chip insertion writes into the wrong template after switching doc-type/language tab (silent overwrite)  <sub>bug-p2-34</sub>
+#### ? [high] Variable chip insertion writes into the wrong template after switching doc-type/language tab (silent overwrite)  <sub>bug-p2-34 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:538` · found by: settings
 
@@ -1271,7 +1303,7 @@ Fix: Clear `lastFocused` on tab/language/section change (and on blur), key the i
 
 Merged with: [quality] Duplicate variable-insertion functions and copy-pasted footer blocks in SettingsForm
 
-#### ? [high] Status transitions are unconstrained: a numbered, sent or paid invoice can be set back to 'draft'  <sub>bug-p4-25</sub>
+#### ? [high] Status transitions are unconstrained: a numbered, sent or paid invoice can be set back to 'draft'  <sub>bug-p4-25 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:9` · found by: lens:e-invoicing-archival, payments-status
 
@@ -1283,7 +1315,7 @@ Fix: Define a transition table (draft→sent; sent↔overdue; sent/overdue→pai
 
 Merged with: [quality] Status transitions scattered across six writers with no shared rules
 
-#### ? [high] Status dropdown lets an unnumbered draft be set to sent/paid/overdue, bypassing number assignment  <sub>bug-p1-17</sub>
+#### ? [high] Status dropdown lets an unnumbered draft be set to sent/paid/overdue, bypassing number assignment  <sub>bug-p1-17 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:67` · found by: builder-doc, lens:ux-flows
 
@@ -1295,7 +1327,7 @@ Fix: In DocumentStatusBar, when `doc.number` is null and the target status is no
 
 Merged with: [bug] Status pill and bulk 'Mark Sent' move invoices to 'sent' without assigning a number
 
-#### ? [high] Marking an invoice 'paid' via status dropdown or bulk action records no payment, so revenue KPIs read €0 and the Bookamat booking date is wrong  <sub>bug-p4-18</sub>
+#### ? [high] Marking an invoice 'paid' via status dropdown or bulk action records no payment, so revenue KPIs read €0 and the Bookamat booking date is wrong  <sub>bug-p4-18 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:67` · found by: lens:dunning-payment-terms, lens:lifecycle-integrity, lists, payments-status, lens:ux-flows
 
@@ -1307,7 +1339,7 @@ Fix: When status changes to 'paid' (dropdown, bulk), open a small dialog for pay
 
 Merged with: [bug] Bulk 'Mark Paid' sets status without recording a payment, so revenue, balance and Bookamat disagree; [bug] Marking 'paid' via dropdown or bulk leaves no payment record, so balance and revenue stay wrong; [bug] 'paid' set via status pill or bulk action creates no payment, so revenue stats omit it and the Bookamat prompt never fires
 
-#### ? [high] No safe-area-inset-top handling: top bar and toasts sit under the iPhone status bar / Dynamic Island in the installed PWA  <sub>bug-p5-17</sub>
+#### ? [high] No safe-area-inset-top handling: top bar and toasts sit under the iPhone status bar / Dynamic Island in the installed PWA  <sub>bug-p5-17 · no longer applies</sub>
 
 `src/components/layout/MobileHeader.tsx:49` · found by: lens:ux-mobile, shell-ui
 
@@ -1319,7 +1351,7 @@ Fix: Add `style={{ paddingTop: 'env(safe-area-inset-top)' }}` to the mobile top 
 
 Merged with: [bug] Mobile top bar has no safe-area-inset-top padding although the iOS status bar is translucent and viewport-fit=cover
 
-#### ? [high] Company-only clients (name stored as '') render blank: no clickable link in the client list, ' (Company)' in the builder dropdown and 'Dear ,' in the default email greeting  <sub>bug-p1-20</sub>
+#### ? [high] Company-only clients (name stored as '') render blank: no clickable link in the client list, ' (Company)' in the builder dropdown and 'Dear ,' in the default email greeting  <sub>bug-p1-20 · done</sub>
 
 `src/components/lists/ClientList.tsx:188` · found by: builder-doc, lists, clients-catalogue
 
@@ -1331,7 +1363,7 @@ Fix: Introduce a shared `displayName(c) = c.company && c.name ? `${c.name} (${c.
 
 Merged with: [bug] Company-only clients cannot be opened from the desktop client list (empty link) and sort to the top
 
-#### ? [high] List totals, total-sort and CSV ignore document-level and section discounts  <sub>bug-p1-40</sub>
+#### ? [high] List totals, total-sort and CSV ignore document-level and section discounts  <sub>bug-p1-40 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:36` · found by: lists, lens:small-business-tax, lens:lifecycle-integrity, lens:freelancer-workflows, lens:dates-money-i18n, lens:ux-flows, builder-items, dashboard-reports, data-security
 
@@ -1343,7 +1375,7 @@ Fix: Delete the three local calcTotal copies; select `discount_type, discount_va
 
 Merged with: [bug] Invoice/quote/credit-note list totals, sorting and CSV export ignore section and document discounts; [bug] Invoice/quote/credit-note list totals and CSV export ignore document and section discounts; [quality] Divergent total calculators: list components' calcTotal and the reports page re-implement totals without discounts instead of using the shared calcTotals
 
-#### ? [high] Credit note PDF is a 'Gutschrift' with 'Rechnungsnummer:' label, no reference to the corrected invoice, positive amounts and a due date  <sub>bug-p3-56</sub>
+#### ? [high] Credit note PDF is a 'Gutschrift' with 'Rechnungsnummer:' label, no reference to the corrected invoice, positive amounts and a due date  <sub>bug-p3-56 · waits for a decision</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:142` · found by: lens:rechnungsmerkmale, builder-doc, pdf, lens:small-business-tax, lens:freelancer-workflows, builder-items, dashboard-reports, portal, payments-status, lens:dunning-payment-terms, lens:e-invoicing-archival, lens:lifecycle-integrity, lens:ux-flows
 
@@ -1355,7 +1387,7 @@ Fix: Rename labels to 'Rechnungskorrektur'/'Stornorechnung' (EN 'Credit Note –
 
 Merged with: [bug] Credit notes get a 14-day due date labelled 'Valid until' and the PDF uses invoice labels ('Rechnungsnummer', 'Faelligkeitsdatum') with no reference to the corrected invoice; [bug] Credit note PDF is titled 'Gutschrift', labelled 'Rechnungsnummer', and never references the original invoice; [missing] converted_from_id is write-only: credit notes never reference the invoice they correct (PDF labels it 'Rechnungsnummer', prints a due date), quotes/invoices are not cross-linked, credit does not reduce the invoice balance, and nothing prevents converting twice
 
-#### ? [high] Issuer's UID-Nummer (settings.uid_number) is never printed on invoice PDFs or the portal  <sub>bug-p4-8</sub>
+#### ? [high] Issuer's UID-Nummer (settings.uid_number) is never printed on invoice PDFs or the portal  <sub>bug-p4-8 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:338` · found by: lens:small-business-tax, lens:freelancer-workflows, pdf, settings, portal, lens:rechnungsmerkmale, lens:dates-money-i18n, lens:ux-flows, lens:ux-consistency
 
@@ -1367,7 +1399,7 @@ Fix: Render `{L('uid', lang)}: {settings.uid_number}` (and website) in the foote
 
 Merged with: [bug] Supplier UID (UID-Nummer) is never printed on any PDF; [missing] Issuer block incomplete on PDF and portal: issuer UID (settings.uid_number), owner name ('Inhaber'), address_line2, country and website are collected in Settings but never printed; company name only when no logo
 
-#### ? [high] No proxy.ts/middleware: refreshed Supabase session cookies are silently dropped in Server Components  <sub>bug-p3-41</sub>
+#### ? [high] No proxy.ts/middleware: refreshed Supabase session cookies are silently dropped in Server Components  <sub>bug-p3-41 · done</sub>
 
 `src/lib/supabase/server.ts:13` · found by: data-security, shell-ui
 
@@ -1377,7 +1409,7 @@ Evidence: src/lib/supabase/server.ts:12-17 `setAll(cookiesToSet) { try { cookies
 
 Fix: Add src/proxy.ts that creates a server client with getAll/setAll bound to the request/response cookies, calls auth.getUser() on every non-static request (matcher excluding _next/static, images, /portal, /api/cron), redirects unauthenticated users to /login and returns the response carrying the refreshed cookies, per Supabase's Next.js SSR docs.
 
-#### ? [high] No cent rounding in calcTotals - printed Netto + USt. can differ from Gesamt by a cent, float residue yields 'Offen EUR 0,00' and an EPC QR with EUR0.00, and QR/Bookamat get unrounded amounts  <sub>bug-p1-10</sub>
+#### ? [high] No cent rounding in calcTotals - printed Netto + USt. can differ from Gesamt by a cent, float residue yields 'Offen EUR 0,00' and an EPC QR with EUR0.00, and QR/Bookamat get unrounded amounts  <sub>bug-p1-10 · done</sub>
 
 `src/lib/utils/document.ts:77` · found by: builder-items, builder-doc, pdf, lens:rechnungsmerkmale, lens:dates-money-i18n
 
@@ -1389,7 +1421,7 @@ Fix: Round each line amount and each VAT group amount to 2 decimals (half-up, `M
 
 Merged with: [bug] Totals are not rounded to cents, so printed net + VAT can differ from the printed total by one cent; [bug] PDF totals do not add up: no rounding step, every figure rounded independently at display time
 
-#### ? [high] Default English non-EU tax note uses reverse-charge wording that contradicts the German 'not taxable' default  <sub>bug-p4-4</sub>
+#### ? [high] Default English non-EU tax note uses reverse-charge wording that contradicts the German 'not taxable' default  <sub>bug-p4-4 · done</sub>
 
 `src/lib/utils/document.ts:95` · found by: lens:rechnungsmerkmale, lens:small-business-tax, lens:freelancer-workflows, pdf, settings
 
@@ -1401,7 +1433,7 @@ Fix: Change the EN default and the matching SettingsForm placeholder to 'Not sub
 
 Merged with: [bug] Default English non-EU tax note asserts reverse charge, contradicting the German text; [bug] Default English non-EU tax note is the reverse-charge sentence, not a 'not taxable' statement
 
-#### ? [high] markOverdueInvoices is never called: past-due invoices stay badged 'sent', get no red marker, and cron reminders never fire  <sub>bug-p1-44</sub>
+#### ? [high] markOverdueInvoices is never called: past-due invoices stay badged 'sent', get no red marker, and cron reminders never fire  <sub>bug-p1-44 · done</sub>
 
 `src/lib/utils/overdue.ts:3` · found by: lists, dashboard-reports, payments-status, data-security, lens:dunning-payment-terms, lens:lifecycle-integrity, lens:freelancer-workflows, lens:dates-money-i18n, lens:ux-flows, portal, shell-ui
 
@@ -1413,7 +1445,7 @@ Fix: Call markOverdueInvoices(createServiceClient()) at the top of the cron hand
 
 Merged with: [bug] Cron reminders never fire: nothing sets status='overdue' and the cron only selects that status (markOverdueInvoices is dead code); [bug] Automatic overdue reminders never fire: markOverdueInvoices is dead code and the cron only selects status='overdue'; [bug] markOverdueInvoices is never called, so overdue status is never set automatically and the reminder cron never sends anything; [bug] Overdue invoices are shown as 'Gesendet/Sent' on the portal; [missing] Automatic overdue status transition is not wired up (markOverdueInvoices has no caller); [quality] markOverdueInvoices is dead code while several views depend on status 'overdue'; login page carries a no-op `dynamic` export
 
-#### ? [high] next_document_number has no row lock and the counter is consumed before the document insert/update; failures leave gaps and concurrent calls can return duplicates  <sub>bug-p1-13</sub>
+#### ? [high] next_document_number has no row lock and the counter is consumed before the document insert/update; failures leave gaps and concurrent calls can return duplicates  <sub>bug-p1-13 · done</sub>
 
 `supabase/migrations/20260528_fix_next_number_where_clause.sql:13` · found by: builder-items, builder-doc, data-security, lens:lifecycle-integrity
 
@@ -1425,7 +1457,7 @@ Fix: Use `select * into s from settings limit 1 for update;` and issue the numbe
 
 Merged with: [bug] next_document_number has no row lock → concurrent calls return the same number and skip the counter; [bug] next_document_number is not atomic: concurrent issuance can return the same number and always burns the counter before the document is written; [bug] Number is consumed before the document row is written; any failure afterwards burns it
 
-#### ? [high] Schema NOT NULL constraints contradict what the app inserts (number, item quantity/unit/unit_price/vat_rate)  <sub>bug-p3-34</sub>
+#### ? [high] Schema NOT NULL constraints contradict what the app inserts (number, item quantity/unit/unit_price/vat_rate)  <sub>bug-p3-34 · done</sub>
 
 `supabase/schema.sql:95` · found by: data-security, lens:e-invoicing-archival
 
@@ -1437,7 +1469,7 @@ Fix: Migration: `alter table documents alter column number drop not null; alter 
 
 Merged with: [bug] supabase/schema.sql has drifted from the production schema, so a restore from the repo produces a database the app cannot run on
 
-#### ? [high] Schema/migrations drift: columns used by code exist in no SQL file  <sub>bug-p3-33</sub>
+#### ? [high] Schema/migrations drift: columns used by code exist in no SQL file  <sub>bug-p3-33 · done</sub>
 
 `supabase/schema.sql:115` · found by: data-security, builder-items, settings, google, bookamat, lens:lifecycle-integrity, lens:ux-flows, builder-doc, clients-catalogue, portal, payments-status, lens:freelancer-workflows
 
@@ -1449,7 +1481,7 @@ Fix: Write catch-up migrations for every missing column (or dump the live schema
 
 Merged with: [missing] Repository SQL schema and migrations do not match the database the code relies on: no migrations for line_type/service_date/nullable item columns, nullable documents.number, unit 'session', Gmail/Drive/email-template settings columns, Bookamat columns (root-level file only) or the logos bucket; [quality] Repository schema is stale and scattered; schema.sql plus untracked migrations cannot reproduce the production database
 
-#### ○ [medium] Client stats are computed from only the newest 50 documents  <sub>bug-p2-24</sub>
+#### ○ [medium] Client stats are computed from only the newest 50 documents  <sub>bug-p2-24 · done</sub>
 
 `src/app/(app)/clients/[id]/page.tsx:48` · found by: clients-catalogue, lens:freelancer-workflows
 
@@ -1461,7 +1493,7 @@ Fix: Aggregate over all documents (separate unbounded query or a SQL view/RPC) a
 
 Merged with: [bug] Client page KPIs are computed from only the 50 most recent documents; [ux] Client document history offers no filtering and silently stops at 50
 
-#### ○ [medium] Chart and payment KPIs only see status='paid' invoices dated within 13 months, although they key on payment date  <sub>bug-p2-5</sub>
+#### ○ [medium] Chart and payment KPIs only see status='paid' invoices dated within 13 months, although they key on payment date  <sub>bug-p2-5 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:36` · found by: dashboard-reports, lens:small-business-tax, lens:lifecycle-integrity
 
@@ -1473,7 +1505,7 @@ Fix: Query the payments table directly (payments.date >= cutoff, joined to invoi
 
 Merged with: [bug] Dashboard revenue KPIs load only status='paid' invoices and aggregate per invoice: yearly revenue uses invoice date, 'Paid this month' double-counts instalments, partial payments on open invoices are ignored
 
-#### ○ [medium] Dashboard Outstanding/Overdue amounts use the full invoice total, not the balance due, so partially paid invoices are overstated  <sub>bug-p2-3</sub>
+#### ○ [medium] Dashboard Outstanding/Overdue amounts use the full invoice total, not the balance due, so partially paid invoices are overstated  <sub>bug-p2-3 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:57` · found by: dashboard-reports, lens:dunning-payment-terms, lens:dates-money-i18n, lens:ux-flows
 
@@ -1485,7 +1517,7 @@ Fix: Use docTotals(doc).balance_due for Outstanding/Overdue sums and the banner.
 
 Merged with: [bug] Dashboard Outstanding/Overdue amounts ignore recorded payments (sum total instead of balance_due); [bug] Dashboard KPIs use inconsistent bases: Outstanding/Overdue use invoice total instead of balance_due, revenue mixes invoice date and payment date, and currencies are summed as EUR; [missing] Partial payments are invisible on the dashboard
 
-#### ○ [medium] 'Paid this month' sums the whole lifetime total_paid of any invoice that has a payment this month, inconsistent with the chart  <sub>bug-p2-4</sub>
+#### ○ [medium] 'Paid this month' sums the whole lifetime total_paid of any invoice that has a payment this month, inconsistent with the chart  <sub>bug-p2-4 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:81` · found by: dashboard-reports
 
@@ -1495,7 +1527,7 @@ Evidence: src/app/(app)/dashboard/page.tsx:75-77 `const paidThisMonth = paid.fil
 
 Fix: Compute revenueThisMonth/LastMonth from months[] (sum of payment amounts whose date starts with the month).
 
-#### ○ [medium] 'Revenue {year}' filters by invoice date but sums all payments, and is shown as the headline of the 'last 12 months' chart  <sub>bug-p2-6</sub>
+#### ○ [medium] 'Revenue {year}' filters by invoice date but sums all payments, and is shown as the headline of the 'last 12 months' chart  <sub>bug-p2-6 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:86` · found by: dashboard-reports
 
@@ -1507,7 +1539,7 @@ Fix: Define revenue by payment date (Istbesteuerung) everywhere; show the 12-mon
 
 Merged with: [ux] Chart header shows calendar-year total next to 'last 12 months' caption
 
-#### ○ [medium] Detail pages do not check the document type, so /invoices/<quoteId> renders a quote (or credit note) as an invoice  <sub>bug-p1-26</sub>
+#### ○ [medium] Detail pages do not check the document type, so /invoices/<quoteId> renders a quote (or credit note) as an invoice  <sub>bug-p1-26 · done</sub>
 
 `src/app/(app)/invoices/[id]/page.tsx:18` · found by: builder-doc
 
@@ -1517,7 +1549,7 @@ Evidence: src/app/(app)/invoices/[id]/page.tsx:18 `supabase.from('documents').se
 
 Fix: Add `.eq('type', 'invoice')` (resp. quote/credit_note) to each query, or redirect to the correct route based on doc.type.
 
-#### ○ [medium] 'Configured' check on the invoice page differs from the sync route's requirement  <sub>bug-p2-65</sub>
+#### ○ [medium] 'Configured' check on the invoice page differs from the sync route's requirement  <sub>bug-p2-65 · done</sub>
 
 `src/app/(app)/invoices/[id]/page.tsx:62` · found by: bookamat, lens:ux-flows
 
@@ -1529,7 +1561,7 @@ Fix: Add a shared isBookamatConfigured(settings) helper used by the page, the ro
 
 Merged with: [ux] Bookamat can be saved as 'connected' without accounts; invoice page then silently hides sync
 
-#### ○ [medium] overflow-auto on <main> turns it into the sticky containment scroller, so in-page sticky bars never stick  <sub>bug-p3-48</sub>
+#### ○ [medium] overflow-auto on <main> turns it into the sticky containment scroller, so in-page sticky bars never stick  <sub>bug-p3-48 · done</sub>
 
 `src/app/(app)/layout.tsx:17` · found by: shell-ui, builder-items, builder-doc, lens:ux-mobile
 
@@ -1541,7 +1573,7 @@ Fix: Remove `overflow-auto` from <main> (let the document scroll; wide tables sh
 
 Merged with: [ux] Builder action bar is not actually sticky (main has overflow-auto), would collide with the mobile tab bar, and bleeds beyond p-4 cards
 
-#### ○ [medium] Race between DocumentBuilder autosave and conversion can create an invoice with zero items (and still marks the quote accepted)  <sub>bug-p2-9</sub>
+#### ○ [medium] Race between DocumentBuilder autosave and conversion can create an invoice with zero items (and still marks the quote accepted)  <sub>bug-p2-9 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:8` · found by: dashboard-reports
 
@@ -1551,7 +1583,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:614-615 `await supabase.from(
 
 Fix: Make the convert button flush pending autosave first (expose a save() via ref or disable while autoSaving), and have the route refuse to convert a quote with zero item lines.
 
-#### ○ [medium] Convert route accepts any document id and any status — invoices/credit notes can be 'converted' and a quote can be converted repeatedly  <sub>bug-p2-11</sub>
+#### ○ [medium] Convert route accepts any document id and any status — invoices/credit notes can be 'converted' and a quote can be converted repeatedly  <sub>bug-p2-11 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:11` · found by: dashboard-reports, payments-status
 
@@ -1563,7 +1595,7 @@ Fix: Add .eq('type','quote'), reject status rejected/cancelled, and reject when 
 
 Merged with: [bug] Convert route does not verify the source is a quote or that it was not converted already
 
-#### ○ [medium] Converted invoice has no due date, so it can never become overdue unless the user notices  <sub>bug-p2-12</sub>
+#### ○ [medium] Converted invoice has no due date, so it can never become overdue unless the user notices  <sub>bug-p2-12 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:25` · found by: dashboard-reports
 
@@ -1575,7 +1607,7 @@ Fix: Look up the client's payment_days (fallback settings.default_payment_days) 
 
 Merged with: [missing] Converted invoice does not inherit a due date from the client's payment terms
 
-#### ○ [medium] Convert route ignores errors of the item insert and the quote status update — no transaction, partial state on failure  <sub>bug-p2-10</sub>
+#### ○ [medium] Convert route ignores errors of the item insert and the quote status update — no transaction, partial state on failure  <sub>bug-p2-10 · done</sub>
 
 `src/app/(app)/quotes/[id]/convert/route.ts:38` · found by: dashboard-reports
 
@@ -1585,7 +1617,7 @@ Evidence: src/app/(app)/quotes/[id]/convert/route.ts:38 `await supabase.from('do
 
 Fix: Check both errors; on item-insert failure delete the created invoice and return 500; better, move the whole conversion into a plpgsql RPC so it is atomic.
 
-#### ○ [medium] Gmail refresh/access tokens and Bookamat API key are serialized into client components on every settings and document page  <sub>bug-p2-41</sub>
+#### ○ [medium] Gmail refresh/access tokens and Bookamat API key are serialized into client components on every settings and document page  <sub>bug-p2-41 · done</sub>
 
 `src/app/(app)/settings/page.tsx:6` · found by: settings, google, data-security, bookamat, portal
 
@@ -1597,7 +1629,7 @@ Fix: Select only the columns the UI needs (or strip token/key fields in the serv
 
 Merged with: [bug] Google refresh/access tokens and Bookamat API key are serialized into the browser on every document page; [quality] settings `select('*')` pulls OAuth tokens and API keys into the browser (settings page) and into every unauthenticated portal request; [ux] Bookamat API key pre-filled into the password field and re-displayed on 'Change'
 
-#### ○ [medium] Bookamat attach-pdf / accounts routes crash or build arbitrary upstream URLs from unvalidated body fields  <sub>bug-p3-47</sub>
+#### ○ [medium] Bookamat attach-pdf / accounts routes crash or build arbitrary upstream URLs from unvalidated body fields  <sub>bug-p3-47 · done</sub>
 
 `src/app/api/bookamat/attach-pdf/route.ts:23` · found by: data-security, bookamat
 
@@ -1609,7 +1641,7 @@ Fix: Validate with zod (already a dependency): country ∈ {'at','de'}, year 4-d
 
 Merged with: [quality] Attachment step trusts client-supplied bookingId/country/year and is orchestrated non-atomically from the browser
 
-#### ○ [medium] Partial payments spanning fiscal years collapse into one booking in the last payment's year  <sub>bug-p2-62</sub>
+#### ○ [medium] Partial payments spanning fiscal years collapse into one booking in the last payment's year  <sub>bug-p2-62 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:69` · found by: bookamat
 
@@ -1619,7 +1651,7 @@ Evidence: src/app/api/bookamat/sync/route.ts:69-71 `const lastPayment = … .sor
 
 Fix: Create one booking per payment, splitting each payment pro rata across the VAT groups, and store the booking ids per payment (or at minimum refuse/warn when payments fall in different years).
 
-#### ○ [medium] Accounts are loaded for the current calendar year but bookings are posted to the payment-date year  <sub>bug-p2-60</sub>
+#### ○ [medium] Accounts are loaded for the current calendar year but bookings are posted to the payment-date year  <sub>bug-p2-60 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:74` · found by: bookamat
 
@@ -1629,7 +1661,7 @@ Evidence: src/app/api/bookamat/accounts/route.ts:21-22 `const year = new Date().
 
 Fix: Before posting, fetch the target year's account lists and verify the stored ids exist there (fail with a clear message if not), or store the mapping per fiscal year in settings.
 
-#### ○ [medium] Missing per-rate VAT account silently falls back to the 0 % account; empty-items fallback sends a bank-account id as purchasetaxaccount  <sub>bug-p2-59</sub>
+#### ○ [medium] Missing per-rate VAT account silently falls back to the 0 % account; empty-items fallback sends a bank-account id as purchasetaxaccount  <sub>bug-p2-59 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:82` · found by: bookamat
 
@@ -1639,7 +1671,7 @@ Evidence: src/app/api/bookamat/sync/route.ts:82 `purchasetaxaccount: vatAccId ??
 
 Fix: Before posting, verify each VAT rate present in totals.vat_groups has a mapped account and return 400 naming the missing rate; drop the bank-account fallback and reject documents with no billable lines.
 
-#### ○ [medium] Bookamat sync books reverse-charge/non-EU invoices on the 0 % VAT account and sends foreign-currency amounts unconverted  <sub>bug-p5-10</sub>
+#### ○ [medium] Bookamat sync books reverse-charge/non-EU invoices on the 0 % VAT account and sends foreign-currency amounts unconverted  <sub>bug-p5-10 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:82` · found by: lens:dates-money-i18n, bookamat, lens:small-business-tax
 
@@ -1651,7 +1683,7 @@ Fix: Add settings bookamat_vat_account_reverse_charge and bookamat_vat_account_n
 
 Merged with: [missing] Bookamat sync has no tax-treatment-aware account mapping: reverse-charge and non-EU revenue booked to the generic 0 % VAT account
 
-#### ○ [medium] Booking created in Bookamat but DB write failure is ignored → duplicate bookings on retry; check-then-write race  <sub>bug-p2-58</sub>
+#### ○ [medium] Booking created in Bookamat but DB write failure is ignored → duplicate bookings on retry; check-then-write race  <sub>bug-p2-58 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:128` · found by: bookamat
 
@@ -1663,7 +1695,7 @@ Fix: Check the update error and return it together with bookingId so the UI can 
 
 Merged with: [quality] Sync route has no try/catch around the external fetch and ignores the DB update result
 
-#### ○ [medium] Cron reminder PDF/email ignore payments, drop section discounts and omit the QR  <sub>bug-p1-33</sub>
+#### ○ [medium] Cron reminder PDF/email ignore payments, drop section discounts and omit the QR  <sub>bug-p1-33 · done</sub>
 
 `src/app/api/cron/reminders/route.ts:85` · found by: pdf
 
@@ -1673,7 +1705,7 @@ Evidence: src/app/api/cron/reminders/route.ts:33: `.select('*, document_items(*)
 
 Fix: Select payments(*), pass them to calcTotals, pass items unchanged (or spread them), generate the EPC QR with balance_due exactly like the portal route; same for src/app/api/invoices/[id]/reminder/route.ts:44.
 
-#### ○ [medium] Route handlers without explicit auth rely solely on RLS; share DELETE reports success for anonymous callers or missing rows  <sub>bug-p3-8</sub>
+#### ○ [medium] Route handlers without explicit auth rely solely on RLS; share DELETE reports success for anonymous callers or missing rows  <sub>bug-p3-8 · done</sub>
 
 `src/app/api/documents/[id]/share/route.ts:34` · found by: portal, data-security, dashboard-reports, payments-status
 
@@ -1685,7 +1717,7 @@ Fix: Add a shared `requireUser()` helper (same `auth.getUser()` 401 guard as dri
 
 Merged with: [quality] Conversion routes skip the explicit auth guard other mutating routes perform; quote convert route lives under the (app) page tree
 
-#### ✓ [medium] Gmail OAuth flow has no `state` parameter (login/link CSRF) and the auth route is unauthenticated  <sub>bug-p2-35</sub>
+#### ✓ [medium] Gmail OAuth flow has no `state` parameter (login/link CSRF) and the auth route is unauthenticated  <sub>bug-p2-35 · done</sub>
 
 `src/app/api/gmail/callback/route.ts:11` · found by: settings, google, data-security
 
@@ -1699,7 +1731,7 @@ Merged with: [bug] Google OAuth flow has no `state` parameter → login CSRF can
 
 Verifier (confirmed, high): src/app/api/gmail/auth/route.ts:4-16 `generateAuthUrl({ access_type: 'offline', prompt: 'consent', scope: [...] })` — no `state`, and no session check before redirecting. src/app/api/gmail/callback/route.ts:7-11 reads `code` and immediately `oauth2.getToken(co… — Verified; rated medium rather than high: the attack needs the owner to open an attacker-supplied link while logged in within minutes (Google auth codes are short-lived and single-use), and the result …
 
-#### ○ [medium] Gmail send and drive-pdf routes have no error handling; UI loses the composed email and shows a generic message  <sub>bug-p2-51</sub>
+#### ○ [medium] Gmail send and drive-pdf routes have no error handling; UI loses the composed email and shows a generic message  <sub>bug-p2-51 · done</sub>
 
 `src/app/api/gmail/send/route.ts:37` · found by: google, builder-doc
 
@@ -1711,7 +1743,7 @@ Fix: Wrap Google calls in try/catch and return JSON `{ error, code }`; map `inva
 
 Merged with: [ux] Gmail send failure closes the modal and discards edited To/Subject/Body
 
-#### ✓ [medium] Bulk delete removes issued (numbered, sent/paid) invoices and fails outright when any selected invoice has a credit note  <sub>bug-p1-39</sub>
+#### ✓ [medium] Bulk delete removes issued (numbered, sent/paid) invoices and fails outright when any selected invoice has a credit note  <sub>bug-p1-39 · done</sub>
 
 `src/app/api/invoices/bulk/route.ts:42` · found by: lists
 
@@ -1723,7 +1755,7 @@ Fix: Restrict bulk delete to `status = 'draft'` (or `number is null`) server-sid
 
 Verifier (confirmed, medium): src/app/api/invoices/bulk/route.ts:40-44 `.from('documents').delete().in('id', body.ids).eq('type', 'invoice')` has no status/number restriction. supabase/schema.sql:107 `converted_from_id uuid references documents(id)` has no ON DELETE clause, and src/app/api… — Partially sharpening the claim: deleting issued invoices is not unique to the bulk path — src/components/layout/DeleteDocumentButton.tsx:20-21 deletes any document and :24-46 merely offers a counter-r…
 
-#### ○ [medium] Manifest declares 192x192 and 512x512 icons that are actually the 180x180 apple-icon  <sub>bug-p3-53</sub>
+#### ○ [medium] Manifest declares 192x192 and 512x512 icons that are actually the 180x180 apple-icon  <sub>bug-p3-53 · done</sub>
 
 `src/app/manifest.ts:19` · found by: shell-ui, lens:ux-mobile
 
@@ -1735,7 +1767,7 @@ Fix: Generate real 192px and 512px PNGs (static files in public/ or additional I
 
 Merged with: [quality] PWA manifest declares 192px and 512px (maskable) icons that are actually the 180px apple-icon; theme/background colours are hard-coded dark
 
-#### ✓ [medium] Line-items table is clipped on phones — Amount column not visible  <sub>bug-p3-4</sub>
+#### ✓ [medium] Line-items table is clipped on phones — Amount column not visible  <sub>bug-p3-4 · done</sub>
 
 `src/app/portal/[token]/page.tsx:147` · found by: portal, lens:ux-mobile
 
@@ -1749,7 +1781,7 @@ Merged with: [ux] Portal page has no phone layout: meta grid, 4-column line tabl
 
 Verifier (confirmed, medium): src/app/portal/[token]/page.tsx:85 outer `max-w-3xl mx-auto px-4` gives a 343px content box at 375px; :147 `<div className="mb-6 rounded-xl overflow-hidden border …">` (341px inside the border); :148 `<table className="w-full text-sm">` (auto layout, no table-… — Verified by layout math; not run in a browser. Severity medium rather than high: the totals block (:231-266, `w-64` in `flex justify-end`) still fits and shows the total, and the PDF download remains …
 
-#### ○ [medium] Reverse-charge / non-EU documents carry no tax note on the portal page  <sub>bug-p3-6</sub>
+#### ○ [medium] Reverse-charge / non-EU documents carry no tax note on the portal page  <sub>bug-p3-6 · done</sub>
 
 `src/app/portal/[token]/page.tsx:243` · found by: portal
 
@@ -1759,7 +1791,7 @@ Evidence: src/app/portal/[token]/page.tsx:243 `{doc.tax_treatment === 'at_vat' &
 
 Fix: Render `getTaxNote(doc.tax_treatment ?? 'at_vat', lang, settings)` under the totals block (and for at_vat optionally the per-rate base amounts).
 
-#### ○ [medium] Portal PDF route serves drafts and unnumbered documents; share link can be created for any status  <sub>bug-p1-34</sub>
+#### ○ [medium] Portal PDF route serves drafts and unnumbered documents; share link can be created for any status  <sub>bug-p1-34 · done</sub>
 
 `src/app/portal/[token]/pdf/route.ts:20` · found by: pdf, portal
 
@@ -1771,7 +1803,7 @@ Fix: Return 404 (and hide the Share button) unless the document has a number and
 
 Merged with: [ux] Draft documents can be shared; client sees 'Entwurf' with empty number
 
-#### ○ [medium] Catalogue delete and reorder ignore request errors  <sub>bug-p2-32</sub>
+#### ○ [medium] Catalogue delete and reorder ignore request errors  <sub>bug-p2-32 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:104` · found by: clients-catalogue
 
@@ -1783,7 +1815,7 @@ Fix: Check both results and toast on error; persist reorder with a single `upser
 
 Merged with: [quality] Per-row request fan-out without atomicity or error handling in the catalogue
 
-#### ○ [medium] Section rename: 'Cancel' saves the new name, and Enter/✓ saves twice  <sub>bug-p2-29</sub>
+#### ○ [medium] Section rename: 'Cancel' saves the new name, and Enter/✓ saves twice  <sub>bug-p2-29 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:214` · found by: clients-catalogue
 
@@ -1793,7 +1825,7 @@ Evidence: src/components/forms/CatalogueManager.tsx:214 `onBlur={saveCatRename}`
 
 Fix: Drop the onBlur save (or cancel on blur), and `preventDefault` on the cancel button's mousedown; guard `saveCatRename` with an in-flight ref.
 
-#### ○ [medium] Catalogue prices are currency-less EUR numbers that are inserted unchanged into USD/GBP documents  <sub>bug-p2-30</sub>
+#### ○ [medium] Catalogue prices are currency-less EUR numbers that are inserted unchanged into USD/GBP documents  <sub>bug-p2-30 · no longer applies</sub>
 
 `src/components/forms/CatalogueManager.tsx:272` · found by: clients-catalogue
 
@@ -1805,7 +1837,7 @@ Fix: Either store per-currency prices (EUR/USD/GBP columns or a prices JSON) or 
 
 Merged with: [missing] No per-currency catalogue prices
 
-#### ○ [medium] Empty or non-numeric 'Payment days' produces NaN and a database not-null error  <sub>bug-p2-27</sub>
+#### ○ [medium] Empty or non-numeric 'Payment days' produces NaN and a database not-null error  <sub>bug-p2-27 · done</sub>
 
 `src/components/forms/ClientForm.tsx:100` · found by: clients-catalogue
 
@@ -1815,7 +1847,7 @@ Evidence: src/components/forms/ClientForm.tsx:100 `payment_days: parseInt(fd.get
 
 Fix: Validate as an integer >= 0 (fallback to settings.default_payment_days), add `required min="0" step="1"` to the input and show a field-level error.
 
-#### ○ [medium] Deleting a client that has documents surfaces a raw Postgres FK error  <sub>bug-p2-23</sub>
+#### ○ [medium] Deleting a client that has documents surfaces a raw Postgres FK error  <sub>bug-p2-23 · done</sub>
 
 `src/components/forms/ClientForm.tsx:125` · found by: clients-catalogue, lens:lifecycle-integrity, lens:ux-flows
 
@@ -1827,7 +1859,7 @@ Fix: Count documents for the client before offering Delete; hide/disable the but
 
 Merged with: [bug] Deleting a client or a converted quote/invoice fails with a raw Postgres FK error; [ux] Deleting a client with documents shows native confirm then a raw Postgres foreign-key error
 
-#### ○ [medium] Client-specific payment terms are ignored: due date is pre-filled from settings and not updated when the client changes  <sub>bug-p1-23</sub>
+#### ○ [medium] Client-specific payment terms are ignored: due date is pre-filled from settings and not updated when the client changes  <sub>bug-p1-23 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:176` · found by: builder-doc, clients-catalogue, lens:dunning-payment-terms, lens:lifecycle-integrity
 
@@ -1839,7 +1871,7 @@ Fix: In handleClientChange (and the mount effect) set `dueDate = addDays(date, c
 
 Merged with: [bug] Client `payment_days` never influences the due date in the normal flow; [bug] Client-specific payment_days is never applied; due date always uses the global default
 
-#### ✓ [medium] Reverse-charge invoices can be issued without the recipient's UID  <sub>bug-p4-9</sub>
+#### ✓ [medium] Reverse-charge invoices can be issued without the recipient's UID  <sub>bug-p4-9 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:264` · found by: lens:small-business-tax, clients-catalogue, builder-items, builder-doc, pdf, lens:rechnungsmerkmale
 
@@ -1853,7 +1885,7 @@ Merged with: [bug] EU reverse-charge clients can be saved without a UID, so issu
 
 Verifier (confirmed, high): Code matches the evidence. src/components/forms/DocumentBuilder.tsx:264-266 `save()` validates only `if (!clientId)` and `if (!lines.some(l => l.line_type === 'item'))`; the same two checks are the only ones in ensureNumberAndSave (:360-361) and requestSent (:… — Rated medium rather than high: this is an absent validation rather than a logic defect, and the owner has a visible UID field; when it does occur the issued document is missing mandatory content, so i…
 
-#### ○ [medium] Documents can be issued with item lines that have an empty description or zero quantity  <sub>bug-p5-37</sub>
+#### ○ [medium] Documents can be issued with item lines that have an empty description or zero quantity  <sub>bug-p5-37 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:266` · found by: lens:ux-a11y-forms
 
@@ -1863,7 +1895,7 @@ Evidence: DocumentBuilder.tsx:266 `if (!lines.some(l => l.line_type === 'item'))
 
 Fix: In `save('sent')` and `ensureNumberAndSave()` reject (with inline errors) any item line whose trimmed description is empty or whose quantity ≤ 0; optionally warn on unit_price 0. Allow drafts to remain incomplete.
 
-#### ○ [medium] Clearing the Date field breaks draft save and autosave with a raw Postgres error  <sub>bug-p1-21</sub>
+#### ○ [medium] Clearing the Date field breaks draft save and autosave with a raw Postgres error  <sub>bug-p1-21 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:279` · found by: builder-doc
 
@@ -1873,7 +1905,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:271 `const effectiveDate = (s
 
 Fix: Validate `date` before any save (toast 'Date is required' and mark the field), or always fall back to today().
 
-#### ○ [medium] Preview, 'Send via Superhuman' and all reminder PDFs are generated without the EPC QR code  <sub>bug-p4-21</sub>
+#### ○ [medium] Preview, 'Send via Superhuman' and all reminder PDFs are generated without the EPC QR code  <sub>bug-p4-21 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:320` · found by: lens:dunning-payment-terms, builder-items, builder-doc, payments-status, pdf
 
@@ -1885,7 +1917,7 @@ Fix: Include the QR whenever type==='invoice' and a number exists (preview can s
 
 Merged with: [bug] PDFs built through the imperative handle (reminder emails, Bookamat upload) never include the EPC QR code; [bug] Reminder PDFs differ from the issued invoice: no EPC QR code and no 'Offen' balance line; [quality] DocumentBuilderHandle hides the includeQr parameter of buildPdfBlob; [ux] Preview never shows the QR, so the final invoice cannot be checked before sending
 
-#### ○ [medium] Save to Drive / Send via Gmail issue the number before discovering that Drive folder or Gmail token is missing (buttons gated on gmail_email only)  <sub>bug-p1-27</sub>
+#### ○ [medium] Save to Drive / Send via Gmail issue the number before discovering that Drive folder or Gmail token is missing (buttons gated on gmail_email only)  <sub>bug-p1-27 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:424` · found by: builder-doc, lens:ux-flows, google, lens:ux-consistency
 
@@ -1897,7 +1929,7 @@ Fix: Check prerequisites (drive_folder_id / gmail_refresh_token) before ensureNu
 
 Merged with: [bug] Drive buttons are gated on Gmail, not on a configured Drive folder, and issue the number before failing; [ux] 'Save to Drive' buttons gated on Gmail connection, not on a configured Drive folder
 
-#### ✓ [medium] 'Send via Superhuman' / mailto / mobile 'Email' path never issues a number: it emails a PDF titled 'DRAFT' without QR, subject 'Rechnung DRAFT', and leaves the invoice as draft  <sub>bug-p1-5</sub>
+#### ✓ [medium] 'Send via Superhuman' / mailto / mobile 'Email' path never issues a number: it emails a PDF titled 'DRAFT' without QR, subject 'Rechnung DRAFT', and leaves the invoice as draft  <sub>bug-p1-5 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:537` · found by: builder-items, builder-doc, pdf, lens:e-invoicing-archival, lens:ux-flows
 
@@ -1911,7 +1943,7 @@ Merged with: [bug] Non-Gmail email path sends a PDF numbered 'DRAFT' without iss
 
 Verifier (confirmed, high): src/components/forms/DocumentBuilder.tsx:537-546 `async function openInEmail() { if (!client) {...} const content = buildEmailContent() ... href: `mailto:${client.email}?subject=...` ... mailLink.click(); await downloadPdf() }`. buildEmailContent (:500-502) re… — Rated medium: the path is only shown when Gmail is not connected (the owner's integrations include Gmail sending), and a workaround exists (press 'Mark as sent' first; router.refresh() then supplies d…
 
-#### ✓ [medium] In-flight autosave can interleave with an explicit save, duplicating or dropping all line items  <sub>bug-p1-4</sub>
+#### ✓ [medium] In-flight autosave can interleave with an explicit save, duplicating or dropping all line items  <sub>bug-p1-4 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:605` · found by: builder-items
 
@@ -1923,7 +1955,7 @@ Fix: Serialize writes through one promise queue/ref (`saveInFlight`), cancel the
 
 Verifier (confirmed, medium): src/components/forms/DocumentBuilder.tsx:605 `if (!doc || !clientId || saving) return` is the only guard and it lives in autoSave; save() (:264-318) and ensureNumberAndSave (:358-397) check neither `autoSaving` nor a pending timer before issuing `update` -> `d… — Rated medium (timing-dependent edge case). Overlaps with bug-p1-2; the fix is shared: serialize writes through one in-flight promise/ref, cancel the pending timer and await any running autosave before…
 
-#### ✓ [medium] Autosave failures are completely silent; 'Saved HH:MM' keeps showing the last successful time  <sub>bug-p1-3</sub>
+#### ✓ [medium] Autosave failures are completely silent; 'Saved HH:MM' keeps showing the last successful time  <sub>bug-p1-3 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:613` · found by: builder-items
 
@@ -1935,7 +1967,7 @@ Fix: On error show a persistent 'Not saved - retry' state (and toast once), keep
 
 Verifier (confirmed, high): src/components/forms/DocumentBuilder.tsx:607-618 `const { error } = await supabase.from('documents').update({ client_id: clientId, date, service_date: serviceDate || null, ...}).eq('id', doc.id); if (!error) { ...; setLastSaved(new Date()) } setAutoSaving(fals… — Rated medium: the common online path works, but when it fails the user has no signal that edits are not persisted. Show a 'Not saved — retry' state, keep a dirty flag, and validate/fallback `date` bef…
 
-#### ○ [medium] Pending autosave is cancelled on unmount; edits made in the last 2 s before leaving the page are discarded with no unsaved-changes guard  <sub>bug-p1-15</sub>
+#### ○ [medium] Pending autosave is cancelled on unmount; edits made in the last 2 s before leaving the page are discarded with no unsaved-changes guard  <sub>bug-p1-15 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:627` · found by: builder-items, builder-doc
 
@@ -1945,7 +1977,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:625-627 `autoSaveTimer.curren
 
 Fix: Track a `dirty` flag; flush (not cancel) the pending autosave on unmount/visibilitychange, and register a beforeunload prompt plus a Next.js navigation guard while dirty or saving (also for new documents).
 
-#### ✓ [medium] Catalogue popup hijacks Tab and first click after the Description field; items unselectable by keyboard  <sub>bug-p5-36</sub>
+#### ✓ [medium] Catalogue popup hijacks Tab and first click after the Description field; items unselectable by keyboard  <sub>bug-p5-36 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1215` · found by: lens:ux-a11y-forms, builder-items, builder-doc, lens:ux-mobile
 
@@ -1959,7 +1991,7 @@ Merged with: [ux] Catalogue popover: mouse-only, opens on every focus, invisible
 
 Verifier (confirmed, high): Desktop description input src/components/forms/DocumentBuilder.tsx:1187-1189 `onFocus={e => { setActiveLine(line.id); setShowCatalogue(true)` and mobile :932-934 — the popup opens on every focus (including keyboard focus). There is no onBlur and no key handler… — Rated medium rather than high: the line-entry path is degraded, not broken — typing a few characters narrows the list, and mouse users can click twice — but it hits every line of every document. Fix: …
 
-#### ○ [medium] Client-side PDF is built from unrounded input values while the DB truncates to numeric(10,2)/(10,4), so emailed PDF ≠ portal/reminder/Bookamat totals  <sub>bug-p5-13</sub>
+#### ○ [medium] Client-side PDF is built from unrounded input values while the DB truncates to numeric(10,2)/(10,4), so emailed PDF ≠ portal/reminder/Bookamat totals  <sub>bug-p5-13 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1261` · found by: lens:dates-money-i18n
 
@@ -1969,7 +2001,7 @@ Evidence: supabase/schema.sql document_items `quantity          numeric(10,4) no
 
 Fix: Normalise on change: `unit_price: Math.round(parseFloat(v)*100)/100`, `quantity: Math.round(parseFloat(v)*10000)/10000`, and validate before issuing; alternatively reload the saved document before building the final PDF.
 
-#### ○ [medium] Numbering accepts empty prefix, formats without a sequence token, and counters below issued numbers  <sub>bug-p2-39</sub>
+#### ○ [medium] Numbering accepts empty prefix, formats without a sequence token, and counters below issued numbers  <sub>bug-p2-39 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:348` · found by: settings, lens:e-invoicing-archival, lens:ux-flows
 
@@ -1981,7 +2013,7 @@ Fix: Validate before save: non-empty prefix, format contains exactly one sequenc
 
 Merged with: [bug] The 'Next #' counter is a free-form editable field in Settings, allowing number reuse or a unique-violation on the next issue; [bug] Lowering 'Next #' in Settings causes unique-violation errors and burns counter values
 
-#### ○ [medium] Numbering save overwrites live counters with stale page-load values  <sub>bug-p2-38</sub>
+#### ○ [medium] Numbering save overwrites live counters with stale page-load values  <sub>bug-p2-38 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:351` · found by: settings
 
@@ -1993,7 +2025,7 @@ Fix: Only include a counter in the update when its field was edited, or re-read 
 
 Merged with: [quality] Per-section updates always write every field of the section
 
-#### ○ [medium] 'logos' storage bucket and its policies are defined nowhere  <sub>bug-p3-45</sub>
+#### ○ [medium] 'logos' storage bucket and its policies are defined nowhere  <sub>bug-p3-45 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:504` · found by: data-security
 
@@ -2003,7 +2035,7 @@ Evidence: src/components/forms/SettingsForm.tsx:504 `const { error } = await sup
 
 Fix: Migration: `insert into storage.buckets (id, name, public) values ('logos','logos',true)` plus storage.objects policies for authenticated insert/update/delete on that bucket.
 
-#### ○ [medium] Logo picker accepts any image type but the PDF renderer only decodes JPEG/PNG/SVG  <sub>bug-p2-40</sub>
+#### ○ [medium] Logo picker accepts any image type but the PDF renderer only decodes JPEG/PNG/SVG  <sub>bug-p2-40 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:645` · found by: settings, pdf
 
@@ -2015,7 +2047,7 @@ Fix: Restrict accept to image/png,image/jpeg,image/svg+xml, validate file.type a
 
 Merged with: [bug] Logo upload accepts any image/* but react-pdf <Image> only decodes JPEG/PNG/SVG - a WebP/GIF/HEIC logo breaks every PDF
 
-#### ○ [medium] Settings → Numbering uses fixed pixel grid columns that overflow and get clipped on phones  <sub>bug-p5-21</sub>
+#### ○ [medium] Settings → Numbering uses fixed pixel grid columns that overflow and get clipped on phones  <sub>bug-p5-21 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:811` · found by: lens:ux-mobile
 
@@ -2025,7 +2057,7 @@ Evidence: src/components/forms/SettingsForm.tsx:797 `<div className="grid grid-c
 
 Fix: Use `grid-cols-1 sm:grid-cols-[100px_72px_1fr_72px]` with per-field labels on mobile, add `min-w-0` to the inputs, and replace `pl-[112px]` with `sm:pl-[112px]`.
 
-#### ○ [medium] 'Re-connect your Google account to grant Drive access' warning is always shown because it checks whether the opaque access-token string contains 'drive'  <sub>bug-p2-42</sub>
+#### ○ [medium] 'Re-connect your Google account to grant Drive access' warning is always shown because it checks whether the opaque access-token string contains 'drive'  <sub>bug-p2-42 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:1204` · found by: settings, google, data-security, lens:freelancer-workflows, lens:ux-flows
 
@@ -2037,7 +2069,7 @@ Fix: Add a `gmail_scopes text` column, store the granted `tokens.scope` string i
 
 Merged with: [bug] 'Re-connect to grant Drive access' warning is always shown once Gmail is connected; [bug] Drive 'Re-connect to grant Drive access' warning is shown permanently because it string-searches the opaque access token; [bug] 'Re-connect your Google account to grant Drive access' warning is shown permanently; [quality] Scope detection hack and discarded scope data; [missing] Granted OAuth scopes are not stored
 
-#### ○ [medium] Attached PDF is rendered from unsaved editor state (and without the EPC QR), not from the data the booking was computed from  <sub>bug-p2-61</sub>
+#### ○ [medium] Attached PDF is rendered from unsaved editor state (and without the EPC QR), not from the data the booking was computed from  <sub>bug-p2-61 · done</sub>
 
 `src/components/layout/InvoicePageClient.tsx:38` · found by: bookamat
 
@@ -2047,7 +2079,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:320-329 `async function build
 
 Fix: Block sync while the builder has unsaved changes (or save first), pass includeQr=true, or attach the already-archived Drive PDF (documents.drive_file_id) instead of re-rendering.
 
-#### ○ [medium] Reminder offered for invoices that are not yet due; email text then says '0 Tagen überfällig'  <sub>bug-p3-22</sub>
+#### ○ [medium] Reminder offered for invoices that are not yet due; email text then says '0 Tagen überfällig'  <sub>bug-p3-22 · done</sub>
 
 `src/components/layout/InvoicePageClient.tsx:49` · found by: payments-status, lens:lifecycle-integrity, lens:dunning-payment-terms
 
@@ -2059,7 +2091,7 @@ Fix: Show the button only when due_date < today (or status overdue), or add a se
 
 Merged with: [ux] Reminder can be sent for not-yet-due 'sent' invoices ('seit 0 Tagen überfällig'); status menu allows any transition
 
-#### ○ [medium] Overpayments are accepted silently and zero-total documents show 'Paid in full'  <sub>bug-p3-30</sub>
+#### ○ [medium] Overpayments are accepted silently and zero-total documents show 'Paid in full'  <sub>bug-p3-30 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:48` · found by: payments-status, lens:lifecycle-integrity
 
@@ -2071,7 +2103,7 @@ Fix: Warn/confirm when amt > balanceDue + 0.005, show an 'Overpaid by X' state, 
 
 Merged with: [bug] Payments can exceed the invoice total and can be recorded on drafts/cancelled invoices
 
-#### ○ [medium] PaymentPanel status transitions ignore the current status and number: drafts/cancelled invoices become 'paid', paid ones silently become 'sent'  <sub>bug-p3-17</sub>
+#### ○ [medium] PaymentPanel status transitions ignore the current status and number: drafts/cancelled invoices become 'paid', paid ones silently become 'sent'  <sub>bug-p3-17 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:66` · found by: payments-status, data-security, lens:ux-flows
 
@@ -2083,7 +2115,7 @@ Fix: Hide/disable the payment form unless the invoice has a number and status in
 
 Merged with: [bug] Payments can be recorded on unnumbered drafts; removing a payment forces status 'sent'; no confirmation on removal
 
-#### ○ [medium] ReminderButton: the 'Resend' button has no visible content on phones, and the 'Reminder sent' status is hidden  <sub>bug-p5-20</sub>
+#### ○ [medium] ReminderButton: the 'Resend' button has no visible content on phones, and the 'Reminder sent' status is hidden  <sub>bug-p5-20 · done</sub>
 
 `src/components/layout/ReminderButton.tsx:52` · found by: lens:ux-mobile
 
@@ -2093,7 +2125,7 @@ Evidence: src/components/layout/ReminderButton.tsx:47-60 `<div className="flex i
 
 Fix: Always render a label (e.g. `Resend` / `Remind`) or put the icon inside the button; show the sent date on mobile in a short form (`Sent 03.10.`).
 
-#### ○ [medium] Theme toggle compares the stored setting ('system') instead of the resolved theme  <sub>bug-p3-49</sub>
+#### ○ [medium] Theme toggle compares the stored setting ('system') instead of the resolved theme  <sub>bug-p3-49 · done</sub>
 
 `src/components/layout/Sidebar.tsx:61` · found by: shell-ui
 
@@ -2103,7 +2135,7 @@ Evidence: src/components/layout/Sidebar.tsx:61 `onClick={() => setTheme(theme ==
 
 Fix: Use `resolvedTheme` from useTheme() for both the comparison and the icon/label (and apply the same change in MobileHeader.tsx:134-138).
 
-#### ○ [medium] Theme-dependent markup in Sidebar/MobileHeader causes a hydration mismatch for dark-mode users  <sub>bug-p3-50</sub>
+#### ○ [medium] Theme-dependent markup in Sidebar/MobileHeader causes a hydration mismatch for dark-mode users  <sub>bug-p3-50 · done</sub>
 
 `src/components/layout/Sidebar.tsx:64` · found by: shell-ui
 
@@ -2113,7 +2145,7 @@ Evidence: src/components/layout/Sidebar.tsx:64-65 `{theme === 'dark' ? <Sun size
 
 Fix: Render theme-independent markup: output both icons/labels and toggle visibility with CSS (`<Sun className="hidden dark:block"/>`, `<Moon className="dark:hidden"/>`), or gate the toggle behind a mounted flag (useSyncExternalStore / useEffect) as the next-themes README recommends.
 
-#### ○ [medium] Status filter seeded from the URL sticks after navigating to /invoices without a status  <sub>bug-p1-43</sub>
+#### ○ [medium] Status filter seeded from the URL sticks after navigating to /invoices without a status  <sub>bug-p1-43 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:78` · found by: lists
 
@@ -2123,7 +2155,7 @@ Evidence: src/components/lists/InvoiceList.tsx:78 `const [status, setStatus] = u
 
 Fix: Pass `key={status ?? ''}` from the page or sync with `useEffect(() => setStatus(initialStatus ?? ''), [initialStatus])`, validate against STATUSES, and ideally write search/status/sort/page to the URL with router.replace.
 
-#### ○ [medium] After bulk delete the list can land on an empty page with pagination hidden  <sub>bug-p1-41</sub>
+#### ○ [medium] After bulk delete the list can land on an empty page with pagination hidden  <sub>bug-p1-41 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:117` · found by: lists
 
@@ -2133,7 +2165,7 @@ Evidence: src/components/lists/InvoiceList.tsx:117 `const pageItems = filtered.s
 
 Fix: Clamp the page: `const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)); const safePage = Math.min(page, pageCount - 1)` and use safePage for slicing, or reset page in bulkDelete/bulkUpdateStatus.
 
-#### ○ [medium] Bulk status/delete acts on selected rows that are no longer visible after changing search or filter  <sub>bug-p1-42</sub>
+#### ○ [medium] Bulk status/delete acts on selected rows that are no longer visible after changing search or filter  <sub>bug-p1-42 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:137` · found by: lists
 
@@ -2143,7 +2175,7 @@ Evidence: src/components/lists/InvoiceList.tsx:137 `const ids = [...selected]`; 
 
 Fix: Either clear the selection on search/filter change, or derive the acted-upon ids from `filtered` (visible selection) for all bulk actions and list the invoice numbers in the confirm dialog.
 
-#### ○ [medium] PDF uses built-in Helvetica (WinAnsi only, no Font.register): the U+2212 minus in discount rows and any non-WinAnsi letters in client names/descriptions are silently dropped  <sub>bug-p1-29</sub>
+#### ○ [medium] PDF uses built-in Helvetica (WinAnsi only, no Font.register): the U+2212 minus in discount rows and any non-WinAnsi letters in client names/descriptions are silently dropped  <sub>bug-p1-29 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:6` · found by: pdf
 
@@ -2153,7 +2185,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:6 `page: { fontFamily: 'Helveti
 
 Fix: Font.register a TTF family with Latin-Extended/Cyrillic coverage (e.g. Inter or Noto Sans, regular/bold/italic) served from /public/fonts and use it as fontFamily; until then use ASCII '-' (or format negative numbers through Intl) for the discount sign.
 
-#### ○ [medium] Fixed footer is taller than the page's bottom padding, so body content can overlap it on full pages  <sub>bug-p1-32</sub>
+#### ○ [medium] Fixed footer is taller than the page's bottom padding, so body content can overlap it on full pages  <sub>bug-p1-32 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:6` · found by: pdf
 
@@ -2163,7 +2195,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:6: `paddingBottom: 100` ; :54: 
 
 Fix: Raise page paddingBottom to at least 130 (or compute from the footer line count), or reduce footer lineHeight.
 
-#### ○ [medium] {{date}} and {{due_date}} variables render raw ISO dates in PDF footer, emails and reminders  <sub>bug-p2-37</sub>
+#### ○ [medium] {{date}} and {{due_date}} variables render raw ISO dates in PDF footer, emails and reminders  <sub>bug-p2-37 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:146` · found by: settings, builder-doc, pdf, lens:ux-consistency, builder-items, google, payments-status
 
@@ -2175,7 +2207,7 @@ Fix: Run `formatDate(value, lang)` for date/due_date in footerVars, buildEmailCo
 
 Merged with: [bug] Email templates insert raw ISO dates ({{date}}, {{due_date}}) instead of Austrian format; [bug] PDF footer variables {{date}} and {{due_date}} are inserted as raw ISO strings; [bug] {{date}} / {{due_date}} template variables insert ISO dates into emails, reminders and PDF footers; [ux] Email templates and reminders substitute raw ISO dates; service-date tooltip ISO; reminder amounts always de-AT; service date hidden on mobile
 
-#### ○ [medium] PDF and portal hard-code English unit names, 'Subtotal'/'Net'/'Discount' section labels and 'USt.' VAT label regardless of document language, and quantities are not locale-formatted  <sub>bug-p5-14</sub>
+#### ○ [medium] PDF and portal hard-code English unit names, 'Subtotal'/'Net'/'Discount' section labels and 'USt.' VAT label regardless of document language, and quantities are not locale-formatted  <sub>bug-p5-14 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:268` · found by: lens:dates-money-i18n, lens:ux-consistency, lens:rechnungsmerkmale, lens:freelancer-workflows, builder-items, clients-catalogue, pdf, portal
 
@@ -2187,7 +2219,7 @@ Fix: Add a UNIT_LABELS map ({hour:{de:'Std.',en:'h'}, day:{de:'Tag',en:'day'}, s
 
 Merged with: [bug] PDF and portal contain hard-coded English/German strings: raw unit keys, 'Subtotal'/'Net', 'USt.' on English documents, ISO dates in footer variables; [missing] Unit names are not localised (English enum printed on German documents, catalogue and builder); [ux] Section subtotal rows hard-coded English ('Subtotal'/'Net'/'Discount') in PDF and portal; raw unit enum suffixes; [ux] VAT rows hard-coded 'USt.' on English PDFs; portal says 'MwSt.' (German-German) vs 'USt.' on PDF; [ux] Quantity printed raw (dot decimal, no rounding, no unit) in PDF and portal
 
-#### ○ [medium] Percent discounts above 100 % are accepted and produce negative subtotals/VAT/totals that are saved and printed  <sub>bug-p1-9</sub>
+#### ○ [medium] Percent discounts above 100 % are accepted and produce negative subtotals/VAT/totals that are saved and printed  <sub>bug-p1-9 · done</sub>
 
 `src/lib/utils/document.ts:69` · found by: builder-items, builder-doc, lens:dates-money-i18n
 
@@ -2199,7 +2231,7 @@ Fix: Clamp percent to 0-100 (`max={100}`, `Math.min(100, value)`) and fixed to 0
 
 Merged with: [bug] Percent discounts above 100 % and negative quantities/prices are accepted and produce negative totals
 
-#### ○ [medium] 'Today' is computed in UTC (today(), overdue detection in list/dashboard/overdue.ts) and addDays round-trips through UTC, so the default invoice date is yesterday after midnight, overdue detection lags, and due dates shift across DST  <sub>bug-p1-22</sub>
+#### ○ [medium] 'Today' is computed in UTC (today(), overdue detection in list/dashboard/overdue.ts) and addDays round-trips through UTC, so the default invoice date is yesterday after midnight, overdue detection lags, and due dates shift across DST  <sub>bug-p1-22 · done</sub>
 
 `src/lib/utils/document.ts:133` · found by: builder-doc, lists, dashboard-reports, payments-status, lens:lifecycle-integrity, lens:dates-money-i18n
 
@@ -2211,7 +2243,7 @@ Fix: Provide a shared `todayLocal()` built from local date parts (or `Intl.DateT
 
 Merged with: [bug] 'Today' is computed in UTC, not Europe/Vienna; [bug] Default payment date uses the UTC calendar day; [bug] Document, payment and numbering dates use the UTC calendar day, not Vienna time; [bug] 'Today' is derived from UTC everywhere, so between 00:00 and 01:00/02:00 Vienna time document, payment and overdue dates are yesterday's; [bug] addDays is off by one across the spring DST change (due dates one day too early)
 
-#### ○ [medium] EPC QR and Bookamat amounts use toFixed(2) while the PDF uses Intl, so they differ by one cent for ~3 % of totals  <sub>bug-p5-3</sub>
+#### ○ [medium] EPC QR and Bookamat amounts use toFixed(2) while the PDF uses Intl, so they differ by one cent for ~3 % of totals  <sub>bug-p5-3 · done</sub>
 
 `src/lib/utils/epc-qr.ts:31` · found by: lens:dates-money-i18n
 
@@ -2221,7 +2253,7 @@ Evidence: src/lib/utils/epc-qr.ts:31 `const amountStr = amountEur != null && amo
 
 Fix: Round once in calcTotals (integer cents) and derive both the display string and the machine strings from that rounded value, e.g. `(Math.round(amount*100)/100).toFixed(2)` or `(cents/100).toFixed(2)` where cents is an integer.
 
-#### ○ [medium] next_document_number derives {YYYY}/{YY}/{MM} from current_date instead of the document date, never resets the counter per year, and the issue date is unvalidated  <sub>bug-p4-15</sub>
+#### ○ [medium] next_document_number derives {YYYY}/{YY}/{MM} from current_date instead of the document date, never resets the counter per year, and the issue date is unvalidated  <sub>bug-p4-15 · waits for a decision</sub>
 
 `supabase/migrations/20260528_fix_next_number_where_clause.sql:33` · found by: lens:small-business-tax, lens:e-invoicing-archival, lens:lifecycle-integrity, data-security, lens:rechnungsmerkmale, builder-doc, settings, lens:freelancer-workflows
 
@@ -2233,7 +2265,7 @@ Fix: Add a `doc_date date default current_date` parameter to next_document_numbe
 
 Merged with: [bug] {YYYY}/{YY}/{MM} in document numbers use the DB's current_date (UTC) at RPC time, not the document date; [missing] Document counters never reset per year although the default format embeds {YYYY}; the year token uses DB current_date instead of the document date, and the upcoming number is not previewed
 
-#### ○ [medium] catalogue_items.unit CHECK excludes 'session', which the UI offers  <sub>bug-p3-35</sub>
+#### ○ [medium] catalogue_items.unit CHECK excludes 'session', which the UI offers  <sub>bug-p3-35 · done</sub>
 
 `supabase/schema.sql:72` · found by: data-security, builder-doc, clients-catalogue
 
@@ -2245,7 +2277,7 @@ Fix: Migration dropping/re-adding the check with 'session' (and apply the same l
 
 Merged with: [bug] Creating a catalogue item with unit 'session' from the builder violates the catalogue_items check constraint; [bug] Catalogue offers unit 'session' that the schema's CHECK constraint rejects
 
-#### ○ [medium] converted_from_id FK has no ON DELETE action → deleting a converted quote or invoice fails with a raw Postgres error  <sub>bug-p3-19</sub>
+#### ○ [medium] converted_from_id FK has no ON DELETE action → deleting a converted quote or invoice fails with a raw Postgres error  <sub>bug-p3-19 · done</sub>
 
 `supabase/schema.sql:107` · found by: payments-status, data-security
 
@@ -2255,7 +2287,7 @@ Evidence: supabase/schema.sql:107 `converted_from_id uuid references documents(i
 
 Fix: Migrate the FK to `on delete set null`; in the UI pre-check for dependants and show 'This quote was converted to invoice R-2026-012 and cannot be deleted.' / 'Client has N documents' instead of the PG message.
 
-#### ○ [low] 'Last Invoice' column counts drafts and cancelled invoices  <sub>bug-p1-46</sub>
+#### ○ [low] 'Last Invoice' column counts drafts and cancelled invoices  <sub>bug-p1-46 · done</sub>
 
 `src/app/(app)/clients/page.tsx:9` · found by: lists, clients-catalogue
 
@@ -2267,7 +2299,7 @@ Fix: Add `.in('status', ['sent','paid','overdue'])` to the query.
 
 Merged with: [ux] 'Invoices' counter and 'Last Invoice' include drafts and cancelled invoices
 
-#### ○ [low] 'vs last month' delta is wrong on the 31st of a month because setMonth(-1) overflows  <sub>bug-p2-13</sub>
+#### ○ [low] 'vs last month' delta is wrong on the 31st of a month because setMonth(-1) overflows  <sub>bug-p2-13 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:14` · found by: dashboard-reports, lens:dates-money-i18n
 
@@ -2279,7 +2311,7 @@ Fix: Build month keys with `new Date(y, m - 1, 1)` (as the chart does at line 96
 
 Merged with: [bug] Dashboard month arithmetic overflows on the 31st and KPI cards mix invoice-date and payment-date bases
 
-#### ○ [low] 'oldest: -Infinityd' when all overdue invoices lack a due date  <sub>bug-p2-14</sub>
+#### ○ [low] 'oldest: -Infinityd' when all overdue invoices lack a due date  <sub>bug-p2-14 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:69` · found by: dashboard-reports
 
@@ -2289,7 +2321,7 @@ Evidence: src/app/(app)/dashboard/page.tsx:69-72 `const oldestOverdueDays = over
 
 Fix: Compute on the filtered array and return null when it is empty.
 
-#### ○ [low] 'Recently Paid' is ordered by invoice date, not by payment date  <sub>bug-p2-17</sub>
+#### ○ [low] 'Recently Paid' is ordered by invoice date, not by payment date  <sub>bug-p2-17 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:90` · found by: dashboard-reports
 
@@ -2299,7 +2331,7 @@ Evidence: src/app/(app)/dashboard/page.tsx:38 `.order('date', { ascending: false
 
 Fix: Sort by the latest payment date (max of payments[].date) before slicing.
 
-#### ○ [low] `md:pb-0` is dead: the inline paddingBottom always wins on desktop  <sub>bug-p3-52</sub>
+#### ○ [low] `md:pb-0` is dead: the inline paddingBottom always wins on desktop  <sub>bug-p3-52 · done</sub>
 
 `src/app/(app)/layout.tsx:17` · found by: shell-ui
 
@@ -2309,7 +2341,7 @@ Evidence: src/app/(app)/layout.tsx:17 `<main className="flex-1 overflow-auto md:
 
 Fix: Express the padding as utilities: `pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0` and drop the inline style.
 
-#### ○ [low] Report period params are not validated — NaN or out-of-range quarter produces garbage dates and an empty, mislabelled report  <sub>bug-p2-15</sub>
+#### ○ [low] Report period params are not validated — NaN or out-of-range quarter produces garbage dates and an empty, mislabelled report  <sub>bug-p2-15 · done</sub>
 
 `src/app/(app)/reports/page.tsx:9` · found by: dashboard-reports
 
@@ -2319,7 +2351,7 @@ Evidence: src/app/(app)/reports/page.tsx:9-10 `const year = parseInt(yearParam ?
 
 Fix: Clamp quarter to 1–4 and year to a sane range (fall back to current), and derive qEnd with `new Date(year, quarter*3, 0)`.
 
-#### ○ [low] Fiscal year derived via Date.getFullYear() on a date-only string is timezone dependent  <sub>bug-p2-64</sub>
+#### ○ [low] Fiscal year derived via Date.getFullYear() on a date-only string is timezone dependent  <sub>bug-p2-64 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:74` · found by: bookamat
 
@@ -2329,7 +2361,7 @@ Evidence: src/app/api/bookamat/sync/route.ts:74 `const year = new Date(paymentDa
 
 Fix: Use `Number(paymentDate.slice(0, 4))`.
 
-#### ○ [low] Per-VAT-group rounding can make the booking total differ from the invoice total by a cent  <sub>bug-p2-63</sub>
+#### ○ [low] Per-VAT-group rounding can make the booking total differ from the invoice total by a cent  <sub>bug-p2-63 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:83` · found by: bookamat
 
@@ -2339,7 +2371,7 @@ Evidence: src/app/api/bookamat/sync/route.ts:83 `amount: (g.base + g.amount).toF
 
 Fix: Round each group, then add the difference to the rounded document total onto the largest group so the sum equals the invoice total exactly.
 
-#### ✓ [low] Cron auth check fails open when CRON_SECRET is unset (accepts `Bearer undefined`)  <sub>bug-p3-20</sub>
+#### ✓ [low] Cron auth check fails open when CRON_SECRET is unset (accepts `Bearer undefined`)  <sub>bug-p3-20 · done</sub>
 
 `src/app/api/cron/reminders/route.ts:19` · found by: payments-status, data-security
 
@@ -2351,7 +2383,7 @@ Fix: `const secret = process.env.CRON_SECRET; if (!secret || !timingSafeEqual(..
 
 Verifier (confirmed, high): src/app/api/cron/reminders/route.ts:18-21: `const auth = req.headers.get('authorization'); if (auth !== `Bearer ${process.env.CRON_SECRET}`) { return 401 }`. With CRON_SECRET unset the template literal yields the literal `Bearer undefined`, so a request with t… — Real fail-open pattern and a one-line fix (`const secret = process.env.CRON_SECRET; if (!secret || auth !== `Bearer ${secret}`)`), but severity is low: it requires the env var to be missing, in which …
 
-#### ○ [low] Callback crashes with a raw 500 when the code exchange fails  <sub>bug-p2-52</sub>
+#### ○ [low] Callback crashes with a raw 500 when the code exchange fails  <sub>bug-p2-52 · done</sub>
 
 `src/app/api/gmail/callback/route.ts:11` · found by: google
 
@@ -2361,7 +2393,7 @@ Evidence: callback/route.ts:11 `const { tokens } = await oauth2.getToken(code)` 
 
 Fix: Wrap the exchange and userinfo fetch in try/catch and redirect to `/settings?gmail=error&reason=...`; also check the `error` query param Google sends on denial.
 
-#### ○ [low] Callback ignores the settings update result, so a failed write still reports 'connected'  <sub>bug-p2-53</sub>
+#### ○ [low] Callback ignores the settings update result, so a failed write still reports 'connected'  <sub>bug-p2-53 · done</sub>
 
 `src/app/api/gmail/callback/route.ts:25` · found by: google
 
@@ -2371,7 +2403,7 @@ Evidence: callback/route.ts:25-32 `await supabase.from('settings').update({ gmai
 
 Fix: Destructure `{ error }` from the update and redirect to `?gmail=error` when set.
 
-#### ○ [low] Credit note conversion drops per-item service_date  <sub>bug-p3-27</sub>
+#### ○ [low] Credit note conversion drops per-item service_date  <sub>bug-p3-27 · done</sub>
 
 `src/app/api/invoices/[id]/convert-to-credit-note/route.ts:41` · found by: payments-status
 
@@ -2381,7 +2413,7 @@ Evidence: src/app/api/invoices/[id]/convert-to-credit-note/route.ts:41-53 `docum
 
 Fix: Add `service_date: item.service_date`.
 
-#### ○ [low] Manual reminder route accepts any document id (quotes, credit notes, paid/cancelled invoices)  <sub>bug-p3-31</sub>
+#### ○ [low] Manual reminder route accepts any document id (quotes, credit notes, paid/cancelled invoices)  <sub>bug-p3-31 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:24` · found by: payments-status
 
@@ -2391,7 +2423,7 @@ Evidence: src/app/api/invoices/[id]/reminder/route.ts:24-28 `.from('documents') 
 
 Fix: Add `.eq('type','invoice')` and reject when status is not sent/overdue or balance_due <= 0.
 
-#### ○ [low] {{sender}} in the default reminder template is empty when company_name is blank  <sub>bug-p2-44</sub>
+#### ○ [low] {{sender}} in the default reminder template is empty when company_name is blank  <sub>bug-p2-44 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:54` · found by: settings
 
@@ -2401,7 +2433,7 @@ Evidence: src/lib/utils/reminder-templates.ts:45 `{{sender}}``; src/app/api/invo
 
 Fix: Use `settings.company_name || settings.owner_name || ''` (same in cron/reminders/route.ts:68) and add `{{sender}}`/`{{amount}}` to REMINDER_VARS.
 
-#### ○ [low] Bulk route reports the requested count, not the number of rows actually changed  <sub>bug-p1-45</sub>
+#### ○ [low] Bulk route reports the requested count, not the number of rows actually changed  <sub>bug-p1-45 · done</sub>
 
 `src/app/api/invoices/bulk/route.ts:27` · found by: lists
 
@@ -2411,7 +2443,7 @@ Evidence: src/app/api/invoices/bulk/route.ts:27 `return NextResponse.json({ upda
 
 Fix: Append `.select('id')` to the update/delete and return `data.length`; validate that `ids` is an array of UUID strings and cap its length.
 
-#### ○ [low] Respond route: unguarded JSON parse and unconditional status update (TOCTOU)  <sub>bug-p3-7</sub>
+#### ○ [low] Respond route: unguarded JSON parse and unconditional status update (TOCTOU)  <sub>bug-p3-7 · done</sub>
 
 `src/app/api/portal/[token]/respond/route.ts:24` · found by: portal
 
@@ -2421,7 +2453,7 @@ Evidence: src/app/api/portal/[token]/respond/route.ts:6 `const { action } = awai
 
 Fix: Wrap `req.json()` in try/catch (400 on failure) and make the update conditional: `.update({ status: action }).eq('id', doc.id).eq('status', 'sent').select('id')`, returning 409 when no row was updated.
 
-#### ○ [low] Default Vercel favicon.ico still shipped next to the custom icon  <sub>bug-p3-54</sub>
+#### ○ [low] Default Vercel favicon.ico still shipped next to the custom icon  <sub>bug-p3-54 · done</sub>
 
 `src/app/favicon.ico:1` · found by: shell-ui
 
@@ -2431,7 +2463,7 @@ Evidence: src/app/favicon.ico exists (file: 'MS Windows icon resource - 4 icons,
 
 Fix: Delete src/app/favicon.ico or replace it with an .ico export of the 'M' icon.
 
-#### ○ [low] `--font-mono` references an undefined CSS variable, so `font-mono` has no effect (IBAN/BIC, share links render proportional)  <sub>bug-p3-55</sub>
+#### ○ [low] `--font-mono` references an undefined CSS variable, so `font-mono` has no effect (IBAN/BIC, share links render proportional)  <sub>bug-p3-55 · done</sub>
 
 `src/app/globals.css:11` · found by: shell-ui
 
@@ -2441,7 +2473,7 @@ Evidence: src/app/globals.css:10-11 `--font-sans: var(--font-sans);` `--font-mon
 
 Fix: Load `Geist({ variable: '--font-geist-sans' })` and `Geist_Mono({ variable: '--font-geist-mono' })`, put both `.variable` classes on <html>, and set `--font-sans: var(--font-geist-sans)` in @theme inline.
 
-#### ○ [low] Portal pages are indexable by search engines  <sub>bug-p3-10</sub>
+#### ○ [low] Portal pages are indexable by search engines  <sub>bug-p3-10 · done</sub>
 
 `src/app/portal/layout.tsx:2` · found by: portal
 
@@ -2451,7 +2483,7 @@ Evidence: src/app/portal/layout.tsx:1-8 contains only the component; no `export 
 
 Fix: `export const metadata = { robots: { index: false, follow: false } }` in portal/layout.tsx and add `X-Robots-Tag: noindex` to the PDF response.
 
-#### ○ [low] Catalogue edit allows saving items with empty names, producing blank entries in the invoice picker  <sub>bug-p2-31</sub>
+#### ○ [low] Catalogue edit allows saving items with empty names, producing blank entries in the invoice picker  <sub>bug-p2-31 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:54` · found by: clients-catalogue
 
@@ -2461,7 +2493,7 @@ Evidence: src/components/forms/CatalogueManager.tsx:54 `const { error } = await 
 
 Fix: Require at least one trimmed name before saving and fall back name_de ↔ name_en like `saveNewCatalogueItem` does in the builder.
 
-#### ○ [low] Drag-and-drop lands one row below the blue indicator when dragging downward  <sub>bug-p1-14</sub>
+#### ○ [low] Drag-and-drop lands one row below the blue indicator when dragging downward  <sub>bug-p1-14 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:150` · found by: builder-items
 
@@ -2471,7 +2503,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:148-150 `const next = [...lin
 
 Fix: Compute the insertion index as `idx > dragIdx.current ? idx - 1 : idx` after removal, or render the indicator below the row when dragging downward.
 
-#### ○ [low] 'Mark as sent?' dialog interpolates the raw enum ('credit_note') into user-facing copy  <sub>bug-p5-35</sub>
+#### ○ [low] 'Mark as sent?' dialog interpolates the raw enum ('credit_note') into user-facing copy  <sub>bug-p5-35 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:712` · found by: lens:ux-consistency, builder-items, builder-doc
 
@@ -2483,7 +2515,7 @@ Fix: Use `typeLabel[type].en.toLowerCase()` (or a dedicated English label map) i
 
 Merged with: [ux] 'Mark as sent?' dialog prints raw enum ('credit_note number'); credit notes show quote label 'Valid until'
 
-#### ○ [low] Form renders but every save is a silent no-op when the settings row is missing; two handlers would throw  <sub>bug-p2-46</sub>
+#### ○ [low] Form renders but every save is a silent no-op when the settings row is missing; two handlers would throw  <sub>bug-p2-46 · no longer applies</sub>
 
 `src/components/forms/SettingsForm.tsx:298` · found by: settings
 
@@ -2493,7 +2525,7 @@ Evidence: SettingsForm.tsx:11 `interface Props { settings: Settings | null }`; S
 
 Fix: Render an explicit error/empty state ('Settings row not found – run schema.sql') when settings is null and never use the non-null assertion.
 
-#### ○ [low] Gmail disconnect and Drive folder save ignore update errors and always report success  <sub>bug-p2-43</sub>
+#### ○ [low] Gmail disconnect and Drive folder save ignore update errors and always report success  <sub>bug-p2-43 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:439` · found by: settings
 
@@ -2503,7 +2535,7 @@ Evidence: SettingsForm.tsx:439-445 `await supabase.from('settings').update({\n  
 
 Fix: Destructure `{ error }` and bail out with toast.error as the other save functions do; also revoke the Google token (oauth2.revokeToken) on disconnect.
 
-#### ○ [low] Client-side number preview diverges from SQL for repeated tokens and uses browser date  <sub>bug-p2-45</sub>
+#### ○ [low] Client-side number preview diverges from SQL for repeated tokens and uses browser date  <sub>bug-p2-45 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:555` · found by: settings
 
@@ -2513,7 +2545,7 @@ Evidence: SettingsForm.tsx:555-557 `return fmt\n      .replace('{prefix}', prefi
 
 Fix: Use `replaceAll` (or a global regex) in previewFormat and label the preview as 'example'.
 
-#### ○ [low] ConvertToInvoiceButton stays stuck in 'Converting…' when the route returns a non-JSON error  <sub>bug-p2-16</sub>
+#### ○ [low] ConvertToInvoiceButton stays stuck in 'Converting…' when the route returns a non-JSON error  <sub>bug-p2-16 · done</sub>
 
 `src/components/layout/ConvertToInvoiceButton.tsx:17` · found by: dashboard-reports, payments-status
 
@@ -2525,7 +2557,7 @@ Fix: Wrap in try/catch, use `await res.json().catch(() => ({ error: 'Conversion 
 
 Merged with: [bug] Convert buttons crash on non-JSON error responses
 
-#### ○ [low] Duplicate resets exchange_rate and ignores item insert failures  <sub>bug-p3-28</sub>
+#### ○ [low] Duplicate resets exchange_rate and ignores item insert failures  <sub>bug-p3-28 · done</sub>
 
 `src/components/layout/DuplicateDocumentButton.tsx:60` · found by: payments-status
 
@@ -2535,7 +2567,7 @@ Evidence: src/components/layout/DuplicateDocumentButton.tsx:33-48 insert block h
 
 Fix: Copy exchange_rate; check `{ error }` from the items insert and toast/rollback.
 
-#### ○ [low] 409 'Already synced' response is not adopted by the client, UI keeps offering sync until reload  <sub>bug-p3-1</sub>
+#### ○ [low] 409 'Already synced' response is not adopted by the client, UI keeps offering sync until reload  <sub>bug-p3-1 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:126` · found by: bookamat
 
@@ -2545,7 +2577,7 @@ Evidence: src/components/layout/PaymentPanel.tsx:126-127 `if (res.status === 409
 
 Fix: Read bookingId from the 409 body and call setBookamatId(String(bookingId)).
 
-#### ○ [low] ReminderButton leaves 'Sending…' stuck forever on any thrown error  <sub>bug-p3-25</sub>
+#### ○ [low] ReminderButton leaves 'Sending…' stuck forever on any thrown error  <sub>bug-p3-25 · done</sub>
 
 `src/components/layout/ReminderButton.tsx:25` · found by: payments-status
 
@@ -2555,7 +2587,7 @@ Evidence: src/components/layout/ReminderButton.tsx:25 `const pdf = await generat
 
 Fix: Wrap in try/catch with `finally { setSending(false) }` and toast the error.
 
-#### ○ [low] Unhandled clipboard failure in ShareLinkButton  <sub>bug-p3-9</sub>
+#### ○ [low] Unhandled clipboard failure in ShareLinkButton  <sub>bug-p3-9 · done</sub>
 
 `src/components/layout/ShareLinkButton.tsx:57` · found by: portal
 
@@ -2565,7 +2597,7 @@ Evidence: src/components/layout/ShareLinkButton.tsx:57 `await navigator.clipboar
 
 Fix: try/catch around writeText with a fallback (select the read-only input and show 'Press ⌘C') and still continue with the Drive upload.
 
-#### ○ [low] Drive checkbox stays active after Gmail is disconnected (folder id is never cleared)  <sub>bug-p2-54</sub>
+#### ○ [low] Drive checkbox stays active after Gmail is disconnected (folder id is never cleared)  <sub>bug-p2-54 · done</sub>
 
 `src/components/layout/ShareLinkButton.tsx:84` · found by: google
 
@@ -2575,7 +2607,7 @@ Evidence: SettingsForm.tsx:439-442 `update({ gmail_email: null, gmail_access_tok
 
 Fix: Define driveConfigured as `!!(drive_folder_id && gmail_refresh_token)` in the pages and/or clear drive_folder_id on disconnect.
 
-#### ○ [low] formatDate parses date-only strings as UTC and formats in the runtime's local zone (wrong day west of UTC)  <sub>bug-p5-6</sub>
+#### ○ [low] formatDate parses date-only strings as UTC and formats in the runtime's local zone (wrong day west of UTC)  <sub>bug-p5-6 · done</sub>
 
 `src/lib/utils/document.ts:119` · found by: lens:dates-money-i18n, pdf
 
@@ -2587,7 +2619,7 @@ Fix: Pass `timeZone: 'UTC'` to Intl.DateTimeFormat (the string is a pure calenda
 
 Merged with: [bug] formatDate parses ISO dates as UTC midnight and formats in the local timezone
 
-#### ○ [low] EPC unstructured remittance is truncated at 35 characters (the structured-reference limit) and mislabeled  <sub>bug-p4-23</sub>
+#### ○ [low] EPC unstructured remittance is truncated at 35 characters (the structured-reference limit) and mislabeled  <sub>bug-p4-23 · done</sub>
 
 `src/lib/utils/epc-qr.ts:29` · found by: lens:dunning-payment-terms
 
@@ -2597,7 +2629,7 @@ Evidence: src/lib/utils/epc-qr.ts:29 `const cleanRef = reference.slice(0, 35)`; 
 
 Fix: Use `reference.replace(/[\r\n]/g, ' ').slice(0, 140)` for the unstructured field; if a structured reference is ever used, put it in field 10 with the 35-char limit.
 
-#### ○ [low] MIME headers are built from unsanitized strings (CRLF header injection via the editable 'To' field)  <sub>bug-p2-55</sub>
+#### ○ [low] MIME headers are built from unsanitized strings (CRLF header injection via the editable 'To' field)  <sub>bug-p2-55 · done</sub>
 
 `src/lib/utils/reminder.ts:15` · found by: google
 
@@ -2609,7 +2641,7 @@ Fix: Strip `[\r\n]` from all header values, validate recipients with a simple ad
 
 ### Missing capabilities (67)
 
-#### ○ [high] Credit notes never reach Bookamat (and would post positive amounts)  <sub>missing-merge-54</sub>
+#### ○ [high] Credit notes never reach Bookamat (and would post positive amounts)  <sub>missing-merge-54 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:107` · found by: bookamat, lens:small-business-tax
 
@@ -2619,7 +2651,7 @@ Evidence: grep -rn 'PaymentPanel|bookamat' 'src/app/(app)/credit-notes' → no m
 
 Fix: Add a 'Sync to Bookamat' action on sent credit notes that posts a negative/expense-side booking (or Bookamat's storno mechanism) with `vatin` and a reference to the original invoice's booking id; negate amounts in the sync route when `doc.type === 'credit_note'` and surface it on the credit-note page.
 
-#### ○ [high] No multi-stage dunning (1./2./3. Mahnung), reminder history, Verzugszinsen/Mahnspesen, new deadline, global/per-client opt-out or grace period: the cron emails every client once the morning after the due date and never again  <sub>missing-merge-39</sub>
+#### ○ [high] No multi-stage dunning (1./2./3. Mahnung), reminder history, Verzugszinsen/Mahnspesen, new deadline, global/per-client opt-out or grace period: the cron emails every client once the morning after the due date and never again  <sub>missing-merge-39 · waits for a decision</sub>
 
 `src/app/api/cron/reminders/route.ts:36` · found by: clients-catalogue, settings, payments-status, data-security, lens:dunning-payment-terms, lens:freelancer-workflows
 
@@ -2629,7 +2661,7 @@ Evidence: vercel.json:4-5 `"path": "/api/cron/reminders", "schedule": "0 8 * * *
 
 Fix: Add settings reminders_enabled (default false), reminder_grace_days, reminder_interval_days, max_level and interest/fee basis (B2B 9.2 pp over base rate / B2C 4 %, Mahnspesen EUR 40 B2B) surfaced in a 'Reminders' card; add `clients.auto_reminders boolean` (+ optional grace) exposed in ClientForm and `documents.reminders_paused`; add a `reminders` table (document_id, level, sent_at, channel, balance_at_send, fee, interest, new_due_date) with per-level templates and cadence; compute interest = balance_due × rate × days/365 per level and add {{interest}}, {{fee}}, {{amount_incl_fees}}, {{new_due_date}} (e.g. +7 days) template variables; have the cron honour all of it and escalate; call markOverdueInvoices from the cron.
 
-#### ○ [high] No handling for revoked/expired refresh tokens (invalid_grant) and no reconnect prompt; cron fails silently  <sub>missing-merge-49</sub>
+#### ○ [high] No handling for revoked/expired refresh tokens (invalid_grant) and no reconnect prompt; cron fails silently  <sub>missing-merge-49 · done</sub>
 
 `src/app/api/cron/reminders/route.ts:163` · found by: google
 
@@ -2639,7 +2671,7 @@ Evidence: grep -rni 'invalid_grant' src → no matches; cron/reminders/route.ts:
 
 Fix: Catch `invalid_grant`/401 centrally, null the tokens and set a `gmail_error` column; surface a banner in the app/dashboard and in Settings; optionally notify via the fallback `settings.email`.
 
-#### ○ [high] No audit trail or email dispatch history: no sent_at/issued_at, no record of when/to whom an invoice was emailed (Gmail message/thread id discarded), and status 'sent' is set on number allocation before (and regardless of) the actual Gmail send  <sub>missing-merge-11</sub>
+#### ○ [high] No audit trail or email dispatch history: no sent_at/issued_at, no record of when/to whom an invoice was emailed (Gmail message/thread id discarded), and status 'sent' is set on number allocation before (and regardless of) the actual Gmail send  <sub>missing-merge-11 · waits for a decision</sub>
 
 `src/app/api/gmail/send/route.ts:37` · found by: builder-doc, google, lens:e-invoicing-archival, lens:freelancer-workflows
 
@@ -2649,7 +2681,7 @@ Evidence: src/app/api/gmail/send/route.ts:37-39 `await gmail.users.messages.send
 
 Fix: Introduce an `issued` status (number assigned) separate from `sent`, with `issued_at timestamptz` set once; add `document_events(id, document_id, type, at, actor, payload jsonb)` / `document_emails(document_id, kind, to, subject, gmail_message_id, gmail_thread_id, sent_at)` written on issue, send (by /api/gmail/send and the reminder routes), share, Drive upload, payment and status changes; show a 'Sent 12.10.2026 to x@y.at' timeline on the document page.
 
-#### ○ [high] Drive archiving is optional and fire-and-forget: absent from 'Mark as sent' and 'Download PDF', unawaited after Gmail send, no folder structure (per year / per type), and drive_file_id is never shown (result only a 5-second toast)  <sub>missing-merge-52</sub>
+#### ○ [high] Drive archiving is optional and fire-and-forget: absent from 'Mark as sent' and 'Download PDF', unawaited after Gmail send, no folder structure (per year / per type), and drive_file_id is never shown (result only a 5-second toast)  <sub>missing-merge-52 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:587` · found by: google, lens:e-invoicing-archival, lens:ux-flows
 
@@ -2661,7 +2693,7 @@ Fix: Make archiving a side effect of issuance, not of sending: add a setting 'Ar
 
 Merged with: [ux] Settings copy promises auto-upload to Drive on download, which does not exist
 
-#### ○ [high] No draft persistence for new documents and no unsaved-changes guard: a long invoice or dirty settings are lost on navigation, back swipe or reload  <sub>missing-merge-7</sub>
+#### ○ [high] No draft persistence for new documents and no unsaved-changes guard: a long invoice or dirty settings are lost on navigation, back swipe or reload  <sub>missing-merge-7 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:623` · found by: builder-items, lens:ux-a11y-forms, settings, lens:ux-flows
 
@@ -2673,7 +2705,7 @@ Fix: Create a draft row on first meaningful change (or on page open) and switch 
 
 Merged with: [ux] No unsaved-changes protection: new documents (no autosave) and dirty Settings sections are lost silently on navigation
 
-#### ○ [high] No service period (Leistungszeitraum from–to), no fallback text, and no check that a service date exists before issuing  <sub>missing-merge-3</sub>
+#### ○ [high] No service period (Leistungszeitraum from–to), no fallback text, and no check that a service date exists before issuing  <sub>missing-merge-3 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:790` · found by: builder-items, builder-doc, pdf, lens:rechnungsmerkmale, lens:freelancer-workflows, lens:dates-money-i18n
 
@@ -2683,7 +2715,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:790-791 `<Label>Service date<
 
 Fix: Add service_date_end / service_period_end (document and line, or derive from line service dates), a 'single day / period' (Leistungszeitraum) toggle in the builder, and print 'Leistungszeitraum: 03.03.–07.03.2026' on the PDF when an end date is set; on 'Mark as sent' / ensureNumberAndSave require a document service_date (or per-line service dates) for invoices and credit notes, otherwise block with a clear toast or default to the invoice date with the standard note 'Leistungsdatum entspricht Rechnungsdatum'.
 
-#### ○ [high] No cancellation (Storno) workflow for issued invoices: 'cancelled' is a bare status change with no Stornorechnung, no reason, no handling of payments/Bookamat/Drive artifacts, and the invoice stays editable  <sub>missing-merge-14</sub>
+#### ○ [high] No cancellation (Storno) workflow for issued invoices: 'cancelled' is a bare status change with no Stornorechnung, no reason, no handling of payments/Bookamat/Drive artifacts, and the invoice stays editable  <sub>missing-merge-14 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:67` · found by: builder-doc, payments-status
 
@@ -2693,7 +2725,7 @@ Evidence: src/components/layout/DocumentStatusBar.tsx:13 `const DESTRUCTIVE = ne
 
 Fix: On 'cancelled' for a numbered invoice, auto-create a credit note/Storno referencing it (the convert-to-credit-note route exists), require a reason, lock both documents, and handle existing payments and external artifacts; lock editing once `number` is set.
 
-#### ○ [high] No accountant-grade or full data export: the only export is an 8-column gross invoice CSV (no net/VAT split, tax treatment, UID, payment date, credit notes), the VAT report has no export, no backup/JSON dump, bulk PDF/ZIP or import, and no per-client / per-year revenue breakdown  <sub>missing-merge-34</sub>
+#### ○ [high] No accountant-grade or full data export: the only export is an 8-column gross invoice CSV (no net/VAT split, tax treatment, UID, payment date, credit notes), the VAT report has no export, no backup/JSON dump, bulk PDF/ZIP or import, and no per-client / per-year revenue breakdown  <sub>missing-merge-34 · left</sub>
 
 `src/components/lists/InvoiceList.tsx:51` · found by: dashboard-reports, lens:small-business-tax, lens:e-invoicing-archival, lens:freelancer-workflows
 
@@ -2703,7 +2735,7 @@ Evidence: src/components/lists/InvoiceList.tsx:51-64 `function exportCSV(invoice
 
 Fix: Add an 'Export for accountant' action (per period) producing a semicolon-delimited, de-AT formatted CSV/XLSX with number, type (invoice/credit note sign), invoice date, service date, client, client UID, country, tax treatment, currency, exchange rate, net per rate (20/13/10/0), VAT per rate, gross, payment dates/amounts; add a Settings → Data page with a full JSON export of settings/clients/documents+items+payments+events, per-year or filtered ZIP of all issued PDFs via a server route using renderToBuffer, a CSV client import, and a CSV/PDF export of the report period plus a client and yearly revenue table.
 
-#### ○ [high] Net amount per VAT rate and per-line VAT rate are not shown on the PDF  <sub>missing-merge-16</sub>
+#### ○ [high] Net amount per VAT rate and per-line VAT rate are not shown on the PDF  <sub>missing-merge-16 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:299` · found by: pdf, lens:rechnungsmerkmale, lens:small-business-tax
 
@@ -2713,7 +2745,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:299-304 `{doc.tax_treatment ===
 
 Fix: When `vat_groups.length > 1` print 'Netto {rate}%: {base}' before each 'USt. {rate}%: {amount}' row (or a small tax table) and add a 'USt.' column / rate suffix on item rows; keep the compact layout for single-rate invoices.
 
-#### ○ [medium] No .env.example / documentation of required environment variables  <sub>missing-merge-67</sub>
+#### ○ [medium] No .env.example / documentation of required environment variables  <sub>missing-merge-67 · done</sub>
 
 `README.md:1` · found by: data-security
 
@@ -2723,7 +2755,7 @@ Evidence: grep -rn 'process\.env\.' src lists the 7 names (src/lib/google/client
 
 Fix: Commit .env.example with every key and a one-line purpose; add a startup assertion for the server-only ones.
 
-#### ○ [medium] No balance-due / partial-payment information in the invoice list  <sub>missing-merge-21</sub>
+#### ○ [medium] No balance-due / partial-payment information in the invoice list  <sub>missing-merge-21 · done</sub>
 
 `src/app/(app)/invoices/page.tsx:10` · found by: lists
 
@@ -2733,7 +2765,7 @@ Evidence: grep -n 'payments' src/app/(app)/invoices/page.tsx src/components/list
 
 Fix: Select `payments(amount, date)`, compute balance_due via calcTotals, add a 'Paid/Open' column and a footer with Σ total / Σ open for the current filter.
 
-#### ○ [medium] ZM (Zusammenfassende Meldung) has no per-recipient UID breakdown  <sub>missing-merge-74</sub>
+#### ○ [medium] ZM (Zusammenfassende Meldung) has no per-recipient UID breakdown  <sub>missing-merge-74 · done</sub>
 
 `src/app/(app)/reports/page.tsx:96` · found by: lens:small-business-tax
 
@@ -2743,7 +2775,7 @@ Evidence: src/app/(app)/reports/page.tsx:19 `.select('*, document_items(*)')` (n
 
 Fix: Join `clients(uid_number, company, name, country)` and render a ZM table grouped by `uid_number` (country code, UID, net sum, flag 'sonstige Leistung'), flagging RC invoices whose client has no UID; offer CSV export of that table.
 
-#### ○ [medium] No password reset, magic link or MFA for the single owner account  <sub>missing-merge-68</sub>
+#### ○ [medium] No password reset, magic link or MFA for the single owner account  <sub>missing-merge-68 · done</sub>
 
 `src/app/(auth)/login/page.tsx:22` · found by: data-security, shell-ui, lens:ux-flows
 
@@ -2755,7 +2787,7 @@ Fix: Add a 'Forgot password?' link calling supabase.auth.resetPasswordForEmail w
 
 Merged with: [ux] Login page offers no password-reset path and mixes languages
 
-#### ○ [medium] Email sending limited to a single To address: no CC/BCC (self/accounting), Reply-To, sender display name or signature, and only one contact/email per client  <sub>missing-merge-15</sub>
+#### ○ [medium] Email sending limited to a single To address: no CC/BCC (self/accounting), Reply-To, sender display name or signature, and only one contact/email per client  <sub>missing-merge-15 · waits for a decision</sub>
 
 `src/app/api/gmail/send/route.ts:17` · found by: builder-doc, settings, google, clients-catalogue, lens:freelancer-workflows
 
@@ -2765,7 +2797,7 @@ Evidence: src/app/api/gmail/send/route.ts:17 `const { to, subject, body, pdfBase
 
 Fix: Add a `client_contacts` table (name, email, role, default_to/cc) or at least `billing_email` and `cc_emails text[]` on clients and use them in Gmail send and reminders; add optional Cc/Bcc fields to the Gmail preview and MIME builder with settings email_bcc_self ('always BCC me'), email_reply_to and email_signature; use `From: =?UTF-8?B?<company>?= <gmail>` and `Reply-To: settings.email` when it differs; persist the Gmail message id on the document.
 
-#### ○ [medium] Portal link is not available in emails (send dialog, reminders)  <sub>missing-merge-59</sub>
+#### ○ [medium] Portal link is not available in emails (send dialog, reminders)  <sub>missing-merge-59 · waits for a decision</sub>
 
 `src/app/api/gmail/send/route.ts:17` · found by: portal
 
@@ -2775,7 +2807,7 @@ Evidence: src/app/api/gmail/send/route.ts:17 `const { to, subject, body, pdfBase
 
 Fix: Auto-create the share token when sending and expose `{{portal_link}}` in invoice/quote/reminder templates (default bodies include 'Online ansehen: …').
 
-#### ○ [medium] Quote lifecycle gaps: 'valid until' (due_date) is never enforced (portal accepts expired quotes) or surfaced (no column/expired state in QuoteList, dashboard lists sent quotes forever), portal accept/decline is not recorded (who/when/IP) and the owner is not notified; no versioning of edited sent quotes  <sub>missing-merge-23</sub>
+#### ○ [medium] Quote lifecycle gaps: 'valid until' (due_date) is never enforced (portal accepts expired quotes) or surfaced (no column/expired state in QuoteList, dashboard lists sent quotes forever), portal accept/decline is not recorded (who/when/IP) and the owner is not notified; no versioning of edited sent quotes  <sub>missing-merge-23 · left</sub>
 
 `src/app/api/portal/[token]/respond/route.ts:22` · found by: lists, dashboard-reports, portal, data-security, lens:lifecycle-integrity, lens:freelancer-workflows
 
@@ -2785,7 +2817,7 @@ Evidence: src/app/api/portal/[token]/respond/route.ts:21-22 `if (doc.type !== 'q
 
 Fix: Select `due_date` in the respond route and reject with 410 when `due_date < today`; on the portal replace the buttons with 'Dieses Angebot ist abgelaufen – bitte kontaktieren Sie uns'; add a 'Valid until' column and an 'expired' pseudo-status/filter (sent && due_date < today) mirroring the invoice overdue logic, mark such quotes in the dashboard (optionally an 'expired' status set by the cron); add `responded_at`, `responded_by` (optional name/email field in the portal form), `responded_ip`, `responded_user_agent` (or a document_events table) and show them on the quote page; on accept/reject send the owner a notification email via the existing Gmail helper and an 'Accepted — convert to invoice' dashboard card; create a revision when editing a sent quote.
 
-#### ○ [medium] No structured country (ISO code) and no automatic tax-treatment suggestion  <sub>missing-merge-36</sub>
+#### ○ [medium] No structured country (ISO code) and no automatic tax-treatment suggestion  <sub>missing-merge-36 · done</sub>
 
 `src/components/forms/ClientForm.tsx:144` · found by: clients-catalogue
 
@@ -2795,7 +2827,7 @@ Evidence: src/components/forms/ClientForm.tsx:144 `<Field label="Country" name="
 
 Fix: Add a `country_code` column with a select of ISO-3166 codes (localised names), derive the default tax treatment and warn when treatment and country disagree.
 
-#### ○ [medium] No client-specific prices / rate cards  <sub>missing-merge-79</sub>
+#### ○ [medium] No client-specific prices / rate cards  <sub>missing-merge-79 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:224` · found by: lens:freelancer-workflows
 
@@ -2805,7 +2837,7 @@ Evidence: supabase/schema.sql:67-77 `create table catalogue_items (... default_p
 
 Fix: Add `client_prices (client_id, catalogue_item_id, price)` and/or `clients.default_discount_percent`; in pickCatalogueItem prefer the client-specific price, and show a 'client rate' badge.
 
-#### ○ [medium] No separate account-holder name: EPC QR beneficiary and payment footer use the trade name (Verification-of-Payee mismatch risk), and no invoice-number remittance wording  <sub>missing-merge-18</sub>
+#### ○ [medium] No separate account-holder name: EPC QR beneficiary and payment footer use the trade name (Verification-of-Payee mismatch risk), and no invoice-number remittance wording  <sub>missing-merge-18 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:337` · found by: pdf, lens:dunning-payment-terms
 
@@ -2815,7 +2847,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:337 `name: settings.company_n
 
 Fix: Add settings.account_holder (default owner_name, fallback company_name), use it for the EPC beneficiary name and as the first line of the payment block, keep company_name only as the document header, and use 'Rechnung {number}' as the remittance text.
 
-#### ○ [medium] No quick-add client from the document builder; the new-client flow ends on the client list  <sub>missing-merge-41</sub>
+#### ○ [medium] No quick-add client from the document builder; the new-client flow ends on the client list  <sub>missing-merge-41 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:730` · found by: clients-catalogue, lens:ux-flows
 
@@ -2827,7 +2859,7 @@ Fix: Add a '+ New client…' option that opens ClientForm in a dialog and select
 
 Merged with: [ux] After creating a client you are sent to the list, not the new client or back where you came from
 
-#### ○ [medium] Line items (and catalogue items) cannot be reordered by touch — reordering exists only as HTML5 drag-and-drop in the desktop grid  <sub>missing-merge-85</sub>
+#### ○ [medium] Line items (and catalogue items) cannot be reordered by touch — reordering exists only as HTML5 drag-and-drop in the desktop grid  <sub>missing-merge-85 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:814` · found by: lens:ux-mobile, lens:ux-a11y-forms
 
@@ -2839,7 +2871,7 @@ Fix: Add 'move up' / 'move down' buttons (or a long-press reorder via a touch-ca
 
 Merged with: [ux] Line-item reordering is mouse drag-only; mobile cards show an inert grip
 
-#### ○ [medium] No defaults for currency, VAT rate, unit, tax treatment or quote validity in Settings  <sub>missing-merge-46</sub>
+#### ○ [medium] No defaults for currency, VAT rate, unit, tax treatment or quote validity in Settings  <sub>missing-merge-46 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:212` · found by: settings
 
@@ -2849,7 +2881,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:86-87 `const [currency, setCu
 
 Fix: Add default_currency, default_vat_rate, default_unit, default_quote_validity_days to settings and use them in DocumentBuilder.
 
-#### ○ [medium] Drive folder is never validated; no folder picker; no Shared Drive support  <sub>missing-merge-51</sub>
+#### ○ [medium] Drive folder is never validated; no folder picker; no Shared Drive support  <sub>missing-merge-51 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:448` · found by: google, settings
 
@@ -2861,7 +2893,7 @@ Fix: On save call `drive.files.get({ fileId, fields: 'id,name,mimeType', support
 
 Merged with: [ux] Drive folder never verified; display name defaults to raw ID
 
-#### ○ [medium] No validation of IBAN, BIC or UID formats in Settings  <sub>missing-merge-47</sub>
+#### ○ [medium] No validation of IBAN, BIC or UID formats in Settings  <sub>missing-merge-47 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:758` · found by: settings, lens:dunning-payment-terms
 
@@ -2873,7 +2905,7 @@ Fix: Add mod-97 IBAN validation, BIC regex (8/11 chars), ATU + 8 digits UID chec
 
 Merged with: [ux] IBAN/BIC stored without validation; a typo yields an unpayable QR on every invoice
 
-#### ○ [medium] Editing or deleting a synced/archived invoice ignores external artifacts (Drive PDF, Bookamat booking, share link) with no warning  <sub>missing-merge-57</sub>
+#### ○ [medium] Editing or deleting a synced/archived invoice ignores external artifacts (Drive PDF, Bookamat booking, share link) with no warning  <sub>missing-merge-57 · left</sub>
 
 `src/components/layout/DeleteDocumentButton.tsx:20` · found by: bookamat, payments-status
 
@@ -2883,7 +2915,7 @@ Evidence: src/components/layout/DeleteDocumentButton.tsx:20 `const { error } = a
 
 Fix: Lock items/totals once synced (or require Reset first); block delete when bookamat_booking_id is set; offer to trash the Drive file; otherwise show an explicit warning listing what remains (Bookamat booking must be removed manually).
 
-#### ○ [medium] Credit notes cannot be settled or applied against an invoice  <sub>missing-merge-64</sub>
+#### ○ [medium] Credit notes cannot be settled or applied against an invoice  <sub>missing-merge-64 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:11` · found by: payments-status
 
@@ -2893,7 +2925,7 @@ Evidence: src/components/layout/DocumentStatusBar.tsx:11 `const CREDIT_NOTE_STAT
 
 Fix: Add a 'settled' status with a refund payment (negative payment or credit_note_payments), and let the user pick lines/amounts when creating a credit note.
 
-#### ○ [medium] No recurring invoices / templates for monthly rentals  <sub>missing-merge-78</sub>
+#### ○ [medium] No recurring invoices / templates for monthly rentals  <sub>missing-merge-78 · done</sub>
 
 `src/components/layout/DuplicateDocumentButton.tsx:21` · found by: lens:freelancer-workflows
 
@@ -2903,7 +2935,7 @@ Evidence: src/components/layout/DuplicateDocumentButton.tsx:21 `async function d
 
 Fix: Add a `recurring_profiles` table (client, items, interval, next_date, auto_send flag) and extend the daily cron to generate drafts (or send via Gmail) on next_date, listing upcoming runs on the dashboard.
 
-#### ○ [medium] Payment/status model gaps: no partially_paid or written_off status, payments store no method or bank reference, overpayments are silently marked 'Paid in full', and uncollectible receivables can only be 'cancelled'  <sub>missing-merge-63</sub>
+#### ○ [medium] Payment/status model gaps: no partially_paid or written_off status, payments store no method or bank reference, overpayments are silently marked 'Paid in full', and uncollectible receivables can only be 'cancelled'  <sub>missing-merge-63 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:48` · found by: payments-status, lens:dunning-payment-terms, lens:freelancer-workflows
 
@@ -2915,7 +2947,7 @@ Fix: Add 'partially_paid' (or derive from balance) and 'written_off' statuses wi
 
 Merged with: [ux] Payment recording has no method, Skonto/bank-fee write-off or 'settle remaining'
 
-#### ○ [medium] No bank statement import (CAMT.053 / CSV) or automatic payment matching  <sub>missing-merge-77</sub>
+#### ○ [medium] No bank statement import (CAMT.053 / CSV) or automatic payment matching  <sub>missing-merge-77 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:51` · found by: lens:freelancer-workflows
 
@@ -2925,7 +2957,7 @@ Evidence: src/components/layout/PaymentPanel.tsx:51-54 `.from('payments').insert
 
 Fix: Add an 'Import bank statement' page accepting CAMT.053 XML / George & Raiffeisen CSV, parse Verwendungszweck for invoice numbers (the EPC QR already puts the number there), propose matches by amount ±0.05, and create payments in one confirm step.
 
-#### ○ [medium] No Skonto (early-payment discount), payment-terms sentence, late-fee settings or {{payment_days}}/{{uid}}/{{company}} footer variables; Skonto cannot be taken on payment with VAT-base adjustment  <sub>missing-merge-10</sub>
+#### ○ [medium] No Skonto (early-payment discount), payment-terms sentence, late-fee settings or {{payment_days}}/{{uid}}/{{company}} footer variables; Skonto cannot be taken on payment with VAT-base adjustment  <sub>missing-merge-10 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:65` · found by: builder-items, pdf, lens:dunning-payment-terms, settings
 
@@ -2935,7 +2967,7 @@ Evidence: src/types/index.ts:116-142 `interface Document { ... discount_type: 'p
 
 Fix: Add skonto_percent/skonto_days on the document (defaults from client/settings) and optional reminder fee settings with variables ({{skonto_amount}}, {{reminder_fee}}); print 'Bei Zahlung bis {date}: {pct}% Skonto ({amount})' and a default payment-terms line per language on the PDF; in PaymentPanel offer 'Skonto genommen' which records the discount and closes the balance (adjusting the VAT base); add {{payment_days}}, {{uid}}, {{company}} variables.
 
-#### ○ [medium] No reminder path without Gmail and no formal Mahnung document  <sub>missing-merge-65</sub>
+#### ○ [medium] No reminder path without Gmail and no formal Mahnung document  <sub>missing-merge-65 · done</sub>
 
 `src/components/layout/ReminderButton.tsx:18` · found by: payments-status
 
@@ -2945,7 +2977,7 @@ Evidence: src/components/layout/ReminderButton.tsx:18 `if (!gmailConfigured) ret
 
 Fix: Add a 'Download reminder PDF' / mailto fallback and a Mahnung template with fee and interest lines.
 
-#### ○ [medium] Report period is quarters only: no monthly UVA period and no annual (Jahres-) summary  <sub>missing-merge-31</sub>
+#### ○ [medium] Report period is quarters only: no monthly UVA period and no annual (Jahres-) summary  <sub>missing-merge-31 · done</sub>
 
 `src/components/layout/ReportControls.tsx:25` · found by: dashboard-reports, lens:small-business-tax
 
@@ -2955,7 +2987,7 @@ Evidence: src/components/layout/ReportControls.tsx:25 `{[1, 2, 3, 4].map(q => (`
 
 Fix: Add a period type selector (month / quarter / year) that sets `from`/`to` search params; compute the same breakdown for any range and add a 'Jahr' summary with totals per VAT rate, RC and non-EU.
 
-#### ○ [medium] CreditNoteList has no mobile card layout: a 5-column table inside overflow-hidden is clipped on phones  <sub>missing-merge-84</sub>
+#### ○ [medium] CreditNoteList has no mobile card layout: a 5-column table inside overflow-hidden is clipped on phones  <sub>missing-merge-84 · done</sub>
 
 `src/components/lists/CreditNoteList.tsx:107` · found by: lens:ux-mobile, lists, lens:ux-flows
 
@@ -2967,7 +2999,7 @@ Fix: Copy the mobile card block from QuoteList.tsx (lines 120-155) into CreditNo
 
 Merged with: [ux] Credit note list has no mobile layout; table clipped on phones
 
-#### ○ [medium] No sync status or 'unsynced paid invoices' view in the invoice list, no bulk sync  <sub>missing-merge-56</sub>
+#### ○ [medium] No sync status or 'unsynced paid invoices' view in the invoice list, no bulk sync  <sub>missing-merge-56 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:1` · found by: bookamat
 
@@ -2977,7 +3009,7 @@ Evidence: grep -n -i bookamat src/components/lists/InvoiceList.tsx → no matche
 
 Fix: Add a 'Bookamat' column/badge and a filter 'paid, not synced' with a bulk sync action.
 
-#### ○ [medium] No date-range / month / year or client filter and no filtered totals in the invoice list (and client page) for bookkeeping  <sub>missing-merge-22</sub>
+#### ○ [medium] No date-range / month / year or client filter and no filtered totals in the invoice list (and client page) for bookkeeping  <sub>missing-merge-22 · left</sub>
 
 `src/components/lists/InvoiceList.tsx:92` · found by: lists, lens:ux-flows, lens:freelancer-workflows
 
@@ -2989,7 +3021,7 @@ Fix: Add year/quarter/month and from–to filters (URL-persisted) plus a client 
 
 Merged with: [ux] No global search, no client/date-range or tag filters on lists; only keyboard shortcut is Cmd+S
 
-#### ○ [medium] No Unicode-capable font registration for the PDF; branding limited to one logo and Helvetica (no colours, letterhead, second logo) and no AGB/terms attachment on send  <sub>missing-merge-17</sub>
+#### ○ [medium] No Unicode-capable font registration for the PDF; branding limited to one logo and Helvetica (no colours, letterhead, second logo) and no AGB/terms attachment on send  <sub>missing-merge-17 · left</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:6` · found by: pdf, lens:freelancer-workflows
 
@@ -2999,7 +3031,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:6 `page: { fontFamily: 'Helveti
 
 Fix: Register a Unicode TTF family (regular/bold/italic, e.g. Inter/Noto from /public/fonts) with Font.register in InvoiceDocument and set it as the page font; add accent colour + optional letterhead/footer logo settings; add a Settings upload for 'attach to quotes/invoices' PDFs that the Gmail MIME builder appends.
 
-#### ○ [medium] No structured e-invoice output (ebInterface / Peppol UBL / EN 16931 / ZUGFeRD) and PDFs are not PDF/A  <sub>missing-merge-76</sub>
+#### ○ [medium] No structured e-invoice output (ebInterface / Peppol UBL / EN 16931 / ZUGFeRD) and PDFs are not PDF/A  <sub>missing-merge-76 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:6` · found by: lens:e-invoicing-archival
 
@@ -3009,7 +3041,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:6 `page: { fontFamily: 'Helveti
 
 Fix: Add `GET /api/documents/[id]/ubl` that maps document/items/client/settings to a Peppol BIS Billing 3.0 UBL Invoice (seller/buyer VAT ids, TaxCategory S/AE/G, PaymentMeans with IBAN, InvoiceLine per item) and validate it against the EN 16931 schematron in CI; link it from the document page and attach it to sends; consider a PDF/A-3 renderer for Factur-X/ZUGFeRD.
 
-#### ○ [medium] No shared dialog/confirm, select or table primitives; pages fall back to native confirm() and ad-hoc inaccessible overlays  <sub>missing-merge-71</sub>
+#### ○ [medium] No shared dialog/confirm, select or table primitives; pages fall back to native confirm() and ad-hoc inaccessible overlays  <sub>missing-merge-71 · done</sub>
 
 `src/components/ui/button.tsx:1` · found by: shell-ui, payments-status, clients-catalogue, portal, builder-doc, dashboard-reports, lens:ux-consistency, lens:ux-flows, data-security
 
@@ -3021,7 +3053,7 @@ Fix: Add shadcn/base-ui AlertDialog, Dialog, Select (and Table/Badge/Skeleton) t
 
 Merged with: [ux] Eight native confirm() dialogs (document delete + counter restore, conversions, client/catalogue delete, portal accept/decline) alongside inconsistent custom modals
 
-#### ○ [medium] No Kleinunternehmer (§ 6 Abs 1 Z 27 UStG) mode or exemption note: 0 % lines under at_vat print 'USt. 0%' with no legal reference; no Steuernummer/EX-number field, no threshold tracker, no Vorsteuer input for the Zahllast  <sub>missing-merge-13</sub>
+#### ○ [medium] No Kleinunternehmer (§ 6 Abs 1 Z 27 UStG) mode or exemption note: 0 % lines under at_vat print 'USt. 0%' with no legal reference; no Steuernummer/EX-number field, no threshold tracker, no Vorsteuer input for the Zahllast  <sub>missing-merge-13 · done</sub>
 
 `src/lib/utils/document.ts:97` · found by: builder-doc, pdf, dashboard-reports, settings, lens:small-business-tax, lens:rechnungsmerkmale
 
@@ -3033,7 +3065,7 @@ Fix: Add settings.vat_regime ('regelbesteuerung'|'kleinunternehmer') / small_bus
 
 Merged with: [ux] 'USt. 0%  € 0,00' row printed for zero-rated lines without exemption reason
 
-#### ○ [medium] No Anzahlungs-/Teil-/Schlussrechnung workflow (deposit, partial and final invoices with deduction of advances incl. VAT)  <sub>missing-merge-75</sub>
+#### ○ [medium] No Anzahlungs-/Teil-/Schlussrechnung workflow (deposit, partial and final invoices with deduction of advances incl. VAT)  <sub>missing-merge-75 · done</sub>
 
 `src/types/index.ts:5` · found by: lens:dunning-payment-terms, lens:freelancer-workflows
 
@@ -3043,7 +3075,7 @@ Evidence: src/types/index.ts:5 `export type DocumentType = 'invoice' | 'quote' |
 
 Fix: Add invoice_kind ('standard' | 'advance' | 'partial' | 'final') and `advance_invoice_ids` (or a 'deposit' flag/line, percentage or fixed, on invoices created from a quote); add a 'Create final invoice' action that copies the quote items and on the final invoice prints each advance (number, date, net, VAT) as a deduction with correct VAT.
 
-#### ○ [low] No HTTP security headers (CSP, X-Frame-Options, Referrer-Policy) — public portal is frameable  <sub>missing-merge-69</sub>
+#### ○ [low] No HTTP security headers (CSP, X-Frame-Options, Referrer-Policy) — public portal is frameable  <sub>missing-merge-69 · done</sub>
 
 `next.config.ts:3` · found by: data-security, shell-ui
 
@@ -3053,7 +3085,7 @@ Evidence: next.config.ts:3-5 `const nextConfig: NextConfig = { /* config options
 
 Fix: Add a `headers()` entry in next.config.ts (X-Frame-Options: DENY or CSP `frame-ancestors 'none'`, Referrer-Policy: strict-origin-when-cross-origin, X-Content-Type-Options: nosniff, a CSP) or set them in proxy.ts.
 
-#### ○ [low] No per-client statement (Kontoauszug / offene Posten) to send or print  <sub>missing-merge-81</sub>
+#### ○ [low] No per-client statement (Kontoauszug / offene Posten) to send or print  <sub>missing-merge-81 · done</sub>
 
 `src/app/(app)/clients/[id]/page.tsx:96` · found by: lens:freelancer-workflows
 
@@ -3063,7 +3095,7 @@ Evidence: src/app/(app)/clients/[id]/page.tsx:95-99 `<p className="text-xs ...">
 
 Fix: Add 'Download statement' on the client page rendering a small react-pdf table of open invoices (number, date, due, total, paid, balance) in the client's language, and an optional Gmail send.
 
-#### ○ [low] Whole tables are shipped to the browser with no server-side limit  <sub>missing-merge-27</sub>
+#### ○ [low] Whole tables are shipped to the browser with no server-side limit  <sub>missing-merge-27 · done</sub>
 
 `src/app/(app)/invoices/page.tsx:8` · found by: lists
 
@@ -3073,7 +3105,7 @@ Evidence: src/app/(app)/invoices/page.tsx:8-12 `.select('*, clients(name, compan
 
 Fix: Select only the needed columns, compute the last-invoice date with a grouped query/view, and consider `.range()` pagination or a yearly default filter.
 
-#### ○ [low] No expenses/receipts (Ausgaben, Vorsteuer) — the app covers only the income side of the Einnahmen-Ausgaben-Rechnung  <sub>missing-merge-83</sub>
+#### ○ [low] No expenses/receipts (Ausgaben, Vorsteuer) — the app covers only the income side of the Einnahmen-Ausgaben-Rechnung  <sub>missing-merge-83 · done</sub>
 
 `src/app/(app)/reports/page.tsx:75` · found by: lens:freelancer-workflows
 
@@ -3083,7 +3115,7 @@ Evidence: src/app/(app)/reports/page.tsx:75 `Umsatzsteuervoranmeldung (UVA)` and
 
 Fix: Either rename the report to 'Umsatzsteuer aus Ausgangsrechnungen' with a note that Vorsteuer lives in Bookamat, or add an Expenses module (receipt upload to Drive, VAT split, Bookamat sync) and a true Zahllast.
 
-#### ○ [low] Share links never expire and cannot be rotated without revoke+recreate  <sub>missing-merge-61</sub>
+#### ○ [low] Share links never expire and cannot be rotated without revoke+recreate  <sub>missing-merge-61 · done</sub>
 
 `src/app/api/documents/[id]/share/route.ts:17` · found by: portal
 
@@ -3093,7 +3125,7 @@ Evidence: supabase/migrations/20260602_share_token.sql:1 `alter table documents 
 
 Fix: Optional `share_expires_at` checked by page/pdf/respond, plus a 'Regenerate link' action in the modal.
 
-#### ○ [low] No API input validation despite zod/react-hook-form being dependencies  <sub>missing-merge-70</sub>
+#### ○ [low] No API input validation despite zod/react-hook-form being dependencies  <sub>missing-merge-70 · done</sub>
 
 `src/app/api/gmail/send/route.ts:17` · found by: data-security, lists
 
@@ -3105,7 +3137,7 @@ Fix: Define zod schemas per route and reject 400 on parse failure (also prevents
 
 Merged with: [quality] Bulk route trusts request body shape
 
-#### ○ [low] No 'viewed' tracking for shared documents  <sub>missing-merge-60</sub>
+#### ○ [low] No 'viewed' tracking for shared documents  <sub>missing-merge-60 · done</sub>
 
 `src/app/portal/[token]/page.tsx:63` · found by: portal
 
@@ -3115,7 +3147,7 @@ Evidence: src/app/portal/[token]/page.tsx:63-72 performs only reads
 
 Fix: Add `share_viewed_at timestamptz` / `share_view_count int` and update them (fire-and-forget) in the page loader; show on the document detail page.
 
-#### ○ [low] No pay-now option in the client portal: EPC/SEPA QR not rendered on the web view and no card/PayPal/Stripe link  <sub>missing-merge-62</sub>
+#### ○ [low] No pay-now option in the client portal: EPC/SEPA QR not rendered on the web view and no card/PayPal/Stripe link  <sub>missing-merge-62 · no longer applies</sub>
 
 `src/app/portal/[token]/page.tsx:277` · found by: portal, lens:freelancer-workflows
 
@@ -3125,7 +3157,7 @@ Evidence: src/app/portal/[token]/page.tsx:277-288 payment info block renders com
 
 Fix: Reuse `generateEpcQr` in the page loader and render the data URI as an <img> next to the IBAN; optionally a Stripe Payment Link / PayPal.me URL configured in Settings, writing a payment row on webhook.
 
-#### ○ [low] No catalogue search/filter, 'show hidden' toggle or usage counts  <sub>missing-merge-45</sub>
+#### ○ [low] No catalogue search/filter, 'show hidden' toggle or usage counts  <sub>missing-merge-45 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:193` · found by: clients-catalogue
 
@@ -3135,7 +3167,7 @@ Evidence: src/components/forms/CatalogueManager.tsx:193-196 render starts direct
 
 Fix: Add a search input and a 'Show hidden' toggle; show `document_items` usage count per item (count query).
 
-#### ○ [low] No delete guard / archive flow and no duplicate detection for clients  <sub>missing-merge-42</sub>
+#### ○ [low] No delete guard / archive flow and no duplicate detection for clients  <sub>missing-merge-42 · done</sub>
 
 `src/components/forms/ClientForm.tsx:121` · found by: clients-catalogue
 
@@ -3145,7 +3177,7 @@ Evidence: src/components/forms/ClientForm.tsx:121-129 handleDelete; :112 insert 
 
 Fix: Show document count on the client page, replace Delete with Archive when documents exist, and warn on duplicate email/UID at create time.
 
-#### ○ [low] Client notes and payment terms are not surfaced in the document builder  <sub>missing-merge-40</sub>
+#### ○ [low] Client notes and payment terms are not surfaced in the document builder  <sub>missing-merge-40 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:173` · found by: clients-catalogue
 
@@ -3155,7 +3187,7 @@ Evidence: src/components/layout/ClientEditSection.tsx:83 `{client.notes && (`
 
 Fix: Show client notes (and payment terms) in a small info box under the client selector in the builder; optionally add 'default document note' per client.
 
-#### ○ [low] Per-line discounts: columns exist on every item row but are only used for subtotal rows  <sub>missing-merge-6</sub>
+#### ○ [low] Per-line discounts: columns exist on every item row but are only used for subtotal rows  <sub>missing-merge-6 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:259` · found by: builder-items
 
@@ -3165,7 +3197,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:259-260 `discount_type: l.lin
 
 Fix: Either support item-level discounts in calcTotals/PDF or rename the concept (section_discount) to avoid the misleading columns.
 
-#### ○ [low] No Web Share path for the PDF or the portal link; PDF preview relies on target=_blank blob URLs  <sub>missing-merge-86</sub>
+#### ○ [low] No Web Share path for the PDF or the portal link; PDF preview relies on target=_blank blob URLs  <sub>missing-merge-86 · left</sub>
 
 `src/components/forms/DocumentBuilder.tsx:446` · found by: lens:ux-mobile
 
@@ -3175,7 +3207,7 @@ Evidence: grep -rn 'navigator.share' src → no matches; src/components/layout/S
 
 Fix: When `navigator.canShare?.({ files })` is true, offer a 'Share' action that calls `navigator.share({ files: [new File([blob], filename, { type: 'application/pdf' })], title: filename })`; in ShareLinkButton call `navigator.share({ url: portalUrl })` when available, falling back to clipboard.
 
-#### ○ [low] Disconnect does not revoke the Google grant  <sub>missing-merge-50</sub>
+#### ○ [low] Disconnect does not revoke the Google grant  <sub>missing-merge-50 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:437` · found by: google
 
@@ -3185,7 +3217,7 @@ Evidence: SettingsForm.tsx:437-446 `disconnectGmail` only runs `supabase.from('s
 
 Fix: Add `POST /api/gmail/disconnect` that calls `oauth2.revokeToken(refresh_token)` then clears the columns.
 
-#### ○ [low] Page transition and other animations ignore prefers-reduced-motion  <sub>missing-merge-87</sub>
+#### ○ [low] Page transition and other animations ignore prefers-reduced-motion  <sub>missing-merge-87 · done</sub>
 
 `src/components/layout/PageTransition.tsx:8` · found by: lens:ux-a11y-forms
 
@@ -3195,7 +3227,7 @@ Evidence: grep -rn 'reduced-motion|motion-reduce|motion-safe' src → no matches
 
 Fix: Wrap `.animate-fade-in` in `@media (prefers-reduced-motion: no-preference)` (or use `motion-safe:animate-fade-in`), and add a global `@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }` in globals.css.
 
-#### ○ [low] Payment date is not validated  <sub>missing-merge-66</sub>
+#### ○ [low] Payment date is not validated  <sub>missing-merge-66 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:53` · found by: payments-status
 
@@ -3205,7 +3237,7 @@ Evidence: src/components/layout/PaymentPanel.tsx:53 `.insert({ document_id: docu
 
 Fix: Require a date, warn on future dates and dates before the invoice date.
 
-#### ○ [low] No re-attach / retry for the Bookamat PDF and no automatic sync despite the settings copy  <sub>missing-merge-58</sub>
+#### ○ [low] No re-attach / retry for the Bookamat PDF and no automatic sync despite the settings copy  <sub>missing-merge-58 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:236` · found by: bookamat
 
@@ -3217,7 +3249,7 @@ Fix: Add 'Attach PDF' and optionally a cron that syncs invoices marked paid > N 
 
 Merged with: [ux] Bookamat card description promises automatic sync but the feature is a manual prompt
 
-#### ○ [low] UI language is English-only with no UI locale setting; only document language exists  <sub>missing-merge-73</sub>
+#### ○ [low] UI language is English-only with no UI locale setting; only document language exists  <sub>missing-merge-73 · done</sub>
 
 `src/components/layout/Sidebar.tsx:15` · found by: shell-ui
 
@@ -3227,7 +3259,7 @@ Evidence: supabase/schema.sql:33 `default_language      text not null default 'd
 
 Fix: Either commit to English and set lang="en", or introduce a small dictionary (de/en) for shell copy keyed off a new settings.ui_language column.
 
-#### ○ [low] Clients list lacks per-client outstanding balance, document count and tag/tax filters (tags are write-only)  <sub>missing-merge-26</sub>
+#### ○ [low] Clients list lacks per-client outstanding balance, document count and tag/tax filters (tags are write-only)  <sub>missing-merge-26 · no longer applies</sub>
 
 `src/components/lists/ClientList.tsx:53` · found by: lists, clients-catalogue
 
@@ -3237,7 +3269,7 @@ Evidence: src/components/lists/ClientList.tsx:53-61 filter uses only status and 
 
 Fix: Aggregate open balance and invoice count per client on the server; add a tag filter chip row and tax-treatment filter to the client list (and optionally to invoice list/report).
 
-#### ○ [low] Filters, sort and page are not persisted in the URL  <sub>missing-merge-25</sub>
+#### ○ [low] Filters, sort and page are not persisted in the URL  <sub>missing-merge-25 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:77` · found by: lists
 
@@ -3247,7 +3279,7 @@ Evidence: src/components/lists/InvoiceList.tsx:77-80 `const [q, setQ] = useState
 
 Fix: Mirror q/status/sort/page to searchParams with router.replace and read them in the page.
 
-#### ○ [low] Bulk actions and CSV export exist only for invoices; quotes, credit notes and clients have none, invoices lack bulk cancel/reminder/archive, and there is no client import  <sub>missing-merge-24</sub>
+#### ○ [low] Bulk actions and CSV export exist only for invoices; quotes, credit notes and clients have none, invoices lack bulk cancel/reminder/archive, and there is no client import  <sub>missing-merge-24 · no longer applies</sub>
 
 `src/components/lists/QuoteList.tsx:48` · found by: lists, clients-catalogue
 
@@ -3257,7 +3289,7 @@ Evidence: grep -ln 'exportCSV|selected|bulk' src/components/lists/*.tsx → only
 
 Fix: Extract a generic DocumentList with selection/bulk/export and reuse it for all document types; add 'Mark cancelled' and 'Send reminder' bulk actions for invoices; add Export CSV (and a simple CSV import) to the client list.
 
-#### ○ [low] No status stamps (Storniert / Bezahlt / Entwurf) on the PDF  <sub>missing-merge-19</sub>
+#### ○ [low] No status stamps (Storniert / Bezahlt / Entwurf) on the PDF  <sub>missing-merge-19 · waits for a decision</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:103` · found by: pdf
 
@@ -3267,7 +3299,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx DocData (103-118) carries no st
 
 Fix: Pass status and print a diagonal 'ENTWURF' / 'STORNIERT' / 'BEZAHLT' stamp.
 
-#### ○ [low] No time/session tracking that feeds into invoices  <sub>missing-merge-82</sub>
+#### ○ [low] No time/session tracking that feeds into invoices  <sub>missing-merge-82 · done</sub>
 
 `src/types/index.ts:8` · found by: lens:freelancer-workflows
 
@@ -3277,7 +3309,7 @@ Evidence: src/types/index.ts:8 `export type Unit = 'hour' | 'day' | 'flat' | 'pi
 
 Fix: Add a lightweight `time_entries` table (client, project, date, hours, catalogue_item, billed_document_id) with a quick-add on the dashboard and an 'Add unbilled entries' button in the builder.
 
-#### ○ [low] No catalogue item description text (DE/EN)  <sub>missing-merge-43</sub>
+#### ○ [low] No catalogue item description text (DE/EN)  <sub>missing-merge-43 · done</sub>
 
 `src/types/index.ts:104` · found by: clients-catalogue
 
@@ -3287,7 +3319,7 @@ Evidence: src/types/index.ts:104-114 CatalogueItem has `name_de`, `name_en` only
 
 Fix: Add `description_de`/`description_en` and prefill the line description with name + description.
 
-#### ○ [low] No projects/jobs to group quote, deposit, invoices and credit notes for one production  <sub>missing-merge-80</sub>
+#### ○ [low] No projects/jobs to group quote, deposit, invoices and credit notes for one production  <sub>missing-merge-80 · left</sub>
 
 `src/types/index.ts:133` · found by: lens:freelancer-workflows
 
@@ -3297,7 +3329,7 @@ Evidence: src/types/index.ts:133 `converted_from_id: string | null` is the only 
 
 Fix: Add a `projects` table (client_id, name, status, notes) and `documents.project_id`; show a project tab with its documents and quoted-vs-invoiced-vs-paid totals; prefill project on conversions.
 
-#### ○ [low] No client number (Kundennummer)  <sub>missing-merge-38</sub>
+#### ○ [low] No client number (Kundennummer)  <sub>missing-merge-38 · waits for a decision</sub>
 
 `supabase/schema.sql:44` · found by: clients-catalogue
 
@@ -3309,7 +3341,7 @@ Fix: Add a sequential `client_number` (e.g. K-0001) with a settings-driven prefi
 
 ### UX / design (78)
 
-#### ○ [high] iOS auto-zooms on focus: inputs/selects forced to 14px (text-sm overrides Input's text-base md:text-sm)  <sub>ux-merge-102</sub>
+#### ○ [high] iOS auto-zooms on focus: inputs/selects forced to 14px (text-sm overrides Input's text-base md:text-sm)  <sub>ux-merge-102 · done</sub>
 
 `src/components/ui/input.tsx:12` · found by: lens:ux-mobile, lens:ux-a11y-forms
 
@@ -3319,7 +3351,7 @@ Evidence: ui/input.tsx:12 `… text-base … md:text-sm …`; utils.ts:4-5 `twMe
 
 Fix: Use md:text-sm overrides (or none), text-base md:text-sm in shared raw-field tokens and selects.
 
-#### ○ [medium] Stat cards (client page, dashboard) use fixed 3-/2-column grids; Euro amounts overflow at 375px  <sub>ux-merge-52</sub>
+#### ○ [medium] Stat cards (client page, dashboard) use fixed 3-/2-column grids; Euro amounts overflow at 375px  <sub>ux-merge-52 · done</sub>
 
 `src/app/(app)/clients/[id]/page.tsx:90` · found by: lens:ux-mobile, clients-catalogue
 
@@ -3329,7 +3361,7 @@ Evidence: clients/[id]/page.tsx:90 `<div className="grid grid-cols-3 gap-4">`, :
 
 Fix: grid-cols-1 sm:grid-cols-3, text-base sm:text-lg tabular-nums, min-w-0 truncate; dashboard text-xl sm:text-2xl.
 
-#### ○ [medium] Database errors swallowed on list pages and shown as 'No invoices yet.'  <sub>ux-merge-32</sub>
+#### ○ [medium] Database errors swallowed on list pages and shown as 'No invoices yet.'  <sub>ux-merge-32 · done</sub>
 
 `src/app/(app)/invoices/page.tsx:8` · found by: lists
 
@@ -3339,7 +3371,7 @@ Evidence: invoices/page.tsx:8 `const { data: docs } = await supabase` … :16 `i
 
 Fix: Capture error and throw to error.tsx or render an error banner.
 
-#### ○ [medium] VAT report labels: 'Zahllast' without Vorsteuer, missing Kennzahlen on rate rows, 0% shown as 'steuerpflichtig'  <sub>ux-merge-39</sub>
+#### ○ [medium] VAT report labels: 'Zahllast' without Vorsteuer, missing Kennzahlen on rate rows, 0% shown as 'steuerpflichtig'  <sub>ux-merge-39 · done</sub>
 
 `src/app/(app)/reports/page.tsx:88` · found by: lens:small-business-tax, dashboard-reports
 
@@ -3349,7 +3381,7 @@ Evidence: reports/page.tsx:88-89 `Zahllast USt gesamt` / `{formatMoney(totalVat)
 
 Fix: Rename 'Umsatzsteuer gesamt (ohne Vorsteuer)', add Vorsteuer input, KZ map (022/029/006), present 0% as steuerfrei.
 
-#### ○ [medium] No loading state for Settings, Reports, Catalogue; quarter/year switch gives no pending feedback  <sub>ux-merge-40</sub>
+#### ○ [medium] No loading state for Settings, Reports, Catalogue; quarter/year switch gives no pending feedback  <sub>ux-merge-40 · done</sub>
 
 `src/app/(app)/settings/page.tsx:4` · found by: shell-ui, dashboard-reports
 
@@ -3361,7 +3393,7 @@ Fix: Add loading.tsx (or (app)/loading.tsx) and useTransition in ReportControls.
 
 Merged with: [missing] Reports page has no loading skeleton
 
-#### ○ [medium] Portal accept/decline: no error feedback on failure and header badge stays 'Gesendet' after success  <sub>ux-merge-79</sub>
+#### ○ [medium] Portal accept/decline: no error feedback on failure and header badge stays 'Gesendet' after success  <sub>ux-merge-79 · done</sub>
 
 `src/app/portal/[token]/QuoteActions.tsx:29` · found by: portal
 
@@ -3371,7 +3403,7 @@ Evidence: QuoteActions.tsx:29 `setStatus(res.ok ? (action === 'accepted' ? 'acce
 
 Fix: Add localised error state; router.refresh() on success.
 
-#### ○ [medium] No error.tsx / not-found.tsx anywhere: revoked portal links and missing documents show Next's bare English 404/error screens  <sub>ux-merge-83</sub>
+#### ○ [medium] No error.tsx / not-found.tsx anywhere: revoked portal links and missing documents show Next's bare English 404/error screens  <sub>ux-merge-83 · done</sub>
 
 `src/app/portal/[token]/page.tsx:69` · found by: portal, shell-ui
 
@@ -3381,7 +3413,7 @@ Evidence: portal/[token]/page.tsx:69 `if (!doc) notFound()`; invoices/[id]/page.
 
 Fix: Add portal/not-found.tsx (bilingual), (app)/not-found.tsx, error.tsx with retry, global-error.tsx.
 
-#### ○ [medium] Revenue chart hover-only (no touch/keyboard/SR access), ~5px labels on phones  <sub>ux-merge-42</sub>
+#### ○ [medium] Revenue chart hover-only (no touch/keyboard/SR access), ~5px labels on phones  <sub>ux-merge-42 · done</sub>
 
 `src/components/charts/RevenueChart.tsx:38` · found by: dashboard-reports, lens:ux-mobile
 
@@ -3391,7 +3423,7 @@ Evidence: RevenueChart.tsx:17 `const W = 600`; :26-27 viewBox + `className="w-fu
 
 Fix: ResizeObserver-sized viewBox or HTML labels, onClick/touch, role=img + aria-label, visually-hidden table.
 
-#### ○ [medium] Empty catalogue is a dead end: uncategorised 'Add item' hidden when no items; no empty state; empty-state copy inconsistent across pages  <sub>ux-merge-50</sub>
+#### ○ [medium] Empty catalogue is a dead end: uncategorised 'Add item' hidden when no items; no empty state; empty-state copy inconsistent across pages  <sub>ux-merge-50 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:200` · found by: clients-catalogue, lens:ux-consistency
 
@@ -3401,7 +3433,7 @@ Evidence: CatalogueManager.tsx:200 `if (!group.length && !isPending && !isAdding
 
 Fix: Always render uncategorised group / global Add item; shared EmptyState component.
 
-#### ○ [medium] Catalogue row/section actions hover-only (invisible on touch and keyboard focus); rows are clickable divs without keyboard access; reorder drag-only  <sub>ux-merge-49</sub>
+#### ○ [medium] Catalogue row/section actions hover-only (invisible on touch and keyboard focus); rows are clickable divs without keyboard access; reorder drag-only  <sub>ux-merge-49 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:283` · found by: lens:ux-a11y-forms, clients-catalogue, lens:ux-mobile
 
@@ -3411,7 +3443,7 @@ Evidence: CatalogueManager.tsx:282-285 `opacity-0 group-hover/row:opacity-100`; 
 
 Fix: Always show actions on touch/small screens plus focus-within; make row a button with aria-expanded; add Move up/down buttons; put Delete/Duplicate/Hide in EditForm.
 
-#### ○ [medium] No way to cancel editing a client  <sub>ux-merge-48</sub>
+#### ○ [medium] No way to cancel editing a client  <sub>ux-merge-48 · done</sub>
 
 `src/components/forms/ClientForm.tsx:196` · found by: clients-catalogue
 
@@ -3421,7 +3453,7 @@ Evidence: ClientEditSection.tsx:17-19 `if (editing) { return <ClientForm client=
 
 Fix: Add onCancel prop and Cancel button.
 
-#### ○ [medium] Validation feedback is toast-only; no inline errors, aria-invalid or focus management  <sub>ux-merge-117</sub>
+#### ○ [medium] Validation feedback is toast-only; no inline errors, aria-invalid or focus management  <sub>ux-merge-117 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:265` · found by: lens:ux-a11y-forms
 
@@ -3431,7 +3463,7 @@ Evidence: DocumentBuilder.tsx:265-266 `if (!clientId) { toast.error('Select a cl
 
 Fix: errors map, inline messages with aria-invalid/aria-describedby, focus first invalid field.
 
-#### ○ [medium] Invoice date and due date frozen at draft creation; drafts issued later carry a stale Ausstellungsdatum  <sub>ux-merge-94</sub>
+#### ○ [medium] Invoice date and due date frozen at draft creation; drafts issued later carry a stale Ausstellungsdatum  <sub>ux-merge-94 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:271` · found by: lens:rechnungsmerkmale, lens:dunning-payment-terms
 
@@ -3441,7 +3473,7 @@ Evidence: DocumentBuilder.tsx:82 `useState(doc?.date ?? today())`; :84 `useState
 
 Fix: On first issue set date=today unless user edited it, recompute due_date; show dates in the Mark-as-sent dialog.
 
-#### ○ [medium] No onboarding or completeness check: invoices can be issued with empty IBAN, UID or address; QR silently omitted  <sub>ux-merge-101</sub>
+#### ○ [medium] No onboarding or completeness check: invoices can be issued with empty IBAN, UID or address; QR silently omitted  <sub>ux-merge-101 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:358` · found by: lens:ux-flows, lens:freelancer-workflows
 
@@ -3451,7 +3483,7 @@ Evidence: DocumentBuilder.tsx:358-362 ensureNumberAndSave no settings checks; :3
 
 Fix: settingsComplete() guard before issuing with link to missing section; dashboard 'Finish setup' checklist.
 
-#### ○ [medium] Icon-only buttons have no accessible name; action labels hidden on mobile (Resend reminder renders empty); low idle contrast  <sub>ux-merge-4</sub>
+#### ○ [medium] Icon-only buttons have no accessible name; action labels hidden on mobile (Resend reminder renders empty); low idle contrast  <sub>ux-merge-4 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:643` · found by: lens:ux-a11y-forms, builder-items, builder-doc, pdf, dashboard-reports, clients-catalogue, payments-status
 
@@ -3461,7 +3493,7 @@ Evidence: DocumentBuilder.tsx:643-646 `<button type="button" onClick={() => remo
 
 Fix: Add aria-label to every icon-only control, replace hidden sm:inline with sr-only sm:not-sr-only, always render an icon in Resend, raise contrast and label sizes.
 
-#### ○ [medium] Muted text and icon controls fall below WCAG contrast in both themes  <sub>ux-merge-116</sub>
+#### ○ [medium] Muted text and icon controls fall below WCAG contrast in both themes  <sub>ux-merge-116 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:644` · found by: lens:ux-a11y-forms
 
@@ -3471,7 +3503,7 @@ Evidence: DocumentBuilder.tsx:725 `text-xs font-semibold text-neutral-400 dark:t
 
 Fix: Use text-muted-foreground, neutral-600/300 badges, ≥neutral-500 icons, 11-12px labels.
 
-#### ○ [medium] All custom modals/popovers (Gmail review, Mark-as-sent, Bookamat, Share, status confirm, bulk confirm, date popover) lack dialog semantics, focus trap, Escape, focus return  <sub>ux-merge-16</sub>
+#### ○ [medium] All custom modals/popovers (Gmail review, Mark-as-sent, Bookamat, Share, status confirm, bulk confirm, date popover) lack dialog semantics, focus trap, Escape, focus return  <sub>ux-merge-16 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:653` · found by: lens:ux-a11y-forms, builder-doc, google, lists, bookamat, portal
 
@@ -3481,7 +3513,7 @@ Evidence: grep -rn 'role="dialog"\|aria-modal' src → none; DocumentBuilder.tsx
 
 Fix: Use base-ui Dialog/AlertDialog or native <dialog showModal()> with aria-labelledby; htmlFor/id, type=email multiple; aria-label Close.
 
-#### ○ [medium] Form labels not associated with controls (no htmlFor/id) across Builder, Settings, ClientForm, Catalogue, PaymentPanel; desktop line inputs unlabeled  <sub>ux-merge-13</sub>
+#### ○ [medium] Form labels not associated with controls (no htmlFor/id) across Builder, Settings, ClientForm, Catalogue, PaymentPanel; desktop line inputs unlabeled  <sub>ux-merge-13 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:729` · found by: lens:ux-a11y-forms, builder-items, builder-doc, clients-catalogue, settings
 
@@ -3491,7 +3523,7 @@ Evidence: grep -rn htmlFor src → only login/page.tsx:37,48 and ClientForm.tsx:
 
 Fix: Give every control an id (useId) and htmlFor, aria-label for grid/search inputs, shared Field component; role=tablist/aria-current for Settings tabs/nav.
 
-#### ○ [medium] Native selects and tag input remove focus outline without replacement  <sub>ux-merge-115</sub>
+#### ○ [medium] Native selects and tag input remove focus outline without replacement  <sub>ux-merge-115 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:766` · found by: lens:ux-a11y-forms
 
@@ -3501,7 +3533,7 @@ Evidence: DocumentBuilder.tsx:765-766 `<select value={language} … focus:outlin
 
 Fix: Shared Select token with focus-visible:ring-3; focus-within:ring-2 on TagInput.
 
-#### ○ [medium] Line descriptions and note lines are single-line inputs; no line breaks  <sub>ux-merge-10</sub>
+#### ○ [medium] Line descriptions and note lines are single-line inputs; no line breaks  <sub>ux-merge-10 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1182` · found by: builder-items
 
@@ -3511,7 +3543,7 @@ Evidence: DocumentBuilder.tsx:1182-1186 `<Input value={line.description} ... pla
 
 Fix: Auto-growing textarea; render pre-line in PDF/portal.
 
-#### ○ [medium] Light-only colours in dark mode: tax-note box, report banners, 'Add & use' button, balance/icon colours  <sub>ux-merge-19</sub>
+#### ○ [medium] Light-only colours in dark mode: tax-note box, report banners, 'Add & use' button, balance/icon colours  <sub>ux-merge-19 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1239` · found by: lens:ux-consistency, lens:ux-mobile, builder-doc, dashboard-reports
 
@@ -3521,7 +3553,7 @@ Evidence: DocumentBuilder.tsx:797 `<div className="text-xs text-amber-700 bg-amb
 
 Fix: Add dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300 (blue equivalents), dark:bg-white dark:text-neutral-900 on 'Add & use', dark variants for balance text.
 
-#### ○ [medium] UI copy mixes German and English (builder labels flip with document language, Settings 'UID-Nummer', Reports UVA/English, toast names mismatch card titles)  <sub>ux-merge-5</sub>
+#### ○ [medium] UI copy mixes German and English (builder labels flip with document language, Settings 'UID-Nummer', Reports UVA/English, toast names mismatch card titles)  <sub>ux-merge-5 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1394` · found by: builder-items, builder-doc, lens:ux-consistency, dashboard-reports, settings, bookamat
 
@@ -3531,7 +3563,7 @@ Evidence: DocumentBuilder.tsx:1394 `{language === 'de' ? 'Anmerkungen (auf Dokum
 
 Fix: Keep editor/app chrome in one language (English) and localise only printed content; make toasts match card titles.
 
-#### ○ [medium] 'Send via Superhuman' hard-codes a product name for a mailto fallback; mobile says 'Email'; no feedback for mailto+download  <sub>ux-merge-14</sub>
+#### ○ [medium] 'Send via Superhuman' hard-codes a product name for a mailto fallback; mobile says 'Email'; no feedback for mailto+download  <sub>ux-merge-14 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1497` · found by: builder-items, builder-doc, pdf, google, lens:ux-consistency
 
@@ -3541,7 +3573,7 @@ Evidence: DocumentBuilder.tsx:1496-1498 `<Mail size={13} /> Send via Superhuman`
 
 Fix: Label 'Open in email app' on both layouts, align labels, toast 'PDF downloaded – attach it'.
 
-#### ○ [medium] Settings/ClientForm two- and three-column grids have no mobile breakpoint; numbering grid overflows  <sub>ux-merge-60</sub>
+#### ○ [medium] Settings/ClientForm two- and three-column grids have no mobile breakpoint; numbering grid overflows  <sub>ux-merge-60 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:811` · found by: lens:ux-mobile, settings
 
@@ -3551,7 +3583,7 @@ Evidence: SettingsForm.tsx:652 `grid grid-cols-2 gap-3`; :716 `grid grid-cols-3 
 
 Fix: grid-cols-1 sm:grid-cols-2/3; stack numbering row below sm; or DE/EN language toggle.
 
-#### ○ [medium] Invoice/quote/credit-note email templates show no default placeholder and no preview  <sub>ux-merge-61</sub>
+#### ○ [medium] Invoice/quote/credit-note email templates show no default placeholder and no preview  <sub>ux-merge-61 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:1090` · found by: settings
 
@@ -3561,7 +3593,7 @@ Evidence: SettingsForm.tsx:1090-1094 `placeholder={ activeDocTab === 'reminder' 
 
 Fix: Shared defaults module, placeholders for all types, reset-to-default and live preview.
 
-#### ○ [medium] Connection status is a permanent green badge with no health information  <sub>ux-merge-71</sub>
+#### ○ [medium] Connection status is a permanent green badge with no health information  <sub>ux-merge-71 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:1130` · found by: google
 
@@ -3571,7 +3603,7 @@ Evidence: SettingsForm.tsx:1130-1144 `{gmailEmail ? (<div className="... border-
 
 Fix: 'Test connection' action, last_error/last_success, red reconnect state on invalid_grant.
 
-#### ○ [medium] Bookamat integration cannot be disconnected or cancelled; Save only reachable after 'Load accounts'  <sub>ux-merge-62</sub>
+#### ○ [medium] Bookamat integration cannot be disconnected or cancelled; Save only reachable after 'Load accounts'  <sub>ux-merge-62 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:1259` · found by: bookamat, settings
 
@@ -3583,7 +3615,7 @@ Fix: Add Cancel and Disconnect (null bookamat_* columns), allow saving without r
 
 Merged with: [missing] No Bookamat disconnect/country control, no Gmail token health display, no 'test email' tooling
 
-#### ○ [medium] Primary/secondary buttons use at least six hand-rolled styles alongside the shadcn Button  <sub>ux-merge-109</sub>
+#### ○ [medium] Primary/secondary buttons use at least six hand-rolled styles alongside the shadcn Button  <sub>ux-merge-109 · left</sub>
 
 `src/components/layout/DuplicateDocumentButton.tsx:72` · found by: lens:ux-consistency
 
@@ -3593,7 +3625,7 @@ Evidence: DuplicateDocumentButton.tsx:72 `text-sm px-2.5 py-1.5 rounded-md borde
 
 Fix: Use <Button> variants everywhere; one toolbar size.
 
-#### ○ [medium] Navigation accessibility gaps: unnamed logo links, no aria-current, 'More' sheet without dialog semantics/Escape, unnamed close button  <sub>ux-merge-91</sub>
+#### ○ [medium] Navigation accessibility gaps: unnamed logo links, no aria-current, 'More' sheet without dialog semantics/Escape, unnamed close button  <sub>ux-merge-91 · done</sub>
 
 `src/components/layout/MobileHeader.tsx:108` · found by: shell-ui
 
@@ -3603,7 +3635,7 @@ Evidence: Sidebar.tsx:39-41 `<Link href="/dashboard" …><Logo /></Link>`; Mobil
 
 Fix: aria-label on logo, aria-current=page, aria-label Close, aria-expanded, role=dialog with Escape/focus trap.
 
-#### ○ [medium] PDF generation failure swallowed during Bookamat sync; user sees plain 'Synced to Bookamat.'  <sub>ux-merge-73</sub>
+#### ○ [medium] PDF generation failure swallowed during Bookamat sync; user sees plain 'Synced to Bookamat.'  <sub>ux-merge-73 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:139` · found by: bookamat
 
@@ -3613,7 +3645,7 @@ Evidence: PaymentPanel.tsx:112-115 `catch (err) { console.warn('PDF pre-generati
 
 Fix: toast.warning and an 'Attach PDF' action.
 
-#### ○ [medium] Destructive actions execute on one click with no confirmation/undo: remove payment (flips status), reset Bookamat sync, revoke share link, remove logo, disconnect Gmail  <sub>ux-merge-74</sub>
+#### ○ [medium] Destructive actions execute on one click with no confirmation/undo: remove payment (flips status), reset Bookamat sync, revoke share link, remove logo, disconnect Gmail  <sub>ux-merge-74 · done</sub>
 
 `src/components/layout/PaymentPanel.tsx:182` · found by: lens:ux-flows, lens:ux-a11y-forms, bookamat
 
@@ -3623,7 +3655,7 @@ Evidence: PaymentPanel.tsx:182-187 `<button onClick={() => removePayment(p.id)} 
 
 Fix: Confirm dialog or undo toast for each, aria-labels, at least neutral-500 icons, warn about Gmail dependencies.
 
-#### ○ [medium] Many frequently used controls have touch targets far below 44pt (10–28px icon-only buttons)  <sub>ux-merge-103</sub>
+#### ○ [medium] Many frequently used controls have touch targets far below 44pt (10–28px icon-only buttons)  <sub>ux-merge-103 · left</sub>
 
 `src/components/layout/PaymentPanel.tsx:182` · found by: lens:ux-mobile
 
@@ -3633,7 +3665,7 @@ Evidence: InvoiceList.tsx:254-262 `<Square size={16} />`; PaymentPanel.tsx:182-1
 
 Fix: min-h-11 min-w-11 / p-2.5 on icon buttons, h-11 mobile CTAs, touch-manipulation.
 
-#### ○ [medium] Reminder sends instantly with no preview; entry point disappears entirely when Gmail is not connected  <sub>ux-merge-105</sub>
+#### ○ [medium] Reminder sends instantly with no preview; entry point disappears entirely when Gmail is not connected  <sub>ux-merge-105 · done</sub>
 
 `src/components/layout/ReminderButton.tsx:64` · found by: lens:ux-flows
 
@@ -3643,7 +3675,7 @@ Evidence: ReminderButton.tsx:64-67 `<button onClick={sendReminder}`, :28-32 imme
 
 Fix: Reuse review modal; disabled button with 'Connect Gmail' link.
 
-#### ○ [medium] 'Copy' in the share modal silently uploads the PDF to Drive as a side effect  <sub>ux-merge-67</sub>
+#### ○ [medium] 'Copy' in the share modal silently uploads the PDF to Drive as a side effect  <sub>ux-merge-67 · done</sub>
 
 `src/components/layout/ShareLinkButton.tsx:82` · found by: google, portal
 
@@ -3653,7 +3685,7 @@ Evidence: ShareLinkButton.tsx:82-87 `async function handleCopyWithDrive() { awai
 
 Fix: Separate 'Save to Drive' button; keep Copy clipboard-only.
 
-#### ○ [medium] CSV export unusable in Austrian Excel: comma delimiter, dot decimals, ISO dates, no BOM, gross total only  <sub>ux-merge-35</sub>
+#### ○ [medium] CSV export unusable in Austrian Excel: comma delimiter, dot decimals, ISO dates, no BOM, gross total only  <sub>ux-merge-35 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:65` · found by: lists, lens:dates-money-i18n
 
@@ -3663,7 +3695,7 @@ Evidence: InvoiceList.tsx:53 headers; :60 `calcTotal(...).toFixed(2)`; :65 `.joi
 
 Fix: BOM, ';' delimiter, comma decimals, dd.mm.yyyy, add Netto/USt/Brutto/Steuerbehandlung/Bezahlt columns.
 
-#### ○ [medium] List controls inaccessible: sortable <th> click-only without aria-sort, icon-only selection toggles without checkbox semantics, hidden bulk bar stays in tab order, unlabeled search/filter  <sub>ux-merge-33</sub>
+#### ○ [medium] List controls inaccessible: sortable <th> click-only without aria-sort, icon-only selection toggles without checkbox semantics, hidden bulk bar stays in tab order, unlabeled search/filter  <sub>ux-merge-33 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:186` · found by: lists, lens:ux-a11y-forms
 
@@ -3673,7 +3705,7 @@ Evidence: InvoiceList.tsx:186-189 `<th className="… cursor-pointer …" onClic
 
 Fix: Button inside th with aria-sort, real checkboxes with aria-label, inert/conditional bulk bar, aria-labels on close/search/filter.
 
-#### ○ [medium] App UI renders raw ISO dates everywhere (lists, dashboard, client page, payments, report period) while PDF uses dd.mm.yyyy; payment list has no empty state  <sub>ux-merge-30</sub>
+#### ○ [medium] App UI renders raw ISO dates everywhere (lists, dashboard, client page, payments, report period) while PDF uses dd.mm.yyyy; payment list has no empty state  <sub>ux-merge-30 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:337` · found by: lens:ux-consistency, lists, clients-catalogue, dashboard-reports, payments-status
 
@@ -3683,7 +3715,7 @@ Evidence: InvoiceList.tsx:337-338 `{doc.date ?? '—'}` / `{doc.due_date ?? '—
 
 Fix: Use formatDate(d,'de') at every UI date site; add 'No payments recorded yet'; keep ISO only in CSV.
 
-#### ○ [medium] Bulk delete confirmation gives no detail about what will be deleted  <sub>ux-merge-34</sub>
+#### ○ [medium] Bulk delete confirmation gives no detail about what will be deleted  <sub>ux-merge-34 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:419` · found by: lists
 
@@ -3693,7 +3725,7 @@ Evidence: InvoiceList.tsx:419-422 `{bulkConfirm.label} {selected.size} invoice{�
 
 Fix: List numbers/clients and warn about issued invoices.
 
-#### ○ [medium] PDF table header not repeated on continuation pages; rows may split across pages  <sub>ux-merge-23</sub>
+#### ○ [medium] PDF table header not repeated on continuation pages; rows may split across pages  <sub>ux-merge-23 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:198` · found by: pdf
 
@@ -3703,7 +3735,7 @@ Evidence: InvoiceDocument.tsx:198 `<View style={s.tableHeader}>`; :260 `<View ke
 
 Fix: Add fixed to header, wrap={false} to rows.
 
-#### ○ [medium] PDF: EPC QR has no caption and is small; tax note 8pt grey italic; footer lacks company name/country; prints empty 'IBAN:'/'BIC:'  <sub>ux-merge-24</sub>
+#### ○ [medium] PDF: EPC QR has no caption and is small; tax note 8pt grey italic; footer lacks company name/country; prints empty 'IBAN:'/'BIC:'  <sub>ux-merge-24 · waits for a decision</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:316` · found by: lens:ux-consistency, pdf
 
@@ -3713,7 +3745,7 @@ Evidence: InvoiceDocument.tsx:13 `qrBelowTotals: { width: 72, height: 72 …}`; 
 
 Fix: ~90pt QR with localised caption, 9pt tax note, company name/country in Contact, omit empty lines.
 
-#### ○ [medium] formatMoney hard-codes de-AT (and is often called without currency); English docs get German number format and ambiguous en-GB dates  <sub>ux-merge-12</sub>
+#### ○ [medium] formatMoney hard-codes de-AT (and is often called without currency); English docs get German number format and ambiguous en-GB dates  <sub>ux-merge-12 · waits for a decision</sub>
 
 `src/lib/utils/document.ts:114` · found by: lens:dates-money-i18n, lens:ux-consistency, pdf, builder-items, builder-doc
 
@@ -3723,7 +3755,7 @@ Evidence: document.ts:113-115 `export function formatMoney(amount: number, curre
 
 Fix: Add a lang parameter (en-IE/en-GB), pass currency at every call site, warn/convert when document currency is not EUR.
 
-#### ○ [medium] EPC QR printed on USD/GBP invoices with empty amount, inviting an unspecified EUR transfer  <sub>ux-merge-95</sub>
+#### ○ [medium] EPC QR printed on USD/GBP invoices with empty amount, inviting an unspecified EUR transfer  <sub>ux-merge-95 · done</sub>
 
 `src/lib/utils/epc-qr.ts:31` · found by: lens:dunning-payment-terms
 
@@ -3733,7 +3765,7 @@ Evidence: epc-qr.ts:7-9 comment; :31 `const amountStr = amountEur != null && amo
 
 Fix: Render QR only for EUR, or encode EUR equivalent with rate note.
 
-#### ○ [low] 'Pending Quotes' includes drafts and never expires old quotes  <sub>ux-merge-45</sub>
+#### ○ [low] 'Pending Quotes' includes drafts and never expires old quotes  <sub>ux-merge-45 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:43` · found by: dashboard-reports
 
@@ -3743,7 +3775,7 @@ Evidence: dashboard/page.tsx:43 `.in('status', ['draft', 'sent'])`; :262 `Pendin
 
 Fix: Only 'sent'; flag quotes past due_date.
 
-#### ○ [low] Two of four KPI cards are links and two are not, with identical visuals  <sub>ux-merge-47</sub>
+#### ○ [low] Two of four KPI cards are links and two are not, with identical visuals  <sub>ux-merge-47 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:141` · found by: dashboard-reports
 
@@ -3753,7 +3785,7 @@ Evidence: dashboard/page.tsx:141 `href: null,`, :151 `href: null,` vs :121 `href
 
 Fix: Link them or visually distinguish.
 
-#### ○ [low] Overdue alert banner sits at the very bottom of the dashboard  <sub>ux-merge-44</sub>
+#### ○ [low] Overdue alert banner sits at the very bottom of the dashboard  <sub>ux-merge-44 · done</sub>
 
 `src/app/(app)/dashboard/page.tsx:288` · found by: dashboard-reports
 
@@ -3763,7 +3795,7 @@ Evidence: dashboard/page.tsx:287-289 `{/* Overdue alert */}` / `{overdue.length 
 
 Fix: Move under the page header.
 
-#### ○ [low] Mismatched loading skeletons: list skeleton shown for new-document forms, client skeleton is the invoice skeleton, widths/spacing differ  <sub>ux-merge-56</sub>
+#### ○ [low] Mismatched loading skeletons: list skeleton shown for new-document forms, client skeleton is the invoice skeleton, widths/spacing differ  <sub>ux-merge-56 · done</sub>
 
 `src/app/(app)/invoices/loading.tsx:19` · found by: shell-ui, clients-catalogue
 
@@ -3775,7 +3807,7 @@ Fix: Form-shaped loading.tsx under */new; mirror page structure in skeletons.
 
 Merged with: [quality] Nine loading.tsx files are verbatim copies of two templates with misleading component names and wrong layout
 
-#### ○ [low] Auth redirect loses the deep link; login does not redirect signed-in users  <sub>ux-merge-87</sub>
+#### ○ [low] Auth redirect loses the deep link; login does not redirect signed-in users  <sub>ux-merge-87 · done</sub>
 
 `src/app/(app)/layout.tsx:10` · found by: shell-ui, data-security
 
@@ -3785,7 +3817,7 @@ Evidence: (app)/layout.tsx:10 `if (!user) redirect('/login')`; login/page.tsx:25
 
 Fix: /login?next=path, honour same-origin next, redirect signed-in visitors.
 
-#### ○ [low] No way to see which invoices went into the VAT report  <sub>ux-merge-46</sub>
+#### ○ [low] No way to see which invoices went into the VAT report  <sub>ux-merge-46 · done</sub>
 
 `src/app/(app)/reports/page.tsx:70` · found by: dashboard-reports
 
@@ -3795,7 +3827,7 @@ Evidence: reports/page.tsx:70 `{yearDocs.length} invoice{…} included (sent, pa
 
 Fix: Collapsible table of included documents with links.
 
-#### ○ [low] Login form flush against screen edges on 375px iPhones  <sub>ux-merge-104</sub>
+#### ○ [low] Login form flush against screen edges on 375px iPhones  <sub>ux-merge-104 · done</sub>
 
 `src/app/(auth)/login/page.tsx:30` · found by: lens:ux-mobile
 
@@ -3805,7 +3837,7 @@ Evidence: login/page.tsx:29-30 `<div className="min-h-screen flex items-center j
 
 Fix: Add px-4 to the outer container.
 
-#### ○ [low] Raw Postgres/Bookamat error bodies surfaced verbatim in toasts  <sub>ux-merge-76</sub>
+#### ○ [low] Raw Postgres/Bookamat error bodies surfaced verbatim in toasts  <sub>ux-merge-76 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:122` · found by: bookamat, data-security
 
@@ -3815,7 +3847,7 @@ Evidence: bookamat/sync/route.ts:121-122 `const text = await bookingRes.text() r
 
 Fix: Map 401/403/400 and PG codes to friendly messages; log raw server-side.
 
-#### ○ [low] Reminder email language follows client record while attached PDF follows invoice language  <sub>ux-merge-113</sub>
+#### ○ [low] Reminder email language follows client record while attached PDF follows invoice language  <sub>ux-merge-113 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:34` · found by: lens:ux-consistency
 
@@ -3825,7 +3857,7 @@ Evidence: reminder/route.ts:34 `const lang = client.language === 'en' ? 'en' : '
 
 Fix: Derive from invoice.language with client fallback.
 
-#### ○ [low] Browser/PWA title is always 'Mado Invoice'; no per-page or portal titles, portal inherits lang='de'  <sub>ux-merge-84</sub>
+#### ○ [low] Browser/PWA title is always 'Mado Invoice'; no per-page or portal titles, portal inherits lang='de'  <sub>ux-merge-84 · done</sub>
 
 `src/app/layout.tsx:13` · found by: shell-ui, portal
 
@@ -3835,7 +3867,7 @@ Evidence: src/app/layout.tsx:13-14 `export const metadata: Metadata = { title: "
 
 Fix: Title template + per-page metadata; portal generateMetadata with noindex and lang wrapper.
 
-#### ○ [low] html lang="de" while the UI is English-only with no i18n layer; section headings are <p>/<span>, bottom bar not <nav>  <sub>ux-merge-92</sub>
+#### ○ [low] html lang="de" while the UI is English-only with no i18n layer; section headings are <p>/<span>, bottom bar not <nav>  <sub>ux-merge-92 · left</sub>
 
 `src/app/layout.tsx:25` · found by: shell-ui, lens:freelancer-workflows, lens:ux-a11y-forms
 
@@ -3845,7 +3877,7 @@ Evidence: src/app/layout.tsx:25 `<html lang="de" className="h-full antialiased" 
 
 Fix: lang="en" (or follow a ui_language setting), lang on portal wrapper, h2/h3 section titles, <nav aria-label>.
 
-#### ○ [low] PWA manifest inconsistent: start_url /invoices vs /dashboard, forced black theme/background, portrait lock  <sub>ux-merge-93</sub>
+#### ○ [low] PWA manifest inconsistent: start_url /invoices vs /dashboard, forced black theme/background, portrait lock  <sub>ux-merge-93 · done</sub>
 
 `src/app/manifest.ts:8` · found by: shell-ui
 
@@ -3855,7 +3887,7 @@ Evidence: manifest.ts:8-12 `start_url: '/invoices', display: 'standalone', orien
 
 Fix: start_url /dashboard, viewport.themeColor with media queries, light background, orientation any.
 
-#### ○ [low] Portal payment box: empty 'IBAN:'/'BIC:' lines, unlabeled reference, no EPC QR, native confirm(), html lang='de' for English docs, hover on read-only rows  <sub>ux-merge-81</sub>
+#### ○ [low] Portal payment box: empty 'IBAN:'/'BIC:' lines, unlabeled reference, no EPC QR, native confirm(), html lang='de' for English docs, hover on read-only rows  <sub>ux-merge-81 · done</sub>
 
 `src/app/portal/[token]/page.tsx:283` · found by: lens:ux-consistency, portal
 
@@ -3865,7 +3897,7 @@ Evidence: portal/[token]/page.tsx:283-285 `<div>IBAN: <span className="font-mono
 
 Fix: Guard lines, add Verwendungszweck label and amount, render EPC QR <img>, styled inline confirm, lang from doc.language, drop hover.
 
-#### ○ [low] Enter does not save the catalogue item form  <sub>ux-merge-51</sub>
+#### ○ [low] Enter does not save the catalogue item form  <sub>ux-merge-51 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:182` · found by: clients-catalogue
 
@@ -3875,7 +3907,7 @@ Evidence: CatalogueManager.tsx:182 `<button onClick={onSave} …>` (no form) vs 
 
 Fix: Wrap EditForm in <form onSubmit>, Save type=submit, Escape cancels.
 
-#### ○ [low] New-client defaults ignore Settings (language hard-coded 'de', country empty)  <sub>ux-merge-54</sub>
+#### ○ [low] New-client defaults ignore Settings (language hard-coded 'de', country empty)  <sub>ux-merge-54 · done</sub>
 
 `src/components/forms/ClientForm.tsx:144` · found by: clients-catalogue
 
@@ -3885,7 +3917,7 @@ Evidence: ClientForm.tsx:160 `defaultValue={client?.language ?? 'de'}`; :144 `de
 
 Fix: Pass settings; default country per language.
 
-#### ○ [low] Missing input semantics for phone keyboards: Gmail To not type=email, search inputs not type=search, login lacks autoComplete  <sub>ux-merge-90</sub>
+#### ○ [low] Missing input semantics for phone keyboards: Gmail To not type=email, search inputs not type=search, login lacks autoComplete  <sub>ux-merge-90 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:659` · found by: lens:ux-mobile, shell-ui
 
@@ -3895,7 +3927,7 @@ Evidence: DocumentBuilder.tsx:659-663 `<input value={gmailPreview.to} …/>`; In
 
 Fix: type=email inputMode=email autoCapitalize=off; type=search enterKeyHint; autoComplete email/current-password.
 
-#### ○ [low] Client dropdown shows ' (Company)' for company-only clients and lists inactive/lead clients without grouping or search  <sub>ux-merge-20</sub>
+#### ○ [low] Client dropdown shows ' (Company)' for company-only clients and lists inactive/lead clients without grouping or search  <sub>ux-merge-20 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:733` · found by: builder-doc, clients-catalogue
 
@@ -3905,7 +3937,7 @@ Evidence: DocumentBuilder.tsx:733-734 `{clients.sort(...).map(c => (<option …>
 
 Fix: Display company || name helper; searchable combobox; group/hide inactive.
 
-#### ○ [low] Form controls have three heights and two radii, causing misaligned line-item rows  <sub>ux-merge-112</sub>
+#### ○ [low] Form controls have three heights and two radii, causing misaligned line-item rows  <sub>ux-merge-112 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1253` · found by: lens:ux-consistency
 
@@ -3915,7 +3947,7 @@ Evidence: ui/input.tsx:12 `h-8 … rounded-lg`; DocumentBuilder.tsx:1253-1257 `<
 
 Fix: Add a Select primitive matching Input and use Input everywhere.
 
-#### ○ [low] VAT column stays visible and defaults to 20% on reverse-charge / non-EU documents  <sub>ux-merge-15</sub>
+#### ○ [low] VAT column stays visible and defaults to 20% on reverse-charge / non-EU documents  <sub>ux-merge-15 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1263` · found by: builder-items
 
@@ -3925,7 +3957,7 @@ Evidence: DocumentBuilder.tsx:1263-1267 `<select value={line.vat_rate}`; :48 `va
 
 Fix: Hide/disable VAT column when taxTreatment !== 'at_vat'.
 
-#### ○ [low] Toggle, chip, tab, quarter and status controls expose no selected/expanded state (aria-pressed/current/expanded missing)  <sub>ux-merge-41</sub>
+#### ○ [low] Toggle, chip, tab, quarter and status controls expose no selected/expanded state (aria-pressed/current/expanded missing)  <sub>ux-merge-41 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:1324` · found by: lens:ux-a11y-forms, dashboard-reports
 
@@ -3935,7 +3967,7 @@ Evidence: DocumentBuilder.tsx:1324-1326 `onClick={() => setDiscountType('percent
 
 Fix: aria-pressed on toggles/chips, role=tablist/tab, aria-expanded/haspopup, aria-label="Year".
 
-#### ○ [low] 'Gmail connected successfully.' toast repeats on every reload (?gmail=connected never stripped)  <sub>ux-merge-70</sub>
+#### ○ [low] 'Gmail connected successfully.' toast repeats on every reload (?gmail=connected never stripped)  <sub>ux-merge-70 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:290` · found by: google
 
@@ -3945,7 +3977,7 @@ Evidence: SettingsForm.tsx:290-294 `useEffect(() => { const status = searchParam
 
 Fix: router.replace('/settings') after toast.
 
-#### ○ [low] Toast wording inconsistent in form, punctuation and naming  <sub>ux-merge-110</sub>
+#### ○ [low] Toast wording inconsistent in form, punctuation and naming  <sub>ux-merge-110 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:307` · found by: lens:ux-consistency
 
@@ -3955,7 +3987,7 @@ Evidence: SettingsForm.tsx:307 `'Brand saved.'`, :327 `'Contact & address saved.
 
 Fix: One pattern '<Object> <verb>.' with label map for interpolations.
 
-#### ○ [low] Logo upload unreachable by keyboard (file input display:none inside non-focusable label)  <sub>ux-merge-118</sub>
+#### ○ [low] Logo upload unreachable by keyboard (file input display:none inside non-focusable label)  <sub>ux-merge-118 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:645` · found by: lens:ux-a11y-forms
 
@@ -3965,7 +3997,7 @@ Evidence: SettingsForm.tsx:643-646 `<label className="cursor-pointer …"> … <
 
 Fix: sr-only input with focus-within ring, or a button calling inputRef.click().
 
-#### ○ [low] Numbering card lacks guidance on consequences; payment-days input has no min  <sub>ux-merge-66</sub>
+#### ○ [low] Numbering card lacks guidance on consequences; payment-days input has no min  <sub>ux-merge-66 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:783` · found by: settings
 
@@ -3975,7 +4007,7 @@ Evidence: SettingsForm.tsx:783 description text; :845 `<input type="number" … 
 
 Fix: Helper text, confirm on lowering counter, min=0 and inline validation.
 
-#### ○ [low] Tax Notes card hidden under the 'PDF Footer' nav item  <sub>ux-merge-64</sub>
+#### ○ [low] Tax Notes card hidden under the 'PDF Footer' nav item  <sub>ux-merge-64 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:961` · found by: settings
 
@@ -3985,7 +4017,7 @@ Evidence: SettingsForm.tsx:72 `{ id: 'footer', label: 'PDF Footer', Icon: FileTe
 
 Fix: Add a 'Tax' nav item or rename to 'PDF texts'.
 
-#### ○ [low] Gmail connect/disconnect gives no loading or detailed error state  <sub>ux-merge-88</sub>
+#### ○ [low] Gmail connect/disconnect gives no loading or detailed error state  <sub>ux-merge-88 · left</sub>
 
 `src/components/forms/SettingsForm.tsx:1146` · found by: data-security
 
@@ -3995,7 +4027,7 @@ Evidence: SettingsForm.tsx:1146 `<a href="/api/gmail/auth"`; :290-294 `toast.err
 
 Fix: Pass reason codes in redirect and show them.
 
-#### ○ [low] Bookamat connected card can render a stray '0' after saving with the placeholder selected  <sub>ux-merge-77</sub>
+#### ○ [low] Bookamat connected card can render a stray '0' after saving with the placeholder selected  <sub>ux-merge-77 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:1224` · found by: bookamat
 
@@ -4005,7 +4037,7 @@ Evidence: SettingsForm.tsx:1224 `{bookamatBankId && <span …>· accounts config
 
 Fix: Ternary with null; keep '' for placeholder; block Save until chosen.
 
-#### ○ [low] Status-change confirm copy inaccurate ('hard to reverse'); default DE reminder greeting 'Sehr geehrte(r) {{client}}' addresses companies as persons  <sub>ux-merge-85</sub>
+#### ○ [low] Status-change confirm copy inaccurate ('hard to reverse'); default DE reminder greeting 'Sehr geehrte(r) {{client}}' addresses companies as persons  <sub>ux-merge-85 · done</sub>
 
 `src/components/layout/DocumentStatusBar.tsx:108` · found by: lens:ux-consistency, payments-status
 
@@ -4015,7 +4047,7 @@ Evidence: DocumentStatusBar.tsx:108 `This action is hard to reverse.` with :88-9
 
 Fix: Truthful modal text; separate {{contact}}/{{company}} tokens, 'Sehr geehrte Damen und Herren' for companies.
 
-#### ○ [low] After Bookamat sync only a badge is shown; no link, year or date of the booking  <sub>ux-merge-78</sub>
+#### ○ [low] After Bookamat sync only a badge is shown; no link, year or date of the booking  <sub>ux-merge-78 · left</sub>
 
 `src/components/layout/PaymentPanel.tsx:238` · found by: bookamat
 
@@ -4025,7 +4057,7 @@ Evidence: PaymentPanel.tsx:238-240 `<CheckCircle2 size={13} /> Synced to Bookama
 
 Fix: Store and show year/date/id with a link.
 
-#### ○ [low] Only the number cell is clickable in desktop table rows  <sub>ux-merge-37</sub>
+#### ○ [low] Only the number cell is clickable in desktop table rows  <sub>ux-merge-37 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:332` · found by: lists
 
@@ -4035,7 +4067,7 @@ Evidence: InvoiceList.tsx:332-334 `<Link href={`/invoices/${doc.id}`} …>{doc.n
 
 Fix: Row onClick/router.push or per-cell links.
 
-#### ○ [low] Headings and button labels switch between Title Case and sentence case  <sub>ux-merge-111</sub>
+#### ○ [low] Headings and button labels switch between Title Case and sentence case  <sub>ux-merge-111 · left</sub>
 
 `src/components/lists/InvoiceList.tsx:376` · found by: lens:ux-consistency
 
@@ -4045,7 +4077,7 @@ Evidence: InvoiceList.tsx:376 `Mark Sent`, :383 `Mark Paid` vs :372 `label: 'Mar
 
 Fix: Sentence case for buttons/labels; Title Case for page titles/nav.
 
-#### ○ [low] No progress indication during bulk requests; Confirm button not disabled  <sub>ux-merge-38</sub>
+#### ○ [low] No progress indication during bulk requests; Confirm button not disabled  <sub>ux-merge-38 · done</sub>
 
 `src/components/lists/InvoiceList.tsx:431` · found by: lists
 
@@ -4055,7 +4087,7 @@ Evidence: InvoiceList.tsx:371-374 `disabled={bulkLoading}` bar only; :431-436 Co
 
 Fix: Disable Confirm while loading and show spinner.
 
-#### ○ [low] PDF label table asymmetric/wrong per document type: colons DE only, 'Sub-Total', 'Rechnungsempfänger' and 'Rechnungsnummer' on quotes/credit notes, 'Fälligkeitsdatum' on credit notes  <sub>ux-merge-26</sub>
+#### ○ [low] PDF label table asymmetric/wrong per document type: colons DE only, 'Sub-Total', 'Rechnungsempfänger' and 'Rechnungsnummer' on quotes/credit notes, 'Fälligkeitsdatum' on credit notes  <sub>ux-merge-26 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:65` · found by: lens:ux-consistency, pdf
 
@@ -4065,7 +4097,7 @@ Evidence: InvoiceDocument.tsx:65-66 `invoice_no: { de: 'Rechnungsnummer:', en: '
 
 Fix: Normalise colons, 'Subtotal', add credit_note_no, 'Empfänger/Recipient' for non-invoices, relabel date for credit notes.
 
-#### ○ [low] No sender block near the top; supplier identity only in 8pt footer  <sub>ux-merge-29</sub>
+#### ○ [low] No sender block near the top; supplier identity only in 8pt footer  <sub>ux-merge-29 · left</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:167` · found by: pdf
 
@@ -4075,7 +4107,7 @@ Evidence: InvoiceDocument.tsx:167-182 top row logo/title only; :329-348 footer.
 
 Fix: Add a one-line sender address above recipient (DIN 5008).
 
-#### ○ [low] 'Zahlungsinformationen' with supplier IBAN printed on quotes and credit notes  <sub>ux-merge-27</sub>
+#### ○ [low] 'Zahlungsinformationen' with supplier IBAN printed on quotes and credit notes  <sub>ux-merge-27 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:337` · found by: pdf
 
@@ -4085,7 +4117,7 @@ Evidence: InvoiceDocument.tsx:336-344 `{L('payment', lang)} ... {'IBAN: '}{setti
 
 Fix: Bank details only for invoices; refund text for credit notes.
 
-#### ○ [low] PDF payment block has no explicit Zahlungsreferenz/Verwendungszweck line or payment-terms sentence  <sub>ux-merge-97</sub>
+#### ○ [low] PDF payment block has no explicit Zahlungsreferenz/Verwendungszweck line or payment-terms sentence  <sub>ux-merge-97 · waits for a decision</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:337` · found by: lens:dunning-payment-terms
 
@@ -4097,7 +4129,7 @@ Fix: Add 'Verwendungszweck: {number}' and payment-terms line under totals; label
 
 ### Code quality (31)
 
-#### ○ [high] Three divergent persistence paths (save, ensureNumberAndSave, autoSave) each rebuild docFields and the issue flow  <sub>quality-merge-3</sub>
+#### ○ [high] Three divergent persistence paths (save, ensureNumberAndSave, autoSave) each rebuild docFields and the issue flow  <sub>quality-merge-3 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:278` · found by: builder-items, builder-doc
 
@@ -4107,7 +4139,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:264-318 (save) vs :358-397 (e
 
 Fix: One `persist({ status?, issue?: boolean, issueNumber? })` function that builds the payload, serialises writes, returns { id, number } and is used by Mark-as-sent, PDF, Drive, Gmail and autosave; one `pathFor(type)` helper; one shared blobToBase64 in lib.
 
-#### ○ [high] Entire line-item editor is duplicated for mobile and desktop (~470 lines), including the catalogue popup and discount controls  <sub>quality-merge-1</sub>
+#### ○ [high] Entire line-item editor is duplicated for mobile and desktop (~470 lines), including the catalogue popup and discount controls  <sub>quality-merge-1 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:809` · found by: builder-items, builder-doc
 
@@ -4117,7 +4149,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:809 `<div className="sm:hidde
 
 Fix: Extract <LineRow>, <CataloguePopover>, <SectionSubtotal>/<SectionDiscount> and <DocumentDiscount> components rendered once with a `layout` prop or responsive classes, or render one list with CSS-only layout differences.
 
-#### ○ [medium] No shared Bookamat client; auth header and base URL are rebuilt in three routes  <sub>quality-merge-38</sub>
+#### ○ [medium] No shared Bookamat client; auth header and base URL are rebuilt in three routes  <sub>quality-merge-38 · done</sub>
 
 `src/app/api/bookamat/sync/route.ts:56` · found by: bookamat
 
@@ -4127,7 +4159,7 @@ Evidence: src/app/api/bookamat/sync/route.ts:56 `const authHeader = \`ApiKey ${s
 
 Fix: Create src/lib/bookamat.ts with bookamatFetch(settings, year, path, init) that centralises URL, auth, year handling and error normalisation.
 
-#### ○ [medium] Drive verify→search→update/create logic duplicated in drive/upload and drive-pdf routes with different error handling  <sub>quality-merge-34</sub>
+#### ○ [medium] Drive verify→search→update/create logic duplicated in drive/upload and drive-pdf routes with different error handling  <sub>quality-merge-34 · done</sub>
 
 `src/app/api/drive/upload/route.ts:49` · found by: google, data-security
 
@@ -4137,7 +4169,7 @@ Evidence: src/app/api/drive/upload/route.ts:49-114 (`try { // 1. Verify stored f
 
 Fix: Extract `upsertDocumentPdf({ drive, supabase, documentId, filename, buffer, folderId, existingId })` into src/lib/google/drive.ts and call it from both routes.
 
-#### ○ [medium] Reminder context/template assembly duplicated between manual route and cron  <sub>quality-merge-44</sub>
+#### ○ [medium] Reminder context/template assembly duplicated between manual route and cron  <sub>quality-merge-44 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:33` · found by: payments-status
 
@@ -4147,7 +4179,7 @@ Evidence: src/app/api/invoices/[id]/reminder/route.ts:33-64 vs src/app/api/cron/
 
 Fix: Extract `buildReminderEmail(invoice, settings)` into src/lib/utils/reminder.ts returning {subject, body, ctx}.
 
-#### ○ [medium] PDF input assembly and rendering duplicated across four call sites with three different render APIs, already diverging  <sub>quality-merge-12</sub>
+#### ○ [medium] PDF input assembly and rendering duplicated across four call sites with three different render APIs, already diverging  <sub>quality-merge-12 · left</sub>
 
 `src/app/portal/[token]/pdf/route.ts:25` · found by: pdf, portal, google
 
@@ -4157,7 +4189,7 @@ Evidence: src/app/portal/[token]/pdf/route.ts:25-73 identical to src/app/api/doc
 
 Fix: Create src/lib/pdf/build-document.ts exporting `loadDocumentForRender(supabase, filter)`, `buildPdfInput(doc, settings, { includeQr })` and `renderDocumentPdf()` (renderToBuffer) used by all server routes and the builder; render once server-side from DB state (`/api/documents/[id]/pdf`) after an exp…
 
-#### ○ [medium] ClientForm bypasses the project's form stack (react-hook-form + zod) with untyped FormData casts  <sub>quality-merge-27</sub>
+#### ○ [medium] ClientForm bypasses the project's form stack (react-hook-form + zod) with untyped FormData casts  <sub>quality-merge-27 · done</sub>
 
 `src/components/forms/ClientForm.tsx:77` · found by: clients-catalogue
 
@@ -4167,7 +4199,7 @@ Evidence: package.json dependencies `"react-hook-form": "^7.76.0"`, `"zod": "^4.
 
 Fix: Define a zod schema (name-or-company refinement, email, integer payment_days >= 0, UID pattern when reverse charge) and render field-level errors via react-hook-form.
 
-#### ○ [medium] calcSectionSubtotal and the section-discount math are implemented three/four times with divergent null filters  <sub>quality-merge-2</sub>
+#### ○ [medium] calcSectionSubtotal and the section-discount math are implemented three/four times with divergent null filters  <sub>quality-merge-2 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:55` · found by: builder-items, builder-doc, pdf
 
@@ -4177,7 +4209,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:55 `function calcSectionSubto
 
 Fix: Delete the two copies and import calcSectionSubtotal from document.ts; export a shared `sectionDiscount(gross, type, value)` there too; make calcSectionSubtotal and calcTotals share one isItemLine() predicate.
 
-#### ○ [medium] Autosave effect re-arms after every router.refresh() and the keyboard effect re-subscribes every render  <sub>quality-merge-10</sub>
+#### ○ [medium] Autosave effect re-arms after every router.refresh() and the keyboard effect re-subscribes every render  <sub>quality-merge-10 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:622` · found by: builder-doc
 
@@ -4187,7 +4219,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:622-628 `useEffect(() => { if
 
 Fix: Key autosave on a `dirty` flag set by user edits instead of state identity; memoise save or use a ref for the shortcut; delete the dead branch.
 
-#### ○ [medium] Three separate {{variable}} template engines and hand-maintained variable lists duplicated across four files  <sub>quality-merge-15</sub>
+#### ○ [medium] Three separate {{variable}} template engines and hand-maintained variable lists duplicated across four files  <sub>quality-merge-15 · done</sub>
 
 `src/components/forms/SettingsForm.tsx:30` · found by: pdf, settings, payments-status
 
@@ -4199,7 +4231,7 @@ Fix: One fillTemplate(tpl, vars) in src/lib/utils/template.ts and a single typed
 
 Merged with: [ux] Variable chip sets inconsistent with templates: reminder chips omit {{amount}}/{{sender}}, 'Invoice #' label on quote/credit-note tabs
 
-#### ○ [medium] Status/tax/type label and colour maps duplicated across dashboard, lists, client pages and status bar with diverging wording  <sub>quality-merge-22</sub>
+#### ○ [medium] Status/tax/type label and colour maps duplicated across dashboard, lists, client pages and status bar with diverging wording  <sub>quality-merge-22 · done</sub>
 
 `src/components/lists/ClientList.tsx:7` · found by: dashboard-reports, clients-catalogue, lens:ux-consistency, lists, payments-status
 
@@ -4211,7 +4243,7 @@ Fix: Export a single STATUS_META / labels module (src/lib/status.ts or src/lib/l
 
 Merged with: [ux] Tax-treatment enum has five different human labels across the app; [ux] Status badges and dropdown render raw lowercase enum values with five different colour maps; status toast interpolates enum
 
-#### ○ [medium] Four near-identical list components with duplicated header, sort, pagination, badge and empty-state code  <sub>quality-merge-16</sub>
+#### ○ [medium] Four near-identical list components with duplicated header, sort, pagination, badge and empty-state code  <sub>quality-merge-16 · done</sub>
 
 `src/components/lists/QuoteList.tsx:81` · found by: lists
 
@@ -4221,7 +4253,7 @@ Evidence: src/components/lists/InvoiceList.tsx:44-47, 184-193, 236-248 and 303-3
 
 Fix: Extract shared `useListState` (search/filter/sort/page), `SortableTh`, `StatusBadge`, `Pagination` and `EmptyState` components under src/components/ui and a generic DocumentList.
 
-#### ○ [medium] Google OAuth client + token-refresh persistence copy-pasted five/six times; sendReminderEmail builds its own OAuth2 client instead of getOAuthClient()  <sub>quality-merge-33</sub>
+#### ○ [medium] Google OAuth client + token-refresh persistence copy-pasted five/six times; sendReminderEmail builds its own OAuth2 client instead of getOAuthClient()  <sub>quality-merge-33 · done</sub>
 
 `src/lib/utils/reminder.ts:66` · found by: google, data-security
 
@@ -4231,7 +4263,7 @@ Evidence: src/lib/utils/reminder.ts:66-70 `const oauth2 = new google.auth.OAuth2
 
 Fix: Add `getAuthedGoogleClient(settings, supabase)` in src/lib/google/client.ts that sets credentials, registers (and awaits via a tracked promise) the token write-back, and maps invalid_grant to a typed error; use it everywhere including reminder.ts.
 
-#### ○ [low] Fragile date math via mutating Date and toISOString across the subsystem  <sub>quality-merge-21</sub>
+#### ○ [low] Fragile date math via mutating Date and toISOString across the subsystem  <sub>quality-merge-21 · done</sub>
 
 `src/app/(app)/reports/page.tsx:14` · found by: dashboard-reports
 
@@ -4241,7 +4273,7 @@ Evidence: src/app/(app)/reports/page.tsx:14 `const qEnd = `${year}-${String(qEnd
 
 Fix: Use `new Date(Date.UTC(year, quarter*3, 0))` / a tz-aware today() helper.
 
-#### ○ [low] Account list parsing guesses response shape and field names  <sub>quality-merge-41</sub>
+#### ○ [low] Account list parsing guesses response shape and field names  <sub>quality-merge-41 · left</sub>
 
 `src/app/api/bookamat/accounts/route.ts:50` · found by: bookamat
 
@@ -4251,7 +4283,7 @@ Evidence: src/app/api/bookamat/accounts/route.ts:50-56 `if (Array.isArray(d.obje
 
 Fix: Pin the documented response shape, handle `next` pagination, and fail loudly on unexpected shape.
 
-#### ○ [low] Token write-back is fire-and-forget inside an event handler  <sub>quality-merge-36</sub>
+#### ○ [low] Token write-back is fire-and-forget inside an event handler  <sub>quality-merge-36 · done</sub>
 
 `src/app/api/gmail/send/route.ts:26` · found by: google
 
@@ -4261,7 +4293,7 @@ Evidence: send/route.ts:26-32 `oauth2.on('tokens', async (tokens) => { await sup
 
 Fix: Capture the handler's promise in a variable and `await` it before responding (or use `after()` from next/server).
 
-#### ○ [low] Request bodies read before auth and no shared auth helper  <sub>quality-merge-48</sub>
+#### ○ [low] Request bodies read before auth and no shared auth helper  <sub>quality-merge-48 · done</sub>
 
 `src/app/api/invoices/[id]/reminder/route.ts:13` · found by: data-security
 
@@ -4271,7 +4303,7 @@ Evidence: src/app/api/invoices/[id]/reminder/route.ts:13-17 `const body = await 
 
 Fix: `const { supabase, user } = await requireUser()` helper that throws a 401 Response; call it first in every handler.
 
-#### ○ [low] `as any` casts around React.createElement(InvoiceDocument) hide prop-type mismatches  <sub>quality-merge-14</sub>
+#### ○ [low] `as any` casts around React.createElement(InvoiceDocument) hide prop-type mismatches  <sub>quality-merge-14 · done</sub>
 
 `src/app/portal/[token]/pdf/route.ts:73` · found by: pdf
 
@@ -4281,7 +4313,7 @@ Evidence: src/app/portal/[token]/pdf/route.ts:67-73: `// eslint-disable-next-lin
 
 Fix: Type InvoiceDocument's props so DocumentItem is assignable (or map explicitly) and drop the casts.
 
-#### ○ [low] Portal 'light' wrapper is a no-op against the global dark variant  <sub>quality-merge-43</sub>
+#### ○ [low] Portal 'light' wrapper is a no-op against the global dark variant  <sub>quality-merge-43 · done</sub>
 
 `src/app/portal/layout.tsx:4` · found by: portal
 
@@ -4291,7 +4323,7 @@ Evidence: src/app/portal/layout.tsx:4 `<div className="light" style={{ colorSche
 
 Fix: Give the portal its own root layout (route group without ThemeProvider) or define the dark variant as `.dark:not(.light *) *`, and set `forcedTheme="light"` for /portal.
 
-#### ○ [low] saveEdit writes the entire draft object including `id`  <sub>quality-merge-26</sub>
+#### ○ [low] saveEdit writes the entire draft object including `id`  <sub>quality-merge-26 · done</sub>
 
 `src/components/forms/CatalogueManager.tsx:54` · found by: clients-catalogue
 
@@ -4301,7 +4333,7 @@ Evidence: src/components/forms/CatalogueManager.tsx:54 `const { error } = await 
 
 Fix: Pick only editable fields ({name_de, name_en, default_price, unit, vat_rate, category}) for the update.
 
-#### ○ [low] showSaveFilePicker is called after awaits, so it always loses the user gesture and falls back silently  <sub>quality-merge-11</sub>
+#### ○ [low] showSaveFilePicker is called after awaits, so it always loses the user gesture and falls back silently  <sub>quality-merge-11 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:471` · found by: builder-doc
 
@@ -4311,7 +4343,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:471-488 `if ('showSaveFilePic
 
 Fix: Either request the file handle synchronously on click before any await, or drop the branch and keep the anchor download.
 
-#### ○ [low] blobToBase64 duplicated inline without error handling; FileReader failure hangs sendViaGmail  <sub>quality-merge-5</sub>
+#### ○ [low] blobToBase64 duplicated inline without error handling; FileReader failure hangs sendViaGmail  <sub>quality-merge-5 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:560` · found by: builder-items
 
@@ -4321,7 +4353,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:560-564 `const reader = new F
 
 Fix: Move blobToBase64 to src/lib/utils and use it in all three places.
 
-#### ○ [low] clients prop is sorted in place during render  <sub>quality-merge-6</sub>
+#### ○ [low] clients prop is sorted in place during render  <sub>quality-merge-6 · done</sub>
 
 `src/components/forms/DocumentBuilder.tsx:733` · found by: builder-items, builder-doc
 
@@ -4331,7 +4363,7 @@ Evidence: src/components/forms/DocumentBuilder.tsx:733 `{clients.sort((a, b) => 
 
 Fix: `useMemo(() => [...clients].sort(...), [clients])`, or rely on the server ordering (pages already `.order('name')`).
 
-#### ○ [low] Dirty-state keys do not match section ids; dead refs and dead bookamatCountry state  <sub>quality-merge-31</sub>
+#### ○ [low] Dirty-state keys do not match section ids; dead refs and dead bookamatCountry state  <sub>quality-merge-31 · left</sub>
 
 `src/components/forms/SettingsForm.tsx:618` · found by: settings, bookamat
 
@@ -4341,7 +4373,7 @@ Evidence: SettingsForm.tsx:618-619 `dirty={!!dirty.brand}\n            saving={s
 
 Fix: Use the nav id as the section key everywhere (`type SectionId = typeof NAV_ITEMS[number]['id']`), delete the unused refs, and either add a country select or remove the state and hard-code 'at'.
 
-#### ○ [low] ConvertToInvoiceButton and ConvertToCreditNoteButton are near-identical copies  <sub>quality-merge-23</sub>
+#### ○ [low] ConvertToInvoiceButton and ConvertToCreditNoteButton are near-identical copies  <sub>quality-merge-23 · done</sub>
 
 `src/components/layout/ConvertToInvoiceButton.tsx:13` · found by: dashboard-reports
 
@@ -4351,7 +4383,7 @@ Evidence: src/components/layout/ConvertToInvoiceButton.tsx:13-21 vs src/componen
 
 Fix: One ConvertDocumentButton({ endpoint, label, confirmText, resultKey, basePath }) with a styled confirm modal.
 
-#### ○ [low] Counter-restore detection assumes the sequence is the trailing digits  <sub>quality-merge-46</sub>
+#### ○ [low] Counter-restore detection assumes the sequence is the trailing digits  <sub>quality-merge-46 · done</sub>
 
 `src/components/layout/DeleteDocumentButton.tsx:31` · found by: payments-status
 
@@ -4361,7 +4393,7 @@ Evidence: src/components/layout/DeleteDocumentButton.tsx:31 `const seqMatch = do
 
 Fix: Store the integer sequence in a `sequence_no` column at issue time and compare that.
 
-#### ○ [low] Navigation, sign-out and theme-toggle logic duplicated between Sidebar and MobileHeader  <sub>quality-merge-49</sub>
+#### ○ [low] Navigation, sign-out and theme-toggle logic duplicated between Sidebar and MobileHeader  <sub>quality-merge-49 · left</sub>
 
 `src/components/layout/MobileHeader.tsx:16` · found by: shell-ui
 
@@ -4371,7 +4403,7 @@ Evidence: src/components/layout/Sidebar.tsx:15-24 `const nav = [ { href: '/dashb
 
 Fix: Export a single NAV_ITEMS array (with a `primary` flag for the mobile bar) and a useSignOut/useThemeToggle hook from src/components/layout/nav.ts and consume it in both components.
 
-#### ○ [low] Document label tables duplicated between PDF, portal page and QuoteActions with divergent wording  <sub>quality-merge-13</sub>
+#### ○ [low] Document label tables duplicated between PDF, portal page and QuoteActions with divergent wording  <sub>quality-merge-13 · done</sub>
 
 `src/components/pdf/InvoiceDocument.tsx:60` · found by: pdf, portal
 
@@ -4381,7 +4413,7 @@ Evidence: src/components/pdf/InvoiceDocument.tsx:60-81 `const LABELS: Record<str
 
 Fix: Move labels to src/lib/i18n/document-labels.ts and import in the PDF, portal page and QuoteActions.
 
-#### ○ [low] Leftover create-next-app template assets and an undefined toast class  <sub>quality-merge-50</sub>
+#### ○ [low] Leftover create-next-app template assets and an undefined toast class  <sub>quality-merge-50 · done</sub>
 
 `src/components/ui/sonner.tsx:41` · found by: shell-ui
 
@@ -4391,7 +4423,7 @@ Evidence: src/components/ui/sonner.tsx:39-43 `toastOptions={{ classNames: { toas
 
 Fix: Delete the unused public/*.svg files and either define .cn-toast in globals.css or remove the classNames option.
 
-#### ○ [low] Hand-rolled MIME is only loosely RFC-compliant  <sub>quality-merge-35</sub>
+#### ○ [low] Hand-rolled MIME is only loosely RFC-compliant  <sub>quality-merge-35 · left</sub>
 
 `src/lib/utils/reminder.ts:21` · found by: google
 
@@ -4401,7 +4433,7 @@ Evidence: reminder.ts:21-23 `'Content-Type: text/plain; charset=UTF-8', '', body
 
 Fix: Use nodemailer's MailComposer (or `mimetext`) to build the raw message: it handles encodings, folding, display names and attachments.
 
-#### ○ [low] Settings singleton not enforced; every page assumes exactly one row  <sub>quality-merge-47</sub>
+#### ○ [low] Settings singleton not enforced; every page assumes exactly one row  <sub>quality-merge-47 · done</sub>
 
 `supabase/schema.sql:40` · found by: data-security
 
