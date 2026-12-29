@@ -12,6 +12,7 @@ import ApplyCreditNotesButton from '@/components/layout/ApplyCreditNotesButton'
 import { clientDisplayName as clientName } from '@/lib/utils/clients'
 import DashboardCamera from '@/components/receipts/DashboardCamera'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
+import { readUntil } from '@/lib/expenses/read-until'
 import { dashboardInvoiceTotals as docTotals, loadDashboardFigures } from '@/lib/services/reports'
 
 const card = 'bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700'
@@ -26,13 +27,12 @@ export default async function DashboardPage() {
     revenueThisMonth, paidThisMonthCount, momDelta, revenueThisYear, recentPaid, chartTotal,
     pendingQuotes: quotes, responses, unapplied, unarchived, unarchivedCount,
     months: monthFigures,
-  }, { data: settings }, { data: newestLine }] = await Promise.all([
+  }, { data: settings }] = await Promise.all([
     loadDashboardFigures(supabase, now),
     supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle().throwOnError(),
-    supabase.from('bank_lines').select('booked_on').order('booked_on', { ascending: false }).order('id').limit(1).throwOnError(),
   ])
   // The last day the bank statements read in reach to
-  const statementUntil: string | undefined = newestLine[0]?.booked_on
+  const statementUntil = (await readUntil(supabase, settings))?.booked_on
 
   // Last 12 months bar chart from payment dates
   const monthLabels = t('dashboard.months').split(',')

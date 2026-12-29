@@ -373,7 +373,9 @@ does not. Both need `supabase/migrations/20261107_dunning.sql` (the trigger
 The **Kontoauszug** page (`/bank`, sidebar; `/invoices/import` leads there) reads a bank statement
 once, in the browser (CAMT.053-XML, a CSV with its columns mapped, or easybank's CSV read
 directly). The upload box and the dashboard („Kontoauszug bis …“) name the day of the newest line
-stored so far, so the next export can start there; only easybank's lines are stored.
+stored so far, so the next export can start there; with several accounts read it is the one on the
+invoices, or else the first business account with lines (`src/lib/expenses/read-until.ts`). Only
+easybank's lines are stored.
 
 - **Einnahmen** — the credits are matched to open invoices and recorded as payments once
   confirmed (Mado then books them in Bookamat, one booking per payment). Below them, **Andere

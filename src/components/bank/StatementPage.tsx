@@ -22,6 +22,7 @@ import { apiErrorMessage } from '@/lib/api-errors'
 import type { StatementView } from '@/lib/expenses/statement'
 import type { ExpenseOwner } from '@/lib/expenses/owner'
 import { MAX_LINES } from '@/lib/expenses/limits'
+import { lastRead, type ReadUntil } from '@/lib/expenses/read-until'
 
 interface Props {
   invoices: OpenInvoice[]
@@ -37,7 +38,7 @@ interface Props {
   // PR 9c: whether Claude can be asked for a line's accounts (ANTHROPIC_API_KEY)
   claude?: boolean
   // The last day the statements read in so far reach to
-  readUntil?: string | null
+  readUntil?: ReadUntil | null
 }
 
 type Tab = 'income' | 'expenses'
@@ -65,6 +66,8 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
   const [loaded, setLoaded] = useState<{ epoch: number; view: StatementView | null } | null>(null)
   const [answered, setAnswered] = useState<{ key: string; error: string | null } | null>(null)
   const [until, setUntil] = useState(readUntil)
+  // As they were when the page opened: a reload of its data must not read the lines anew
+  const [businessIbans] = useState(owner.businessIbans)
   const waiters = useRef<((read: boolean) => void)[]>([])
   const reload = useCallback(() => new Promise<boolean>(resolve => {
     waiters.current.push(resolve)
@@ -97,8 +100,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
       if ('error' in r) setAnswered({ key, error: r.error })
       else {
         setLoaded({ epoch, view: r.view })
-        const newest = r.view?.lines.map(v => v.line.booked_on).sort().at(-1)
-        if (newest) setUntil(u => (u && u > newest ? u : newest))
+        setUntil(u => lastRead([...(u ? [u] : []), ...(r.view?.lines ?? []).map(v => v.line)], businessIbans))
         setAnswered({ key, error: null })
       }
       const done = waiters.current
@@ -106,7 +108,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
       for (const resolve of done) resolve(!('error' in r))
     })
     return () => { active = false }
-  }, [key, epoch, statement, bookamatConfigured, t])
+  }, [key, epoch, statement, bookamatConfigured, businessIbans, t])
 
   // The lines of this file (or of none): a reload keeps them shown until the new ones are there
   const view = loaded && loaded.epoch === epoch ? loaded.view : null
@@ -180,7 +182,7 @@ export default function StatementPage({ invoices, importedRefs, bookamatConfigur
 
   return (
     <div className="space-y-4">
-      <StatementFile statement={statement} onStatement={onStatement} readUntil={until} />
+      <StatementFile statement={statement} onStatement={onStatement} readUntil={until?.booked_on ?? null} />
 
       <div role="tablist" className="flex gap-1 border-b border-neutral-200 dark:border-neutral-700">
         {tabButton('income', t('statement.tabIncome'))}
