@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import * as nodeModule from 'node:module'
 import { join } from 'node:path'
-import { createElement, startTransition } from 'react'
+import { createElement, startTransition, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import type { EditorDocument } from '@/components/forms/builder/model'
@@ -94,13 +94,18 @@ function opens(doc?: EditorDocument) {
   let editor!: ReturnType<typeof useDocumentForm>
   // For every time the form was shown: whether it was kept back
   const kept: boolean[] = []
-  const Editor = () => {
-    editor = useDocumentForm({ type: 'invoice', settings, clients, doc, defaultClientId: 'a' })
+  const Editor = ({ beginAnew }: { beginAnew: () => void }) => {
+    editor = useDocumentForm({ type: 'invoice', settings, clients, doc, defaultClientId: 'a', beginAnew })
     kept.push(editor.misplaced)
     return null
   }
+  // As DocumentBuilder puts a new form in place of one whose address changed
+  const Page = () => {
+    const [forms, setForms] = useState(1)
+    return createElement(Editor, { key: forms, beginAnew: () => setForms(n => n + 1) })
+  }
   const root = createRoot(place())
-  shown = () => root.render(createElement(Editor))
+  shown = () => root.render(createElement(Page))
   flushSync(shown)
   return {
     kept,
@@ -129,6 +134,27 @@ test('the page „new“ at the address of another document keeps its form back,
   goes('/invoices/draft-7')
   await settled()
   assert.deepEqual([begun.kept.at(-1), loaded, stored()], [true, ['/invoices/draft-7'], ['draft-1: Aufnahme und Schnitt']])
+  // … and on to the next before that one has come: it is loaded in its turn
+  goes('/invoices/draft-8')
+  await settled()
+  assert.deepEqual([begun.kept.at(-1), loaded.splice(0)], [true, ['/invoices/draft-7', '/invoices/draft-8']])
+  // … or to „new“, where an invoice can be written as ever
+  goes('/invoices/new')
+  await settled()
+  begun.types('Mischung')
+  mock.timers.tick(2000)
+  await settled()
+  assert.deepEqual([begun.kept.at(-1), address.pathname, stored()], [false, '/invoices/draft-2', ['draft-1: Aufnahme und Schnitt', 'draft-2: Mischung']])
+  // From a draft that saved itself to a „new“ left empty before: an empty form, and what is typed there is another invoice
+  begun.types('Mischung und Ton')
+  goes('/invoices/new')
+  await settled()
+  assert.equal(begun.says(), '')
+  begun.types('Miete')
+  mock.timers.tick(2000)
+  await settled()
+  assert.deepEqual([stored().slice(1), loaded], [['draft-2: Mischung und Ton', 'draft-3: Miete'], []])
   begun.leaves()
+  assert.match(code('components/forms/DocumentBuilder.tsx'), /return <Builder key=\{forms\} \{\.\.\.props\} beginAnew=\{\(\) => setForms\(n => n \+ 1\)\} \/>/)
   assert.match(code('components/forms/DocumentBuilder.tsx'), /\n {2}if \(editor\.misplaced\) return \(\n +<div className="[^"]*animate-pulse">/)
 })

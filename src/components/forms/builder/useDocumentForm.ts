@@ -76,11 +76,13 @@ interface Options {
   clients: Client[]
   doc?: EditorDocument
   defaultClientId?: string
+  // Puts a new form in place of this one
+  beginAnew: () => void
 }
 
 // The editor's form state and the one write path for it: autosave, Save draft, issuing and the
 // flush on leaving all go through persist(); every edit is backed up on the device at once.
-export function useDocumentForm({ type, settings, clients, doc, defaultClientId }: Options) {
+export function useDocumentForm({ type, settings, clients, doc, defaultClientId, beginAnew }: Options) {
   const router = useRouter()
   const supabase = createClient()
   const { t } = useT()
@@ -91,11 +93,14 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [docId, setDocId] = useState<string | null>(doc?.id ?? null)
-  // The page „new“ at the address of a document that isn't open in it: Back to a draft that was created here, or a jump
-  // over the list from one such draft to another, where Next keeps this form. Nothing of it is shown then
-  // (DocumentBuilder), and the document itself is loaded, by the restore effect or the one after it.
-  const pathname = usePathname()
-  const misplaced = !doc && pathname !== `/${PATHS[type]}/new` && pathname !== `/${PATHS[type]}/${docId}`
+  // The page „new“ at an address its form isn't for: Back to a draft that was created here, or a jump over the list from
+  // such a draft to another or to „new“ itself, where Next keeps this form. Nothing of it is shown then (DocumentBuilder);
+  // the restore effect loads the document, and after a jump a form of its own begins first.
+  const pathname = usePathname(), own = `/${PATHS[type]}/${docId}`, begin = `/${PATHS[type]}/new`
+  // The address it was opened at, from the first save on the draft's own
+  const [home, setHome] = useState(pathname)
+  if (pathname === own && home !== own) setHome(own)
+  const misplaced = !doc && pathname !== own && (pathname !== begin || home !== begin)
   const [restoreOffer, setRestoreOffer] = useState<Backup | null>(null)
   // Save draft (or Cmd+S) without a client: the picker shows why, next to it.
   const [clientRequested, setClientRequested] = useState(false)
@@ -528,11 +533,9 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // The address changed under this form: what is open in it is saved as on leaving.
+  // The address changed under this form: it ends as on leaving, which saves what is open in it.
   useEffect(() => {
-    if (!misplaced || misplacedRef.current) return
-    void latest.current.flush()
-    router.replace(pathname + window.location.search)
+    if (misplaced && pathname !== home) beginAnew()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [misplaced, pathname])
 

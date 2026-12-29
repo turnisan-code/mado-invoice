@@ -96,7 +96,12 @@ function documentDiscount(f: Pick<FormState, 'discountType' | 'discountValue'>) 
   return f.discountType && f.discountValue > 0 ? { type: f.discountType, value: f.discountValue } : null
 }
 
-export default function DocumentBuilder({ type, settings, clients: clientList, catalogue, document: doc, defaultClientId, reference, futureInvoices }: Props) {
+export default function DocumentBuilder(props: Props) {
+  const [forms, setForms] = useState(1)
+  return <Builder key={forms} {...props} beginAnew={() => setForms(n => n + 1)} />
+}
+
+function Builder({ type, settings, clients: clientList, catalogue, document: doc, defaultClientId, reference, futureInvoices, beginAnew }: Props & { beginAnew: () => void }) {
   const router = useRouter()
   const supabase = createClient()
   const { t, lang } = useT()
@@ -108,7 +113,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     () => [...clientList, ...addedClients.filter(a => !clientList.some(c => c.id === a.id))],
     [clientList, addedClients],
   )
-  const editor = useDocumentForm({ type, settings, clients, doc, defaultClientId })
+  const editor = useDocumentForm({ type, settings, clients, doc, defaultClientId, beginAnew })
   const { form, formKey, patch, setLines, updateLine, formRef, docIdRef, savedKeyRef, issuingRef, saving, setSaving, serialized, cancelAutoSave } = editor
   const { clientId, date, dueDate, language, currency, taxTreatment, notes, notesInternal, discountType, discountValue, skontoPercent, skontoDays, lines } = form
 
