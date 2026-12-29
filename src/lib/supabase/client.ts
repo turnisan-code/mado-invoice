@@ -20,6 +20,8 @@ async function sessionInCookie(): Promise<{ refresh_token: string } | null> {
 async function renew(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   unsure = true
   const res = signedIn() ? await fetch(input, { ...init, signal: AbortSignal.timeout(RENEW_MS) }) : null
+  // One that broke off, or a page of something in between, says nothing about the session: it throws, and is asked for again
+  if (res && !signInUnchecked(res)) await res.clone().json()
   unsure = signInUnchecked(res)
   const now = await sessionInCookie()
   // Signed out meanwhile: what the renewal brings is not kept

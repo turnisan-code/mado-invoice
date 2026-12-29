@@ -40,6 +40,8 @@ const DOWN: [string, () => Response][] = [
   ['500', () => Response.json({ code: 500, error_code: 'unexpected_failure', msg: 'Database error' }, { status: 500 })],
   ['429', () => Response.json({ code: 429, error_code: 'over_request_rate_limit', msg: 'too many' }, { status: 429 })],
   ['503', () => new Response('down', { status: 503 })],
+  ['an answer that breaks off', () => new Response(new ReadableStream({ start(rest) { rest.enqueue(new TextEncoder().encode('{"access_')); rest.error(new TypeError('terminated')) } }))],
+  ['a page of something in between', () => new Response('<h1>Forbidden</h1>', { status: 403 })],
 ]
 
 test('a hiccup of the Auth server while an open page renews its session: the session stays, and the save says it failed', async () => {
@@ -149,6 +151,7 @@ test('signed out and in again in another tab while this one renews the session b
     const under = new Promise<void>(way => { renewal = () => new Promise<Response>(resolve => { answer = resolve; way() }) })
     const saving = save()
     await under
+    renewal = refused
     const next = cookieOf(HOUR, 'next')
     jar.delete(COOKIE); jar.set(`${COOKIE}.0`, next.slice(0, 99)); jar.set(`${COOKIE}.1`, next.slice(99))
     answer(late())
