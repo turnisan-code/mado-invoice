@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import * as nodeModule from 'node:module'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbErrorMessage } from '@/lib/api-errors'
 import { saveProject } from '@/lib/services/projects'
 import { changedOnly, knownAfter } from '@/lib/utils/changed-only'
 import { isValidBic, isValidIban, normalizeBic, normalizeIban } from '@/lib/utils/validation'
@@ -104,7 +105,23 @@ test('a project writes only what was changed as well: an old hourly rate would p
 test('a client is written whole, as that confirms what Claude changed on it, so its form starts from what is stored now', () => {
   assert.match(component('forms/ClientForm.tsx'), /saveClient\(supabase, payload, client\.id\)/)
   const section = component('layout/ClientEditSection.tsx')
-  assert.match(section, /from\('clients'\)\.select\('\*'\)\.eq\('id', client\.id\)[^\n]+\n\s+setOpening\(false\)\n\s+setEditing\(data \?\? client\)/)
   assert.match(section, /<ClientForm client=\{editing\}/)
   assert.match(section, /\(editing \?\? client\)\.mcp_written_at/, 'and what Claude changed since is said above it')
+})
+
+test('without an answer the client\'s form does not open with what the page shows: saved, that would put the old address back', async () => {
+  const section = component('layout/ClientEditSection.tsx')
+  const from = section.indexOf('async function edit()')
+  const edit = stripTypeScriptTypes(section.slice(from, section.indexOf('\n  }\n', from) + 4))
+  // „Bearbeiten“ pressed on a page that still shows the old address, and what the database answers
+  const press = async (answer: object) => {
+    const did: unknown[] = []
+    const query: object = new Proxy({}, { get: (_, step) => (step === 'then' ? (done: (a: object) => void) => done(answer) : () => query) })
+    const run = new Function('client', 'createClient', 'setOpening', 'setEditing', 'toast', 'dbErrorMessage', 't', 'router', `return (async () => { ${edit}; await edit() })()`)
+    await run({ id: 'c1', address_line1: 'old' }, () => query, () => {}, (c: unknown) => did.push(c), { error: (text: string) => did.push(text) }, dbErrorMessage, (key: string) => key, { refresh: () => did.push('page loaded anew') })
+    return did
+  }
+  assert.deepEqual(await press({ data: { id: 'c1', address_line1: 'new' }, error: null }), [{ id: 'c1', address_line1: 'new' }])
+  for (const message of ['TypeError: Failed to fetch', 'TimeoutError: signal timed out']) assert.deepEqual(await press({ data: null, error: { code: '', message } }), ['messages.network'], message)
+  assert.deepEqual(await press({ data: null, error: null }), ['page loaded anew'], 'deleted meanwhile')
 })

@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
 import { Pencil, Mail, Phone, MapPin, Building2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import ClientForm from '@/components/forms/ClientForm'
@@ -8,6 +10,7 @@ import type { Client, ClientDefaults, CountryOption } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey } from '@/lib/i18n'
 import { formatLocaleNumber } from '@/lib/utils/number'
+import { dbErrorMessage } from '@/lib/api-errors'
 
 // countryLabel comes from the server: Node's and the browser's ICU can name a region differently,
 // which would break hydration.
@@ -17,15 +20,20 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
   // The client in the form
   const [editing, setEditing] = useState<Client | null>(null)
   const [opening, setOpening] = useState(false)
+  const router = useRouter()
   const { t } = useT()
 
   // The form writes all of the client, so it starts from what is stored now: this page may have been open since before
-  // the address was changed on another device, or by Claude. Without an answer it starts from what the page shows.
+  // the address was changed on another device, or by Claude. Without an answer it doesn't open: what the page shows
+  // may be old, and could not be saved without a connection either.
   async function edit() {
     setOpening(true)
-    const { data } = await createClient().from('clients').select('*').eq('id', client.id).abortSignal(AbortSignal.timeout(3000)).retry(false).maybeSingle()
+    const { data, error } = await createClient().from('clients').select('*').eq('id', client.id).abortSignal(AbortSignal.timeout(10_000)).retry(false).maybeSingle()
     setOpening(false)
-    setEditing(data ?? client)
+    if (error) { toast.error(dbErrorMessage(t, error)); return }
+    // Deleted meanwhile: the page, loaded anew, says so
+    if (!data) { router.refresh(); return }
+    setEditing(data)
   }
 
   // A client a Claude session created or changed (clients.mcp_written_at, 20261105_mcp_drafts.sql):
@@ -72,7 +80,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
           type="button"
           onClick={edit}
           disabled={opening}
-          className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors px-2 py-2 -my-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors px-2 py-2 -my-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50"
         >
           <Pencil size={11} /> {t('clients.edit')}
         </button>
