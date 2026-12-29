@@ -473,9 +473,8 @@ export const GMAIL_TIME_PARTIAL_NOTE = '⚠ Analyse-Zeit aufgebraucht — Gmail 
 // The classifier not asked for lack of time (ai_error)
 export const CLASSIFIER_TIME_NOTE = 'Analyse-Zeit aufgebraucht — KI-Vorschlag übersprungen: Konten selbst wählen oder neu analysieren'
 // A Gmail search that failed (the quota, a dead token): the row then has no receipt for a
-// reason the owner must know, not because there is none
-export const gmailFailedNote = (e: unknown): string =>
-  `⚠ Gmail-Suche fehlgeschlagen — Beleg selbst anhängen (${(e instanceof Error ? e.message : String(e)).slice(0, 120)})`
+// reason the owner must know (`why`: gmailFailureText), not because there is none
+export const gmailFailedNote = (why: string): string => `⚠ Gmail-Suche fehlgeschlagen — Beleg selbst anhängen (${why})`
 
 // The candidate list (the details of a row with candidates)
 export const GMAIL_CANDIDATES_TITLE = 'In Gmail gefunden, nicht angehängt'

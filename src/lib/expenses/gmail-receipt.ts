@@ -21,7 +21,7 @@ import { extractText } from 'unpdf'
 import { parseISO } from 'date-fns'
 import type { EasybankTransaction, Vendor } from './types'
 import { gmailSearches, type GmailCallOptions, type GmailMessage, type KeywordSearch, type ReferenceSearch, type SenderSearch } from './gmail'
-import { isGmailAuthError } from './gmail-parts'
+import { gmailFailureText, isGmailAuthError } from './gmail-parts'
 import { readPdfInvoice, type PdfInvoiceData } from './pdf-reader'
 import type { AiCallOptions } from './ai-call'
 import { payDay } from './booking-dates'
@@ -135,7 +135,7 @@ export async function findGmailReceipt(
 ): Promise<GmailFind> {
   const found = (pick: ReceiptPick, failed: string[] = []): GmailFind => ({ pick, chosenText: null, chosenBase64: null, read: null, failed })
   // A dead Gmail connection, found by an earlier row: not searched again
-  if (run.gmailAuthError) return found(noReceipt(), [gmailFailedNote(run.gmailAuthError)])
+  if (run.gmailAuthError) return found(noReceipt(), [gmailFailedNote(gmailFailureText(run.gmailAuthError))])
 
   const bank = bankInvoice(tx)
   const label = run.labels[row] ?? rowLabel(tx)
@@ -169,7 +169,7 @@ export async function findGmailReceipt(
   // another row found meanwhile)
   const search = async (call: () => Promise<GmailMessage[]>): Promise<GmailMessage[] | null> => {
     if (run.gmailAuthError) {
-      fail(gmailFailedNote(run.gmailAuthError))
+      fail(gmailFailedNote(gmailFailureText(run.gmailAuthError)))
       return null
     }
     if (!gmailMayStart(run)) return null
@@ -179,7 +179,7 @@ export async function findGmailReceipt(
     } catch (e) {
       console.error('Gmail search failed for', tx.counterparty, e)
       if (isGmailAuthError(e) && !run.gmailAuthError) run.gmailAuthError = e
-      fail(run.signal.aborted ? GMAIL_TIME_NOTE : gmailFailedNote(e))
+      fail(run.signal.aborted ? GMAIL_TIME_NOTE : gmailFailedNote(gmailFailureText(e)))
       return []
     }
   }

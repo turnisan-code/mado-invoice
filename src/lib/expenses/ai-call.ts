@@ -52,6 +52,25 @@ export function untilAborted<T>(call: PromiseLike<T>, signal?: AbortSignal): Pro
   })
 }
 
+/**
+ * Why Claude gave no answer, as the row says it: what happens now and then in words, anything else
+ * as the API wrote it. The SDK's own message is the status and the answer's whole JSON („529
+ * {"type":"error","error":{…}}“), which is for the server log.
+ */
+export function aiFailureText(e: unknown): string {
+  const { status, error } = (e && typeof e === 'object' ? e : {}) as { status?: unknown; error?: { error?: { message?: unknown } | null } | null }
+  const message = e instanceof Error ? e.message : String(e)
+  const said = typeof error?.error?.message === 'string' ? error.error.message : null
+  if (/^Request (timed out|was aborted)\.$/.test(message)) return 'Zeitüberschreitung'
+  if (message === 'Connection error.') return 'keine Verbindung zu Claude, später erneut fragen'
+  if (status === 529 || /overloaded/i.test(message)) return 'Claude ist gerade überlastet, später erneut fragen'
+  if (status === 429) return 'zu viele Anfragen in kurzer Zeit, gleich erneut fragen'
+  if (status === 401) return 'Anthropic nimmt den Schlüssel nicht an (ANTHROPIC_API_KEY)'
+  if (/credit balance is too low/i.test(message)) return 'das Guthaben bei Anthropic ist aufgebraucht'
+  if (typeof status === 'number' && status >= 500) return 'Claude antwortet gerade nicht, später erneut fragen'
+  return (said ? `${status} ${said}` : message).slice(0, 300)
+}
+
 // D25 (Opus 5.6): an answer held to a schema (`output_config.format`) that never matched it
 // ends as „schema_enforcement_failed“ (HTTP 200, no answer to use). Sent again, it can succeed.
 export const SCHEMA_FAILED = 'schema_enforcement_failed'
