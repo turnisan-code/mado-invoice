@@ -13,7 +13,7 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { StatusBadge } from './StatusBadge'
-import { linesTotal as docTotal, quoteExpired as isExpired, quoteShownStatus as shownStatus } from '@/lib/services/queries'
+import { linesTotal as docTotal, quoteExpired as isExpired, quoteInFilter, quoteShownStatus as shownStatus } from '@/lib/services/queries'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
 import {
   TableHead, CardsHead, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton, ListHeader,
@@ -25,7 +25,7 @@ import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bul
 import { useShownOnce } from '@/lib/utils/shown-once'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 
-const STATUSES = ['draft', 'sent', 'accepted', 'rejected', 'cancelled'] as const
+const STATUSES = ['draft', 'sent', 'expired', 'accepted', 'rejected', 'cancelled'] as const
 
 type SortKey = 'number' | 'client' | 'date' | 'due_date' | 'total' | 'status'
 const LIST: ListConfig<'status' | 'q', SortKey> = {
@@ -85,7 +85,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
 
   const filtered = useMemo(() => {
     let rows = quotes
-    if (status) rows = rows.filter(d => d.status === status)
+    if (status) rows = rows.filter(d => quoteInFilter(d, status, todayStr))
     if (q) {
       const lq = q.toLowerCase()
       rows = rows.filter(d => `${d.number ?? ''} ${d.clients?.name ?? ''} ${d.clients?.company ?? ''}`.toLowerCase().includes(lq))
@@ -101,7 +101,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       }
     }
     return [...rows].sort((a, b) => compareBy(value(a), value(b), sort.dir))
-  }, [quotes, q, status, sort])
+  }, [quotes, q, status, sort, todayStr])
 
   const { page, pageCount, pageItems } = paginate(filtered, list.page)
   const selection = useSelection(filtered, pageItems)

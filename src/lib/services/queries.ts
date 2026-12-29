@@ -54,6 +54,8 @@ export function linesTotal(d: Totaled) {
 }
 export const quoteExpired = (d: Stated, todayStr: string) => d.status === 'sent' && !!d.due_date && d.due_date < todayStr
 export const quoteShownStatus = (d: Stated, todayStr: string) => quoteExpired(d, todayStr) ? 'expired' : d.status
+// The quote list's status filter. „Gesendet“ finds the expired ones too: the dashboard's card shows them and leads there.
+export const quoteInFilter = (d: Stated, filter: string, todayStr: string) => filter === 'expired' ? quoteExpired(d, todayStr) : d.status === filter
 
 // `applied`: the 'credit' rows that apply the credit note to its invoice; refunds are its own payments.
 export function creditNoteIsSettled(d: Totaled & Paid & { applied?: number }) {
