@@ -72,15 +72,28 @@ test('emptying the date field leaves the due date alone, and the next date takes
   assert.deepEqual(typed.date('2027-01-04'), ['2027-01-04', '2027-01-31'])
 })
 
-test('the editor goes by what was settled, settles restored edits anew, and fills an emptied date in before it saves or issues', () => {
+test('the editor goes by what was settled, also for restored edits, and fills an emptied date in before it saves or issues', () => {
   const [hook, builder] = ['builder/useDocumentForm.ts', 'DocumentBuilder.tsx'].map(f => readFileSync(join(import.meta.dirname, '../../components/forms', f), 'utf8'))
   assert.match(hook, /const due = settleDue\(type, settings, form, client, lastDue\)\n {2}if \(due !== lastDue\) setLastDue\(due\)/)
   assert.match(hook, /if \(!formRef\.current\.date\) applyOverrides\(dateChangeTerms\(type, settings, formRef\.current, client, today\(\), due\.follows\)\)/)
-  assert.match(hook, /setForm\(\{ \.\.\.f, lines: [^\n]+\n +setLastDue\(settleDue\(type, settings, f, clients\.find\(c => c\.id === f\.clientId\)\)\)/)
+  assert.match(hook, /setForm\(\{ \.\.\.f, lines: [^\n]+\n +setLastDue\(settleDue\(type, settings, f, clients\.find\(c => c\.id === f\.clientId\), restoreOffer\.due\)\)/)
   assert.match(hook, /fillEmptiedDate\(\)\n[^}]*persist\(formRef\.current, 'save'\)/)
   assert.match(builder, /clientChangeTerms\(type, settings, form, client, c, editor\.dueFollows\)/)
   assert.match(builder, /dateChangeTerms\(type, settings, form, client, v, editor\.dueFollows\)/)
   assert.match(builder, /editor\.fillEmptiedDate\(\)\n +void p\.run\(/)
+})
+
+test('an autosave counts the due date from the day it writes for an emptied date, not from one typed and taken out again', () => {
+  const hook = readFileSync(join(import.meta.dirname, '../../components/forms/builder/useDocumentForm.ts'), 'utf8')
+  // The day stored before stays, and a new draft gets today's
+  assert.equal(draftPayload('invoice', form('', '2027-02-03'), { mode: 'auto', settings, client: a }).keepStoredDate, true)
+  assert.match(hook, /function flush\(\): Promise<void> \{\n +cancelAutoSave\(\)\n +dueForEmptiedDate\(\)\n +if \(issuingRef\.current/)
+  // Neither an issued invoice's nor one set by hand; and the next date typed takes it along again
+  assert.match(hook, /function dueForEmptiedDate\(\) \{\n +if \(formRef\.current\.date \|\| doc\?\.number \|\| !due\.follows\) return\n +const dueDate = addDays\(storedDateRef\.current \?\? today\(\), termDays\(type, settings, client\)\)\n +applyOverrides\(\{ dueDate \}\)\n +setLastDue\(\{ dueDate, follows: true \}\)\n/)
+  // Nor when the page was gone before it wrote, and the edits come back from this device
+  assert.equal(settleDue('invoice', settings, form('', '2027-02-03'), a, { dueDate: '2027-02-03', follows: true }).follows, true)
+  assert.match(hook, /writeBackup\([^\n]+ form: f, due \}\)/)
+  assert.match(hook, /return \{ savedAt: b\.savedAt, [^\n]+ form: b\.form, due: b\.due \}/)
 })
 
 test('another client brings its days while the due date is still the last one\'s; an emptied date counts as today', () => {
