@@ -57,3 +57,13 @@ test('closed, or with a new statement at hand, it does not come back either', ()
     assert.equal(appears(key, [2], fresh).shows(), null, key)
   }
 })
+
+test('told, and another page was opened before the reload was there: it was seen, and does not come back', () => {
+  const page = appears('e', [1])
+  page.tell('3 Zahlungen')
+  // The router has the new address in place when the old page's component goes
+  window.location.pathname = '/invoices'
+  page.goes()
+  window.location.pathname = '/bank'
+  assert.equal(appears('e', [2]).shows(), null)
+})
