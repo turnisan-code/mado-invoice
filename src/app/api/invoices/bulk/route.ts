@@ -87,6 +87,8 @@ export async function PATCH(req: Request) {
 
   // Paid by another request at the same moment, with the date and method of that one: left alone here
   let others = 0
+  // Payments recorded here. An invoice an earlier try left open, though its money was stored, is only marked as paid
+  let recorded = 0
   if (target === 'paid') {
     // "Paid" means money arrived: record the open balance as a payment on the date and by the
     // method the user confirmed (Ist-Besteuerung and the Bookamat account depend on both).
@@ -111,14 +113,15 @@ export async function PATCH(req: Request) {
     if (rows.length) {
       const { added, error: payErr } = await insertPayments(supabase, rows, { once: true })
       if (payErr) return databaseError(payErr)
-      others = rows.length - added.length
+      recorded = added.length
+      others = rows.length - recorded
     }
     const { error } = await markPaid(supabase, invoices)
     if (error) return databaseError(error)
   }
 
   const updated = invoices.length - others
-  return NextResponse.json({ updated, skipped: ids.length - updated, documents: notes })
+  return NextResponse.json({ updated, recorded, skipped: ids.length - updated, documents: notes })
 }
 
 // Only drafts can be deleted; issued invoices must be kept and are skipped (documents_delete_guard

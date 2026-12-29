@@ -128,7 +128,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
   // "Paid" on an invoice goes through the server, which records the open balance as a payment
   // on the date and by the method confirmed here.
   const recordsPayment = (s: string) => s === 'paid' && type === 'invoice'
-  // Nothing left for the server to do is no refusal when a try whose answer got lost, or another device, did it. With
+  // No payment recorded by the server is no refusal when a try whose answer got lost, or another device, did it. With
   // another date or method than confirmed here the page shows the payment that counts. True: said, and over.
   const refused = async () => {
     const { before, error } = await paidBefore(supabase, doc.id, onlyMarked ? null : { date: paidDate, method: paidMethod })
@@ -251,7 +251,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         const data = await res.json().catch(() => ({}))
         if (res.status === 422 && isIssueProblems(data.problems)) { showProblems(data.problems); return }
         if (!res.ok) { toast.error(apiErrorMessage(t, data, t('statusBar.markPaidFailed'))); return }
-        if (!data.updated && await refused()) return
+        if (!(onlyMarked ? data.updated : data.recorded) && await refused()) return
       } else {
         // Issuing (number, archive copy, Drive) runs on the server and moves a draft to 'sent'.
         const res = await fetch(`/api/documents/${doc.id}/issue`, { method: 'POST', signal: AbortSignal.timeout(ANSWER_MS) })
@@ -317,7 +317,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) { toast.error(apiErrorMessage(t, data, t('statusBar.markPaidFailed'))); return }
-        if (!data.updated && await refused()) return
+        if (!(onlyMarked ? data.updated : data.recorded) && await refused()) return
       } else {
         const { error } = await setDocumentStatus(supabase, doc.id, newStatus as DocumentStatus, { type, status: status as DocumentStatus })
         if (error) { toast.error(dbErrorMessage(t, error)); return }
