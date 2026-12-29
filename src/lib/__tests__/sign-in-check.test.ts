@@ -92,6 +92,17 @@ test('… a request of the app gets its own code, which isn’t „signed out“
   }
 })
 
+test('… and back from Google the browser goes on to Settings, not to a line of code', async () => {
+  process.env.NEXT_PUBLIC_APP_URL = 'https://mado.example'
+  const { GET } = await import('@/app/api/gmail/callback/route')
+  for (const authError of [{ status: 500 }, null]) {
+    Object.assign(seat, { w: world(), signedIn: false, authError })
+    const res = await GET(new NextRequest('https://mado.example/api/gmail/callback?code=1&state=2'))
+    assert.deepEqual([res.status, res.headers.get('location')], [307, 'https://mado.example/settings?gmail=error'])
+  }
+  Object.assign(seat, { w: null, signedIn: true, authError: null })
+})
+
 test('a session it could not renew stays for the next try; one it renewed travels', async () => {
   const down = () => Response.json({ code: 500, msg: 'Database error' }, { status: 500 })
   for (const path of ['/invoices', '/api/receipts/data', '/login', '/portal/5a1f0f6e-0000-4000-8000-000000000001']) {
