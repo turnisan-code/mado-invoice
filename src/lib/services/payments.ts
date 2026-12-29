@@ -102,17 +102,19 @@ async function storedBefore(supabase: SupabaseClient, rows: { id?: string }[]): 
 }
 
 // Inserts the rows in one statement and records each in its document's history. `imported` rows
-// come from a bank statement. Rows with an id that are there already count as added, not as an error.
+// come from a bank statement. Rows with an id that are there already count as added, not as an error;
+// with `once` they are left alone, as another request stored and recorded them.
 export async function insertPayments(
   supabase: SupabaseClient,
   rows: DocumentPayment[],
-  opts: { imported?: boolean; onInserted?: (added: Payment[]) => void } = {},
+  opts: { imported?: boolean; once?: boolean; onInserted?: (added: Payment[]) => void } = {},
 ): Promise<{ added: Payment[]; error: PostgrestError | null }> {
-  const { data, error } = await supabase.from('payments').insert(rows).select()
+  const table = supabase.from('payments')
+  const { data, error } = await (opts.once ? table.upsert(rows, { onConflict: 'id', ignoreDuplicates: true }) : table.insert(rows)).select()
   const added = error?.code === '23505' ? await storedBefore(supabase, rows) : error ? null : (data ?? []) as Payment[]
   if (!added) return { added: [], error }
   opts.onInserted?.(added)
-  for (const row of rows) await logEvent(supabase, row.document_id, 'payment_added', addedDetail(row, !!opts.imported))
+  for (const row of opts.once ? added : rows) await logEvent(supabase, row.document_id, 'payment_added', addedDetail(row, !!opts.imported))
   return { added, error: null }
 }
 

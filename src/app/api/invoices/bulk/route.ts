@@ -7,6 +7,7 @@ import { canTransition, DOCUMENT_STATUSES } from '@/lib/status'
 import { IssueCheckError } from '@/lib/utils/issue-checks'
 import { clientDisplayName, type NamedClient } from '@/lib/utils/clients'
 import { deleteDrafts } from '@/lib/services/lifecycle'
+import { closingPaymentId } from '@/lib/services/closing-payment'
 import { insertPayments, markPaid } from '@/lib/services/payments'
 import { getT } from '@/lib/i18n/server'
 import type { DocumentStatus } from '@/types'
@@ -54,7 +55,7 @@ export async function PATCH(req: Request) {
 
   const { data: docs, error: lookupErr } = await supabase
     .from('documents')
-    .select(`id, number, status, date, due_date, created_at, recurring_schedule_id, tax_treatment, discount_type, discount_value, clients(name, company, payment_days), ${ITEM_COLS}, payments(amount, kind)`)
+    .select(`id, number, status, date, due_date, created_at, recurring_schedule_id, tax_treatment, discount_type, discount_value, clients(name, company, payment_days), ${ITEM_COLS}, payments(id, amount, kind)`)
     .in('id', ids)
     .eq('type', 'invoice')
     .in('status', sourcesFor(target))
@@ -86,9 +87,11 @@ export async function PATCH(req: Request) {
   if (target === 'paid') {
     // "Paid" means money arrived: record the open balance as a payment on the date and by the
     // method the user confirmed (Ist-Besteuerung and the Bookamat account depend on both).
-    // Exactly the open balance is recorded, so this can never overpay an invoice.
+    // Exactly the open balance is recorded, and by its id only once when two requests at the same
+    // moment counted the same one, so this can never overpay an invoice.
     const rows = invoices
       .map(d => ({
+        id: closingPaymentId(d.id, d.payments ?? []),
         document_id: d.id,
         date: paidDate as string,
         amount: calcTotals(
@@ -103,7 +106,7 @@ export async function PATCH(req: Request) {
       }))
       .filter(r => r.amount > 0)
     if (rows.length) {
-      const { error: payErr } = await insertPayments(supabase, rows)
+      const { error: payErr } = await insertPayments(supabase, rows, { once: true })
       if (payErr) return databaseError(payErr)
     }
     const { error } = await markPaid(supabase, invoices)

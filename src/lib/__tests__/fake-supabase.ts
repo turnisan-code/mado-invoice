@@ -11,6 +11,8 @@ export type Op = {
   returning?: string
   filters: [string, ...unknown[]][]
   single?: 'maybe' | 'single'
+  // An upsert that leaves the rows alone that are there already
+  ignoreDuplicates?: boolean
 }
 
 export type Answer = { data?: unknown; error?: { message: string; code?: string } | null }
@@ -28,6 +30,7 @@ export function fakeSupabase(answer: (op: Op) => Answer | undefined | Promise<An
         return builder
       },
       insert(values: unknown) { op.action = 'insert'; op.values = values; return builder },
+      upsert(values: unknown, options?: { ignoreDuplicates?: boolean }) { op.action = 'insert'; op.values = values; op.ignoreDuplicates = options?.ignoreDuplicates; return builder },
       update(values: unknown) { op.action = 'update'; op.values = values; return builder },
       delete() { op.action = 'delete'; return builder },
       eq: filter('eq'), neq: filter('neq'), in: filter('in'), is: filter('is'), or: filter('or'), not: filter('not'),
