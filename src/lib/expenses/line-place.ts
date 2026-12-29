@@ -700,9 +700,10 @@ export function needsOf(p: PlaceLine, shown: Pick<Place, 'group'>, ctx: PlaceCtx
   return out
 }
 
-// The fold „✓ {count} gebucht · #{first}–#{last}“: the range only when the ids are consecutive
-export function bookedRange(items: readonly LineResult[]): { count: number; first: string; last: string; consecutive: boolean } | null {
+// The fold „✓ 3 gebucht · #101–#103“, „✓ 1 gebucht · #101“: no `ids` when the bookings' numbers don't follow each other
+export function bookedRange(items: readonly LineResult[]): { count: number; ids: string | null } | null {
   const ids = items.flatMap(r => (r.status === 'booked' ? [Number(r.bookingId)] : [])).filter(Number.isFinite).sort((a, b) => a - b)
   if (!ids.length) return null
-  return { count: ids.length, first: String(ids[0]), last: String(ids[ids.length - 1]), consecutive: ids[ids.length - 1] - ids[0] + 1 === ids.length }
+  const first = ids[0], last = ids[ids.length - 1]
+  return { count: ids.length, ids: first === last ? `#${first}` : last - first + 1 === ids.length ? `#${first}–#${last}` : null }
 }

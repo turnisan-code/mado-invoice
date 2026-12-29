@@ -2416,7 +2416,7 @@ export const en = {
       skippedTitle: 'Left out:',
       retickOne: 'Tick it again',
       retickOther: 'Tick the {count} again',
-      bookedFold: '{count} booked · #{first}–#{last}',
+      bookedFold: '{count} booked · {ids}',
       bookedFoldSome: '{count} booked',
       close: 'Close result',
     },

@@ -2419,7 +2419,7 @@ export const de = {
       skippedTitle: 'Ausgelassen:',
       retickOne: 'Die Zeile wieder ankreuzen',
       retickOther: 'Die {count} wieder ankreuzen',
-      bookedFold: '{count} gebucht · #{first}–#{last}',
+      bookedFold: '{count} gebucht · {ids}',
       bookedFoldSome: '{count} gebucht',
       close: 'Ergebnis schließen',
     },
