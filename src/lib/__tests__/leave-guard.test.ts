@@ -40,6 +40,10 @@ describe('unsaved entries', () => {
     assert.match(guard, /if \(link instanceof HTMLAnchorElement && !leavesPage\(/)
   })
 
+  it('a new client that was saved is not asked about while its page opens', () => {
+    assert.match(source('forms/ClientForm.tsx'), /reset\(getValues\(\)\)\n\s*toast\.success\(t\('clients\.form\.created'\)\)/)
+  })
+
   it('the booking rules do not ask once an entry is saved, also while the page still loads anew, nor for a keyword typed and taken out', () => {
     const rules = source('bank/BookingRulesEditor.tsx')
     assert.match(rules, /const unsaved = draftChanged \|\| hintsChanged \|\| switchDate !== saved\.from \|\| lines\(ibans\)\.join\('\\n'\) !== saved\.ibans\n/)

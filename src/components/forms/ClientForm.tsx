@@ -94,7 +94,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const { t } = useT()
   const schema = useMemo(() => clientSchema(t), [t])
   const initial = useMemo(() => toClientValues(client, defaults), [client, defaults])
-  const { register, control, handleSubmit, setValue, getValues, formState: { errors, isSubmitting, isDirty } } = useForm<Values>({
+  const { register, control, handleSubmit, setValue, getValues, reset, formState: { errors, isSubmitting, isDirty } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: initial,
   })
@@ -148,6 +148,8 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
     } else {
       const { client: created, error } = await saveClient(supabase, payload)
       if (error || !created) { setSaving(false); if (error) failed(error); return }
+      // The form stays until the client's page is there: nothing in it is unsaved any more
+      reset(getValues())
       toast.success(t('clients.form.created'))
       router.push(`/clients/${created.id}`)
     }
