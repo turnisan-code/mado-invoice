@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
 import { RESOURCE } from '@/lib/mcp/config'
 import NewPasswordForm from '@/app/(auth)/_components/NewPasswordForm'
+import { AsStored } from '@/components/layout/PageTransition'
 import type { McpConfirmPolicy } from '@/types'
 import AccountCard from './AccountCard'
 import ConnectedApps, { SignOutEverywhere, type ConnectedGrant, type RecentCall } from './ConnectedApps'
@@ -48,7 +49,7 @@ export default async function AccountPage() {
           <NewPasswordForm email={email} />
         </div>
       </AccountCard>
-      <TwoFactorSettings initialFactors={factors} />
+      <AsStored><TwoFactorSettings initialFactors={factors} /></AsStored>
       <ConnectedApps
         connectorUrl={RESOURCE}
         grants={(grants ?? []) as ConnectedGrant[]}

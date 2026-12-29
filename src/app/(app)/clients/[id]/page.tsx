@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import ClientRates from '@/components/layout/ClientRates'
 import ClientEditSection from '@/components/layout/ClientEditSection'
+import { AsStored } from '@/components/layout/PageTransition'
 import ClientProjects from '@/components/projects/ClientProjects'
 import Link from 'next/link'
 import { ArrowLeft, Plus } from 'lucide-react'
@@ -90,7 +91,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
             <ClientEditSection client={client} countryLabel={countryName(client.country, lang)} defaults={toClientDefaults(settings)} countries={countryOptions(lang)} />
           </div>
           <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
-            <ClientRates clientId={id} catalogue={catalogue} initialRates={rates.map(r => ({ ...r, price: Number(r.price) }))} />
+            <AsStored><ClientRates clientId={id} catalogue={catalogue} initialRates={rates.map(r => ({ ...r, price: Number(r.price) }))} /></AsStored>
           </div>
         </div>
 

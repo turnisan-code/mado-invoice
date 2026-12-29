@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import SettingsForm from '@/components/forms/SettingsForm'
+import { AsStored } from '@/components/layout/PageTransition'
 import { toPublicSettings } from '@/lib/public-settings'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { getT } from '@/lib/i18n/server'
@@ -21,7 +22,7 @@ export default async function SettingsPage() {
         <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('settings.subtitle')}</p>
         <p className="text-sm mt-2"><Link href="/settings/rules" className="underline underline-offset-2">{t('bookingRules.title')}</Link></p>
       </div>
-      <SettingsForm settings={publicSettings} bookamatWrites={bookamatWritesAllowed()} />
+      <AsStored><SettingsForm settings={publicSettings} bookamatWrites={bookamatWritesAllowed()} /></AsStored>
     </div>
   )
 }
