@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { formatMoney } from '@/lib/utils/document'
-import { catalogueName, cataloguePrice, nextSortOrder, type RateMap } from '@/lib/utils/catalogue'
+import { catalogueName, cataloguePrice, draftNames, nextSortOrder, type RateMap } from '@/lib/utils/catalogue'
 import { useT } from '@/lib/i18n/client'
 import { dbErrorMessage } from '@/lib/api-errors'
 import type { DictKey } from '@/lib/i18n'
@@ -44,6 +44,8 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
   const [pos, setPos] = useState<Position>({ left: 0 })
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
+  const [nameMissing, setNameMissing] = useState(false)
+  const createInFlight = useRef(false)
 
   // Several lines are a written description, not a search.
   const searchable = (text: string) => !text.includes('\n')
@@ -54,6 +56,9 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
     return !q || n.includes(q) || i.name_de.toLowerCase().includes(q) || (i.name_en ?? '').toLowerCase().includes(q)
   })
   const shown = open && searchable(value)
+  // Said when an item without a name is to be added, gone with the first letter of one.
+  const noName = nameMissing && !draftNames(draft)
+  const nameField = noName ? { 'aria-invalid': true, 'aria-describedby': `${listId}-name-error` } : {}
 
   function openAt(el: HTMLElement) {
     setOpen(true)
@@ -77,18 +82,28 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
     setOpen(false)
   }
 
+  function startAdding() {
+    setAdding(true)
+    setNameMissing(false)
+  }
+
   async function createItem() {
+    const names = draftNames(draft)
+    if (!names) { setNameMissing(true); return }
+    // A second tap while the first is on its way would save the item twice.
+    if (createInFlight.current) return
+    createInFlight.current = true
     const payload = {
-      name_de: draft.name_de || draft.name_en,
-      name_en: draft.name_en || draft.name_de,
+      ...names,
       default_price: draft.default_price,
       unit: draft.unit,
       vat_rate: draft.vat_rate,
-      category: draft.category || null,
+      category: draft.category.trim() || null,
       sort_order: nextSortOrder(items),
       active: true,
     }
     const { data, error } = await createClient().from('catalogue_items').insert(payload).select().single()
+    createInFlight.current = false
     if (error) {
       console.error('[editor] catalogue item not created:', error.code, error.message)
       toast.error(dbErrorMessage(t, error))
@@ -113,7 +128,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
     else if (e.key === 'Enter' && highlight >= 0) {
       e.preventDefault()
       if (highlight < matches.length) pick(matches[highlight])
-      else setAdding(true)
+      else startAdding()
     }
   }
 
@@ -171,8 +186,8 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
             {adding ? (
               <div className="p-3 space-y-2">
                 <div className="grid grid-cols-2 gap-2">
-                  <Input value={draft.name_de} onChange={e => setDraft(d => ({ ...d, name_de: e.target.value }))} placeholder={t('builder.nameDe')} aria-label={t('builder.nameDeLabel')} autoFocus />
-                  <Input value={draft.name_en} onChange={e => setDraft(d => ({ ...d, name_en: e.target.value }))} placeholder={t('builder.nameEn')} aria-label={t('builder.nameEnLabel')} />
+                  <Input value={draft.name_de} onChange={e => setDraft(d => ({ ...d, name_de: e.target.value }))} placeholder={t('builder.nameDe')} aria-label={t('builder.nameDeLabel')} autoFocus {...nameField} />
+                  <Input value={draft.name_en} onChange={e => setDraft(d => ({ ...d, name_en: e.target.value }))} placeholder={t('builder.nameEn')} aria-label={t('builder.nameEnLabel')} {...nameField} />
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <MoneyInput value={draft.default_price} onValueChange={n => setDraft(d => ({ ...d, default_price: n ?? 0 }))} placeholder={t('builder.price')} aria-label={t('builder.price')} className="col-span-2 sm:col-span-1" />
@@ -184,6 +199,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
                   </Select>
                 </div>
                 <Input value={draft.category} onChange={e => setDraft(d => ({ ...d, category: e.target.value }))} placeholder={t('builder.category')} aria-label={t('builder.category')} />
+                {noName && <p id={`${listId}-name-error`} role="alert" className="text-xs text-red-600 dark:text-red-400">{t('catalogue.nameRequired')}</p>}
                 <div className="flex gap-2">
                   <Button type="button" onMouseDown={e => e.preventDefault()} onClick={() => void createItem()}>{t('builder.addAndUse')}</Button>
                   <Button type="button" variant="outline" onMouseDown={e => e.preventDefault()} onClick={() => setAdding(false)}>{t('common.cancel')}</Button>
@@ -195,7 +211,7 @@ export function CatalogueField({ value, language, items, rates, invalid, classNa
                 tabIndex={-1}
                 onMouseDown={e => e.preventDefault()}
                 onMouseEnter={() => setHighlight(matches.length)}
-                onClick={() => setAdding(true)}
+                onClick={startAdding}
                 className={`w-full text-left px-3 py-2.5 text-xs text-neutral-600 dark:text-neutral-400 flex items-center gap-1.5 ${highlight === matches.length ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
               >
                 <Plus size={12} /> {t('builder.newCatalogueItem')}

@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Plus, Trash2, GripVertical, Check, X, Eye, EyeOff, Copy, Pencil, ChevronRight, ChevronUp, ChevronDown, Search } from 'lucide-react'
 import { formatDate, formatMoney } from '@/lib/utils/document'
-import { nextSortOrder } from '@/lib/utils/catalogue'
+import { draftNames, nextSortOrder } from '@/lib/utils/catalogue'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -34,14 +34,6 @@ type PendingDelete = { kind: 'item'; id: string } | { kind: 'category'; cat: str
 const areaCls = `${controlClass} min-h-16 py-2 field-sizing-content resize-none`
 const fieldCls = fieldClass
 const iconBtn = 'h-10 w-10 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors'
-
-// Trimmed names, or null when both are empty; a missing translation falls back to the other.
-function draftNames(d: Draft): { name_de: string; name_en: string } | null {
-  const de = (d.name_de ?? '').trim()
-  const en = (d.name_en ?? '').trim()
-  if (!de && !en) return null
-  return { name_de: de || en, name_en: en || de }
-}
 
 // The columns a user edits; id, active and sort_order are never written back from a draft.
 function editableFields(d: Draft, names: { name_de: string; name_en: string }) {
@@ -141,6 +133,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
   // The control a keyboard or button move came from, focused again once the item has moved.
   const refocus = useRef<{ id: string; control: 'handle' | 'up' | 'down' } | null>(null)
   const renameInFlight = useRef(false)
+  const addInFlight = useRef(false)
   const supabase = createClient()
   const { t, lang } = useT()
 
@@ -221,8 +214,11 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
   async function addItem() {
     const names = draftNames(addDraft)
     if (!names) { setFormError(t('catalogue.nameRequired')); return }
+    if (addInFlight.current) return
+    addInFlight.current = true
     const payload = { ...editableFields(addDraft, names), sort_order: nextSortOrder(items), active: true }
     const { data, error } = await supabase.from('catalogue_items').insert(payload).select().single()
+    addInFlight.current = false
     if (error) { failed(error); return }
     setItems([...items, data])
     cancelAdd()
