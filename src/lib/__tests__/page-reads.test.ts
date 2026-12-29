@@ -151,12 +151,15 @@ test('a result told only once (an import, notes on issuing) comes back with „E
   assert.match(source('lists/QuoteList.tsx'), /const \[issueNotes, setIssueNotes\] = useShownOnce<IssuedNote\[\]>\('quotes', quotes\)/)
 })
 
-// Its entry is saved by then: a load that failed while the owner types took the window away with the description
-test('a stopped timer asks for its description first, and the page loads anew once that window is closed', () => {
+// Its entry is saved by then: a load that failed while the owner types took the window away with the description. Gone
+// back with the window open, or on before the answer, the list and the project kept the hours without that time
+test('a stopped timer asks for its description first, and the page loads anew once that window is closed or the page left', () => {
   const source = (file: string) => readFileSync(join(import.meta.dirname, '../../components/projects', file), 'utf8')
   assert.doesNotMatch(source('ProjectTimer.tsx'), /refresh/)
-  assert.match(source('ProjectDetail.tsx'), /onStopped=\{entry => setTimeDialog\(\{ entry, stopped: true \}\)\}/)
-  assert.match(source('ProjectDetail.tsx'), /onClose=\{\(\) => \{ setTimeDialog\(null\); if \(timeDialog\.stopped\) router\.refresh\(\) \}\}/)
+  const page = source('ProjectDetail.tsx')
+  assert.match(page, /const stopped = !!timeDialog\?\.stopped\n  useEffect\(\(\) => \(stopped \? \(\) => router\.refresh\(\) : undefined\), \[stopped, router\]\)/)
+  assert.match(page, /return \(\) => \{ gone\.current = true \}/)
+  assert.match(page, /onStopped=\{entry => \{ if \(gone\.current\) router\.refresh\(\); else setTimeDialog\(\{ entry, stopped: true \}\) \}\}/)
 })
 
 test('what Claude prepared counts as changed only when the books say so, not when they could not be read', () => {
