@@ -29,11 +29,15 @@ test('"marked as paid" is said only when that step worked; the payment stays rec
   assert.deepEqual(await record(500, 'nothing'), [1, undefined, false, undefined, false])
   assert.deepEqual(await record(1200, 'the payment'), [0, DOWN.message, false, undefined, false])
 
-  // One message for the failed step: of two, the later one covers the other. Two sentences take longer to read
-  assert.match(panel, /if \(statusError\) toast\.error\(t\('payments\.recordedNotPaid', \{ label, error: dbErrorMessage\(t, statusError\) \}\), \{ duration: 8000 \}\)\n\s*else toast\.success\(t\(settled \? 'payments\.recordedAndPaid' : 'payments\.recorded', \{ label \}\)\)/)
+  // One message for the failed step: of two, the later one covers the other. Two sentences take longer to read. Refused,
+  // the invoice is not paid; when only the answer got lost (an error without a code, as DOWN) it may well be
+  assert.match(panel, /if \(statusError\) toast\.error\(statusError\.code \? t\('payments\.recordedNotPaid', \{ label, error: dbErrorMessage\(t, statusError\) \}\) : t\('payments\.recordedPaidUnknown', \{ label \}\), \{ duration: 8000 \}\)\n\s*else toast\.success\(t\(settled \? 'payments\.recordedAndPaid' : 'payments\.recorded', \{ label \}\)\)/)
   assert.equal(panel.match(/'payments\.recordedAndPaid'/g)?.length, 1)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.recordedNotPaid', { label: makeT(lang)('payments.paymentRecorded'), error: '…' })), [
     'Zahlung erfasst, aber die Rechnung ist nicht als bezahlt markiert. …', 'Payment recorded, but the invoice is not marked as paid. …',
+  ])
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('payments.recordedPaidUnknown', { label: makeT(lang)('payments.paymentRecorded') })), [
+    'Zahlung erfasst. Ob die Rechnung auch als bezahlt markiert ist, zeigt die Seite nach dem Neuladen.', 'Payment recorded. Reload the page to see whether the invoice is marked as paid too.',
   ])
 })
 

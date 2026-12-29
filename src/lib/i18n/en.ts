@@ -1903,6 +1903,7 @@ export const en = {
     paymentRecorded: 'Payment recorded',
     recordedAndPaid: '{label} — invoice marked as paid.',
     recordedNotPaid: '{label}, but the invoice is not marked as paid. {error}',
+    recordedPaidUnknown: '{label}. Reload the page to see whether the invoice is marked as paid too.',
     recorded: '{label}.',
     issueBeforePayment: 'Issue the invoice before recording a payment.',
     cancelledInvoice: 'This invoice is cancelled — record payments on the replacement invoice.',

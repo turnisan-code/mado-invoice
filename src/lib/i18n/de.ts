@@ -1903,6 +1903,7 @@ export const de = {
     paymentRecorded: 'Zahlung erfasst',
     recordedAndPaid: '{label} — Rechnung als bezahlt markiert.',
     recordedNotPaid: '{label}, aber die Rechnung ist nicht als bezahlt markiert. {error}',
+    recordedPaidUnknown: '{label}. Ob die Rechnung auch als bezahlt markiert ist, zeigt die Seite nach dem Neuladen.',
     recorded: '{label}.',
     issueBeforePayment: 'Rechnung ausstellen, bevor eine Zahlung erfasst wird.',
     cancelledInvoice: 'Diese Rechnung ist storniert — Zahlungen auf der Ersatzrechnung erfassen.',

@@ -218,8 +218,9 @@ export default function PaymentPanel({
         : kind === 'skonto' ? t('payments.skontoRecorded')
         : kind === 'writeoff' ? (rows[0].note === t('payments.bankFeesNote') ? t('payments.bankFeesRecorded') : t('payments.writtenOffRecorded'))
         : t('payments.paymentRecorded')
-      // One message: a second one would cover the first.
-      if (statusError) toast.error(t('payments.recordedNotPaid', { label, error: dbErrorMessage(t, statusError) }), { duration: 8000 })
+      // One message: a second one would cover the first. An error without a code is an answer that got lost: the step may
+      // have worked
+      if (statusError) toast.error(statusError.code ? t('payments.recordedNotPaid', { label, error: dbErrorMessage(t, statusError) }) : t('payments.recordedPaidUnknown', { label }), { duration: 8000 })
       else toast.success(t(settled ? 'payments.recordedAndPaid' : 'payments.recorded', { label }))
       // Each payment is booked when it arrives (D2), a part payment too. A rest the panel offers to
       // close (Skonto, bank charges) waits for the owner first, so a payment that settles the
