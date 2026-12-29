@@ -63,11 +63,14 @@ export function requestErrorMessage(t: TFn, err: unknown): string {
   return err instanceof TypeError || (err instanceof DOMException && /^(Timeout|Abort)Error$/.test(err.name)) ? t('messages.network') : t('messages.generic')
 }
 
+// The storage failed itself: its answer is a 5xx, or a 400 that names the 5xx only in its body
+export const storageDown = (error: { status?: number; statusCode?: string }) => (error.status ?? 0) >= 500 || Number(error.statusCode) >= 500
+
 // A failed upload: no answer at all is no connection, a 5xx the storage itself; without a session it is not even
 // asked (supabase/client.ts, which names a code); a refusal is its own text
 export function uploadErrorMessage(t: TFn, error: { name?: string; message: string; status?: number; statusCode?: string }): string {
   if (error.name === 'StorageUnknownError') return t('messages.network')
-  if ((error.status ?? 0) >= 500) return t('messages.api.server_error')
+  if (storageDown(error)) return t('messages.api.server_error')
   return knownApiError(t, { code: error.statusCode }) ?? error.message
 }
 

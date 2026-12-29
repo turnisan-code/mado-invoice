@@ -24,6 +24,9 @@ test('an upload that got no answer is told as no connection, a storage that is d
   const t = makeT('de')
   assert.equal(uploadErrorMessage(t, { name: 'StorageUnknownError', message: 'Failed to fetch' }), t('messages.network'))
   for (const status of [500, 502, 504]) assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'Bad Gateway', status }), t('messages.api.server_error'))
+  // The storage's own failures come as a 400, with the real status in the body only
+  const readOnly = { name: 'StorageApiError', message: 'The database is currently in read-only mode. Please try again later.', status: 400, statusCode: '503' }
+  assert.equal(uploadErrorMessage(t, readOnly), t('messages.api.server_error'))
   assert.equal(uploadErrorMessage(t, { name: 'StorageApiError', message: 'The object exceeded the maximum allowed size', status: 413 }), 'The object exceeded the maximum allowed size')
   for (const file of ['ExpenseLines', 'ReceiptDrop']) {
     const source = readFileSync(join(src, 'components/bank', `${file}.tsx`), 'utf8')

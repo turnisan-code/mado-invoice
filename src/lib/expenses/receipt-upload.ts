@@ -3,6 +3,7 @@
 // network (again later), or why. A second try goes to the same path, and a file already there is this
 // photo: the first try's answer was lost.
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
+import { storageDown } from '@/lib/api-errors'
 import type { Failed } from './receipt-queue'
 
 const BUCKET = 'receipts'
@@ -50,7 +51,7 @@ export async function uploadPhoto(client: Pick<SupabaseClient, 'auth' | 'storage
     // No answer at all: the connection broke
     if (error.name === 'StorageUnknownError') return 'offline'
     // A storage that is down says „Bad Gateway“: no words of its own, and the page has some
-    return { error: ((error as StorageFailure).status ?? 0) >= 500 ? '' : error.message }
+    return { error: storageDown(error as StorageFailure) ? '' : error.message }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }

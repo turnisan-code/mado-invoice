@@ -62,6 +62,8 @@ describe('uploadPhoto', () => {
     assert.deepEqual(await uploadPhoto(client({ upload: { name: 'StorageApiError', message: 'zu groß', statusCode: '413' } }).c, PATH, JPEG), { error: 'zu groß' })
     // … a storage that is down without its „Bad Gateway“: the page then says that it did not work, and to try again
     assert.deepEqual(await uploadPhoto(client({ upload: { name: 'StorageApiError', message: 'Bad Gateway', status: 502, statusCode: '502' } }).c, PATH, JPEG), { error: '' })
+    // … also when only the body says so
+    assert.deepEqual(await uploadPhoto(client({ upload: { name: 'StorageApiError', message: 'acquiring lock timeout', status: 400, statusCode: '503' } }).c, PATH, JPEG), { error: '' })
     assert.deepEqual(await uploadPhoto(client({ throws: true }).c, PATH, JPEG), { error: 'kaputt' })
   })
 })
