@@ -63,7 +63,7 @@ interface Props {
     discount_type?: string | null
     discount_value?: number | null
     document_items?: CalcItems | null
-    payments?: { amount: number; kind?: PaymentKind | string | null }[] | null
+    payments?: { id?: string; amount: number; kind?: PaymentKind | string | null }[] | null
   }
   /** A state the page derived itself (a settled credit note); otherwise derived here. */
   display?: DisplayStatus
@@ -131,7 +131,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
   // No payment recorded by the server is no refusal when a try whose answer got lost, or another device, did it. With
   // another date or method than confirmed here the page shows the payment that counts. True: said, and over.
   const refused = async () => {
-    const { before, error } = await paidBefore(supabase, doc.id, onlyMarked ? null : { date: paidDate, method: paidMethod })
+    const { before, error } = await paidBefore(supabase, doc.id, onlyMarked ? null : { date: paidDate, method: paidMethod }, doc.payments ?? [])
     if (before === 'done') return false
     if (before) { setConfirm(null); setIssue(null); router.refresh() }
     toast.error(error ? dbErrorMessage(t, error) : t(before ? 'statusBar.paidOtherwise' : 'statusBar.cannotMarkPaid'), { duration: 8000 })

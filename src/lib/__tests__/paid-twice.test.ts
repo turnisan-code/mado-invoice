@@ -175,10 +175,22 @@ test('nothing left to do: done when the payment is stored as confirmed, otherwis
 
   const menu = readFileSync(join(import.meta.dirname, '../../components/layout/DocumentStatusBar.tsx'), 'utf8')
   assert.equal(menu.match(/if \(!\(onlyMarked \? data\.updated : data\.recorded\) && await refused\(\)\) return/g)?.length, 2)
-  assert.match(menu, /const \{ before, error \} = await paidBefore\(supabase, doc\.id, onlyMarked \? null : \{ date: paidDate, method: paidMethod \}\)\s+if \(before === 'done'\) return false\s+if \(before\) \{ setConfirm\(null\); setIssue\(null\); router\.refresh\(\) \}\s+toast\.error\(error \? dbErrorMessage\(t, error\) : t\(before \? 'statusBar\.paidOtherwise' : 'statusBar\.cannotMarkPaid'\)/)
+  assert.match(menu, /const \{ before, error \} = await paidBefore\(supabase, doc\.id, onlyMarked \? null : \{ date: paidDate, method: paidMethod \}, doc\.payments \?\? \[\]\)\s+if \(before === 'done'\) return false\s+if \(before\) \{ setConfirm\(null\); setIssue\(null\); router\.refresh\(\) \}\s+toast\.error\(error \? dbErrorMessage\(t, error\) : t\(before \? 'statusBar\.paidOtherwise' : 'statusBar\.cannotMarkPaid'\)/)
   assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.paidOtherwise')), [
     'Schon als bezahlt erfasst, aber mit anderem Datum oder anderer Zahlungsart. Bitte unter „Zahlungen“ prüfen.', 'Already recorded as paid, but with another date or method. Check it under “Payments”.',
   ])
+})
+
+// 200 came on the day the owner corrects the date to: that part payment was taken for the money of „Bezahlt“, which is stored
+// under the first date
+test('a part payment the page showed already is not the money „Bezahlt“ was pressed for', async () => {
+  world.reset(1)
+  world.payments.push({ id: 'part', document_id: A, amount: 200, kind: 'payment', date: '2026-12-10', method: 'bank' })
+  const shown = [...world.payments]
+  await paid([A], '2026-11-28')
+  assert.deepEqual([money(), await paid([A], '2026-12-10')], [['1 1000', '1 200'], [200, 0, 0]])
+  const before = async (date: string) => (await paidBefore(world.client(), A, { date, method: 'bank' }, shown)).before
+  assert.deepEqual([await before('2026-12-10'), await before('2026-11-28')], ['otherwise', 'done'])
 })
 
 // The first try stored the payment and then failed at the step to „Bezahlt“, or a payment typed by hand did. Pressed (again) with
