@@ -58,7 +58,7 @@ export async function PATCH(req: Request) {
     .select(`id, number, status, date, due_date, created_at, recurring_schedule_id, tax_treatment, discount_type, discount_value, clients(name, company, payment_days), ${ITEM_COLS}, payments(id, amount, kind), document_events(id)`)
     .in('id', ids)
     .eq('type', 'invoice')
-    .eq('document_events.type', 'payment_removed')
+    .in('document_events.type', ['payment_added', 'payment_removed'])
     .in('status', sourcesFor(target))
   if (lookupErr) return databaseError(lookupErr)
   const invoices = docs ?? []

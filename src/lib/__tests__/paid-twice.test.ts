@@ -15,24 +15,24 @@ type Pay = { id: string; document_id: string; amount: number; kind: string; date
 // As alike as two ids can be: a payment that got the id of another invoice's would be left out without a word
 const [A, B] = ['1', '2'].map(n => `00000000-0000-4000-8000-00000000000${n}`)
 const world = {
-  status: {} as Record<string, string>, price: {} as Record<string, number>, payments: [] as Pay[], events: [] as string[], removed: 0,
+  status: {} as Record<string, string>, price: {} as Record<string, number>, payments: [] as Pay[], events: [] as string[],
   // How many requests read the invoices before the first of them gets its answer
   together: 1, waiting: [] as (() => void)[],
   reset(together: number) {
-    Object.assign(this, { status: { [A]: 'sent', [B]: 'overdue' }, price: { [A]: 1000, [B]: 500 }, payments: [], events: [], removed: 0, together, waiting: [] })
+    Object.assign(this, { status: { [A]: 'sent', [B]: 'overdue' }, price: { [A]: 1000, [B]: 500 }, payments: [], events: [], together, waiting: [] })
   },
-  // As „Entfernen“ on the invoice's page does it, with its line in the history
-  remove(id: string) {
+  // As „Entfernen“ on the invoice's page does it, with its line in the history unless its answer got lost
+  remove(id: string, lost = false) {
     this.payments = this.payments.filter(p => p.id !== id)
-    this.removed++
+    if (!lost) this.events.push('1 payment_removed')
     this.status[A] = 'overdue'
   },
-  async read(ids: string[]) {
+  async read(ids: string[], types: string[]) {
     const rows = ids.filter(id => ['draft', 'sent', 'overdue'].includes(this.status[id])).map(id => ({
       id, number: `R-${id.at(-1)}`, status: this.status[id], date: '2026-12-01', tax_treatment: 'at_vat', discount_type: null, discount_value: null, clients: null,
       document_items: [{ line_type: 'item', sort_order: 0, quantity: 1, unit_price: this.price[id], vat_rate: 20, discount_type: null, discount_value: null }],
       payments: this.payments.filter(p => p.document_id === id).map(({ id: key, amount, kind }) => ({ id: key, amount, kind })),
-      document_events: id === A ? Array.from({ length: this.removed }, (_, i) => ({ id: `e${i}` })) : [],
+      document_events: this.events.filter(e => types.some(type => e === `${id.at(-1)} ${type}`)).map((_, i) => ({ id: `e${i}` })),
     }))
     if (this.waiting.length + 1 < this.together) await new Promise<void>(go => { this.waiting.push(go) })
     else { this.together = 1; this.waiting.splice(0).forEach(go => go()) }
@@ -46,8 +46,7 @@ const world = {
         return { data: { status: this.status[id], payments: this.payments.filter(p => p.document_id === id) } }
       }
       if (op.table === 'documents' && op.action === 'select') {
-        assert.ok(hasFilter(op, 'eq', 'document_events.type', 'payment_removed'), 'of the history only the removed payments')
-        return this.read(ids!).then(data => ({ data }))
+        return this.read(ids!, op.filters.find(f => f[1] === 'document_events.type')?.slice(2).flat() as string[]).then(data => ({ data }))
       }
       if (op.table === 'documents' && op.action === 'update') {
         const moved = ids!.filter(id => hasFilter(op, 'in', 'status') && ['sent', 'overdue'].includes(this.status[id]))
@@ -124,6 +123,19 @@ test('a payment recorded anew after one was removed is another one for a page th
   world.together = 2
   await Promise.all([paid([A]), paid([A])])
   assert.deepEqual(world.payments.map(p => p.date), ['2026-12-10'], 'twice at the same moment is once, then too')
+  world.remove(shown.id)
+  assert.deepEqual(world.payments.map(p => p.date), ['2026-12-10'])
+})
+
+// „Entfernen“ whose answer got lost leaves no line in the history. Pressed once more on that page, it removed the payment
+// recorded on the other device in between
+test('nor when the removal left no line in the history, as its answer got lost', async () => {
+  world.reset(1)
+  await paid([A], '2026-12-28')
+  const [shown] = world.payments
+  world.remove(shown.id, true)
+  world.together = 2
+  assert.deepEqual((await Promise.all([paid([A]), paid([A])])).map(r => r[1]).sort(), [0, 1], 'twice at the same moment is once, then too')
   world.remove(shown.id)
   assert.deepEqual(world.payments.map(p => p.date), ['2026-12-10'])
 })
