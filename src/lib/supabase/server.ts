@@ -11,6 +11,9 @@ export async function createClient() {
       cookies: {
         getAll() { return cookieStore.getAll() },
         setAll(cookiesToSet) {
+          // The library clears the session when the Auth server fails to renew it. Only the proxy takes one away: it knows
+          // which are over, and keeps the others
+          if (!cookiesToSet.some(({ value }) => value)) return
           try {
             cookiesToSet.forEach(({ name, value, options }) =>
               cookieStore.set(name, value, options)

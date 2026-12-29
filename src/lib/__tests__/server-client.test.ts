@@ -4,16 +4,17 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as nodeModule from 'node:module'
 import { CHECK_MS, signInUnchecked } from '@/app/auth/unchecked'
-import { COOKIE, cookieOf, HOUR } from './fake-browser'
+import { COOKIE, cookieOf, HOUR, session } from './fake-browser'
 
 const real = { fetch: globalThis.fetch, error: console.error, timeout: AbortSignal.timeout }
-// The request: the cookies it brought, and those its answer sets
+// The request: the session it brought, and what its answer does with it
 let brought = ''
+const answered: string[] = []
 let createClient: typeof import('../supabase/server').createClient
 before(async () => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://auth.test'
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'
-  Object.assign(globalThis, { requestCookies: { getAll: () => [{ name: COOKIE, value: brought }], set() {} } })
+  Object.assign(globalThis, { requestCookies: { getAll: () => [{ name: COOKIE, value: brought }], set(name: string, value: string) { answered.push(`${name} ${value ? 'kept' : 'deleted'}`) } } })
   const { registerHooks } = nodeModule as unknown as { registerHooks(hooks: object): void }
   registerHooks({ resolve: (specifier: string, context: unknown, next: (s: string, c: unknown) => unknown) => specifier === 'next/headers'
     ? { url: `data:text/javascript,${encodeURIComponent('export const cookies = async () => globalThis.requestCookies')}`, shortCircuit: true } : next(specifier, context) })
@@ -40,4 +41,20 @@ test('an Auth server that falls silent after the proxy asked holds up no page an
   assert.equal((await client.from('settings').select('id')).error, null)
   assert.deepEqual([given, unlimited], [[CHECK_MS], ['/rest/v1/settings']])
   AbortSignal.timeout = real.timeout
+})
+
+test('a request that renews the session itself saves the new one, and never deletes the one the proxy kept', async () => {
+  let renewal = Response.json(session(HOUR, 'r2'))
+  globalThis.fetch = (async (url: string | URL | Request) => (String(url).includes('grant_type=refresh_token') ? renewal : Response.json(session(HOUR).user))) as typeof fetch
+  const ask = async () => {
+    answered.length = 0
+    brought = cookieOf(-HOUR)
+    const { data: { user }, error } = await (await createClient()).auth.getUser()
+    return [user ? 'signed in' : signInUnchecked(error) ? 'unchecked' : 'signed out', ...answered]
+  }
+  assert.deepEqual(await ask(), ['signed in', `${COOKIE} kept`])
+  for (const status of [500, 429]) {
+    renewal = new Response(null, { status })
+    assert.deepEqual(await ask(), ['unchecked'], String(status))
+  }
 })
