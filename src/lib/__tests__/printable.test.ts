@@ -109,6 +109,8 @@ test('before issuing, the signs a document cannot print are named, each once', (
   // The editor asks for them as its dialog opens, with the reference the PDF would print
   const editor = readFileSync(join(process.cwd(), 'src/components/forms/DocumentBuilder.tsx'), 'utf8')
   assert.match(editor, /unprintableSigns\(\{ type, language, tax_treatment: taxTreatment, notes, buyer_reference: form\.buyerReference \?\? defaultReference, items: lines \}, client, settings\)/)
+  // … and names them there
+  assert.match(editor, /\{unprintable\.length > 0 && \(\s*<p role="alert"[^>]*>\{t\('issueChecks\.unprintable', \{ signs: unprintable\.join\(' '\) \}\)\}/)
 })
 
 test('a PDF prints the spelled text, also one the renderer asks for page by page', async () => {
