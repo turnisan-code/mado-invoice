@@ -147,15 +147,17 @@ export function clientUidMissing({ type, items, discount, taxTreatment, client }
 // Why a line has 0 %, as an invoice may say it. „befreit“ or „nicht“ count only beside the tax they speak of, and a
 // paragraph only with the law on VAT: „Kilometergeld (§ 26 EStG)“ or „Durchlauf 2 der Korrektur“ give no reason
 const TAX = String.raw`(?:(?:\b|umsatz|mehrwert)steuer(?:bar\w*|pflichtig\w*)?|\bust|\bmwst|\bvat|\btax(?:able)?)\b(?![ -]?(?:id|nr|no\b|num|reg))`
+// Nor do „Preise ohne USt“ or „Vielen Dank im Namen des Teams“: not after these words in the same sentence
+const notAfter = (words: string) => String.raw`(?<!\b(?:${words})\b[^.:!;\n]{0,40})`
 const ZERO_RATE_REASON = new RegExp([
   // steuerfrei, USt.-frei, Steuerbefreiung, VAT exempt
-  String.raw`(?:steuer|\b(?:ust|mwst|vat|tax))[.\s-]{0,2}(?:be)?(?:frei|free|exempt)|zero.rated|\bexempt under\b|\bbefreit (?:nach|gem|lt|laut)`,
+  String.raw`(?:steuer|\b(?:ust|mwst|vat|tax))[.\s-]{0,2}(?:be)?(?:frei|free|exempt)|zero.rated|\bexempt\b|\bbefreit (?:nach|gem|lt|laut)|echt befreit`,
   // nicht steuerbar, keine USt, unterliegt nicht der Umsatzsteuer, outside the scope of VAT; USt entfällt
-  String.raw`\b(?:nicht|keine?|ohne|befreit|not|no|without|exempt|free|outside|out of)\b[^.,;\n]{0,30}?${TAX}`,
-  String.raw`${TAX}\.?[^.,;\n]{0,20}?\b(?:nicht|entfällt|befreit|not)\b`,
+  String.raw`${notAfter('preise?|prices?')}\b(?:nicht|keine?|ohne|befreit|not|no|without|free|outside|out of)\b[^.,;\n]{0,30}?${TAX}`,
+  String.raw`${TAX}\.?[^.,;\n]{0,20}?\b(?:nicht|entfällt|befreit|not)\b(?![^.,;\n]{0,30}(?:enthalt|includ))`,
   // durchlaufender Posten, im Namen und auf Rechnung des Kunden, on your behalf, in the client's name
-  String.raw`durchlauf(?:end|posten)|durchl\. ?posten|\bi[mn] (?!eigene|meine|unsere)(?:\w+ )?namen\b|\bnamens (?:und|de[sr])\b|\bauf rechnung de[sr]\b`,
-  String.raw`disbursement|pass.through|\bbehalf\b|\bin (?:your |their |the (?:\S+['’]s? )?)name\b`,
+  String.raw`durchlauf(?:end|pos)|durchl\. ?posten|${notAfter('danke?|thanks?')}\bi[mn] (?!eigene|meine|unsere)(?:\w+ )?namen\b|\bnamens (?:und|de[sr])\b|\bauf rechnung de[sr]\b`,
+  String.raw`disbursement|pass.through|${notAfter('danke?|thanks?')}\bbehalf\b|\bin (?:your |their |the (?:\S+['’]s? )?)name\b`,
   // Übergang der Steuerschuld, innergemeinschaftliche Lieferung, § 6 Abs. 1 UStG
   String.raw`steuerschuld|reverse.charge|innergemeinschaftlich|intra.community|ausfuhrlieferung|differenzbesteuer|kleinunternehm`,
   String.raw`(?<!§ ?1[12]\b[^§\n]{0,20})\bustg\b|mwst.?syst|vat directive`,

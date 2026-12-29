@@ -195,12 +195,16 @@ test('the reason for 0 % is found in the words an invoice has for it, not in wor
     'Drehgenehmigung MA 46, im Namen und auf Rechnung des Kunden bezahlt', 'Hotel Graz, in Ihrem Namen gebucht', 'Durchlaufposten', 'USt.-frei', 'von der Umsatzsteuer befreit',
     'Kurs, § 6 Abs. 1 Z 11 UStG', 'Schadenersatz, nicht steuerbar', 'nicht umsatzsteuerpflichtig', 'Der Ersatz unterliegt nicht der Umsatzsteuer', 'keine USt, da Schadenersatz', 'MwSt. entfällt',
     'Übergang der Steuerschuld auf den Leistungsempfänger', 'Reverse Charge', 'innergemeinschaftliche Lieferung',
+    'unecht befreit', 'Durchlaufposition', 'Preisgeld, nicht steuerbar', 'Danke für den Auftrag, es fällt keine USt an', 'Danke! Hotel Graz in Ihrem Namen gebucht',
+    'exempt', '0% VAT: exempt', 'Thank you! Permit paid on your behalf',
     'tax-free', 'exempt from Austrian VAT', 'not subject to VAT', 'not taxable in Austria', 'out of scope of VAT', 'VAT does not apply (damages)', 'Hotel, paid in the client’s name', 'paid on your behalf',
   ]) assert.deepEqual(asked(reason), [false, false], reason)
   for (const none of [
     // Costs passed on take the rate of the service, whatever the income tax law says of them
     'Kilometergeld lt. § 26 Z 4 EStG', 'Diäten gemäß § 26 EStG', 'Taxi, im eigenen Namen bezahlt',
     'Verzugszinsen gemäß § 456 UGB', 'Auftragsverarbeitung nach Art. 28 DSGVO', 'Rechnung gemäß § 11 Abs. 1 UStG', 'Alle Preise zzgl. USt.', 'Zahlbar ohne Abzug, USt-ID ATU12345678',
+    // Nor what the prices include, or a thank-you
+    'Preise ohne USt', 'Umsatzsteuer nicht im Preis enthalten', 'MwSt. nicht enthalten', 'Prices do not include VAT', 'VAT not included', 'Vielen Dank im Namen des gesamten Teams!', 'Thank you on behalf of the studio',
     'Artikel 5 der Kollektion', 'Kurzfilm namens „Aurora“', 'Fernsteuerbare Kamera', 'Durchlauf 2 der Korrektur', 'Befreiung der Räume', 'Work outside the scope of the original brief', 'Client has no VAT number',
   ]) assert.deepEqual(asked(none), [true, true], none)
 })
