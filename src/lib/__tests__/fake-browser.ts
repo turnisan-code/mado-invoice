@@ -46,7 +46,7 @@ export function session(lasts: number, refresh = 'r1') {
   const token = [JSON.stringify({ alg: 'HS256', typ: 'JWT' }), JSON.stringify({ sub: 'u1', exp, aal: 'aal2', session_id: 's1' }), 'sig'].map(base64).join('.')
   return { access_token: token, refresh_token: refresh, expires_at: exp, expires_in: lasts, token_type: 'bearer', user: { id: 'u1' } }
 }
-export const cookieOf = (lasts: number) => `base64-${base64(JSON.stringify(session(lasts)))}`
+export const cookieOf = (lasts: number, refresh?: string) => `base64-${base64(JSON.stringify(session(lasts, refresh)))}`
 // Which session the browser holds, by its refresh token
 export const held = () => {
   const value = jar.get(COOKIE)

@@ -1,4 +1,4 @@
-import { createBrowserClient } from '@supabase/ssr'
+import { combineChunks, createBrowserClient, parseCookieHeader, stringFromBase64URL } from '@supabase/ssr'
 import { signInUnchecked } from '@/app/auth/unchecked'
 
 const RENEW_MS = 25_000
@@ -8,6 +8,11 @@ let unsure = false
 // The session is a cookie (a long one is cut into .0, .1 …), which every open tab sees: signed out in one, or in again,
 // counts in all of them
 const signedIn = () => /(^|; )sb-[^=]+-auth-token(\.0)?=[^;]/.test(document.cookie)
+async function sessionInCookie(): Promise<{ refresh_token: string } | null> {
+  const cookies = parseCookieHeader(document.cookie), key = `sb-${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).hostname.split('.')[0]}-auth-token`
+  const text = await combineChunks(key, name => cookies.find(cookie => cookie.name === name)?.value)
+  return text && JSON.parse(stringFromBase64URL(text.slice('base64-'.length)))
+}
 
 // Renewing the session has no limit of its own, and every request waits for the one under way: one that
 // iOS cut off would hold up everything until Mado is loaded anew. auth-js then asks once more by itself,
@@ -16,8 +21,12 @@ async function renew(input: string | URL | Request, init?: RequestInit): Promise
   unsure = true
   const res = signedIn() ? await fetch(input, { ...init, signal: AbortSignal.timeout(RENEW_MS) }) : null
   unsure = signInUnchecked(res)
+  const now = await sessionInCookie()
   // Signed out meanwhile: what the renewal brings is not kept
-  if (!res || !signedIn()) return new Response(null, { status: 400 })
+  if (!res || !now) return new Response(null, { status: 400 })
+  // Signed in again meanwhile: the answer is about the session before. auth-js would put that one back or delete the new one,
+  // for every tab, so it gets the new one to go on with
+  if (now.refresh_token !== JSON.parse(String(init?.body)).refresh_token) return Response.json(now)
   // auth-js keeps the session after a 503 and deletes it after a 500 or 429, though nothing is wrong with it
   return unsure ? new Response(null, { status: 503 }) : res
 }

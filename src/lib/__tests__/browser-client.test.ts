@@ -140,6 +140,30 @@ test('all open tabs go by the one cookie: signed out in another, this one keeps 
   assert.deepEqual([await save(), held()], [null, 'r2'])
 })
 
+test('signed out and in again in another tab while this one renews the session before: whatever comes for it, the new one stays', async () => {
+  const refused = () => Response.json({ code: 400, error_code: 'refresh_token_not_found', msg: 'gone' }, { status: 400 })
+  for (const [what, late] of [['refused', refused], ['renewed after all', () => Response.json(session(HOUR, 'r2'))], ...DOWN] as const) {
+    jar.clear(); sent = []
+    jar.set(COOKIE, cookieOf(-HOUR))
+    let answer: (res: Response) => void = () => {}
+    const under = new Promise<void>(way => { renewal = () => new Promise<Response>(resolve => { answer = resolve; way() }) })
+    const saving = save()
+    await under
+    const next = cookieOf(HOUR, 'next')
+    jar.delete(COOKIE); jar.set(`${COOKIE}.0`, next.slice(0, 99)); jar.set(`${COOKIE}.1`, next.slice(99))
+    answer(late())
+    assert.deepEqual([await saving, held(), sent], [null, 'next', ['PATCH /rest/v1/settings as the owner']], what)
+  }
+  // The renewal hung on a dead connection until its limit, and auth-js asks once more with the old token
+  jar.set(COOKIE, cookieOf(-HOUR))
+  let tries = 0
+  renewal = limit => tries++ ? refused() : new Promise<never>((_, reject) => {
+    jar.set(COOKIE, cookieOf(HOUR, 'next'))
+    limit.addEventListener('abort', () => reject(limit.reason))
+  })
+  assert.deepEqual([await save(), tries, held()], [null, 2, 'next'])
+})
+
 test('every „Abmelden“ of this device goes that way, and the two that reach other devices say so when they failed', () => {
   const src = join(import.meta.dirname, '../..')
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => /\.tsx?$/.test(f) && !f.includes('__tests__'))
