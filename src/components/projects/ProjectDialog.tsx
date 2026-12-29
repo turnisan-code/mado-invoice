@@ -11,6 +11,7 @@ import { useWrongField } from '@/components/ui/useWrongField'
 import { clientLabel, type NamedClient } from '@/lib/utils/clients'
 import { formatDuration, PROJECT_STATUSES } from '@/lib/projects'
 import { projectProblem, projectRow, saveProject, type ProjectValues } from '@/lib/services/projects'
+import { changedOnly } from '@/lib/utils/changed-only'
 import { useT } from '@/lib/i18n/client'
 import { apiErrorMessage } from '@/lib/api-errors'
 import type { Project, ProjectStatus } from '@/types'
@@ -51,6 +52,8 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
   const id = useId()
   const [values, setValues] = useState(() => initialValues(project, defaultClientId))
   const [saving, setSaving] = useState(false)
+  // As it was when the fields were filled from it: a load of the page behind the dialog doesn't change them
+  const [opened] = useState(project)
   // A new project's id: saved again after a lost answer, it is still one project
   const [newId] = useState(() => crypto.randomUUID())
   const wrong = useWrongField<keyof Values>()
@@ -62,8 +65,8 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
     if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const row = projectRow(values)
-    if (project) {
-      const { error } = await saveProject(supabase, row, project.id)
+    if (opened) {
+      const { error } = await saveProject(supabase, changedOnly(row, opened), opened.id)
       setSaving(false)
       if (error) { toast.error(apiErrorMessage(t, error, t('projects.form.saveFailed'))); return }
       toast.success(t('projects.form.saved'))

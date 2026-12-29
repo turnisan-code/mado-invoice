@@ -44,12 +44,12 @@ export function projectRow(v: ProjectValues) {
 // `id` is the new project's on an insert; an update hands back the one it was given.
 export async function saveProject(
   supabase: SupabaseClient,
-  row: ReturnType<typeof projectRow>,
+  row: Partial<ReturnType<typeof projectRow>>,
   id?: string,
   newId?: string,
 ): Promise<{ id: string | null; error: PostgrestError | null }> {
   if (id) {
-    const { error } = await supabase.from('projects').update(row).eq('id', id)
+    const { error } = Object.keys(row).length ? await supabase.from('projects').update(row).eq('id', id) : { error: null }
     return { id: error ? null : id, error }
   }
   const { data, error } = await insertOnce(supabase, 'projects', row, newId)

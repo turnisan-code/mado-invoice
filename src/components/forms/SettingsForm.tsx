@@ -20,6 +20,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
+import { changedOnly } from '@/lib/utils/changed-only'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import LeaveGuard from '@/components/ui/LeaveGuard'
 import { BookamatReconcile } from '@/components/bookamat/BookamatReconcile'
@@ -500,13 +501,25 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     toast.error(dbErrorMessage(t, error))
   }
 
+  // The row as the fields were filled from it, and what was saved here since
+  const known = useRef<object>(settings ?? {})
+  // A section writes what was changed in it (changedOnly). `chosen`: written in any case, as it may have changed under
+  // this page (a number issued, the language switched in the menu).
+  async function saveSection(row: object, chosen: object = {}): Promise<{ error: PostgrestError | null }> {
+    const change = { ...changedOnly(row, known.current), ...chosen }
+    if (!settings || !Object.keys(change).length) return { error: null }
+    const { error } = await supabase.from('settings').update(change).eq('id', settings.id)
+    if (!error) known.current = { ...known.current, ...change }
+    return { error }
+  }
+
   async function saveBiz() {
     if (!settings) return
     setSaving('brand')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       company_name: biz.company_name,
       owner_name:   biz.owner_name,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('brand')
@@ -522,7 +535,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setContactErrors(errors)
     if (errors.uid_number || errors.email) return
     setSaving('contact')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       email:         contact.email.trim(),
       phone:         contact.phone         || null,
       website:       contact.website       || null,
@@ -532,7 +545,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       city:          contact.city,
       country:       contact.country,
       uid_number:    uid,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     setContact(c => ({ ...c, uid_number: uid }))
@@ -550,12 +563,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setBankingErrors(errors)
     if (errors.iban || errors.bic) return
     setSaving('banking')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       bank_account_holder: banking.bank_account_holder.trim() || null,
       iban,
       bic,
       bank_name: banking.bank_name || null,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     setBanking(b => ({ ...b, iban, bic }))
@@ -640,7 +653,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     const years: Partial<Record<(typeof NUMBER_ROWS)[number]['yearKey'], number>> = {}
     for (const row of rows) if (startsThisYearsSeries(row, config[row.resetKey])) years[row.yearKey] = thisYear
     setSaving('docs')
-    const { error } = await supabase.from('settings').update({ ...config, ...counters, ...years }).eq('id', settings.id)
+    const { error } = await saveSection(config, { ...counters, ...years })
     setSaving(null)
     if (error) { saveFailed(error); return }
     setDocs(d => ({ ...d, ...config, ...years }))
@@ -659,15 +672,14 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setDefaultsErrors(errors)
     if (paymentDays === null || validityDays === null) return
     setSaving('defaults')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       default_payment_days:        paymentDays,
       default_language:            defaults.default_language,
       default_vat_rate:            Number(defaults.default_vat_rate),
       default_unit:                defaults.default_unit,
       default_tax_treatment:       defaults.default_tax_treatment,
       default_quote_validity_days: validityDays,
-      ...(defaults.ui_language !== lang ? { ui_language: defaults.ui_language } : {}),
-    }).eq('id', settings.id)
+    }, defaults.ui_language !== lang ? { ui_language: defaults.ui_language } : {})
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('defaults')
@@ -681,10 +693,10 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setSaving('terms')
     const percent = parseFloat(terms.default_skonto_percent)
     const days = parseInt(terms.default_skonto_days, 10)
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       default_skonto_percent: percent > 0 ? Math.min(percent, 100) : null,
       default_skonto_days:    days >= 0 ? days : null,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('terms')
@@ -694,14 +706,14 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
   async function saveReminders() {
     if (!settings) return
     setSaving('reminders')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       reminders_enabled:      reminders.reminders_enabled,
       reminder_grace_days:    Math.max(0, parseInt(reminders.reminder_grace_days, 10) || 0),
       reminder_interval_days: Math.max(1, parseInt(reminders.reminder_interval_days, 10) || 14),
       reminder_max_level:     Math.max(1, parseInt(reminders.reminder_max_level, 10) || 3),
       reminder_fee:           Math.max(0, parseFloat(reminders.reminder_fee) || 0),
       reminder_interest_rate: Math.max(0, parseFloat(reminders.reminder_interest_rate) || 0),
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('reminders')
@@ -711,14 +723,14 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
   async function saveFooter() {
     if (!settings) return
     setSaving('footer')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       invoice_footer_de: footerDe || null,
       invoice_footer_en: footerEn || null,
       quote_footer_de: quoteFooterDe || null,
       quote_footer_en: quoteFooterEn || null,
       credit_note_footer_de: creditNoteFooterDe || null,
       credit_note_footer_en: creditNoteFooterEn || null,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('footer')
@@ -728,12 +740,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
   async function saveTaxNotes() {
     if (!settings) return
     setSaving('taxnotes')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       tax_note_reverse_charge_de: taxNotes.reverse_charge_de || null,
       tax_note_reverse_charge_en: taxNotes.reverse_charge_en || null,
       tax_note_non_eu_de: taxNotes.non_eu_de || null,
       tax_note_non_eu_en: taxNotes.non_eu_en || null,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('taxnotes')
@@ -743,7 +755,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
   async function saveTemplates() {
     if (!settings) return
     setSaving('templates')
-    const { error } = await supabase.from('settings').update({
+    const { error } = await saveSection({
       email_subject_invoice_de:     emailTpl.invoice.subject_de     || null,
       email_body_invoice_de:        emailTpl.invoice.body_de        || null,
       email_subject_invoice_en:     emailTpl.invoice.subject_en     || null,
@@ -760,7 +772,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       email_body_reminder_de:       emailTpl.reminder.body_de       || null,
       email_subject_reminder_en:    emailTpl.reminder.subject_en    || null,
       email_body_reminder_en:       emailTpl.reminder.body_en       || null,
-    }).eq('id', settings.id)
+    })
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('templates')

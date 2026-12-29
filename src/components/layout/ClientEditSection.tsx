@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Pencil, Mail, Phone, MapPin, Building2 } from 'lucide-react'
+import { createClient } from '@/lib/supabase/client'
 import ClientForm from '@/components/forms/ClientForm'
 import type { Client, ClientDefaults, CountryOption } from '@/types'
 import { useT } from '@/lib/i18n/client'
@@ -13,14 +14,25 @@ import { formatLocaleNumber } from '@/lib/utils/number'
 export default function ClientEditSection({ client, countryLabel, defaults, countries }: {
   client: Client; countryLabel: string; defaults: ClientDefaults; countries: CountryOption[]
 }) {
-  const [editing, setEditing] = useState(false)
+  // The client in the form
+  const [editing, setEditing] = useState<Client | null>(null)
+  const [opening, setOpening] = useState(false)
   const { t } = useT()
+
+  // The form writes all of the client, so it starts from what is stored now: this page may have been open since before
+  // the address was changed on another device, or by Claude. Without an answer it starts from what the page shows.
+  async function edit() {
+    setOpening(true)
+    const { data } = await createClient().from('clients').select('*').eq('id', client.id).abortSignal(AbortSignal.timeout(3000)).retry(false).maybeSingle()
+    setOpening(false)
+    setEditing(data ?? client)
+  }
 
   // A client a Claude session created or changed (clients.mcp_written_at, 20261105_mcp_drafts.sql):
   // the reminder cron and its Bookamat step skip its documents, schedules that issue automatically
   // create drafts for it, no archive copy is made from it and the portal leaves its address out,
   // until the owner saves it here (the client form clears the mark).
-  const claudeNotice = client.mcp_written_at ? (
+  const claudeNotice = (editing ?? client).mcp_written_at ? (
     <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
       {t('clients.changedByClaude')}
     </p>
@@ -30,7 +42,7 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
     return (
       <>
         {claudeNotice}
-        <ClientForm client={client} defaults={defaults} countries={countries} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <ClientForm client={editing} defaults={defaults} countries={countries} onSaved={() => setEditing(null)} onCancel={() => setEditing(null)} />
       </>
     )
   }
@@ -58,7 +70,8 @@ export default function ClientEditSection({ client, countryLabel, defaults, coun
         <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{t('clients.details')}</p>
         <button
           type="button"
-          onClick={() => setEditing(true)}
+          onClick={edit}
+          disabled={opening}
           className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors px-2 py-2 -my-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800"
         >
           <Pencil size={11} /> {t('clients.edit')}

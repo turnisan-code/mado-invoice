@@ -82,6 +82,9 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   second one. To hours, clients and projects it writes only what was typed differently since. The payment
   “Bezahlt” records gets an `id` that follows from the invoice and the payments counted
   (`closingPaymentId`), so two requests at the same moment store it once.
+- The settings and a project write only what was changed in them (`changedOnly`), so a page left open
+  doesn't put an old IBAN or hourly rate back. A client is written whole, because saving it confirms what
+  Claude changed on it; its form starts from what is stored at that moment.
 
 ## Supabase Auth
 

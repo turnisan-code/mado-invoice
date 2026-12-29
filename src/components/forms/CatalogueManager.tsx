@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
+import { changedOnly } from '@/lib/utils/changed-only'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { SearchInput } from '@/components/ui/SearchInput'
 import type { CatalogueItem, CatalogueUsage, Unit, VatRate } from '@/types'
@@ -176,11 +177,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
     if (!editingId) return
     const names = draftNames(draft)
     if (!names) { setFormError(t('catalogue.nameRequired')); return }
-    // Only the columns this edit changed are written.
-    const original = items.find(i => i.id === editingId)
-    const payload = Object.fromEntries(
-      Object.entries(editableFields(draft, names)).filter(([key, value]) => original?.[key as keyof CatalogueItem] !== value),
-    ) as Partial<CatalogueItem>
+    const payload: Partial<CatalogueItem> = changedOnly(editableFields(draft, names), items.find(i => i.id === editingId) ?? {})
     if (Object.keys(payload).length) {
       const { error } = await supabase.from('catalogue_items').update(payload).eq('id', editingId)
       if (error) { failed(error); return }
