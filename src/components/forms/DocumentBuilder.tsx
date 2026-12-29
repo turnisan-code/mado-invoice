@@ -15,7 +15,7 @@ import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { CONTROL_HEIGHT, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
-import { calcTotals, formatMoney, addDays, today, getTaxNote } from '@/lib/utils/document'
+import { calcTotals, formatDate, formatMoney, addDays, today, getTaxNote } from '@/lib/utils/document'
 import { parseEmailList, portalUrl, templateLang } from '@/lib/templates'
 import { composeDocumentEmail, documentEmailTemplate, templateUsesPortalLink } from '@/lib/services/email-compose'
 import type { DocReference } from '@/lib/utils/document-reference'
@@ -639,8 +639,10 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       return
     }
 
+    const { already, sentAt } = await res.json().catch(() => ({}))
     forgetSendIds(mail.documentId)
-    toast.success(t('builder.emailSent'))
+    if (already) toast.info(t('dunning.already', { title: mail.subject, date: formatDate(sentAt, lang) }), { duration: 8000 })
+    else toast.success(t('builder.emailSent'))
     if (gmailPreview.uploadToDrive) void prepare('drive', signal => saveIssuedToDrive(gmailPreview.documentId, signal))
     closeGmailPreview()
   }

@@ -18,14 +18,14 @@ const invoice = () => ({
   id: ID, type: 'invoice', status: 'overdue', number: 'R-7', date: '2026-10-01', due_date: '2026-10-15', language: 'de', currency: 'EUR', reminder_level: 0,
   reminder_sent_at: null as string | null, document_items: [], payments: [], clients: { id: 'k1', name: 'Kundin', company: null, email: 'kundin@example.com', cc_emails: [] },
 })
-type Event = { type: string; detail: Record<string, unknown> }
+type Event = { type: string; detail: Record<string, unknown>; created_at: string }
 const world = {
   row: invoice(), events: [] as Event[], mails: [] as string[][], historyDown: false, gmailDown: false,
   client() {
     const fake = fakeSupabase((op: Op) => {
       const sendId = op.filters.find(f => f[1] === 'detail->>send_id')?.[2]
       if (op.table === 'documents' && op.action === 'update') Object.assign(this.row, op.values)
-      if (op.table === 'document_events' && op.action === 'insert') this.events.push(op.values as Event)
+      if (op.table === 'document_events' && op.action === 'insert') this.events.push({ ...op.values as Event, created_at: new Date().toISOString() })
       if (op.action !== 'select') return { data: null }
       if (op.table === 'document_events') return this.historyDown ? { error: { message: 'down' } } : { data: this.events.filter(e => e.type === 'emailed' && e.detail.send_id === sendId) }
       return { data: op.table === 'settings' ? settings : { ...this.row } }
@@ -122,14 +122,18 @@ test('a dialog loaded before this says nothing of the last reminder: it sends as
 test('the same email tried again goes out once; a changed one, one of a new dialog and one Gmail refused go out', async t => {
   fresh(t)
   const [{ POST }, { NextRequest }] = await Promise.all([import('@/app/api/gmail/send/route'), import('next/server')])
-  const send = async (sendId?: string) => (await POST(new NextRequest('https://mado.example/api/gmail/send', {
+  const answer = (sendId?: string) => POST(new NextRequest('https://mado.example/api/gmail/send', {
     method: 'POST', body: JSON.stringify({ to: 'kundin@example.com', cc: '', bcc: '', subject: 'Rechnung R-7', body: 'Anbei.', documentId: ID, einvoice: null, sendId }),
-  }))).status
+  }))
+  const send = async (sendId?: string) => (await answer(sendId)).status
   const [a, b] = ['a', 'b'].map(c => ID.replace(/^0{8}/, c.repeat(8)))
   world.gmailDown = true
   assert.deepEqual([await send(a), world.mails.length], [502, 0])
   world.gmailDown = false
-  assert.deepEqual([await send(a), await send(a), world.mails.length], [200, 200, 1])
+  assert.deepEqual(await (await answer(a)).json(), { ok: true })
+  t.mock.timers.tick(3_600_000)
+  assert.deepEqual(await (await answer(a)).json(), { ok: true, already: true, sentAt: '2026-12-28T10:00:00.000Z' }, 'it says that nothing went out now')
+  assert.equal(world.mails.length, 1)
   assert.deepEqual([await send(b), world.mails.length], [200, 2])
   assert.deepEqual(world.events.map(e => e.detail.send_id), [a, b], 'one line each in the history')
   // A page from before this, and a history that cannot be read: sent as ever
@@ -158,7 +162,7 @@ test('both dialogs send what makes a second try known, end each request, and do 
   assert.match(editor, /const sendId = sendIdOf\(mail\)[^]{0,250}signal: AbortSignal\.timeout\(ANSWER_MS\)[^]{0,150}JSON\.stringify\(\{ \.\.\.mail, sendId \}\)/)
   // Only an email known to be out starts anew: not a dialog closed after a lost answer and opened again
   assert.equal((editor.match(/forgetSendIds\(/g) ?? []).length, 1)
-  assert.match(editor, /forgetSendIds\(mail\.documentId\)\s+toast\.success\(t\('builder\.emailSent'\)\)/)
+  assert.match(editor, /const \{ already, sentAt \} = await res\.json\(\)[^\n]*\s+forgetSendIds\(mail\.documentId\)\s+if \(already\) toast\.info\(t\('dunning\.already', \{ title: mail\.subject,[^\n]*\s+else toast\.success\(t\('builder\.emailSent'\)\)/)
   assert.match(editor, /if \(online\) toast\.error\(t\('messages\.sendUnanswered'\)[^\n]*\n\s+else toast\.error\(t\('builder\.emailFailed'\), \{ description: t\('messages\.network'\) \}\)/)
   assert.match(dunning, /lastSentAt: draft\.lastSentAt/)
   assert.match(dunning, /if \(mode === 'gmail' && online\) toast\.error\(t\('messages\.sendUnanswered'\)/)
