@@ -20,7 +20,7 @@ import { receiptChecks } from './receipt-checks'
 import { entryDate, receiptFigures, withReceiptData, type Prepared } from './receipt-data'
 import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
-import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
+import { normTitle, toBookingLite, yearKey, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { cashHit, cashSide } from './cash-match'
 import { bookingOf, cashPaidIn, cashStateOf, cashTitle, type CashRow } from './cash-rows'
 import { CLAIM_TTL_MS, liveBooking } from './post-booking'
@@ -243,9 +243,6 @@ export type Recorded = {
   // line's key: the money of that statement line, accounted for there, and no other line's
   ofImportedPayment: Map<string, string>
 }
-
-// Bookamat counts each year's bookings anew: around New Year two of them can have one number
-export const yearKey = (b: { id: number; date: string }) => bookingKey(Number(b.date.slice(0, 4)), String(b.id))
 
 // The bookings Mado recorded in these years, read page by page
 export async function readRecorded(supabase: SupabaseClient, years: readonly number[]): Promise<Recorded> {

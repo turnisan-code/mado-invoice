@@ -631,6 +631,19 @@ describe('through the server', () => {
       else assert.deepEqual([d?.id, d?.certain, status], { bank_line_id: [undefined, undefined, 'booked'], payment_id: [undefined, undefined, 'booked'], document_id: [9100, true, 'error'], cash_receipt_id: [9100, false, 'duplicate'] }[on], name)
     }
   })
+  test('… and two made by hand under one number, in the books of either year, are two bookings: each debit has its own, neither is booked again', async () => {
+    for (const days of [['2026-12-31', '2027-01-04'], ['2027-01-04', '2026-12-31']]) {
+      const w = world()
+      w.mem.t.booking_rules.push(PLAIN as never)
+      const ids = days.map((day, k) => w.debit(k + 1, -12.5, day, 'Lastschrift|WOLKE MUSTER'))
+      inBookamat(w, 9100, '2026-12-31', 'Wolke Muster – Dezember 2026')
+      inBookamat(w, 9100, '2027-01-04', 'Wolke Muster – Januar 2027')
+      const { lines } = await analyseStored(w.db.client, w.settings, w.mem.t.bank_lines as never)
+      assert.deepEqual(ids.map(id => { const d = lines.find(v => v.line.id === id)!.row.duplicate_of; return [d?.id, d?.date, d?.certain] }), days.map(day => [9100, day, true]))
+      const results = await bookLines(w.db.client, w.settings, ids.map(id => ({ id })))
+      assert.deepEqual([results.map(r => r.status), w.bookings.length], [['duplicate', 'duplicate'], 2], days[0])
+    }
+  })
   test('2027 not created in Bookamat yet: January’s lines name the year, on the line and under „Zu tun“; December’s are booked', async () => {
     const w = world({ years: [2025, 2026] })
     w.mem.t.booking_rules.push(PLAIN as never)

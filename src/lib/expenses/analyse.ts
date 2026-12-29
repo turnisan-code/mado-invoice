@@ -28,7 +28,7 @@ import {
 } from './rule-match'
 import { amazonRefundOf, authorityMentionNoteOf, privateDepositKind, refundNote, refundQuestion, refundReason, PRIVATE_DEPOSIT_GUESS_NOTE } from './refunds'
 import { statementBankAccountId } from './bank-account'
-import { assignDuplicates, bankRows, nearBankDate, windowFor, yearEndOf, type BookingLite, type DuplicateMatch } from './duplicates'
+import { assignDuplicates, bankRows, nearBankDate, windowFor, yearEndOf, yearKey, type BookingLite, type DuplicateMatch } from './duplicates'
 import { bookingDateOf } from './booking-dates'
 import { cleanCounterparty, emailDateToIso, extractInvoiceNumberFromReference, incomeInvoiceNumbers, incomeTitle } from './invoice-parsing'
 import { receiptDoubt, RECEIPT_NO_TEXT_NOTE, type ReceiptPick, type ReceiptRead, type ReceiptVia } from './receipt-match'
@@ -532,8 +532,8 @@ export function annotateDuplicates(
   const moved = built.map(({ row, bookedDate }) => (bookedDate === row.date || bookedDate === row.payDate || !nearBankDate(row.date, bookedDate)
     ? null : { ...row, date: bookedDate, payDate: null, invoiceKey: null }))
   const assigned: (DuplicateMatch | null)[] = lines.map(() => null)
-  const taken = new Set<number>()
-  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(m.id) } }
+  const taken = new Set<string>()
+  const give = (k: number, m: DuplicateMatch | null) => { if (m) { assigned[k] = m; taken.add(yearKey(m)) } }
   // The lines with a „not this one“ come last: what the owner says of one takes no booking from another
   for (const said of [false, true]) {
     const ks = lines.flatMap((_, k) => (!!acks[k].size === said ? [k] : []))
