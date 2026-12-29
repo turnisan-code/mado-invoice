@@ -511,6 +511,36 @@ test('of equal credits of a day, the one that names an invoice has the booking t
   assert.equal(posted.length, 0)
 })
 
+test('the invoice\'s own credit skipped: an equal one is asked about its booking, never „Über Mado“ for good', async () => {
+  const credit = (id: string, payer: string, purpose: string, o: Partial<BankLine> = {}) => bankLine(id, `Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 ${payer}|${purpose}`, 840,
+    { ...o, review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ...o.review } })
+  const course = (id: string, o: Partial<BankLine> = {}) => credit(id, 'Kursinstitut Beispiel', 'Kurshonorar', o)
+  const client = (id: string, purpose: string, o: Partial<BankLine> = {}) => credit(id, 'Agentur Beispiel GmbH', purpose, o)
+  // The invoice's payment, recorded by hand and booked by Mado; `l-z` is another invoice's, recorded by the statement import
+  const world = (lines: BankLine[]) => setup({
+    lines: [...lines, client('l-z', 'Danke')], window: [booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')], documents: [{ type: 'invoice', number: 'RN-209906001' }], invoicePaid: ['key-l-z'],
+    recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1', payment_id: 'p1' }], payments: [{ id: 'p1', import_ref: null }, { id: 'p2', import_ref: 'key-l-z' }],
+  })
+  const said = async (...lines: BankLine[]) => {
+    const [r] = await book(world(lines), [lines[0].id])
+    return r.status === 'duplicate' ? [r.existing.id, r.existing.certain, r.existing.skipped] : r.status === 'error' ? r.code : r.status
+  }
+  const ofMado = async (...lines: BankLine[]) => !!(await analyseStored(world(lines).client, SETTINGS, [lines[0]])).lines[0].madoDocument
+  const ack = { review: { ack_duplicate_ids: [8001] } }
+  // Whichever line comes first, and whatever was said of the skipped one
+  for (const purpose of ['Rechnung RN-209906001', 'Danke']) for (const [mine, theirs] of [['l-a', 'l-b'], ['l-b', 'l-a']]) {
+    const name = `${purpose}: ${mine}`
+    assert.deepEqual(await said(course(mine), client(theirs, purpose, { status: 'skipped' })), [8001, false, true], name)
+    assert.deepEqual(await said(course(mine), client(theirs, purpose, { status: 'skipped', ...ack })), [8001, false, undefined], name)
+    assert.equal(posted.length, 0, name)
+    assert.equal(await said(course(mine, ack), client(theirs, purpose, { status: 'skipped' })), 'booked', name)
+    posted = []
+    // The invoice's own, open: „Über Mado“. Beside a skipped equal one only when it names the invoice, else it is asked about too
+    assert.equal(await ofMado(client(theirs, purpose)), true, name)
+    assert.equal(await ofMado(client(theirs, purpose), course(mine, { status: 'skipped' })), purpose !== 'Danke', name)
+  }
+})
+
 test('the ledger is read page by page: a booking recorded on a line after the first thousand is still that line\'s', async () => {
   const twin = (id: string) => bankLine(id, RENT_TEXT, -700)
   const many = Array.from({ length: 1000 }, (_, i) => ({ year: 2026, booking_id: String(50000 + i), bank_line_id: null, document_id: `d${i}` }))

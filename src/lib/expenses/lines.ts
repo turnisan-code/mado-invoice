@@ -427,10 +427,10 @@ export async function checkDuplicates(
     const unbooked = withRows(openLines.filter(l => onInvoices.has(l.line_key) && !booked.has(l.line_key))).map(a => toAnalysed(a.line, a.built))
     const invoices = new Set(annotateDuplicates(unbooked, index.filter(b => !theirs.has(b.id) && !recorded.onDocuments.has(yearKey(b)))).flatMap(r => (r.duplicate_of?.certain ? [r.duplicate_of.id] : [])))
     const beside = invoices.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id) && !invoices.has(b.id))) : left
-    // The same assignment without what the owner said: a document's booking stays its own line's
-    const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
+    // The same assignment without what the owner said: a document's booking stays its own line's, also once that
+    // one is skipped. An equal line is then only asked about it: held for it, it would be booked by nobody
+    const bare = annotateDuplicates([...skipped, ...analysed].map(a => ({ ...a, ack: [] })), index).slice(skipped.length)
     const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(yearKey(m)) ? m : null))
-    const documents = new Set(ofDocument.flatMap(m => (m ? [m.id] : [])))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
     const byId = new Map(bookings.map(b => [b.id, b]))
@@ -443,7 +443,7 @@ export async function checkDuplicates(
       const skippedOnes = !!found && !left[k].duplicate_of?.certain && (found.certain || theirs.has(found.id))
       const invoiceOnes = !!found?.certain && !beside[k].duplicate_of?.certain
       const m = ofDocument[k]
-      rows.set(a.line.id, found && (skippedOnes || invoiceOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
+      rows.set(a.line.id, found && (skippedOnes || invoiceOnes || (recorded.onDocuments.has(yearKey(found)) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
       if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank, live, theirs))
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])
