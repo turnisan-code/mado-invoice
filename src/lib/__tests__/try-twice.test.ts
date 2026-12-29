@@ -86,6 +86,19 @@ test('a refund whose answer got lost is recorded once', async () => {
   assert.deepEqual(db.stored('document_events').map(e => [e.type, (e.detail as Row).kind, 'id' in (e.detail as Row)]), [['payment_added', 'refund', false]])
 })
 
+test('a refund stored before the final invoice was issued counts as recorded, any other is refused from then on', async () => {
+  const db = database(), refund = { date: '2026-12-28', amount: 90, method: 'bank' as const, reference: null, note: null }
+  const [typedOnce] = tryIds().give([refund], [])
+  assert.equal((await recordRefund(db.client, 'c1', typedOnce)).error, LOST)
+  const LOCKED = { code: 'MI022', message: 'deducted on final invoice RE-2026-0043' }
+  const later = fakeSupabase(op => (op.table !== 'payments' ? { data: [] } : op.action === 'insert' ? { error: LOCKED }
+    : { data: db.stored('payments').filter(p => op.filters.some(([, , ids]) => (ids as unknown[]).includes(p.id))) }))
+  assert.deepEqual(await recordRefund(later.client, 'c1', typedOnce), { refund: db.stored('payments')[0], error: null })
+  assert.deepEqual(later.ops.filter(op => op.table === 'document_events').map(op => (op.values as Row).type), ['payment_added'])
+  // Another refund, and one without an id (Claude's)
+  for (const other of [tryIds().give([refund], [])[0], refund]) assert.deepEqual(await recordRefund(later.client, 'c1', other), { refund: null, error: LOCKED })
+})
+
 test('hours and a project expense saved again after a lost answer are one entry, as typed last', async () => {
   for (const [table, save, first, last] of [
     ['time_entries', saveTimeEntry, { project_id: 'p1', date: '2026-12-28', minutes: 60, description: '', billable: true }, { minutes: 90, description: 'Startseite' }],

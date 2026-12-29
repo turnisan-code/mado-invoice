@@ -205,7 +205,8 @@ export async function recordRefund(
   { id, ...row }: { id?: string; date: string; amount: number; method: PaymentMethod; reference: string | null; note: string | null },
 ): Promise<{ refund: Payment | null; error: PostgrestError | null }> {
   const { data, error } = await supabase.from('payments').insert({ ...(id && { id }), document_id: creditNoteId, kind: 'refund', ...row }).select()
-  const added = error?.code === '23505' ? await storedBefore(supabase, [{ id }]) : error ? null : data ?? []
+  // MI022: the final invoice was issued since the first try, which the database says before it looks at the id
+  const added = error?.code === '23505' || error?.code === 'MI022' ? await storedBefore(supabase, [{ id }]) : error ? null : data ?? []
   if (!added) return { refund: null, error }
   await logEvent(supabase, creditNoteId, 'payment_added', { ...row, kind: 'refund', reference: row.reference ?? undefined })
   return { refund: (added[0] as Payment | undefined) ?? null, error: null }
