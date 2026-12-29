@@ -209,8 +209,11 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
     setBusy(true)
     try {
       // A stale draft moves to today; the editor on this page writes the new dates itself, so it
-      // never writes the old ones back.
-      if (prep.staleDate && useToday) {
+      // never writes the old ones back. Issued by an earlier try whose answer got lost, it keeps the
+      // date its stored PDF has.
+      const stored = prep.staleDate && useToday ? await supabase.from('documents').select('number').eq('id', doc.id).maybeSingle() : null
+      if (stored?.error) { toast.error(dbErrorMessage(t, stored.error)); return }
+      if (stored && !stored.data?.number) {
         // Credit notes have no payment term to follow the new date.
         const todayDue = type === 'credit_note' ? undefined : prep.todayDue
         const handled = await applyIssueDateInEditor(doc.id, todayStr, todayDue).catch((err: unknown) => {

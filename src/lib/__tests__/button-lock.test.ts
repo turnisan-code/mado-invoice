@@ -159,6 +159,16 @@ test('what was issued here counts as issued at once, before the refreshed page s
   assert.match(editor, /if \(doc\?\.number \|\| issuedRef\.current\) \{ void run\(null\); return \}/)
 })
 
+// An old draft was issued with its own date and only the answer got lost: the second dialog proposes today's again. The row,
+// the email and the booking took it, the stored PDF kept the old one.
+test('issued by a try whose answer got lost, a document keeps the date of its stored PDF', () => {
+  assert.match(editor, /if \(overrides\) \{[^]{0,150}docIdRef\.current \? await supabase\.from\('documents'\)\.select\('number'\)[^\n]*\n\s+if \(stored\?\.error\) \{[^\n]*return null \}\s+if \(!stored\?\.data\?\.number\) editor\.applyOverrides\(overrides\)\s+\}\s+let id: string\s+try \{\s+id = await editor\.persist\(formRef\.current, 'issue'\)/)
+  assert.equal(editor.match(/applyOverrides\(overrides\)/g)?.length, 1)
+  const menu = code('../layout/DocumentStatusBar.tsx')
+  assert.match(menu, /const stored = prep\.staleDate && useToday \? await supabase\.from\('documents'\)\.select\('number'\)[^\n]*\n\s+if \(stored\?\.error\) \{[^\n]*return \}\s+if \(stored && !stored\.data\?\.number\) \{[^]{0,250}applyIssueDateInEditor\(/)
+  assert.equal(menu.match(/applyIssueDateInEditor\(/g)?.length, 1)
+})
+
 // Next answers a refresh that finds no connection with a full page load: the browser's error page took the place of the
 // editor, and of the words that there is no connection. The page stays, still a draft to look at: it says that it is one no more.
 test('the page does not load anew when the server was not reached, and says when the draft was issued', () => {

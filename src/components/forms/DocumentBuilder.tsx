@@ -25,7 +25,7 @@ import { preparePdfFonts } from '@/components/pdf/fonts'
 import ProjectLinkWarning from '@/components/projects/ProjectLinkWarning'
 import { epcBeneficiary, generateEpcQr } from '@/lib/utils/epc-qr'
 import { EINVOICE_ERROR_CODES } from '@/lib/einvoice/common'
-import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { clientUidMissing, issueProblems, missingIssuerFields, zeroRateUnexplained, type IssueCheckInput } from '@/lib/utils/issue-checks'
 import type { Client, CatalogueItem, DocumentType, IssueProblem, Language, TaxTreatment } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
@@ -296,14 +296,18 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     if (issuingRef.current) return null
     issuingRef.current = true
     cancelAutoSave()
-    if (overrides) editor.applyOverrides(overrides)
-    const f = formRef.current
     setSaving(true)
     try {
       return await serialized(async () => {
+        if (overrides) {
+          // Issued by an earlier try whose answer got lost: its PDF is stored, so the date in it stays
+          const stored = docIdRef.current ? await supabase.from('documents').select('number').eq('id', docIdRef.current).maybeSingle() : null
+          if (stored?.error) { toast.error(dbErrorMessage(t, stored.error)); return null }
+          if (!stored?.data?.number) editor.applyOverrides(overrides)
+        }
         let id: string
         try {
-          id = await editor.persist(f, 'issue')
+          id = await editor.persist(formRef.current, 'issue')
         } catch (e) {
           toast.error(errorMessage(e, t))
           return null
