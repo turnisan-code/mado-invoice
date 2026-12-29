@@ -2,6 +2,11 @@
 // let in, but nobody is told to sign in again either: the session is most likely fine.
 import { makeT, type UiLang } from '@/lib/i18n'
 
+// How long the Auth server has to say who is signed in: as long as it gives a request itself, so that a slow one
+// still counts. Without a limit one that never answers leaves the page blank, and the library asks one that is down
+// for 25 s before it gives up: as long as Vercel waits for the proxy
+export const CHECK_MS = 10_000
+
 // Why getUser() names no user: true when the server gave no answer (no status), failed itself, took too long
 // (408), was asked too often (429) or was renewing this very session for another request (409). A session it
 // refuses is another 4xx, one that isn't there a 400 of the library's own.

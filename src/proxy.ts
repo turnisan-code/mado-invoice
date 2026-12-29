@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { safeNextPath } from '@/app/auth/safe-next'
 import { pendingTotpFactor } from '@/app/auth/mfa'
 import { anonymousUiLang, UI_LANG_COOKIE } from '@/app/auth/ui-lang'
-import { signInUnchecked, uncheckedPage } from '@/app/auth/unchecked'
+import { CHECK_MS, signInUnchecked, uncheckedPage } from '@/app/auth/unchecked'
 import { PORTAL_TOKEN_HEADER, portalPageToken } from '@/app/portal/html-lang'
 
 const PUBLIC_PATHS = ['/login', '/favicon.ico', '/manifest.webmanifest']
@@ -14,11 +14,6 @@ const PUBLIC_PREFIXES = ['/portal/', '/api/portal/', '/api/cron/', '/api/gmail/c
 // public metadata; the cookie session plays no part, and a login redirect would break discovery.
 // Exact paths only. The consent page stays behind sign-in and the second factor.
 const SELF_AUTHENTICATED = new Set(['/api/mcp', '/api/oauth/token', '/api/oauth/revoke', '/oauth/authorize'])
-
-// How long the Auth server has to say who is signed in: as long as it gives a request itself, so that a slow one
-// still counts. Without a limit one that never answers leaves the page blank, and the library asks one that is down
-// for 25 s before it gives up: as long as Vercel waits for the proxy
-const CHECK_MS = 10_000
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.includes(pathname) || PUBLIC_PREFIXES.some(prefix => pathname.startsWith(prefix))
