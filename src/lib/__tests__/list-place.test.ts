@@ -88,6 +88,11 @@ test('the small window for a service date or a discount goes along with its butt
   // It opens in its place: its field takes the focus at once, and a browser scrolls to a field out of sight
   assert.match(code, /place: buttonPlace\(button, above\)/)
   assert.match(code, /<div\n\s*ref=\{boxRef\}\n\s*role="dialog"[^>]*?\n\s*style=\{place\}/)
+  // Nothing puts it back when it grows: „Datum entfernen“, there once a date is picked, stands under the fields and not
+  // beside them, and the side it opens at counts it in (194 px on a phone, and the gap)
+  const row = readFileSync(join(import.meta.dirname, '../../components/forms/builder/LineRow.tsx'), 'utf8')
+  assert.match(row, /onClick=\{open\('date', 200\)\}/)
+  assert.match(row, /className="block [^"]+">\n\s*\{t\('builder\.clearDate'\)\}/)
 })
 
 test('the description’s list is kept at its field, also when the text grows by a line', () => {
