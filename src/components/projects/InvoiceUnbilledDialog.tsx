@@ -42,6 +42,8 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
   async function create() {
     if (!selected) { toast.error(t('projects.invoice.nothingSelected')); return }
     setCreating(true)
+    // Only these go on the invoice: a row that a load of the page brings from here on is not ticked
+    setTicks({ all: false, but: new Set([...chosenEntries, ...chosenExpenses].map(row => row.id)) })
     const res = await fetch(`/api/projects/${project.id}/invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -51,6 +53,7 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
     const data = res ? await res.json().catch(() => ({})) : {}
     if (!res?.ok || !data.documentId) {
       setCreating(false)
+      setTicks(ticks)
       toast.error(!res ? t('messages.network') : data.code === 'entries_changed' ? t('projects.invoice.changed') : t('projects.invoice.failed'))
       if (data.code === 'entries_changed') router.refresh()
       return

@@ -28,3 +28,12 @@ test('the window keeps its ticks that way, for hours and expenses', () => {
     assert.ok(code.includes(`checked={ticked(ticks, ${row}.id)} onChange={() => setTicks(s => toggleTick(s, ${row}.id))}`), rows)
   }
 })
+
+test('a row that comes once the invoice is being made is not ticked: it is not on it', () => {
+  const code = readFileSync(join(import.meta.dirname, '../../components/projects/InvoiceUnbilledDialog.tsx'), 'utf8')
+  const create = code.slice(code.indexOf('async function create()'), code.indexOf('router.push('))
+  // Ticked are the rows the request names, and no others. When it failed, rows that come are ticked as before
+  assert.match(create, /setCreating\(true\)\n(?:\s*\/\/.*\n)?\s*setTicks\(\{ all: false, but: new Set\(\[\.\.\.chosenEntries, \.\.\.chosenExpenses\]\.map\(row => row\.id\)\) \}\)\n\s*const res = await fetch/)
+  assert.match(create, /timeEntryIds: chosenEntries\.map\(e => e\.id\), expenseIds: chosenExpenses\.map\(x => x\.id\)/)
+  assert.match(create, /setCreating\(false\)\n\s*setTicks\(ticks\)\n/)
+})
