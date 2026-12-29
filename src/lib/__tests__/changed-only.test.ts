@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { saveProject } from '@/lib/services/projects'
-import { changedOnly } from '@/lib/utils/changed-only'
+import { changedOnly, knownAfter } from '@/lib/utils/changed-only'
 
 const component = (path: string) => readFileSync(join(import.meta.dirname, '../../components', path), 'utf8')
 const form = component('forms/SettingsForm.tsx')
@@ -34,7 +34,24 @@ test('every section of the settings saves that way, against the row its fields w
   }
   // A load of the page while the form is open brings a new row, but not into the fields
   assert.match(form, /const known = useRef<object>\(settings \?\? \{\}\)/)
-  assert.match(body('saveSection'), /if \(!error\) known\.current = \{ \.\.\.known\.current, \.\.\.change \}/)
+  assert.match(body('saveSection'), /known\.current = knownAfter\(known\.current, change, !!error\)/)
+})
+
+test('a save whose answer got lost may be stored: the old value typed back after it is written, not called unchanged', () => {
+  // The new IBAN is stored, the page says that it could not be saved, and the owner goes back to the old one
+  let stored: object = { iban: 'old', bank_name: 'Bank' }, known: object = { ...stored }
+  const save = (typed: object, answer: 'comes' | 'lost') => {
+    const change = changedOnly(typed, known)
+    stored = { ...stored, ...change }
+    known = knownAfter(known, change, answer === 'lost')
+    return change
+  }
+  save({ iban: 'new', bank_name: 'Bank' }, 'lost')
+  assert.deepEqual(save({ iban: 'old', bank_name: 'Bank' }, 'comes'), { iban: 'old' })
+  assert.deepEqual(stored, { iban: 'old', bank_name: 'Bank' })
+  assert.deepEqual(save({ iban: 'old', bank_name: 'Bank' }, 'comes'), {}, 'known again once an answer came')
+  // A project's dialog stays open after the error, and an hourly rate goes the same way
+  assert.match(component('projects/ProjectDialog.tsx'), /const change = changedOnly\(row, known\.current\)\n\s+const \{ error \} = await saveProject\(supabase, change, opened\.id\)\n\s+known\.current = knownAfter\(known\.current, change, !!error\)/)
 })
 
 test('a next number typed by hand and a language chosen are written even if this page knows the same value', () => {
@@ -46,7 +63,7 @@ test('a next number typed by hand and a language chosen are written even if this
 test('a project writes only what was changed as well: an old hourly rate would price the hours not billed yet', async () => {
   const dialog = component('projects/ProjectDialog.tsx')
   assert.match(dialog, /const \[opened\] = useState\(project\)/)
-  assert.match(dialog, /saveProject\(supabase, changedOnly\(row, opened\), opened\.id\)/)
+  assert.match(dialog, /const known = useRef<object>\(project \?\? \{\}\)/)
   const writes: object[] = []
   const supabase = { from: () => ({ update: (row: object) => ({ eq: async () => { writes.push(row); return { error: null } } }) }) } as unknown as SupabaseClient
   assert.deepEqual(await saveProject(supabase, { budget_hours: 20 }, 'p1'), { id: 'p1', error: null })

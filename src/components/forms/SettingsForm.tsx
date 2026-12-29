@@ -20,7 +20,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
-import { changedOnly } from '@/lib/utils/changed-only'
+import { changedOnly, knownAfter } from '@/lib/utils/changed-only'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import LeaveGuard from '@/components/ui/LeaveGuard'
 import { BookamatReconcile } from '@/components/bookamat/BookamatReconcile'
@@ -509,7 +509,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     const change = { ...changedOnly(row, known.current), ...chosen }
     if (!settings || !Object.keys(change).length) return { error: null }
     const { error } = await supabase.from('settings').update(change).eq('id', settings.id)
-    if (!error) known.current = { ...known.current, ...change }
+    known.current = knownAfter(known.current, change, !!error)
     return { error }
   }
 
