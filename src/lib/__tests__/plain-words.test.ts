@@ -92,3 +92,15 @@ test('a settings card says what was saved by its own name, and the link to a fil
   }
   assert.deepEqual([makeT('de')('common.open'), makeT('en')('common.open')], ['öffnen', 'open'])
 })
+
+// „mit einer Storno-Gutschrift stornieren“ stood on issued quotes and credit notes too, and on what was cancelled already
+test('an issued document says how it is corrected: an invoice by a Storno, a quote by a new one, a credit note and a cancelled one not at all', () => {
+  const builder = readFileSync(join(src, 'components/forms/DocumentBuilder.tsx'), 'utf8')
+  assert.match(builder, /\{type !== 'credit_note' && doc\.status !== 'cancelled' && <> \{t\(`builder\.issuedCorrect\.\$\{type\}`\)\}<\/>\}/)
+  for (const lang of ['de', 'en'] as const) {
+    const t = makeT(lang)
+    assert.doesNotMatch(t('builder.issuedWarningBody'), /[Ss]torn|cancel/)
+    assert.match(t('builder.issuedCorrect.invoice'), /Storno/)
+    assert.doesNotMatch(t('builder.issuedCorrect.quote'), /[Ss]torn|cancel/)
+  }
+})

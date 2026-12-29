@@ -2881,7 +2881,11 @@ export const de = {
     issueDesc: 'Die nächste {number} wird vergeben, der Beleg als gesendet markiert und das fertige PDF als ausgestellte Kopie gespeichert. Nummern können nicht zurückgenommen werden.',
     issueAndContinue: 'Ausstellen & weiter',
     issuedWarning: '{number} ist ausgestellt.',
-    issuedWarningBody: 'Änderungen hier ändern nicht das beim Ausstellen gespeicherte PDF — Downloads, E-Mails und die Drive-Kopie verwenden weiterhin diese Kopie. Für Korrekturen mit einer Storno-Gutschrift stornieren und einen korrigierten Beleg ausstellen.',
+    issuedWarningBody: 'Änderungen hier ändern nicht das beim Ausstellen gespeicherte PDF — Downloads, E-Mails und die Drive-Kopie verwenden weiterhin diese Kopie.',
+    issuedCorrect: {
+      invoice: 'Für Korrekturen mit einer Storno-Gutschrift stornieren und einen korrigierten Beleg ausstellen.',
+      quote: 'Für Korrekturen duplizieren und das geänderte Angebot neu ausstellen.',
+    },
     clientAndDates: 'Kunde & Daten',
     client: 'Kunde *',
     selectClientPlaceholder: 'Kunde auswählen…',

@@ -743,6 +743,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       {doc?.number && doc.status !== 'draft' && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           <strong>{t('builder.issuedWarning', { number: doc.number })}</strong> {t('builder.issuedWarningBody')}
+          {/* A credit note can't be cancelled, and what is cancelled already needs no Storno */}
+          {type !== 'credit_note' && doc.status !== 'cancelled' && <> {t(`builder.issuedCorrect.${type}`)}</>}
         </div>
       )}
 

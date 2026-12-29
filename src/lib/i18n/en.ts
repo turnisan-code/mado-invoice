@@ -2878,7 +2878,11 @@ export const en = {
     issueDesc: 'The next {number} will be assigned, the document marked as sent and the final PDF stored as the issued copy. Numbers cannot be taken back.',
     issueAndContinue: 'Issue & continue',
     issuedWarning: '{number} is issued.',
-    issuedWarningBody: 'Edits here do not change the PDF stored when it was issued — downloads, emails and the Drive copy keep using that copy. For corrections, cancel it with a Storno and issue a corrected one.',
+    issuedWarningBody: 'Edits here do not change the PDF stored when it was issued — downloads, emails and the Drive copy keep using that copy.',
+    issuedCorrect: {
+      invoice: 'For corrections, cancel it with a Storno and issue a corrected one.',
+      quote: 'For corrections, duplicate it and issue the changed quote.',
+    },
     clientAndDates: 'Client & Dates',
     client: 'Client *',
     selectClientPlaceholder: 'Select client…',
