@@ -73,8 +73,9 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
 - A sorted read ends in a column that never ties (`id`, or an issued document's `number`). Rows that
   tie come back in any order, so invoices of one date swapped places from one load to the next.
   `list-order.test.ts` holds every read to it.
-- Money and hours the page stores itself get their `id` there (`tryIds`, `newId`). An answer can get
-  lost after the row was stored: pressed again, the button finds that row and stores no second one.
+- Money, hours, clients and projects the page stores itself get their `id` there (`tryIds`, `newId`). An
+  answer can get lost after the row was stored: pressed again, the button finds that row and stores no
+  second one.
 
 ## Supabase Auth
 

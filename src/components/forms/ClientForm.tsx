@@ -104,6 +104,8 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pending, setPending] = useState<{ payload: Payload; duplicates: Duplicate[] } | null>(null)
+  // A new client's id: saved again after a lost answer, it is still one client
+  const [newId] = useState(() => crypto.randomUUID())
 
   const [country, uidNumber, taxTreatment] = useWatch({ control, name: ['country', 'uid_number', 'tax_treatment'] })
   const hasValidUid = (v: string) => isValidVatId(normalizeVatId(v))
@@ -122,7 +124,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
     const found = await findDuplicateClients(supabase, {
       email: p.email && p.email.toLowerCase() !== (client?.email ?? '').toLowerCase() ? p.email : null,
       uid: p.uid_number && p.uid_number !== client?.uid_number ? p.uid_number : null,
-    }, client?.id)
+    }, client?.id ?? newId)
     return found.map(d => ({
       id: d.client.id,
       label: clientWithNumber(d.client),
@@ -146,7 +148,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
       onSaved?.()
       router.refresh()
     } else {
-      const { client: created, error } = await saveClient(supabase, payload)
+      const { client: created, error } = await saveClient(supabase, payload, undefined, newId)
       if (error || !created) { setSaving(false); if (error) failed(error); return }
       // The form stays until the client's page is there: nothing in it is unsaved any more
       reset(getValues())

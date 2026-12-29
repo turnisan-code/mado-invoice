@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { TFn } from '@/lib/i18n'
 import { parseEmailList } from '@/lib/templates'
 import { isCountryCode, toCountryCode } from '@/lib/utils/country'
+import { insertOnce } from '@/lib/utils/try-ids'
 import { isValidEmail, isValidVatId, normalizeVatId } from '@/lib/utils/validation'
 import type { Client, ClientDefaults } from '@/types'
 
@@ -127,17 +128,16 @@ export function quickClientPayload(v: { name: string; company: string; email: st
 
 type ClientWrite = Partial<ClientPayload>
 
-// Inserts a client (the database assigns its number) or updates one. `client` is the stored row;
-// an update that matched nothing (deleted meanwhile) has none and no error.
+// Inserts a client (the database assigns its number; `newId`: insertOnce) or updates one. `client` is
+// the stored row; an update that matched nothing (deleted meanwhile) has none and no error.
 export async function saveClient(
   supabase: SupabaseClient,
   payload: ClientWrite,
   id?: string,
+  newId?: string,
 ): Promise<{ client: Client | null; error: PostgrestError | null }> {
-  if (id) {
-    const { data, error } = await supabase.from('clients').update(payload).eq('id', id).select('*')
-    return { client: ((data ?? [])[0] as Client | undefined) ?? null, error }
-  }
-  const { data, error } = await supabase.from('clients').insert(payload).select('*').single()
-  return { client: (data as Client | null) ?? null, error }
+  const { data, error } = id
+    ? await supabase.from('clients').update(payload).eq('id', id).select('*')
+    : await insertOnce(supabase, 'clients', payload, newId)
+  return { client: ((data ?? [])[0] as Client | undefined) ?? null, error }
 }

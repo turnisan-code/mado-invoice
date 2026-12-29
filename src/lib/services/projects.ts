@@ -5,6 +5,7 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import type { DictKey } from '@/lib/i18n'
 import { logEvent } from '@/lib/events'
 import { buildInvoiceLines } from '@/lib/projects'
+import { insertOnce } from '@/lib/utils/try-ids'
 import type { InvoiceGrouping, Project, ProjectExpense, ProjectStatus, TimeEntry, VatRate } from '@/types'
 
 export type ProjectValues = {
@@ -45,13 +46,14 @@ export async function saveProject(
   supabase: SupabaseClient,
   row: ReturnType<typeof projectRow>,
   id?: string,
+  newId?: string,
 ): Promise<{ id: string | null; error: PostgrestError | null }> {
   if (id) {
     const { error } = await supabase.from('projects').update(row).eq('id', id)
     return { id: error ? null : id, error }
   }
-  const { data, error } = await supabase.from('projects').insert(row).select('id').single()
-  return { id: (data?.id as string | undefined) ?? null, error }
+  const { data, error } = await insertOnce(supabase, 'projects', row, newId)
+  return { id: (data?.[0]?.id as string | undefined) ?? null, error }
 }
 
 export type TimeEntryRow = {

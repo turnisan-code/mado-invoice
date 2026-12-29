@@ -51,6 +51,8 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
   const id = useId()
   const [values, setValues] = useState(() => initialValues(project, defaultClientId))
   const [saving, setSaving] = useState(false)
+  // A new project's id: saved again after a lost answer, it is still one project
+  const [newId] = useState(() => crypto.randomUUID())
   const wrong = useWrongField<keyof Values>()
   const set = (patch: Partial<Values>) => { setValues(v => ({ ...v, ...patch })); wrong.clear() }
   const repriced = openMinutes > 0 && project?.hourly_rate != null && values.hourly_rate !== project.hourly_rate
@@ -69,7 +71,7 @@ export default function ProjectDialog({ project, clients, defaultClientId, lockC
       router.refresh()
       return
     }
-    const { id: createdId, error } = await saveProject(supabase, row)
+    const { id: createdId, error } = await saveProject(supabase, row, undefined, newId)
     if (error || !createdId) { setSaving(false); toast.error(apiErrorMessage(t, error, t('projects.form.saveFailed'))); return }
     toast.success(t('projects.form.created'))
     router.push(`/projects/${createdId}`)

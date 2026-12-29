@@ -1,5 +1,5 @@
-// Money and hours whose answer got lost on the way back: the row is stored, the page reads „Load failed“, and the owner
-// presses the button again. Nothing may be stored twice (lib/utils/try-ids.ts, services/payments.ts, services/projects.ts).
+// Money, hours, a client or a project whose answer got lost on the way back: the row is stored, the page reads „Load
+// failed“, and the owner presses the button again. Nothing may be stored twice (lib/utils/try-ids.ts, lib/services).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,8 +7,9 @@ import { join } from 'node:path'
 import { fakeSupabase, type Op } from '@/lib/__tests__/fake-supabase'
 import { isUuid } from '@/lib/auth'
 import { timerEntryId } from '@/lib/projects'
+import { quickClientPayload, saveClient } from '@/lib/services/clients'
 import { insertPayments, recordInvoicePayments, recordRefund, type NewPayment } from '@/lib/services/payments'
-import { saveExpense, saveTimeEntry } from '@/lib/services/projects'
+import { projectRow, saveExpense, saveProject, saveTimeEntry } from '@/lib/services/projects'
 import { tryIds } from '@/lib/utils/try-ids'
 
 type Row = Record<string, unknown>
@@ -116,6 +117,25 @@ test('a timer stopped again after a lost answer makes its one entry longer and l
   assert.deepEqual(db.stored('time_entries').map(e => [e.minutes, e.description]), [[65, 'typed on the project page']])
 })
 
+test('a client and a project saved again after a lost answer are one, as typed last', async () => {
+  const who = (name: string) => quickClientPayload({ name, company: '', email: '', country: 'AT', vatId: '', tax: 'at_vat', language: 'de' })
+  const what = (name: string) => projectRow({ client_id: 'c1', name, status: 'active', hourly_rate: null, budget_hours: null, budget_amount: null, notes: '' })
+  const newId = crypto.randomUUID()
+  const clients = database()
+  assert.equal((await saveClient(clients.client, who('Berta'), undefined, newId)).error, LOST)
+  const client = await saveClient(clients.client, who('Berta Beispiel'), undefined, newId)
+  assert.deepEqual([client.error, [client.client]], [null, clients.stored('clients')])
+  assert.deepEqual(clients.stored('clients').map(c => [c.id, c.name]), [[newId, 'Berta Beispiel']])
+  const projects = database()
+  assert.equal((await saveProject(projects.client, what('Podcast'), undefined, newId)).error, LOST)
+  assert.deepEqual(await saveProject(projects.client, what('Podcast 2027'), undefined, newId), { id: newId, error: null })
+  assert.deepEqual(projects.stored('projects').map(p => [p.id, p.name]), [[newId, 'Podcast 2027']])
+  // Refused by another unique column: said as it was, nothing is taken for stored
+  const taken = fakeSupabase(op => (op.action === 'insert' ? { error: { code: '23505', message: 'clients_client_number_key' } } : { data: [] }))
+  const refused = await saveClient(taken.client, who('Clara'), undefined, newId)
+  assert.deepEqual([refused.client, refused.error?.code], [null, '23505'])
+})
+
 test('the pages give what is typed its id, and forget it once it is stored', () => {
   const read = (path: string) => readFileSync(join(import.meta.dirname, '../../components', path), 'utf8')
   const panel = read('layout/PaymentPanel.tsx'), refunds = read('layout/CreditNoteSettlement.tsx')
@@ -127,5 +147,11 @@ test('the pages give what is typed its id, and forget it once it is stored', () 
     const dialog = read(`projects/${path}.tsx`)
     assert.ok(dialog.includes(call) && dialog.includes('const [newId] = useState(() => crypto.randomUUID())'), path)
   }
+  // The question about a client with the same address does not mean the one a lost try stored
+  const form = read('forms/ClientForm.tsx'), quick = read('forms/builder/QuickAddClient.tsx'), project = read('projects/ProjectDialog.tsx')
+  assert.ok(form.includes('}, client?.id ?? newId)') && form.includes('saveClient(supabase, payload, undefined, newId)'))
+  assert.match(quick, /findDuplicateClients\(supabase, \{.*\}, newId\)[^]*saveClient\(supabase, quickClientPayload\(\{.*\}\), undefined, newId\)/)
+  assert.match(quick, /setDuplicates\(null\)\n\s*setNewId\(crypto\.randomUUID\(\)\)/)
+  assert.ok(project.includes('saveProject(supabase, row, undefined, newId)'))
   assert.match(read('projects/ProjectTimer.tsx'), /saveTimeEntry\(supabase, \{ project_id: projectId, date, minutes, billable: true \}, undefined, timerEntryId\(projectId, startedAt\)\)/)
 })
