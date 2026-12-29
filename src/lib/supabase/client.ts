@@ -5,6 +5,8 @@ const RENEW_MS = 25_000
 const LEAVE_MS = 5_000
 // The last renewal of the session got no clear answer: it may well be fine
 let unsure = false
+// „Abmelden“ is under way on this page
+let leaving = false
 // The session is a cookie (a long one is cut into .0, .1 …), which every open tab sees: signed out in one, or in again,
 // counts in all of them
 const signedIn = () => /(^|; )sb-[^=]+-auth-token(\.0)?=[^;]/.test(document.cookie)
@@ -36,7 +38,13 @@ async function renew(input: string | URL | Request, init?: RequestInit): Promise
 const asked: typeof fetch = async (input, init) => {
   const address = String(input)
   if (address.includes('/auth/v1/token?grant_type=refresh_token')) return renew(input, init)
-  if (address.includes('/auth/v1/logout?scope=local')) return fetch(input, { ...init, signal: AbortSignal.timeout(LEAVE_MS) })
+  if (address.includes('/auth/v1/logout?scope=local')) {
+    const res = leaving ? await fetch(input, { ...init, signal: AbortSignal.timeout(LEAVE_MS) }) : null
+    // Signing out waits for a renewal under way. Once „Abmelden“ is over without it, what the library would end here is
+    // the session signed in since: after an error it leaves that one alone
+    if (!res || !leaving) throw new Error('„Abmelden“ is over')
+    return res
+  }
   // Without a session the library asks the database with the public key. That one sees no row, so a change
   // touches none and is no error either: the page would say it was saved
   const nobody = !address.includes('/auth/v1/') && new Headers(init?.headers).get('Authorization') === `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`
@@ -57,7 +65,9 @@ export function createClient({ renew = true } = {}) {
 // Signs out this device only: Claude's connections and other devices keep their own sessions. While the Auth server
 // fails or stays silent the library keeps this one; whoever signed out must not come back in without a password
 export async function signOutHere() {
+  leaving = true
   await Promise.race([createClient().auth.signOut({ scope: 'local' }).catch(() => {}), new Promise(done => setTimeout(done, LEAVE_MS))])
+  leaving = false
   for (const cookie of document.cookie.split('; ')) {
     const name = cookie.split('=')[0]
     if (/^sb-.+-auth-token/.test(name)) document.cookie = `${name}=; path=/; max-age=0`

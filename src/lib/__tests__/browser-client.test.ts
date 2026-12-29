@@ -167,6 +167,32 @@ test('signed out and in again in another tab while this one renews the session b
   assert.deepEqual([await save(), tries, held()], [null, 2, 'next'])
 })
 
+test('„Abmelden“ on a page that stays, while its renewal hangs: what comes late of it does not end the session signed in since', async () => {
+  const gone = () => Response.json({ code: 400, error_code: 'refresh_token_not_found', msg: 'gone' }, { status: 400 })
+  let told = 0
+  leaving = () => { told++; return new Response(null, { status: 204 }) }
+  for (const [where, signIn, next] of [
+    ['here', () => createClient().auth.signInWithPassword({ email: 'owner@example.test', password: 'made-up' }), 'new'],
+    ['in another tab', async () => { jar.set(COOKIE, cookieOf(HOUR, 'next')) }, 'next'],
+  ] as const) {
+    jar.set(COOKIE, cookieOf(-HOUR))
+    let answer: (res: Response) => void = () => {}
+    const under = new Promise<void>(way => { renewal = () => new Promise<Response>(resolve => { answer = resolve; way() }) })
+    const saving = save()
+    await under
+    await signOutHere()
+    assert.equal(held(), null, where)
+    await signIn()
+    answer(gone())
+    await saving
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual([held(), told], [next, 0], where)
+  }
+  // The next „Abmelden“ does end it, for the server too
+  await signOutHere()
+  assert.deepEqual([held(), told], [null, 1])
+})
+
 test('every „Abmelden“ of this device goes that way, and the two that reach other devices say so when they failed', () => {
   const src = join(import.meta.dirname, '../..')
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => /\.tsx?$/.test(f) && !f.includes('__tests__'))
