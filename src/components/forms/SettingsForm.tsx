@@ -563,12 +563,15 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setBankingErrors(errors)
     if (errors.iban || errors.bic) return
     setSaving('banking')
-    const { error } = await saveSection({
+    const account = {
       bank_account_holder: banking.bank_account_holder.trim() || null,
       iban,
       bic,
       bank_name: banking.bank_name || null,
-    })
+    }
+    // An IBAN typed here is another account: its BIC and bank go with it as they stand here. One of those alone leaves
+    // the IBAN, which may have been changed elsewhere
+    const { error } = await saveSection(account, 'iban' in changedOnly(account, known.current) ? account : {})
     setSaving(null)
     if (error) { saveFailed(error); return }
     setBanking(b => ({ ...b, iban, bic }))
@@ -693,10 +696,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setSaving('terms')
     const percent = parseFloat(terms.default_skonto_percent)
     const days = parseInt(terms.default_skonto_days, 10)
-    const { error } = await saveSection({
+    const offer = {
       default_skonto_percent: percent > 0 ? Math.min(percent, 100) : null,
       default_skonto_days:    days >= 0 ? days : null,
-    })
+    }
+    // One offer: with the percent or the days changed here, both are written as they stand here
+    const { error } = await saveSection(offer, Object.keys(changedOnly(offer, known.current)).length ? offer : {})
     setSaving(null)
     if (error) { saveFailed(error); return }
     clearDirty('terms')

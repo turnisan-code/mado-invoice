@@ -3,11 +3,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import * as nodeModule from 'node:module'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { saveProject } from '@/lib/services/projects'
 import { changedOnly, knownAfter } from '@/lib/utils/changed-only'
+import { isValidBic, isValidIban, normalizeBic, normalizeIban } from '@/lib/utils/validation'
 
+// Node has it, the types installed for Node don't
+const { stripTypeScriptTypes } = nodeModule as unknown as { stripTypeScriptTypes: (code: string) => string }
 const component = (path: string) => readFileSync(join(import.meta.dirname, '../../components', path), 'utf8')
 const form = component('forms/SettingsForm.tsx')
 
@@ -52,6 +56,32 @@ test('a save whose answer got lost may be stored: the old value typed back after
   assert.deepEqual(save({ iban: 'old', bank_name: 'Bank' }, 'comes'), {}, 'known again once an answer came')
   // A project's dialog stays open after the error, and an hourly rate goes the same way
   assert.match(component('projects/ProjectDialog.tsx'), /const change = changedOnly\(row, known\.current\)\n\s+const \{ error \} = await saveProject\(supabase, change, opened\.id\)\n\s+known\.current = knownAfter\(known\.current, change, !!error\)/)
+})
+
+// A section's own save, taken out of the form and run: what it writes when these fields stand in it
+async function writes(section: string, fields: object, known: object): Promise<object[]> {
+  const written: object[] = []
+  const real: Record<string, unknown> = {
+    ...fields, known: { current: known }, settings: { id: 's1' }, changedOnly, knownAfter, normalizeIban, normalizeBic, isValidIban, isValidBic, Object, Math, parseFloat, parseInt, toast: { success() {} },
+    supabase: { from: () => ({ update: (change: object) => ({ eq: async () => { written.push(change); return { error: null } } }) }) },
+  }
+  const scope = new Proxy(real, { has: () => true, get: (all, name) => (typeof name === 'symbol' ? undefined : name in all ? all[name] : () => {}) })
+  const code = ['saveSection', section].map(name => { const from = form.indexOf(`async function ${name}(`); return form.slice(from, form.indexOf('\n  }\n', from) + 4) }).join('\n')
+  await new Function('scope', `with (scope) { return (() => { ${stripTypeScriptTypes(code)}; return ${section}() })() }`)(scope)
+  return written
+}
+
+test('what makes sense only together is written together, as it stands in the form', async () => {
+  // Both changed on the phone since: neither the BIC of that account nor its days may end up beside what is typed here
+  const account = { iban: 'AT611904300234573201', bic: 'BKAUATWW', bank_name: 'Bank', bank_account_holder: null }
+  const banking = { ...account, bank_account_holder: '' }
+  assert.deepEqual(await writes('saveBankingSection', { banking: { ...banking, iban: 'AT48 3200 0000 1234 5864' } }, account), [{ ...account, iban: 'AT483200000012345864' }])
+  assert.deepEqual(await writes('saveBankingSection', { banking: { ...banking, bank_name: 'Bank AG' } }, account), [{ bank_name: 'Bank AG' }], 'a name alone leaves the IBAN')
+  assert.deepEqual(await writes('saveBankingSection', { banking: { ...banking, bic: 'BKAUATWWXXX' } }, account), [{ bic: 'BKAUATWWXXX' }])
+  const offer = { default_skonto_percent: 3, default_skonto_days: 8 }
+  assert.deepEqual(await writes('saveTerms', { terms: { default_skonto_percent: '5', default_skonto_days: '8' } }, offer), [{ default_skonto_percent: 5, default_skonto_days: 8 }])
+  assert.deepEqual(await writes('saveTerms', { terms: { default_skonto_percent: '3', default_skonto_days: '10' } }, offer), [{ default_skonto_percent: 3, default_skonto_days: 10 }])
+  assert.deepEqual(await writes('saveTerms', { terms: { default_skonto_percent: '3', default_skonto_days: '8' } }, offer), [])
 })
 
 test('a next number typed by hand and a language chosen are written even if this page knows the same value', () => {
