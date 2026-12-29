@@ -1276,6 +1276,7 @@ export const en = {
     invoiceCancelled: 'Invoice cancelled — Storno {number} issued. Send it to the client.',
     markPaidFailed: 'Could not mark as paid',
     cannotMarkPaid: 'This invoice cannot be marked as paid in its current status.',
+    paidOtherwise: 'Already recorded as paid, but with another date or method. Check it under “Payments”.',
     markedPaid: 'Marked as paid — open balance recorded as a payment.',
     statusUpdated: 'Status updated to {status}.',
     confirmStorno: 'Issues a Storno credit note that cancels {number}: it gets the next credit note number right away and this invoice is marked as cancelled. Anything the client already paid is refunded on the Storno. From then on the invoice’s PDF is shown and sent with a cancelled stamp; the stored copy stays as issued.',

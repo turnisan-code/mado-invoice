@@ -1278,6 +1278,7 @@ export const de = {
     invoiceCancelled: 'Rechnung storniert — Storno {number} ausgestellt. Bitte an den Kunden senden.',
     markPaidFailed: 'Konnte nicht als bezahlt markiert werden',
     cannotMarkPaid: 'Diese Rechnung kann im aktuellen Status nicht als bezahlt markiert werden.',
+    paidOtherwise: 'Schon als bezahlt erfasst, aber mit anderem Datum oder anderer Zahlungsart. Bitte unter „Zahlungen“ prüfen.',
     markedPaid: 'Als bezahlt markiert — offener Betrag als Zahlung erfasst.',
     statusUpdated: 'Status auf „{status}“ gesetzt.',
     confirmStorno: 'Stellt eine Stornogutschrift aus, die {number} aufhebt: Sie erhält sofort die nächste Gutschriftnummer, und diese Rechnung wird als storniert markiert. Bereits Bezahltes wird über das Storno zurückgezahlt. Ab dann wird das PDF der Rechnung mit Storno-Stempel angezeigt und versendet; die gespeicherte Kopie bleibt unverändert.',

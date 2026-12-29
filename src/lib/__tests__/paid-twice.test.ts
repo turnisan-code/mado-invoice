@@ -6,7 +6,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as nodeModule from 'node:module'
 import { join } from 'node:path'
+import { makeT } from '@/lib/i18n'
 import { closingPaymentId } from '@/lib/services/closing-payment'
+import { paidBefore } from '@/lib/services/payments'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
 
 type Pay = { id: string; document_id: string; amount: number; kind: string; date: string; method: string }
@@ -32,6 +34,10 @@ const world = {
   client() {
     const fake = fakeSupabase((op: Op) => {
       const ids = op.filters.find(f => f[0] === 'in' && f[1] === 'id')?.[2] as string[] | undefined
+      if (op.single) {
+        const id = op.filters[0][2] as string
+        return { data: { status: this.status[id], payments: this.payments.filter(p => p.document_id === id) } }
+      }
       if (op.table === 'documents' && op.action === 'select') return this.read(ids!).then(data => ({ data }))
       if (op.table === 'documents' && op.action === 'update') {
         const moved = ids!.filter(id => hasFilter(op, 'in', 'status') && ['sent', 'overdue'].includes(this.status[id]))
@@ -64,16 +70,17 @@ registerHooks({
     ? { url: `data:text/javascript,${encodeURIComponent(STAND_INS[specifier])}`, shortCircuit: true } : next(specifier, context),
 })
 
-async function paid(ids: string[]) {
+async function paid(ids: string[], paidDate = '2026-12-10', method = 'bank') {
   const { PATCH } = await import('@/app/api/invoices/bulk/route')
-  const res = await PATCH(new Request('https://mado.example/api/invoices/bulk', { method: 'PATCH', body: JSON.stringify({ ids, status: 'paid', paidDate: '2026-12-10', method: 'bank' }) }))
+  const res = await PATCH(new Request('https://mado.example/api/invoices/bulk', { method: 'PATCH', body: JSON.stringify({ ids, status: 'paid', paidDate, method }) }))
   return [res.status, (await res.json()).updated]
 }
 const money = () => world.payments.map(p => `${p.document_id.at(-1)} ${p.amount}`).sort()
 
 test('„Bezahlt“ twice at the same moment records the money once, and its history says so once', async () => {
   world.reset(2)
-  assert.deepEqual(await Promise.all([paid([A]), paid([A])]), [[200, 1], [200, 1]])
+  // The one whose payment was left alone doesn't count it as its own
+  assert.deepEqual((await Promise.all([paid([A]), paid([A])])).map(r => r.join()).sort(), ['200,0', '200,1'])
   assert.deepEqual([money(), world.status[A]], [['1 1200'], 'paid'])
   assert.deepEqual(world.events.sort(), ['1 payment_added', '1 status_changed'])
 })
@@ -107,10 +114,28 @@ test('the id of the closing payment is a free one, the same for the same payment
   assert.equal(closingPaymentId(A, [{ id: second }]), first, 'free again once removed')
 })
 
-// After a lost answer the second try found nothing left to do and said that the invoice „kann im aktuellen Status nicht als
-// bezahlt markiert werden“, while it was paid and the page still showed it open
-test('nothing left to do because the invoice is paid already is no refusal', () => {
+// After a lost answer the second try finds nothing left to do. That is no refusal: the invoice is paid. With the date or the
+// method corrected in between it is not what the owner confirmed, though: said as done, the money stood in the wrong UVA month
+test('nothing left to do: done when the payment is stored as confirmed, otherwise the owner is told to look at it', async () => {
+  const before = (date: string, method: 'bank' | 'cash', id = A) => paidBefore(world.client(), id, { date, method })
+  for (const together of [1, 2]) {
+    world.reset(together)
+    const tries = [() => paid([A], '2026-11-28'), () => paid([A], '2026-12-02', 'cash')]
+    const told = together === 2 ? await Promise.all(tries.map(t => t())) : [await tries[0](), await tries[1]()]
+    const [stored] = world.payments
+    assert.deepEqual([world.payments.length, told.map(r => r[1]).sort()], [1, [0, 1]])
+    assert.deepEqual(await Promise.all([before('2026-11-28', 'bank'), before('2026-12-02', 'cash')]), stored.method === 'bank' ? ['done', 'otherwise'] : ['otherwise', 'done'])
+    assert.deepEqual(await Promise.all([before(stored.date, stored.method === 'bank' ? 'cash' : 'bank'), before('2026-12-10', 'bank', B)]), ['otherwise', null])
+    // Nothing was open, so nothing was asked
+    assert.equal(await paidBefore(world.client(), A, null), 'done')
+  }
+  const kinds = async (...payments: object[]) => paidBefore(fakeSupabase(() => ({ data: { status: 'paid', payments } })).client, A, { date: '2026-12-10', method: 'bank' })
+  assert.deepEqual([await kinds(), await kinds({ kind: 'skonto', date: '2026-12-10', method: 'bank' })], ['done', 'otherwise'], 'an invoice of zero has no payment, a Skonto is none')
+
   const menu = readFileSync(join(import.meta.dirname, '../../components/layout/DocumentStatusBar.tsx'), 'utf8')
-  assert.equal(menu.match(/if \(!data\.updated && !\(await alreadyPaid\(\)\)\) \{ toast\.error\(t\('statusBar\.cannotMarkPaid'\)\); return \}/g)?.length, 2)
-  assert.match(menu, /const alreadyPaid = async \(\) => \(await supabase\.from\('documents'\)\.select\('status'\)\.eq\('id', doc\.id\)\.maybeSingle\(\)\)\.data\?\.status === 'paid'/)
+  assert.equal(menu.match(/if \(!data\.updated && await refused\(\)\) return/g)?.length, 2)
+  assert.match(menu, /await paidBefore\(supabase, doc\.id, onlyMarked \? null : \{ date: paidDate, method: paidMethod \}\)\s+if \(before === 'done'\) return false\s+if \(before\) \{ setConfirm\(null\); setIssue\(null\); router\.refresh\(\) \}\s+toast\.error\(t\(before \? 'statusBar\.paidOtherwise' : 'statusBar\.cannotMarkPaid'\)/)
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('statusBar.paidOtherwise')), [
+    'Schon als bezahlt erfasst, aber mit anderem Datum oder anderer Zahlungsart. Bitte unter „Zahlungen“ prüfen.', 'Already recorded as paid, but with another date or method. Check it under “Payments”.',
+  ])
 })
