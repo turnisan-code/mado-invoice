@@ -12,7 +12,7 @@ import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIss
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
-import { clientUidMissing, dueBeforeDate, dueOver } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate, dueOver, zeroRateUnexplained } from '@/lib/utils/issue-checks'
 import { unprintableSigns } from '@/lib/pdf/printable'
 import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
@@ -278,6 +278,8 @@ export interface IssuePreviewDoc {
   due_over: boolean
   // An invoice that should show the UID of its client, a business, which has none in Mado (§ 11 UStG).
   client_uid_missing: boolean
+  // An invoice with Austrian VAT and a line at 0 % that says nowhere why (§ 11 UStG).
+  zero_rate_unexplained: boolean
   // Signs in its texts the PDF cannot print (lib/pdf/printable.ts).
   unprintable: string[]
   // A credit note takes its amount off this invoice's open balance when issued.
@@ -394,6 +396,7 @@ export async function issuePreview(
       due_before_date: dueBeforeDate(d.type, plan.date, plan.due),
       due_over: dueOver(d.type, plan.date, plan.due, today),
       client_uid_missing: clientUidMissing({ type: d.type, items: d.document_items ?? [], discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }),
+      zero_rate_unexplained: zeroRateUnexplained({ type: d.type, items: d.document_items ?? [], notes: d.notes, taxTreatment: d.tax_treatment }),
       unprintable: unprintableSigns({ ...d, buyer_reference: reference, items: d.document_items ?? [] }, d.clients, settings),
       credits,
       claude_client: claudeClient ? printedRecipient(claudeClient) : null,

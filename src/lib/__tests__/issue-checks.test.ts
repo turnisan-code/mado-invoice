@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeT } from '@/lib/i18n'
 import { DOCUMENT_LIST_COLUMNS } from '@/lib/services/queries'
-import { clientUidMissing, dueBeforeDate, dueOver, issueProblems } from '@/lib/utils/issue-checks'
+import { clientUidMissing, dueBeforeDate, dueOver, issueProblems, zeroRateUnexplained } from '@/lib/utils/issue-checks'
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8')
 
@@ -142,4 +142,43 @@ test('the missing UID is said wherever issuing asks, with the client it belongs 
     'Über 10.000 € Gesamtbetrag gehört die UID-Nummer des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: Beispiel GmbH',
     'RE-2026-0043: Über 10.000 € Gesamtbetrag gehört die UID-Nr. des Kunden auf die Rechnung, falls er eine hat (§ 11 UStG). Zuerst beim Kunden ergänzen: Beispiel GmbH',
   ])
+})
+
+test('a line with 0 % beside Austrian VAT is pointed out while no text of the invoice says why, and nothing is refused', () => {
+  const free = line(300, { vat_rate: 0, description: 'Leihgebühr Mikrofon' })
+  for (const [name, over, pointedOut] of [
+    ['a line with 20 % and one with 0 %', {}, true],
+    ['only the one with 0 %', { items: [free] }, true],
+    ['a client from before the tax treatment was kept', { taxTreatment: null }, true],
+    ['notes about something else', { notes: 'Danke für den Auftrag!' }, true],
+    ['every line with 20 %', { items: [line(100), line(200)] }, false],
+    ['10 % and 13 % need no reason', { items: [line(100, { vat_rate: 10 }), line(200, { vat_rate: 13 })] }, false],
+    ['0 % of nothing', { items: [line(100), line(0, { vat_rate: 0 })] }, false],
+    ['a heading and a note have no rate', { items: [line(100), line(0, { line_type: 'section', vat_rate: 0 }), line(50, { line_type: 'note', vat_rate: 0 })] }, false],
+    ['a deducted invoice brings its own', { items: [line(100), line(-50, { line_type: 'deduction', vat_rate: 0 })] }, false],
+    ['the notes name the paragraph', { notes: 'Umsatzsteuerfrei nach § 6 Abs. 1 UStG' }, false],
+    ['the line itself says it', { items: [line(100), { ...free, description: 'Leihgebühr Mikrofon, durchlaufender Posten' }] }, false],
+    ['a note between the lines says it', { items: [line(100), free, line(0, { line_type: 'note', description: 'USt-frei: im Namen des Kunden bezahlt' })] }, false],
+    ['in English', { notes: 'Microphone rental: disbursement paid on your behalf' }, false],
+    ['an exemption in English', { notes: 'VAT exempt under Art. 132' }, false],
+    ['reverse charge names itself', { taxTreatment: 'eu_reverse_charge' }, false],
+    ['outside the EU', { taxTreatment: 'non_eu' }, false],
+    ['a quote', { type: 'quote' }, false],
+    ['a credit note', { type: 'credit_note' }, false],
+  ] as const) assert.equal(zeroRateUnexplained({ type: 'invoice', items: [line(100), free], notes: null, taxTreatment: 'at_vat', ...over }), pointedOut, name)
+  assert.deepEqual(issueProblems({
+    type: 'invoice', currency: 'EUR', taxTreatment: 'at_vat', serviceDate: '2026-12-20', serviceDateEnd: null, isStorno: false, client: business, items: [free],
+    settings: { company_name: 'Studio Muster', address_line1: 'Gasse 1', zip: '1010', city: 'Wien', uid_number: 'ATU12345678', iban: 'AT611904300234573201' },
+  }), [])
+
+  assert.match(read('components/forms/builder/IssueDialog.tsx'), /\{zeroRate && \(\s*<p role="alert"[^>]*>\{t\('issueChecks\.zeroRate'\)\}/)
+  assert.match(read('components/forms/DocumentBuilder.tsx'), /zeroRate=\{zeroRateUnexplained\(\{ type, items: lines, notes, taxTreatment \}\)\}/)
+  // The menu reads the texts the rule looks at: a reason that is not read would look like one that is missing
+  const menu = read('components/layout/DocumentStatusBar.tsx')
+  assert.match(menu, /\.select\('date, due_date, currency, tax_treatment, notes, [^']*document_items\(line_type, sort_order, description, /)
+  assert.match(menu, /zeroRate: zeroRateUnexplained\(\{ type, items, notes: d\.notes, taxTreatment: d\.tax_treatment \}\),/)
+  assert.match(menu, /zeroRate=\{!!issue\?\.zeroRate\}/)
+  assert.match(read('lib/services/issue.ts'), /zero_rate_unexplained: zeroRateUnexplained\(\{ type: d\.type, items: d\.document_items \?\? \[\], notes: d\.notes, taxTreatment: d\.tax_treatment \}\)/)
+  assert.match(read('lib/mcp/actions/issue.ts'), /if \(d\.zero_rate_unexplained\) out\.push\(notice\('mcp\.approve\.notices\.zeroRate', \{ number \}\)\)/)
+  assert.equal(makeT('de')('issueChecks.zeroRate'), 'Eine Position hat 0 % USt. Der Grund gehört auf die Rechnung (§ 11 UStG), etwa „steuerfrei“ oder „durchlaufender Posten“ in die Anmerkungen.')
 })

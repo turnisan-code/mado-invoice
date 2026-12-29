@@ -26,7 +26,7 @@ import ProjectLinkWarning from '@/components/projects/ProjectLinkWarning'
 import { epcBeneficiary, generateEpcQr } from '@/lib/utils/epc-qr'
 import { EINVOICE_ERROR_CODES } from '@/lib/einvoice/common'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
-import { clientUidMissing, issueProblems, missingIssuerFields, type IssueCheckInput } from '@/lib/utils/issue-checks'
+import { clientUidMissing, issueProblems, missingIssuerFields, zeroRateUnexplained, type IssueCheckInput } from '@/lib/utils/issue-checks'
 import type { Client, CatalogueItem, DocumentType, IssueProblem, Language, TaxTreatment } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
 import { toastApiError } from '@/lib/google/toast'
@@ -693,6 +693,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         numberFor={d => expectedNumber(settings, type, d)}
         zeroTotal={pendingIssue?.zeroTotal ?? null}
         uidMissing={clientUidMissing({ type, items: lines, discount: documentDiscount(form), taxTreatment, client }) ? clientDisplayName(client) : null}
+        zeroRate={zeroRateUnexplained({ type, items: lines, notes, taxTreatment })}
         onConfirm={confirmIssue}
         onCancel={() => setPendingIssue(null)}
       >

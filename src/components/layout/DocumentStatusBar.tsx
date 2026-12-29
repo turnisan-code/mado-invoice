@@ -17,7 +17,7 @@ import { logEvent } from '@/lib/events'
 import { flushPendingEdits } from '@/lib/issued-pdf'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { addDays, calcTotals, formatDate, formatMoney, today } from '@/lib/utils/document'
-import { clientUidMissing } from '@/lib/utils/issue-checks'
+import { clientUidMissing, zeroRateUnexplained } from '@/lib/utils/issue-checks'
 import { asksForDecember, displayStatus, nothingOpen, paidBeforeInvoice, statusLabelKey, statusMenuTargets } from '@/lib/status'
 import { setDocumentStatus } from '@/lib/services/lifecycle'
 import { useT } from '@/lib/i18n/client'
@@ -46,6 +46,7 @@ type IssuePrep = {
   numbering: Partial<NumberingSettings>
   zeroTotal: string | null
   uidMissing: string | null
+  zeroRate: boolean
   problems: IssueProblem[] | null
 }
 
@@ -158,7 +159,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       const numberingColumns = `${type}_number_format, ${type}_prefix, next_${type}_number, ${type}_counter_year, ${type}_number_reset_yearly`
       const [draft, settings, latest] = await Promise.all([
         supabase.from('documents')
-          .select('date, due_date, currency, tax_treatment, discount_type, discount_value, clients(name, company, uid_number, payment_days), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value)')
+          .select('date, due_date, currency, tax_treatment, notes, discount_type, discount_value, clients(name, company, uid_number, payment_days), document_items(line_type, sort_order, description, quantity, unit_price, vat_rate, discount_type, discount_value)')
           .eq('id', doc.id).single(),
         supabase.from('settings').select(`${numberingColumns}, default_payment_days, default_quote_validity_days`).maybeSingle(),
         supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null).neq('id', doc.id)
@@ -185,6 +186,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         numbering: s,
         zeroTotal: total === 0 ? formatMoney(0, d.currency ?? 'EUR') : null,
         uidMissing: clientUidMissing({ type, items, discount, taxTreatment: d.tax_treatment, client }) ? clientDisplayName(client) : null,
+        zeroRate: zeroRateUnexplained({ type, items, notes: d.notes, taxTreatment: d.tax_treatment }),
         problems: null,
       })
     } catch (err) {
@@ -446,6 +448,7 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
         numberFor={d => (issue ? expectedNumber(issue.numbering, type, d) : '')}
         zeroTotal={issue?.zeroTotal ?? null}
         uidMissing={issue?.uidMissing ?? null}
+        zeroRate={!!issue?.zeroRate}
         problems={issue?.problems}
         onConfirm={useToday => void confirmIssue(useToday)}
         onCancel={() => setIssue(null)}

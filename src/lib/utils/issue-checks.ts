@@ -144,6 +144,22 @@ export function clientUidMissing({ type, items, discount, taxTreatment, client }
     && calcTotals(items.filter(i => !isDeductionLine(i)), [], discount, taxTreatment).total > 10_000
 }
 
+// Why a line has 0 %, as an invoice may say it: an exemption, its paragraph, or costs only passed on
+const ZERO_RATE_REASON = /steuerfrei|befrei|steuerbar|durchlauf|exempt|disbursement|outside the scope|zero.rated|\b(?:ust|mwst|vat)[.\s-]{0,2}(?:frei|free)|§\s*\d|\bart(?:\.|ikel|icle)\s*\d/i
+
+// Likewise a line with 0 % beside Austrian VAT whose reason no text of the invoice gives: an exemption has to
+// be named there (§ 11 UStG), and only what is passed on in the client's own name carries no VAT.
+export function zeroRateUnexplained({ type, items, notes, taxTreatment }: {
+  type: DocumentType
+  items: readonly Pick<IssueCheckItem, 'line_type' | 'description' | 'quantity' | 'unit_price' | 'vat_rate'>[]
+  notes: string | null | undefined
+  taxTreatment: string | null | undefined
+}): boolean {
+  return type === 'invoice' && (!taxTreatment || taxTreatment === 'at_vat')
+    && items.some(i => (i.line_type ?? 'item') === 'item' && i.vat_rate === 0 && !!i.quantity && !!i.unit_price)
+    && ![notes, ...items.map(i => i.description)].some(text => !!text && ZERO_RATE_REASON.test(text))
+}
+
 // Time entries and expenses billed on an invoice whose line is gone (a link lost before line ids
 // were kept): the invoice may bill less than their projects show as billed, so issuing warns.
 export function unlinkedEntries<T extends { document_item_id: string | null }>(billed: readonly T[], lineIds: readonly string[]): T[] {

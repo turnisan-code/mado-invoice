@@ -31,6 +31,8 @@ export interface IssueDialogProps {
   zeroTotal: string | null
   // The client whose UID the invoice should show and Mado does not have.
   uidMissing: string | null
+  // A line with 0 % VAT whose reason the invoice does not give.
+  zeroRate: boolean
   // What the server refused (422), shown until the dialog is closed.
   problems?: IssueProblem[] | null
   onConfirm: (useToday: boolean) => void
@@ -42,7 +44,7 @@ export interface IssueDialogProps {
 // The one confirmation before a number is taken, for the editor and the status menu alike.
 export function IssueDialog({
   open, type, title, description, confirmLabel, busy, staleDate, draftDate, draftDue, closed, todayDue, latestIssued,
-  numberFor, zeroTotal, uidMissing, problems, onConfirm, onCancel, children,
+  numberFor, zeroTotal, uidMissing, zeroRate, problems, onConfirm, onCancel, children,
 }: IssueDialogProps) {
   const { t, lang } = useT()
   const uid = useId()
@@ -102,6 +104,9 @@ export function IssueDialog({
         )}
         {uidMissing && (
           <p role="alert" className="text-amber-700 dark:text-amber-300">{t('issueChecks.clientUid', { clients: uidMissing })}</p>
+        )}
+        {zeroRate && (
+          <p role="alert" className="text-amber-700 dark:text-amber-300">{t('issueChecks.zeroRate')}</p>
         )}
         {zeroTotal && (
           <p role="alert" className="text-amber-700 dark:text-amber-300">{t('editor.zeroTotal', { amount: zeroTotal })}</p>
