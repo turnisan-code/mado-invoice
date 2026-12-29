@@ -113,6 +113,33 @@ test('„Abmelden“ takes the session off this device, whatever the Auth server
   assert.deepEqual([await save(), held()], [null, 'r2'])
 })
 
+test('all open tabs go by the one cookie: signed out in another, this one keeps no session; signed in again there, it renews that one', async () => {
+  // Signed out in another tab while this one renews
+  jar.set(COOKIE, cookieOf(-HOUR))
+  let answer: (res: Response) => void = () => {}
+  const under = new Promise<void>(way => { renewal = () => new Promise<Response>(resolve => { answer = resolve; way() }) })
+  const saving = save()
+  await under
+  jar.delete(COOKIE)
+  answer(Response.json(session(HOUR, 'r2')))
+  assert.deepEqual([(await saving)?.code, held(), sent], ['unauthorized', null, []])
+  // The last renewal here got no clear answer, then signed out in another tab: it is over, trying again won't help
+  jar.set(COOKIE, cookieOf(-HOUR))
+  renewal = DOWN[0][1]
+  assert.equal((await save())?.code, 'sign_in_unchecked')
+  jar.delete(COOKIE)
+  assert.equal((await save())?.code, 'unauthorized')
+  // „Abmelden“ here, but the page stayed, as the browser asked about unsaved text. Then signed in again in another tab: a
+  // real session is long, and its cookie comes in pieces
+  jar.set(COOKIE, cookieOf(HOUR))
+  leaving = () => new Response(null, { status: 204 })
+  await signOutHere()
+  const long = cookieOf(-HOUR)
+  jar.set(`${COOKIE}.0`, long.slice(0, 99)); jar.set(`${COOKIE}.1`, long.slice(99))
+  renewal = () => Response.json(session(HOUR, 'r2'))
+  assert.deepEqual([await save(), held()], [null, 'r2'])
+})
+
 test('every „Abmelden“ of this device goes that way, and the two that reach other devices say so when they failed', () => {
   const src = join(import.meta.dirname, '../..')
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f => /\.tsx?$/.test(f) && !f.includes('__tests__'))

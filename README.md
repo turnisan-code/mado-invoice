@@ -96,7 +96,9 @@ ten seconds (`CHECK_MS` in `src/proxy.ts`; the Auth server gives a request ten i
 not be renewed just then is kept (`src/app/auth/unchecked.ts`). An open page renews its session itself
 and keeps it the same way. Without one it asks the database for nothing: as the public it would change
 no row, get no error and say „Gespeichert“. „Abmelden“ takes the session off the device even when the
-Auth server can't be told (`signOutHere`, all in `src/lib/supabase/client.ts`).
+Auth server can't be told, and no other open tab keeps what its own renewal brings later (`signOutHere`,
+all in `src/lib/supabase/client.ts`). One case is left open: a request of another tab for which the proxy
+is renewing the session at that very moment sets the cookie again with its answer.
 
 ## Google
 
