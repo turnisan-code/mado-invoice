@@ -2,6 +2,9 @@ import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import CreditNoteList, { type CreditNote } from '@/components/lists/CreditNoteList'
 import { listDocuments } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('creditNotes.title')
 
 export default async function CreditNotesPage() {
   const supabase = await createClient()

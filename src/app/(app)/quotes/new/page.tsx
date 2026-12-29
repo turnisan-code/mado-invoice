@@ -3,6 +3,9 @@ import DocumentBuilder from '@/components/forms/DocumentBuilder'
 import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import { getT } from '@/lib/i18n/server'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('documents.newQuote')
 
 export default async function NewQuotePage({ searchParams }: { searchParams: Promise<{ client?: string }> }) {
   const { client } = await searchParams

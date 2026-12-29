@@ -3,6 +3,9 @@ import { createClient } from '@/lib/supabase/server'
 import InvoiceList, { type Invoice } from '@/components/lists/InvoiceList'
 import { isBookamatConfigured } from '@/lib/public-settings'
 import { listDocuments } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('invoices.title')
 
 export default async function InvoicesPage() {
   const supabase = await createClient()

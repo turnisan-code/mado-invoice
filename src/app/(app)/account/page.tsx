@@ -6,8 +6,11 @@ import type { McpConfirmPolicy } from '@/types'
 import AccountCard from './AccountCard'
 import ConnectedApps, { SignOutEverywhere, type ConnectedGrant, type RecentCall } from './ConnectedApps'
 import TwoFactorSettings from './TwoFactorSettings'
+import { pageTitle } from '@/lib/page-title'
 
 type CallRow = Omit<RecentCall, 'client'> & { grant_id: string }
+
+export const generateMetadata = pageTitle('account.title')
 
 export default async function AccountPage() {
   const supabase = await createClient()

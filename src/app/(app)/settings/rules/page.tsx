@@ -3,6 +3,9 @@ import BookingRulesEditor from '@/components/bank/BookingRulesEditor'
 import { today } from '@/lib/utils/document'
 import { vendorHintsOf } from '@/lib/expenses/vendor-hints'
 import type { BookingRule } from '@/types'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('bookingRules.title')
 
 // Einstellungen → „Buchungsregeln“ (PR 9a), with the vendor hints Claude reads (PR 9c)
 export default async function BookingRulesPage() {

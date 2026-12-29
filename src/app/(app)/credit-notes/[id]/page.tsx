@@ -19,6 +19,9 @@ import { formatDate } from '@/lib/utils/document'
 import { fetchCreditReference } from '@/lib/utils/document-reference'
 import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
+import { documentTitle } from '@/lib/page-title'
+
+export const generateMetadata = documentTitle('credit_note')
 
 export default async function CreditNoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

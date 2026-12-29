@@ -5,6 +5,9 @@ import ProjectDetail, { type LinkedInvoice } from '@/components/projects/Project
 import type { ClientOption } from '@/components/projects/ProjectDialog'
 import type { VatRate } from '@/types'
 import { getProjectDetail } from '@/lib/services/queries'
+import { projectTitle } from '@/lib/page-title'
+
+export const generateMetadata = projectTitle
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

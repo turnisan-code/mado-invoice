@@ -1,6 +1,9 @@
 import ReceiptsPage from '@/components/receipts/ReceiptsPage'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
 import { createClient } from '@/lib/supabase/server'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('nav.receipts')
 
 // „Belege“ (Job 2): the receipts photographed on the phone, prepared here and attached to their debit once
 // the bank statement has it, or booked as paid in cash. The browser loads the photos (GET /api/receipts):

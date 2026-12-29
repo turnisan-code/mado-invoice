@@ -3,6 +3,9 @@ import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
 import { countryOptions } from '@/lib/utils/country'
 import { CLIENT_DEFAULTS_COLUMNS, toClientDefaults } from '@/lib/utils/clients'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('clients.new')
 
 export default async function NewClientPage() {
   const supabase = await createClient()

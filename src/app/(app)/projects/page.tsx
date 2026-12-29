@@ -4,6 +4,9 @@ import type { ClientOption } from '@/components/projects/ProjectDialog'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { budgetUse, projectTotals } from '@/lib/projects'
 import { listProjectRows } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('projects.title')
 
 export default async function ProjectsPage() {
   const supabase = await createClient()

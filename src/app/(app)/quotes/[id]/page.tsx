@@ -16,6 +16,9 @@ import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import MarkResponsesRead from './MarkResponsesRead'
 import { QuoteDepositList, QuoteInvoicingActions } from './QuoteDeposits'
+import { documentTitle } from '@/lib/page-title'
+
+export const generateMetadata = documentTitle('quote')
 
 export default async function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

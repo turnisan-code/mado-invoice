@@ -16,12 +16,15 @@ import type { DictKey } from '@/lib/i18n'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { statusLabelKey } from '@/lib/status'
 import { getClientDetail } from '@/lib/services/queries'
+import { clientTitle } from '@/lib/page-title'
 
 const typeRoute: Record<string, string> = {
   invoice: 'invoices',
   quote: 'quotes',
   credit_note: 'credit-notes',
 }
+
+export const generateMetadata = clientTitle
 
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

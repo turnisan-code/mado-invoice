@@ -14,8 +14,11 @@ import DashboardCamera from '@/components/receipts/DashboardCamera'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
 import { readUntil } from '@/lib/expenses/read-until'
 import { dashboardInvoiceTotals as docTotals, loadDashboardFigures } from '@/lib/services/reports'
+import { pageTitle } from '@/lib/page-title'
 
 const card = 'bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700'
+
+export const generateMetadata = pageTitle('dashboard.title')
 
 export default async function DashboardPage() {
   const supabase = await createClient()

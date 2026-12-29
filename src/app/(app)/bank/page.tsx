@@ -11,8 +11,11 @@ import { pdfReaderConfigured } from '@/lib/expenses/reader-config'
 import { readUntil } from '@/lib/expenses/read-until'
 import { isImportedPayment } from '@/lib/services/payments'
 import type { OpenInvoice } from '@/lib/bank/match'
+import { pageTitle } from '@/lib/page-title'
 
 const INVOICE_COLS = 'id, number, date, due_date, tax_treatment, discount_type, discount_value, skonto_percent, skonto_days, reminder_level, reminder_log(level), clients(name, company), document_items(line_type, sort_order, quantity, unit_price, vat_rate, discount_type, discount_value), payments(date, amount, kind, import_ref)'
+
+export const generateMetadata = pageTitle('statement.title')
 
 // „Kontoauszug“ (PR 9a, decision D5): the bank statement once, its credits recorded on the
 // invoices they pay („Einnahmen“), everything else booked straight into Bookamat („Ausgaben“,

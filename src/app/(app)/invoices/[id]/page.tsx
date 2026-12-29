@@ -19,9 +19,12 @@ import Link from 'next/link'
 import { Info, Repeat } from 'lucide-react'
 import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
+import { documentTitle } from '@/lib/page-title'
 import type { DictKey } from '@/lib/i18n'
 import type { RecurringSchedule } from '@/types'
 import { coveredPeriods, planOf, scheduleState } from '@/lib/utils/recurring'
+
+export const generateMetadata = documentTitle('invoice')
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

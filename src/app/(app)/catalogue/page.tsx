@@ -2,6 +2,9 @@ import { createClient } from '@/lib/supabase/server'
 import CatalogueManager from '@/components/forms/CatalogueManager'
 import { getT } from '@/lib/i18n/server'
 import type { CatalogueUsage } from '@/types'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('catalogue.title')
 
 export default async function CataloguePage() {
   const supabase = await createClient()

@@ -2,6 +2,9 @@ import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import QuoteList, { type Quote } from '@/components/lists/QuoteList'
 import { listDocuments } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('quotes.title')
 
 export default async function QuotesPage() {
   const supabase = await createClient()
