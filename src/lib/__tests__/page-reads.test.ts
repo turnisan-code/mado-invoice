@@ -159,7 +159,8 @@ test('a stopped timer asks for its description first, and the page loads anew on
   const page = source('ProjectDetail.tsx')
   assert.match(page, /const stopped = !!timeDialog\?\.stopped\n  useEffect\(\(\) => \(stopped \? \(\) => router\.refresh\(\) : undefined\), \[stopped, router\]\)/)
   assert.match(page, /return \(\) => \{ gone\.current = true \}/)
-  assert.match(page, /onStopped=\{entry => \{ if \(gone\.current\) router\.refresh\(\); else setTimeDialog\(\{ entry, stopped: true \}\) \}\}/)
+  // A time being typed when a slow stop answers stays a new one, and the timer's hours stay the timer's
+  assert.match(page, /onStopped=\{entry => \{ if \(gone\.current\) router\.refresh\(\); else setTimeDialog\(open => \(\{ \.\.\.\(open \?\? \{ entry \}\), stopped: true \}\)\) \}\}/)
 })
 
 test('what Claude prepared counts as changed only when the books say so, not when they could not be read', () => {

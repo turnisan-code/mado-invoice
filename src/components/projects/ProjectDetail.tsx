@@ -69,7 +69,8 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
   const [editing, setEditing] = useState(false)
   const [deletingProject, setDeletingProject] = useState(false)
   // `stopped`: the timer's entry, already saved. The page loads anew only once its window is closed: a load that
-  // fails would take the window away with what was typed there
+  // fails would take the window away with what was typed there. A window that is open by then stays the one it is:
+  // turned into the timer's, it would store the time typed there over the timer's
   const [timeDialog, setTimeDialog] = useState<{ entry?: TimeEntry; stopped?: true } | null>(null)
   // So does the page gone back to, when this one is left with that window open or before the time is saved: the
   // browser shows each page of its history as it was read, this one too, with the old hours
@@ -255,7 +256,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       {/* Actions */}
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
         <Button type="button" onClick={() => setTimeDialog({})}><Plus size={14} /> {t('projects.logTime')}</Button>
-        <ProjectTimer projectId={project.id} onStopped={entry => { if (gone.current) router.refresh(); else setTimeDialog({ entry, stopped: true }) }} />
+        <ProjectTimer projectId={project.id} onStopped={entry => { if (gone.current) router.refresh(); else setTimeDialog(open => ({ ...(open ?? { entry }), stopped: true })) }} />
         <Button type="button" variant="outline" onClick={() => setExpenseDialog({})}><Receipt size={14} /> {t('projects.addExpense')}</Button>
         <Button type="button" variant="outline" onClick={() => setInvoicing(true)} disabled={!unbilledEntries.length && !unbilledExpenses.length} title={!unbilledEntries.length && !unbilledExpenses.length ? t('projects.invoice.nothing') : undefined}>
           <FileText size={14} /> {t('projects.invoice.button')}
