@@ -501,8 +501,9 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     toast.error(dbErrorMessage(t, error))
   }
 
-  // The row as the fields were filled from it, and what was saved here since
-  const known = useRef<object>(settings ?? {})
+  // The row as the fields were filled from it, and what was saved here since. In the form a save gives them: an IBAN
+  // stored with spaces, as it was typed before Mado took them out, is not changed by that
+  const known = useRef<object>({ ...settings, iban: normalizeIban(settings?.iban ?? ''), bic: normalizeBic(settings?.bic ?? ''), uid_number: normalizeVatId(settings?.uid_number ?? '') })
   // A section writes what was changed in it (changedOnly). `chosen`: written in any case, as it may have changed under
   // this page (a number issued, the language switched in the menu).
   async function saveSection(row: object, chosen: object = {}): Promise<{ error: PostgrestError | null }> {

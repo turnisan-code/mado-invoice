@@ -9,7 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbErrorMessage } from '@/lib/api-errors'
 import { saveProject } from '@/lib/services/projects'
 import { changedOnly, knownAfter } from '@/lib/utils/changed-only'
-import { isValidBic, isValidIban, normalizeBic, normalizeIban } from '@/lib/utils/validation'
+import { isValidBic, isValidIban, normalizeBic, normalizeIban, normalizeVatId } from '@/lib/utils/validation'
 
 // Node has it, the types installed for Node don't
 const { stripTypeScriptTypes } = nodeModule as unknown as { stripTypeScriptTypes: (code: string) => string }
@@ -38,7 +38,11 @@ test('every section of the settings saves that way, against the row its fields w
     assert.doesNotMatch(body(name), /\.update\(/, name)
   }
   // A load of the page while the form is open brings a new row, but not into the fields
-  assert.match(form, /const known = useRef<object>\(settings \?\? \{\}\)/)
+  const [, filledFrom] = /const known = useRef<object>\((\{ \.\.\.settings, [^\n]+\})\)\n/.exec(form)!
+  // An IBAN stored with spaces is no change either: written without them it would be the old one, put back
+  const stored = { iban: 'AT61 1904 3002 3457 3201', bic: 'bkau at ww', uid_number: 'ATU 12345675', bank_name: 'Bank' }
+  const known = new Function('settings', 'normalizeIban', 'normalizeBic', 'normalizeVatId', `return ${stripTypeScriptTypes(`(${filledFrom})`)}`)(stored, normalizeIban, normalizeBic, normalizeVatId)
+  assert.deepEqual(changedOnly({ iban: normalizeIban(stored.iban), bic: normalizeBic(stored.bic), uid_number: normalizeVatId(stored.uid_number), bank_name: 'Bank AG' }, known), { bank_name: 'Bank AG' })
   assert.match(body('saveSection'), /known\.current = knownAfter\(known\.current, change, !!error\)/)
 })
 
