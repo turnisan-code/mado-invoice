@@ -33,6 +33,13 @@ describe('unsaved entries', () => {
     assert.match(source('forms/ClientForm.tsx'), /<Link href="\/clients" data-leaves=""/)
   })
 
+  it('„Abmelden“ asks as a link does, before the session ends', () => {
+    for (const menu of ['layout/Sidebar.tsx', 'layout/MobileHeader.tsx']) assert.match(source(menu), /data-signs-out=""\s*onClick=\{signOut\}/, menu)
+    const guard = source('ui/LeaveGuard.tsx')
+    assert.match(guard, /e\.target\.closest<HTMLElement>\('a\[href\], \[data-signs-out\]'\)/)
+    assert.match(guard, /if \(link instanceof HTMLAnchorElement && !leavesPage\(/)
+  })
+
   it('the booking rules do not ask once an entry is saved, also while the page still loads anew, nor for a keyword typed and taken out', () => {
     const rules = source('bank/BookingRulesEditor.tsx')
     assert.match(rules, /const unsaved = draftChanged \|\| hintsChanged \|\| switchDate !== saved\.from \|\| lines\(ibans\)\.join\('\\n'\) !== saved\.ibans\n/)

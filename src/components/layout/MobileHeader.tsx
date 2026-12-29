@@ -162,6 +162,7 @@ export default function MobileHeader() {
             <LanguageToggle iconSize={18} className="px-3 py-3 text-neutral-500 dark:text-neutral-400" />
             <button
               type="button"
+              data-signs-out=""
               onClick={signOut}
               className="flex w-full items-center gap-3 px-3 py-3 rounded-xl text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
             >

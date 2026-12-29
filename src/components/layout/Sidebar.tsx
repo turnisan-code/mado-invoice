@@ -81,6 +81,7 @@ export default function Sidebar() {
         <LanguageToggle className="px-3 py-2 text-neutral-500 dark:text-neutral-400" />
         <button
           type="button"
+          data-signs-out=""
           onClick={signOut}
           className="flex w-full items-center gap-3 px-3 py-2 rounded-md text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
         >
