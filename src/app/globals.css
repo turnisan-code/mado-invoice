@@ -167,3 +167,14 @@
     animation: fade-in 0.18s ease-out;
   }
 }
+
+/* „Bewegung reduzieren“: a placeholder stands still, and what would slide in is there at once. Not for spinners:
+   one says that something is running, and stops only where it says so itself (motion-reduce). */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+  .transition-all {
+    transition: none;
+  }
+}
