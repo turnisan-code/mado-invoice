@@ -75,6 +75,18 @@ export function paymentDateIssue(date: string, today: string): 'required' | 'fut
   return date > today ? 'future' : null
 }
 
+// A payment's date decides its year and VAT quarter, and the date fields start with today: from 1 to 15
+// January, while money of December is still being entered, they ask until a day of last year is in them.
+export function asksForDecember(date: string, today: string): boolean {
+  const year = today.slice(0, 4)
+  return today <= `${year}-01-15` && !(date && date < `${year}-01-01`)
+}
+
+// Money may arrive before its invoice, so the date fields only point it out: mostly the year is mistyped.
+export function paidBeforeInvoice(date: string, invoiceDate: string | null | undefined): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && !!invoiceDate && date < invoiceDate
+}
+
 type PaymentRow = { amount: number; kind?: PaymentKind | string | null }
 
 const sum = (rows: PaymentRow[]) => Math.round(rows.reduce((s, p) => s + p.amount, 0) * 100) / 100
@@ -90,6 +102,11 @@ export function paymentState(total: number, payments: PaymentRow[]): PaymentStat
   if (balance > 0.005) return 'partially_paid'
   if (balance < -0.005) return 'overpaid'
   return sum(payments.filter(p => p.kind === 'writeoff')) >= SMALL_DIFFERENCE ? 'written_off' : 'paid'
+}
+
+// Nothing is left to pay, so „Bezahlt“ adds no payment
+export function nothingOpen(total: number, payments: PaymentRow[]): boolean {
+  return !['unpaid', 'partially_paid'].includes(paymentState(total, payments))
 }
 
 // An issued credit note is settled once what it credits has been applied to its invoice or

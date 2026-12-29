@@ -15,6 +15,8 @@ import {
 } from '../book'
 import { bucketReceipt } from '../receipt-load'
 import { analyseStored } from '../statement'
+import { lineOnPage } from '../line-state'
+import { bookAnywayDue } from '../line-place'
 import { OUT_OF_TIME_CODES } from '../statement-page'
 import { mcpPaymentRef } from '@/lib/services/payments'
 import { BookamatError } from '@/lib/bookamat'
@@ -74,6 +76,8 @@ type World = {
   // What each post answers, in order: 'ok', 'timeout', '502', or a 400's body
   posts?: ('ok' | 'timeout' | '502' | { conflict: object } | object)[]
   invoicePaid?: string[]
+  // The check's own look at which open credits are recorded on an invoice fails
+  recordedUnread?: true
   claimTaken?: boolean
   // The line as it is when read again by its id (its receipt changed meanwhile)
   now?: Partial<BankLine>
@@ -115,7 +119,7 @@ const ACCOUNTS: Record<string, unknown[]> = {
     { id: 21, name: 'Vorsteuer Inland', group: '2', tax_values: ['20.00', '10.00'] }, { id: 22, name: 'IG Erwerb von Leistungen', group: '2' },
     { id: 23, name: 'Keine Vorsteuer', group: '2' }, { id: 24, name: 'Keine Umsatzsteuer', group: '1' }, { id: 25, name: 'Umsatzsteuer Inland', group: '1', tax_values: ['20.00'] },
   ],
-  'preferences/bankaccounts/': [{ id: 40, name: 'Geschäftskonto - Musterbank' }, { id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
+  'preferences/bankaccounts/': [{ id: 40, name: 'Geschäftskonto - Musterbank', iban: 'AT120000000000000888' }, { id: 41, name: 'Geschäftskonto - Easybank', iban: OWN }],
 }
 
 function setup(world: World) {
@@ -131,7 +135,8 @@ function setup(world: World) {
         const line = world.lines.find(l => l.id === op.filters.find(f => f[0] === 'eq' && f[1] === 'id')![2])
         return { data: line ? { ...line, ...world.now } : null }
       }
-      return { data: world.lines }
+      const asked = op.filters.find(f => f[0] === 'in' && f[1] === 'id')?.[2] as string[] | undefined
+      return { data: asked ? world.lines.filter(l => asked.includes(l.id)) : world.lines }
     }
     if (op.table === 'booking_rules') return { data: RULES }
     if (op.table === 'documents') return { data: world.documents ?? [] }
@@ -139,7 +144,12 @@ function setup(world: World) {
       const ids = op.filters.find(f => f[0] === 'in' && f[1] === 'id')![2] as string[]
       return { data: (world.payments ?? []).filter(p => ids.includes(p.id)) }
     }
-    if (op.table === 'payments') return { data: (world.invoicePaid ?? []).map(import_ref => ({ import_ref })) }
+    if (op.table === 'payments') {
+      // The request asks about its own lines, the check about every open credit near them
+      const refs = op.filters.find(f => f[0] === 'in' && f[1] === 'import_ref')![2] as string[]
+      if (world.recordedUnread && refs.length > 1) return { error: { message: 'timeout' } }
+      return { data: (world.invoicePaid ?? []).filter(k => refs.includes(k)).map(import_ref => ({ import_ref })) }
+    }
     if (op.table === 'bank_lines' && op.action === 'update' && op.returning) {
       const values = op.values as Record<string, unknown>
       if (values.bookamat_claim) {
@@ -337,6 +347,34 @@ test('two equal debits, one booking, „Trotzdem buchen“ on the first: one is 
   assert.equal(posted.length, 1)
 })
 
+test('„Trotzdem buchen“ is offered where the booking then takes it, and nowhere else: not for a Mado document\'s money, a refund or a line Mado does not book', async () => {
+  const credit = (id: string, text: string, amount: number) =>
+    bankLine(id, `Gutschrift Überweisung|BKAUATWWXXX AT0000000000000000${text}`, amount, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const refunded = bankLine('l-back', 'Abbuchung Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Rückzahlung', -120,
+    { review: { override: { cost_account_id: '12', purchasetax_account_id: '21', tax_percent: '20' }, no_receipt: true } })
+  const its = booking(7001, 'Studio Miete 06/2026', '700.00')
+  const document = (id: string) => [{ year: 2026, booking_id: id, bank_line_id: null, document_id: 'd1' }]
+  const rows: [what: string, line: BankLine, window: ReturnType<typeof booking>, offered: boolean, then: string, world?: Partial<World>, settings?: Partial<LineSettings>][] = [
+    ['booked already', RENT, its, true, 'booked'],
+    ['perhaps booked', RENT, booking(7001, 'Lager', '700.00', '2', '2026-06-13'), true, 'booked'],
+    ['a Mado invoice\'s payment', credit('l-in', '03 Agentur Beispiel GmbH|Honorar', 840), booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1'), false, 'mado_booking', { recorded: document('8001') }],
+    ['a Mado credit note\'s refund', refunded, booking(8002, 'GS-209906002 – Agentur Beispiel GmbH', '120.00'), false, 'mado_booking', { recorded: document('8002') }],
+    ['a refund of the Sozialversicherung', credit('l-ref', '10 Sozialversicherungsansta|Beitragsgutschrift 2/2026', 412), booking(8003, 'Gutschrift', '412.00', '1'), false, 'skipped'],
+    ['before the switch-over', RENT, its, false, 'before_switch', {}, { expenses_from: '2026-07-01' }],
+    ['another account', bankLine('l-priv', RENT_TEXT, -700, {}, 'DE89370400440532013000'), its, false, 'not_business_account'],
+    ['another currency', bankLine('l-usd', RENT_TEXT, -700, {}, OWN, 'USD'), its, false, 'currency'],
+  ]
+  for (const [what, line, window, offered, then, world, own] of rows) {
+    const settings = { ...SETTINGS, ...own }
+    const page = await analyseStored(setup({ lines: [line], window: [window], ...world }).client, settings, [line])
+    const p = lineOnPage(page.lines[0], line.review, year => page.accounts[year] ?? null, String)
+    assert.deepEqual([p.dup?.id, bookAnywayDue(p)], [window.id, offered], what)
+    const said = { ...line, review: { ...line.review, ack_duplicate_ids: [window.id] } }
+    const [r] = await book(setup({ lines: [said], window: [window], ...world }), [line.id], settings)
+    assert.equal(r.status === 'error' ? r.code : r.status, then, what)
+  }
+})
+
 test('a line skipped as booked already leaves its booking a question for its twin, never „bereits gebucht“', async () => {
   const twin = (id: string, o: Partial<BankLine> = {}) => bankLine(id, RENT_TEXT, -700, o)
   const window = [booking(7001, 'Studio Miete 06/2026', '700.00')]
@@ -447,6 +485,77 @@ test('money Mado booked for a document is that document\'s, whatever the owner s
   assert.equal(posted.length, 0)
 })
 
+test('of equal credits of a day, the one that names an invoice has the booking that names it, the other is still to book', async () => {
+  const course = (id: string) => bankLine(id, 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000004 Kursinstitut Beispiel|Kurshonorar', 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const client = (id: string, purpose: string) => bankLine(id, `Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|${purpose}`, 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  // The invoice's payment, recorded by hand and booked by Mado
+  const world = (lines: BankLine[], more: unknown[] = []): World => ({
+    lines, window: [booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1'), ...more], documents: [{ type: 'invoice', number: 'RN-209906001' }],
+    recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1', payment_id: 'p1' }], payments: [{ id: 'p1', import_ref: null }],
+  })
+  const said = async (w: World, id: string) => { const [r] = await book(setup(w), [id]); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain] : r.status === 'error' ? r.code : r.status }
+  // Whichever line comes first
+  for (const [mine, theirs] of [['l-a', 'l-b'], ['l-b', 'l-a']]) assert.equal(await said(world([course(mine), client(theirs, 'Rechnung RN-209906001')]), mine), 'booked', mine)
+  assert.equal(posted.length, 2)
+  posted = []
+  // In Bookamat by hand as well: put away for its own booking
+  assert.deepEqual(await said(world([course('l-a'), client('l-b', 'RN 209906001')], [booking(8002, 'Kurshonorar', '840.00', '1')]), 'l-a'), [8002, true])
+  // A client who names no invoice: which of the two it paid nobody knows, so the first is held, as before
+  assert.equal(await said(world([course('l-a'), client('l-b', 'Danke')]), 'l-a'), 'mado_booking')
+  // One transfer for two invoices is one booking, under either number or a mistyped one: never booked again for that
+  const two = client('l-b', 'RN 209904001, 209906002'), under = (n: string) => booking(8003, `RN_${n} - Agentur Beispiel GmbH`, '840.00', '1')
+  for (const n of ['209904001', '209906002', '209907003']) assert.deepEqual(await said({ lines: [two], window: [under(n)] }, 'l-b'), [8003, true], n)
+  for (const n of ['209904001', '209906002']) assert.deepEqual(await said({ lines: [course('l-a'), two], window: [under(n)] }, 'l-b'), [8003, true], n)
+  // A debit's number says nothing: under another title than its rule's it is asked about, as before
+  assert.deepEqual(await said({ lines: [bankLine('l-c', `${RENT_TEXT} RN 209906001`, -700)], window: [booking(7001, 'RN_209906001 - Testvermieter Max', '700.00')] }, 'l-c'), [7001, false])
+  assert.equal(posted.length, 0)
+})
+
+test('the invoice\'s own credit skipped: an equal one is asked about its booking, never „Über Mado“ for good', async () => {
+  const credit = (id: string, payer: string, purpose: string, o: Partial<BankLine> = {}) => bankLine(id, `Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 ${payer}|${purpose}`, 840,
+    { ...o, review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' }, ...o.review } })
+  const course = (id: string, o: Partial<BankLine> = {}) => credit(id, 'Kursinstitut Beispiel', 'Kurshonorar', o)
+  const client = (id: string, purpose: string, o: Partial<BankLine> = {}) => credit(id, 'Agentur Beispiel GmbH', purpose, o)
+  // The invoice's payment, recorded by hand and booked by Mado; `l-z` is another invoice's, recorded by the statement import
+  const world = (lines: BankLine[]) => setup({
+    lines: [...lines, client('l-z', 'Danke')], window: [booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1')], documents: [{ type: 'invoice', number: 'RN-209906001' }], invoicePaid: ['key-l-z'],
+    recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd1', payment_id: 'p1' }], payments: [{ id: 'p1', import_ref: null }, { id: 'p2', import_ref: 'key-l-z' }],
+  })
+  const said = async (...lines: BankLine[]) => {
+    const [r] = await book(world(lines), [lines[0].id])
+    return r.status === 'duplicate' ? [r.existing.id, r.existing.certain, r.existing.skipped] : r.status === 'error' ? r.code : r.status
+  }
+  const ofMado = async (...lines: BankLine[]) => !!(await analyseStored(world(lines).client, SETTINGS, [lines[0]])).lines[0].madoDocument
+  const ack = { review: { ack_duplicate_ids: [8001] } }
+  // Whichever line comes first, and whatever was said of the skipped one
+  for (const purpose of ['Rechnung RN-209906001', 'Danke']) for (const [mine, theirs] of [['l-a', 'l-b'], ['l-b', 'l-a']]) {
+    const name = `${purpose}: ${mine}`
+    assert.deepEqual(await said(course(mine), client(theirs, purpose, { status: 'skipped' })), [8001, false, true], name)
+    assert.deepEqual(await said(course(mine), client(theirs, purpose, { status: 'skipped', ...ack })), [8001, false, undefined], name)
+    assert.equal(posted.length, 0, name)
+    assert.equal(await said(course(mine, ack), client(theirs, purpose, { status: 'skipped' })), 'booked', name)
+    posted = []
+    // The invoice's own, open: „Über Mado“. Beside a skipped equal one only when it names the invoice, else it is asked about too
+    assert.equal(await ofMado(client(theirs, purpose)), true, name)
+    assert.equal(await ofMado(client(theirs, purpose), course(mine, { status: 'skipped' })), purpose !== 'Danke', name)
+  }
+})
+
+test('the refund\'s own debit skipped, and an equal purchase paid in cash: a third debit is asked about, never „Über Mado“ for good', async () => {
+  const debit = (id: string, text: string, o: Partial<BankLine> = {}) => bankLine(id, text, -120, o)
+  const refund = (o: Partial<BankLine> = {}) => debit('l-a', 'Abbuchung Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Rückzahlung', o)
+  const rent = (...ack: number[]) => debit('l-b', RENT_TEXT, { review: { ack_duplicate_ids: ack } })
+  const on = (id: number, title: string, day: string, name: string) => { const b = booking(id, title, '120.00', '2', `2026-06-${day}`); return { ...b, amounts: b.amounts.map(a => ({ ...a, bankaccount: { id: 41, name } })) } }
+  // Recorded for the day before its debit, so that the purchase of the debits' own day is nearer to that one
+  const window = [on(8002, 'GS-209906002 – Agentur Beispiel GmbH', '14', 'Geschäftskonto - Easybank'), on(7002, 'Einkauf bar', '15', 'Barzahlung')]
+  const recorded = [{ year: 2026, booking_id: '8002', bank_line_id: null, document_id: 'd1' }]
+  const said = async (...lines: BankLine[]) => { const [r] = await book(setup({ lines, window, recorded }), ['l-b']); return r.status === 'duplicate' ? [r.existing.id, r.existing.certain] : r.status === 'error' ? r.code : r.status }
+  assert.deepEqual(await said(refund({ status: 'skipped' }), rent()), [7002, false])
+  assert.deepEqual(await said(refund({ status: 'skipped' }), rent(7002)), [8002, false])
+  assert.equal(posted.length, 0)
+  assert.equal(await said(refund({ status: 'skipped' }), rent(7002, 8002)), 'booked')
+})
+
 test('the ledger is read page by page: a booking recorded on a line after the first thousand is still that line\'s', async () => {
   const twin = (id: string) => bankLine(id, RENT_TEXT, -700)
   const many = Array.from({ length: 1000 }, (_, i) => ({ year: 2026, booking_id: String(50000 + i), bank_line_id: null, document_id: `d${i}` }))
@@ -473,6 +582,52 @@ test('a booking of a payment the statement import recorded is that line\'s money
   posted = []
   for (const ref of [null, mcpPaymentRef('d1', 'zahlung-0001')]) assert.ok(isError((await book(setup(world(ref)), ['l-b']))[0], 'mado_booking'), String(ref))
   assert.equal(posted.length, 0)
+})
+
+test('a credit the statement import recorded as an invoice\'s payment takes no equal credit\'s booking', async () => {
+  const text = 'Gutschrift Überweisung|BKAUATWWXXX AT000000000000000003 Agentur Beispiel GmbH|Honorar'
+  const other = bankLine('l-b', text, 840, { review: { override: { revenue_account_id: '32', vat_account_id: '25', vat_percent: '20' } } })
+  const own = booking(8001, 'RN-209906001 – Agentur Beispiel GmbH', '840.00', '1'), byHand = booking(8002, 'Honorar Beispiel', '840.00', '1'), second = booking(8003, 'Honorar Beispiel', '840.00', '1')
+  // The recorded credit sorts first. `ofPaid`: the booking of its payment Mado knows
+  const world = (ofPaid: number | null, window: unknown[], more: Partial<World> = {}): World => ({
+    lines: [bankLine('l-a', text, 840), other], window, invoicePaid: ['key-l-a'], payments: [{ id: 'p1', import_ref: 'key-l-a' }],
+    recorded: ofPaid ? [{ year: 2026, booking_id: String(ofPaid), bank_line_id: null, document_id: 'd1', payment_id: 'p1' }] : [], ...more,
+  })
+  const said = async (w: World, ids = ['l-b']) => {
+    const r = (await book(setup(w), ids)).find(x => x.id === 'l-b')!
+    return r.status === 'duplicate' ? [r.existing.id, r.existing.certain, r.existing.skipped] : r.status === 'error' ? r.code : r.status
+  }
+  assert.deepEqual(await said(world(8001, [own, byHand])), [8002, true, undefined])
+  // While Mado knows no booking of it, the one made by hand may be either's: asked about, never put away
+  assert.deepEqual(await said(world(null, [byHand])), [8002, false, undefined])
+  // Ticked beside it on a page opened before it was recorded
+  assert.deepEqual(await said(world(null, [byHand]), ['l-a', 'l-b']), [8002, false, undefined])
+  // One for each of the two: put away. A third credit is asked about the second one, and a skipped one's is not the
+  // recorded credit's
+  const each = world(null, [byHand, second])
+  const third = (o: Partial<BankLine>) => ({ ...each, lines: [...each.lines, { ...other, id: 'l-aa', line_key: 'key-l-aa', ...o }] })
+  assert.deepEqual(await said(each), [8002, true, undefined])
+  assert.deepEqual(await said(third({})), [8003, false, undefined])
+  assert.deepEqual(await said(third({ status: 'skipped' })), [8002, false, undefined])
+  // On the other one's account, which is not the recorded credit's: put away
+  const there = { ...byHand, amounts: byHand.amounts.map(a => ({ ...a, bankaccount: { id: 40, name: 'Geschäftskonto - Musterbank' } })) }
+  assert.deepEqual(await said({ ...world(null, [there]), lines: [each.lines[0], bankLine('l-b', text, 840, { review: other.review }, 'AT120000000000000888')] }), [8002, true, undefined])
+  // Also behind more credits than one read asks for; a debit meets no credit, and nothing is read for it
+  const crowd = world(8001, [own, byHand])
+  assert.deepEqual(await said({ ...crowd, lines: [...Array.from({ length: 200 }, (_, i) => bankLine(`l-0${i}`, text, 100 + i)), ...crowd.lines] }), [8002, true, undefined])
+  log = []
+  await book(setup({ ...crowd, lines: [RENT, ...crowd.lines] }), ['l-rent'])
+  assert.equal(log.filter(l => l === 'db payments select').length, 2, 'the request\'s own and the ledger\'s')
+  posted = []
+  // Which credits are recorded cannot be read: nothing is booked
+  assert.equal(await said(world(8001, [own, byHand], { recordedUnread: true })), 'duplicate_check_failed')
+  // Another invoice's booking is not the recorded credit's: „Über Mado“, and certainly
+  const { client } = setup(world(null, [own], { recorded: [{ year: 2026, booking_id: '8001', bank_line_id: null, document_id: 'd2', payment_id: 'p2' }], payments: [{ id: 'p2', import_ref: null }] }))
+  assert.deepEqual((await analyseStored(client, SETTINGS, [other])).lines.map(v => [!!v.madoDocument, v.row.duplicate_of?.certain]), [[true, true]])
+  assert.equal(posted.length, 0)
+  // Nothing of the other one in Bookamat, or the transfer took over the one made by hand: booked
+  assert.equal(await said(world(8001, [own])), 'booked')
+  assert.equal(await said(world(8002, [byHand])), 'booked')
 })
 
 test('the journal keeps the amount posted: a split a cent or two off the bank\'s amount is looked up by its own total', async () => {

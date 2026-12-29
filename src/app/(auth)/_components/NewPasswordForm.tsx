@@ -35,10 +35,11 @@ export default function NewPasswordForm({ email, redirectTo }: { email: string; 
       const { error: updateError } = await supabase.auth.updateUser({ password })
       if (updateError) { setError(t(authErrorKey(updateError))); return }
       // Whoever knew the old password may still hold a session elsewhere.
-      await supabase.auth.signOut({ scope: 'others' })
+      const { error: othersError } = await supabase.auth.signOut({ scope: 'others' })
       setPassword('')
       setConfirm('')
-      toast.success(t('account.passwordSaved'))
+      if (othersError) toast.error(t('account.passwordSavedOthersFailed'), { duration: 10_000 })
+      else toast.success(t('account.passwordSaved'))
       if (redirectTo) router.replace(redirectTo)
     } catch {
       setError(t('account.genericError'))

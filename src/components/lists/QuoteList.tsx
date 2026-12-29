@@ -13,17 +13,19 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { StatusBadge } from './StatusBadge'
-import { linesTotal as docTotal, quoteExpired as isExpired, quoteShownStatus as shownStatus } from '@/lib/services/queries'
+import { linesTotal as docTotal, quoteExpired as isExpired, quoteInFilter, quoteShownStatus as shownStatus } from '@/lib/services/queries'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
 import {
   TableHead, CardsHead, SelectToggle, ClickableRow, EmptyState, Pagination, BulkBar, BulkButton, ExportButton, ListHeader,
   searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bulk-issue'
+import { useShownOnce } from '@/lib/utils/shown-once'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 
-const STATUSES = ['draft', 'sent', 'accepted', 'rejected', 'cancelled'] as const
+const STATUSES = ['draft', 'sent', 'expired', 'accepted', 'rejected', 'cancelled'] as const
 
 type SortKey = 'number' | 'client' | 'date' | 'due_date' | 'total' | 'status'
 const LIST: ListConfig<'status' | 'q', SortKey> = {
@@ -74,7 +76,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
   const [bulkConfirm, setBulkConfirm] = useState(false)
   // Drafts dated before today are issued with today's date unless the confirm says otherwise.
   const [redate, setRedate] = useState(true)
-  const [issueNotes, setIssueNotes] = useState<IssuedNote[] | null>(null)
+  const [issueNotes, setIssueNotes] = useShownOnce<IssuedNote[]>('quotes', quotes)
 
   const statusLabel = (s: string) => t(`status.${s}` as DictKey)
   const quoteCount = (count: number) => n(count, t('quotes.countOne', { count }), t('quotes.countOther', { count }))
@@ -83,7 +85,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
 
   const filtered = useMemo(() => {
     let rows = quotes
-    if (status) rows = rows.filter(d => d.status === status)
+    if (status) rows = rows.filter(d => quoteInFilter(d, status, todayStr))
     if (q) {
       const lq = q.toLowerCase()
       rows = rows.filter(d => `${d.number ?? ''} ${d.clients?.name ?? ''} ${d.clients?.company ?? ''}`.toLowerCase().includes(lq))
@@ -99,7 +101,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       }
     }
     return [...rows].sort((a, b) => compareBy(value(a), value(b), sort.dir))
-  }, [quotes, q, status, sort])
+  }, [quotes, q, status, sort, todayStr])
 
   const { page, pageCount, pageItems } = paginate(filtered, list.page)
   const selection = useSelection(filtered, pageItems)
@@ -193,7 +195,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       </ListHeader>
 
       <div className="flex gap-3 flex-wrap">
-        <input type="search" aria-label={t('quotes.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
+        <SearchInput aria-label={t('quotes.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
         <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
           <option value="">{t('status.allStatuses')}</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
@@ -216,7 +218,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
                       {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}
                     </p>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{clientLabel(doc) || '—'}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                       {listDate(doc.date, lang)}{doc.due_date && <> · {t('quotes.validUntilInline', { date: listDate(doc.due_date, lang) })}</>}
                     </p>
                   </div>
@@ -242,7 +244,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
                 </td>
                 <td className="px-4 py-3">
                   <Link href={`/quotes/${doc.id}`} className="font-medium hover:underline">
-                    {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}
+                    {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{clientLabel(doc) || '—'}</td>
@@ -284,7 +286,7 @@ export default function QuoteList({ quotes }: { quotes: Quote[] }) {
       >
         <BulkIssueNotice
           type="quote"
-          drafts={bulkConfirm ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ id: d.id, date: d.date, total: docTotal(d) })) : []}
+          drafts={bulkConfirm ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ ...d, total: docTotal(d) })) : []}
           latest={latest}
           today={todayStr}
           redate={redate}

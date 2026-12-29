@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
+import { dbErrorMessage } from '@/lib/api-errors'
 import { parseVendorHints, vendorHintsInEffect, DEFAULT_VENDOR_HINTS, MAX_VENDOR_HINTS } from '@/lib/expenses/vendor-hints'
 import type { VendorHint } from '@/lib/expenses/classifier-guards'
 
@@ -35,13 +36,15 @@ const blank = (r: Row) => !r.prefix.trim() && !r.name.trim() && !r.country.trim(
 // The built-in hints in one line: „PREFIX → Name (Land)“
 const BUILT_IN = DEFAULT_VENDOR_HINTS.map(h => `${h.prefix} → ${h.name}${h.country ? ` (${h.country})` : ''}`).join(' · ')
 
-export default function VendorHintsEditor({ settingsId, hints }: { settingsId: string; hints: VendorHint[] }) {
+export default function VendorHintsEditor({ settingsId, hints, onChanged }: { settingsId: string; hints: VendorHint[]; onChanged: (changed: boolean) => void }) {
   const { t } = useT()
   const router = useRouter()
   const [rows, setRows] = useState<Row[]>(() => hints.map(rowOf))
   // The owner's hints as saved: none, and the built-in ones apply (as Claude and the guards read them)
   const [saved, setSaved] = useState<readonly VendorHint[]>(hints)
   const builtInApply = vendorHintsInEffect(saved) === DEFAULT_VENDOR_HINTS
+  const changed = JSON.stringify(rows.filter(r => !blank(r)).map(hintOf)) !== JSON.stringify(saved.map((h, i) => hintOf(rowOf(h, i))))
+  useEffect(() => onChanged(changed), [changed, onChanged])
   const [busy, setBusy] = useState(false)
   // What the list last said to a screen reader (a hint moved)
   const [announcement, setAnnouncement] = useState('')
@@ -98,7 +101,11 @@ export default function VendorHintsEditor({ settingsId, hints }: { settingsId: s
     setBusy(true)
     const { error } = await createClient().from('settings').update({ vendor_hints: parsed }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) {
+      console.error('[booking rules] hints not saved:', error.code, error.message)
+      toast.error(dbErrorMessage(t, error))
+      return
+    }
     // As saved: trimmed, the country in capitals, empty rows gone
     setRows(parsed.map((h, i) => rowOf(h, kept[i].key)))
     setSaved(parsed)

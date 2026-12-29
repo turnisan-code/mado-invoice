@@ -218,6 +218,22 @@ describe('what is never attached, and why', () => {
     // A booked one with its Beleg is no rival
     assert.deepEqual(said([photo('a')], [debit('l1', 44, { state: 'booked', beleg: true }), debit('l2', 44)]), ['a→l2 card'])
   })
+  test('photographed twice, and another shop\'s debit is the same that day: the second photo is offered it, not attached', () => {
+    const other = debit('l2', 44, { stamp: '19.11. 17:40', payee: 'BEISPIELSHOP\\\\WIEN\\1110' })
+    // No tip on the bill, as in a shop
+    const plainBill = { is_restaurant: false, bill: 44, tip: null, paid_total: null }
+    for (const p of [plainBill, { ...plainBill, is_restaurant: true }, {}]) {
+      const second = photo('b', { photo: p })
+      const its = (o: Partial<DropCandidate>) => said([second], [debit('l1', 44, o), other])
+      for (const o of [{ state: 'has_receipt', beleg: true }, { state: 'booked', beleg: true }, { state: 'skipped' }] as const) assert.deepEqual(its(o), ['b several: l2'], JSON.stringify([p, o]))
+      // Another amount or day of its merchant is no other one: attached under the operator's name as before
+      assert.deepEqual(said([second], [debit('l1', 12, { state: 'has_receipt', beleg: true }), other]), ['b→l2 card'])
+      assert.deepEqual(said([second], [debit('l1', 44, { stamp: '18.11. 20:15', state: 'has_receipt', beleg: true }), other]), ['b→l2 card'])
+      // Neither is a third shop's, nor the one the owner took the photo off
+      assert.deepEqual(said([second], [debit('l1', 44, { payee: 'MUSTERTAXI\\\\WIEN\\1020', state: 'has_receipt', beleg: true }), other]), ['b→l2 card'])
+      assert.deepEqual(said([photo('b', { photo: p, not_lines: ['l1'] })], [debit('l1', 44, { state: 'has_receipt', beleg: true }), other]), ['b→l2 card'])
+    }
+  })
   test('a photo a line has already takes no part', () => {
     assert.deepEqual(said([photo('a'), photo('b', {}, { line: { id: 'l9', label: 'Musterwirt' } })], [debit('l1', 44)]), ['a→l1 card'])
   })

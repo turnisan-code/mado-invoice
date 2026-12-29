@@ -50,18 +50,20 @@ export interface ClientDuplicate { client: Client; reasons: DuplicateReason[] }
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, ch => `\\${ch}`)
 
 // Clients that already have this email address (in any case) or VAT ID (normalized, as stored),
-// checked before a client is created or changed. Only a warning: a failed lookup finds nothing,
-// so it never blocks saving.
+// checked before a client is created or changed. In the forms only a warning: a failed lookup finds
+// nothing, so it never blocks saving. `strict` (Claude, who creates without anyone looking): it throws.
 export async function findDuplicateClients(
   supabase: SupabaseClient,
   { email, uid }: { email?: string | null; uid?: string | null },
   exceptId?: string,
+  strict = false,
 ): Promise<ClientDuplicate[]> {
   async function lookup(reason: DuplicateReason, value: string) {
     let q = supabase.from('clients').select('*')
     q = reason === 'email' ? q.ilike('email', escapeLike(value)) : q.eq('uid_number', value)
     if (exceptId) q = q.neq('id', exceptId)
     const { data, error } = await q.limit(5)
+    if (error && strict) throw error
     if (error) console.error('[clients] duplicate check failed:', error.code, error.message)
     return ((data ?? []) as Client[]).map(client => ({ client, reason }))
   }

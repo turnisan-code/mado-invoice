@@ -110,7 +110,9 @@ export async function unappliedCreditNotes(supabase: SupabaseClient): Promise<Un
       .eq('type', 'credit_note')
       .eq('status', 'sent')
       .not('number', 'is', null)
-      .not('converted_from_id', 'is', null),
+      .not('converted_from_id', 'is', null)
+      .order('date')
+      .order('number'),
     supabase.from('payments').select('credit_note_id').eq('kind', 'credit'),
   ])
   if (error) throw new Error(error.message)
@@ -145,11 +147,13 @@ export type CreditNoteSettlementData = {
 
 type CreditNoteDoc = TotalsDoc & { id: string; number: string | null; status: string; converted_from_id: string | null; payments?: Payment[] | null }
 
+// A failed read throws: taken as "nothing applied", the credit note would look open and could be
+// refunded once more.
 export async function loadCreditNoteSettlement(supabase: SupabaseClient, doc: CreditNoteDoc): Promise<CreditNoteSettlementData> {
   const [{ data: appliedRows }, { data: source }] = await Promise.all([
-    supabase.from('payments').select('id, date, amount').eq('kind', 'credit').eq('credit_note_id', doc.id),
+    supabase.from('payments').select('id, date, amount').eq('kind', 'credit').eq('credit_note_id', doc.id).throwOnError(),
     doc.converted_from_id
-      ? supabase.from('documents').select(`id, type, number, ${TOTAL_COLS}, payments(amount, kind)`).eq('id', doc.converted_from_id).maybeSingle()
+      ? supabase.from('documents').select(`id, type, number, ${TOTAL_COLS}, payments(amount, kind)`).eq('id', doc.converted_from_id).maybeSingle().throwOnError()
       : Promise.resolve({ data: null }),
   ])
   const total = documentTotal(doc)

@@ -15,6 +15,8 @@ export const PAYABLE: readonly string[] = DOCUMENT_STATUSES.invoice.filter(s => 
 export const settledSum = (rows: { amount: number; kind?: string | null }[]) => roundCents(rows.filter(settlesBalance).reduce((s, p) => s + p.amount, 0))
 
 export interface NewPayment {
+  // Made by the page for what was typed (tryIds)
+  id?: string
   date: string
   amount: number
   note: string | null
@@ -91,18 +93,28 @@ function addedDetail(row: NewPayment, imported: boolean): Record<string, unknown
     : { amount: row.amount, date: row.date, kind: row.kind, method: row.method, reference: row.reference ?? undefined }
 }
 
+// The rows of a first try whose answer was lost: they are stored under these ids, all or none.
+async function storedBefore(supabase: SupabaseClient, rows: { id?: string }[]): Promise<Payment[] | null> {
+  const ids = rows.flatMap(row => row.id ?? [])
+  if (ids.length < rows.length) return null
+  const { data } = await supabase.from('payments').select().in('id', ids)
+  return data?.length === rows.length ? data as Payment[] : null
+}
+
 // Inserts the rows in one statement and records each in its document's history. `imported` rows
-// come from a bank statement.
+// come from a bank statement. Rows with an id that are there already count as added, not as an error;
+// with `once` they are left alone, as another request stored and recorded them.
 export async function insertPayments(
   supabase: SupabaseClient,
   rows: DocumentPayment[],
-  opts: { imported?: boolean; onInserted?: (added: Payment[]) => void } = {},
+  opts: { imported?: boolean; once?: boolean; onInserted?: (added: Payment[]) => void } = {},
 ): Promise<{ added: Payment[]; error: PostgrestError | null }> {
-  const { data, error } = await supabase.from('payments').insert(rows).select()
-  if (error) return { added: [], error }
-  const added = (data ?? []) as Payment[]
+  const table = supabase.from('payments')
+  const { data, error } = await (opts.once ? table.upsert(rows, { onConflict: 'id', ignoreDuplicates: true }) : table.insert(rows)).select()
+  const added = error?.code === '23505' ? await storedBefore(supabase, rows) : error ? null : (data ?? []) as Payment[]
+  if (!added) return { added: [], error }
   opts.onInserted?.(added)
-  for (const row of rows) await logEvent(supabase, row.document_id, 'payment_added', addedDetail(row, !!opts.imported))
+  for (const row of opts.once ? added : rows) await logEvent(supabase, row.document_id, 'payment_added', addedDetail(row, !!opts.imported))
   return { added, error: null }
 }
 
@@ -190,10 +202,12 @@ export function reopensOnRemoval(status: string, total: number, remaining: { amo
 export async function recordRefund(
   supabase: SupabaseClient,
   creditNoteId: string,
-  row: { date: string; amount: number; method: PaymentMethod; reference: string | null; note: string | null },
+  { id, ...row }: { id?: string; date: string; amount: number; method: PaymentMethod; reference: string | null; note: string | null },
 ): Promise<{ refund: Payment | null; error: PostgrestError | null }> {
-  const { data, error } = await supabase.from('payments').insert({ document_id: creditNoteId, kind: 'refund', ...row }).select()
-  if (error) return { refund: null, error }
+  const { data, error } = await supabase.from('payments').insert({ ...(id && { id }), document_id: creditNoteId, kind: 'refund', ...row }).select()
+  // MI022: the final invoice was issued since the first try, which the database says before it looks at the id
+  const added = error?.code === '23505' || error?.code === 'MI022' ? await storedBefore(supabase, [{ id }]) : error ? null : data ?? []
+  if (!added) return { refund: null, error }
   await logEvent(supabase, creditNoteId, 'payment_added', { ...row, kind: 'refund', reference: row.reference ?? undefined })
-  return { refund: ((data ?? [])[0] as Payment | undefined) ?? null, error: null }
+  return { refund: (added[0] as Payment | undefined) ?? null, error: null }
 }

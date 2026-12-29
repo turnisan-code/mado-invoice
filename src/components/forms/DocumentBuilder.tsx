@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
-import { HardDrive, ChevronRight, Archive } from 'lucide-react'
+import { HardDrive, ChevronRight, Archive, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,7 +15,7 @@ import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { CONTROL_HEIGHT, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
-import { calcTotals, formatMoney, addDays, today, getTaxNote } from '@/lib/utils/document'
+import { calcTotals, formatDate, formatMoney, addDays, today, getTaxNote } from '@/lib/utils/document'
 import { parseEmailList, portalUrl, templateLang } from '@/lib/templates'
 import { composeDocumentEmail, documentEmailTemplate, templateUsesPortalLink } from '@/lib/services/email-compose'
 import type { DocReference } from '@/lib/utils/document-reference'
@@ -25,19 +25,21 @@ import { preparePdfFonts } from '@/components/pdf/fonts'
 import ProjectLinkWarning from '@/components/projects/ProjectLinkWarning'
 import { epcBeneficiary, generateEpcQr } from '@/lib/utils/epc-qr'
 import { EINVOICE_ERROR_CODES } from '@/lib/einvoice/common'
-import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
-import { issueProblems, missingIssuerFields, type IssueCheckInput } from '@/lib/utils/issue-checks'
+import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
+import { clientUidMissing, issueProblems, missingIssuerFields, zeroRateUnexplained, type IssueCheckInput } from '@/lib/utils/issue-checks'
 import type { Client, CatalogueItem, DocumentType, IssueProblem, Language, TaxTreatment } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
 import { toastApiError } from '@/lib/google/toast'
 import { GOOGLE_REAUTH_CODE } from '@/lib/google/reauth'
-import { fetchIssuedPdf, archiveErrorMessage } from '@/lib/issued-pdf'
+import { fetchIssuedPdf, archiveErrorMessage, flushPendingEdits } from '@/lib/issued-pdf'
 import { pdfFilename } from '@/lib/pdf/filename'
+import { unprintableSigns } from '@/lib/pdf/printable'
 import { logEvent } from '@/lib/events'
+import { ANSWER_MS, buttonLock } from '@/lib/utils/button-lock'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { useT } from '@/lib/i18n/client'
 import type { DictKey, TFn } from '@/lib/i18n'
-import { ActionBar } from './builder/ActionBar'
+import { ActionBar, type Outgoing } from './builder/ActionBar'
 import { ClientInfo } from './builder/ClientInfo'
 import { ClientPicker } from './builder/ClientPicker'
 import { DateInput } from './builder/DateInput'
@@ -48,9 +50,10 @@ import { IssueDialog } from './builder/IssueDialog'
 import { IssueProblemList } from './builder/IssueProblems'
 import { LineEditor } from './builder/LineEditor'
 import type { LineIssues } from './builder/LineRow'
-import { PATHS, clientChangeTerms, docFields, expectedNumber, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
+import { PATHS, clientChangeTerms, dateChangeTerms, docFields, expectedNumber, hasDueDate, termDays, type EditorDocument, type FormState, type LineItem } from './builder/model'
 import { QuickAddClient } from './builder/QuickAddClient'
 import { RepriceDialog } from './builder/RepriceDialog'
+import { forgetSendIds, sendIdOf } from './builder/send-id'
 import { useClientRates } from './builder/useClientRates'
 import { TotalsPanel } from './builder/TotalsPanel'
 import { useDeposits } from './builder/useDeposits'
@@ -69,9 +72,10 @@ interface Props {
 }
 
 
-async function postJson<T = Record<string, unknown>>(url: string, body?: object): Promise<T> {
+async function postJson<T = Record<string, unknown>>(url: string, signal: AbortSignal, body?: object): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
+    signal,
     ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   })
   const data = await res.json().catch(() => ({}))
@@ -114,6 +118,15 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   const [quickAdd, setQuickAdd] = useState<string | null>(null)
   const [gmailPreview, setGmailPreview] = useState<GmailPreview | null>(null)
   const [gmailSending, setGmailSending] = useState(false)
+  // Files are prepared one at a time, the button tapped shows it, and nothing is issued meanwhile. The
+  // preview waits for none of that and holds up nothing.
+  const [preparing, setPreparing] = useState<Outgoing | null>(null)
+  const [previewing, setPreviewing] = useState<true | null>(null)
+  const [prepare] = useState(() => buttonLock(setPreparing))
+  const [preview] = useState(() => buttonLock(setPreviewing))
+  const locked = saving || preparing !== null
+  // What was just issued here: `doc` has its number only once the refreshed page has arrived
+  const issuedRef = useRef<{ number: string; id: string } | null>(null)
   const [pendingIssue, setPendingIssue] = useState<{ run: (overrides: Partial<FormState> | null) => Promise<void>; staleDate: string | null; zeroTotal: string | null } | null>(null)
   const [latestIssued, setLatestIssued] = useState<{ number: string; date: string } | null>(null)
   const [checking, setChecking] = useState(false)
@@ -164,14 +177,10 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       clientId: id,
       ...(c?.language ? { language: c.language } : {}),
       ...(c ? { taxTreatment: c.tax_treatment as TaxTreatment } : {}),
-      ...(c && !doc?.number ? clientChangeTerms(type, settings, form, client, c) : {}),
+      ...(c && !doc?.number ? clientChangeTerms(type, settings, form, client, c, editor.dueFollows) : {}),
     })
     if (!doc?.number) void clientRates.clientChanged(clientId, id, clientDisplayName(c), lines)
   }
-
-  // The actions that run after issuing read the latest render's email content.
-  const emailContent = useRef(buildEmailContent)
-  useEffect(() => { emailContent.current = buildEmailContent })
 
   useEffect(() => {
     if (revealTick) problemsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -281,25 +290,31 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   // Persists, then issues server-side: number + status 'sent' (issue_document), the frozen PDF
   // and the Drive archive. Re-entrant calls are ignored.
   async function issueDocument(overrides: Partial<FormState> | null): Promise<Issued | null> {
-    if (doc?.number) return { number: doc.number, id: doc.id, isNew: false, driveArchived: false, driveFailed: false }
+    const before = doc?.number ? { number: doc.number, id: doc.id } : issuedRef.current
+    if (before) return { ...before, isNew: !doc, driveArchived: false, driveFailed: false }
     if (issuingRef.current) return null
     issuingRef.current = true
     cancelAutoSave()
-    if (overrides) editor.applyOverrides(overrides)
-    const f = formRef.current
     setSaving(true)
     try {
       return await serialized(async () => {
+        if (overrides) {
+          // Issued by an earlier try whose answer got lost: its PDF is stored, so the date in it stays
+          const stored = docIdRef.current ? await supabase.from('documents').select('number').eq('id', docIdRef.current).maybeSingle() : null
+          if (stored?.error) { toast.error(dbErrorMessage(t, stored.error)); return null }
+          if (!stored?.data?.number) editor.applyOverrides(overrides)
+        }
         let id: string
         try {
-          id = await editor.persist(f, 'issue')
+          id = await editor.persist(formRef.current, 'issue')
         } catch (e) {
           toast.error(errorMessage(e, t))
           return null
         }
         let res: Response
         try {
-          res = await fetch(`/api/documents/${id}/issue`, { method: 'POST' })
+          // Asked again, the server answers with the number it gave
+          res = await fetch(`/api/documents/${id}/issue`, { method: 'POST', signal: AbortSignal.timeout(ANSWER_MS) })
         } catch (e) {
           console.error('[editor] issue request failed:', e)
           toast.error(requestErrorMessage(t, e))
@@ -319,6 +334,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         }
         const result = data as IssueResponse
         reportArchive(result)
+        issuedRef.current = { number: result.number, id }
         return { number: result.number, id, isNew: !doc, driveArchived: !!result.drive, driveFailed: !!result.driveError }
       })
     } finally {
@@ -334,7 +350,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     setSaving(true)
     // Resolves with the worded reason when the server refused.
     void serialized(async () => {
-      const res = await fetch(`/api/documents/${id}/snapshot`, { method: 'POST' })
+      const res = await fetch(`/api/documents/${id}/snapshot`, { method: 'POST', signal: AbortSignal.timeout(ANSWER_MS) })
       if (res.ok) return null
       const data = await res.json().catch(() => ({}))
       console.error('[editor] archive copy failed:', res.status, data.code, data.error)
@@ -352,37 +368,38 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       .finally(() => setSaving(false))
   }
 
-  // The stored issued copy; outgoing PDFs of a numbered document never come from the editor.
-  async function issuedPdf(issued: Issued): Promise<Blob | null> {
+  // The stored issued copy; outgoing PDFs of a numbered document never come from the editor. Undefined: the server
+  // was not reached (afterIssue).
+  async function issuedPdf(issued: Issued, signal: AbortSignal): Promise<Blob | null | undefined> {
     try {
-      return await fetchIssuedPdf(issued.id, t)
+      return await fetchIssuedPdf(issued.id, t, signal)
     } catch (e) {
       // fetchIssuedPdf words what the server answered; a request that failed is worded here.
       console.error('[editor] issued PDF not loaded:', e)
-      toast.error(t('archive.pdfFailed', { error: e instanceof Error && !(e instanceof TypeError) ? e.message : requestErrorMessage(t, e) }))
-      return null
+      const unreached = e instanceof TypeError || e instanceof DOMException
+      toast.error(t('archive.pdfFailed', { error: e instanceof Error && !unreached ? e.message : requestErrorMessage(t, e) }))
+      return unreached ? undefined : null
     }
   }
 
   async function loadLatestIssued() {
     let q = supabase.from('documents').select('number, date').eq('type', type).not('number', 'is', null)
     if (docIdRef.current) q = q.neq('id', docIdRef.current)
-    const { data } = await q.order('date', { ascending: false }).limit(1).maybeSingle()
+    const { data } = await q.order('date', { ascending: false }).order('number', { ascending: false }).limit(1).maybeSingle()
     if (data?.number) setLatestIssued({ number: data.number, date: data.date })
   }
 
   // Issued documents run the action directly. Drafts are checked first (problems are shown inline,
   // never issued), then confirmed, because issuing consumes the next number and marks them sent.
-  function withIssued(action: (issued: Issued) => Promise<void>) {
+  function withIssued(what: Outgoing, action: (issued: Issued, signal: AbortSignal) => Promise<void>) {
     const run = async (overrides: Partial<FormState> | null) => {
       const issued = await issueDocument(overrides)
       if (!issued) return
-      // A freshly issued document navigates away when the action finishes; keep the toolbar
-      // locked until then so a second click cannot create and issue another document.
-      if (issued.isNew) setSaving(true)
-      try { await action(issued) } finally { if (issued.isNew) setSaving(false) }
+      // The toolbar is locked until the action finishes: a second tap would take the file twice, and
+      // a freshly issued document navigates away then.
+      await prepare(what, signal => action(issued, signal))
     }
-    if (doc?.number) { void run(null); return }
+    if (doc?.number || issuedRef.current) { void run(null); return }
     const f = formRef.current
     const problems = issueProblems(checkInput(f))
     setServerProblems(null)
@@ -405,25 +422,30 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   // the client's terms, a credit note keeps its own.
   function staleOverrides(): { date: string; dueDate?: string } {
     const d = today()
-    return type === 'credit_note' ? { date: d } : { date: d, dueDate: addDays(d, termDays(type, settings, client)) }
+    return hasDueDate(type) ? { date: d, dueDate: addDays(d, termDays(type, settings, client)) } : { date: d }
   }
 
   function confirmIssue(useToday: boolean) {
     const p = pendingIssue
     if (!p) return
     setPendingIssue(null)
+    editor.fillEmptiedDate()
     void p.run(p.staleDate && useToday ? staleOverrides() : null)
   }
 
-  function afterIssue(issued: Issued) {
-    if (issued.isNew) router.replace(`/${PATHS[type]}/${issued.id}`)
+  // The page shows the number and the stored PDF once it has loaded anew. Without a connection that brings the
+  // browser's error page in its place: then it stays, and says itself that the draft was issued.
+  function afterIssue(issued: Pick<Issued, 'number' | 'id' | 'isNew'>, reached = true) {
+    if (!reached) { if (!doc?.number) toast.success(t('builder.issued', { number: issued.number })) }
+    else if (issued.isNew) router.replace(`/${PATHS[type]}/${issued.id}`)
     else router.refresh()
   }
 
-  // The server uploads the stored copy and never overwrites: an archived file comes back as is.
-  async function saveIssuedToDrive(documentId: string) {
-    const res = await fetch(`/api/documents/${documentId}/drive-pdf`, { method: 'POST' }).catch(() => null)
-    if (!res) { toast.error(`${t('builder.driveFailedPrefix')}${t('messages.network')}`); return }
+  // The server uploads the stored copy and never overwrites: an archived file comes back as is. False: it was not
+  // reached (afterIssue).
+  async function saveIssuedToDrive(documentId: string, signal: AbortSignal): Promise<boolean> {
+    const res = await fetch(`/api/documents/${documentId}/drive-pdf`, { method: 'POST', signal }).catch(() => null)
+    if (!res) { toast.error(`${t('builder.driveFailedPrefix')}${t('messages.network')}`); return false }
     const data = await res.json().catch(() => ({}))
     if (res.ok) {
       notifyDriveUpload(t, data.webViewLink, data.existing)
@@ -434,14 +456,14 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     } else {
       toastApiError(t, { ...data, error: archiveErrorMessage(t, data, t('common.unknownError')) }, t('builder.driveFailedPrefix'))
     }
+    return true
   }
 
   function saveToDrive() {
     if (!settings.drive_folder_id) { toast.error(t('builder.noDriveFolder')); return }
-    withIssued(async issued => {
+    withIssued('drive', async (issued, signal) => {
       // Issuing just archived it to Drive (or reported why it could not); the toast says which.
-      if (!issued.driveArchived && !issued.driveFailed) await saveIssuedToDrive(issued.id)
-      afterIssue(issued)
+      afterIssue(issued, issued.driveArchived || issued.driveFailed || await saveIssuedToDrive(issued.id, signal))
     })
   }
 
@@ -459,10 +481,14 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   }
 
   // Preview of the editor's current state; it is never sent anywhere.
-  async function downloadPdf() {
+  async function downloadPdf(signal: AbortSignal) {
+    // Building it holds up the page: the spinner has to be drawn before
+    await new Promise(drawn => setTimeout(drawn, 30))
     const result = await buildPdfBlob(undefined, !!doc?.number)
     if (!result) return
     const blob = doc?.number && doc.status === 'cancelled' ? await stampedPreview({ ...doc, number: doc.number }, result.blob) : result.blob
+    // Too late: it was said that there is none
+    if (signal.aborted) return
     const url = URL.createObjectURL(blob)
     // Use a hidden <a> with target="_blank" — not blocked by popup blockers
     // unlike window.open() called after async work.
@@ -483,21 +509,21 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   }
 
   function savePdf() {
-    withIssued(async issued => {
-      const blob = await issuedPdf(issued)
+    withIssued('pdf', async (issued, signal) => {
+      const blob = await issuedPdf(issued, signal)
       if (blob) triggerDownload(blob, `${issued.number}.pdf`)
-      afterIssue(issued)
+      afterIssue(issued, blob !== undefined)
     })
   }
 
   // The document's template in its own language; {{portal_link}} creates the share link on first use.
-  async function buildEmailContent(issued: { id: string; number: string }) {
+  async function buildEmailContent(issued: { id: string; number: string }, signal: AbortSignal) {
     if (!client) return null
     const tpl = documentEmailTemplate(settings, type, form.invoiceKind, language)
     let portalLink = ''
     if (templateUsesPortalLink(tpl)) {
       try {
-        const { token } = await postJson<{ token: string }>(`/api/documents/${issued.id}/share`)
+        const { token } = await postJson<{ token: string }>(`/api/documents/${issued.id}/share`, signal)
         portalLink = portalUrl(window.location.origin, token)
       } catch {
         toast.error(t('dunning.portalLinkFailed'))
@@ -517,14 +543,21 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     })
   }
 
+  // The actions that run after issuing read the latest render's email content.
+  const emailContent = useRef(buildEmailContent)
+  useEffect(() => { emailContent.current = buildEmailContent })
+
   function openInEmail() {
     if (!client) { toast.error(t('builder.selectClientFirst')); return }
     if (!client.email) { toast.error(t('builder.clientNoEmail')); return }
-    withIssued(async issued => {
-      const content = await emailContent.current(issued)
-      const blob = await issuedPdf(issued)
-      if (!content || !blob) { afterIssue(issued); return }
-      triggerDownload(blob, `${issued.number}.pdf`)
+    withIssued('email', async (issued, signal) => {
+      const content = await emailContent.current(issued, signal)
+      const blob = await issuedPdf(issued, signal)
+      if (!content || !blob) { afterIssue(issued, blob !== undefined); return }
+      const filename = `${issued.number}.pdf`
+      triggerDownload(blob, filename)
+      // A mail link carries no attachment
+      toast.info(t('builder.attachByHand', { filename }), { duration: 8000 })
       const cc = parseEmailList(client.cc_emails).emails
       Object.assign(document.createElement('a'), {
         href: `mailto:${client.email}?${cc.length ? `cc=${encodeURIComponent(cc.join(','))}&` : ''}subject=${encodeURIComponent(content.subject)}&body=${encodeURIComponent(content.body)}`,
@@ -539,8 +572,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
   function sendViaGmail() {
     if (!client) { toast.error(t('builder.selectClientFirst')); return }
     if (!client.email) { toast.error(t('builder.clientNoEmail')); return }
-    withIssued(async issued => {
-      const content = await emailContent.current(issued)
+    withIssued('email', async (issued, signal) => {
+      const content = await emailContent.current(issued, signal)
       if (!content) { afterIssue(issued); return }
       const driveArchived = issued.driveArchived || !!doc?.drive_file_id
       // Invoices and credit notes in EUR can go out as e-invoices too, to clients who want them.
@@ -565,15 +598,25 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     if (!gmailPreview) return
     setGmailSending(true)
     // The e-invoice is built from the stored document: edits still waiting for the autosave first.
-    if (gmailPreview.attachEInvoice) await editor.flush()
+    if (gmailPreview.attachEInvoice && !(await flushPendingEdits(gmailPreview.documentId))) {
+      toast.error(t('messages.unsavedEdits'))
+      setGmailSending(false)
+      return
+    }
+    const mail = gmailSendBody(gmailPreview)
+    const sendId = sendIdOf(mail)
+    const online = navigator.onLine
     const res = await fetch('/api/gmail/send', {
       method: 'POST',
+      signal: AbortSignal.timeout(ANSWER_MS),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(gmailSendBody(gmailPreview)),
-    }).catch((err: unknown) => err)
+      body: JSON.stringify({ ...mail, sendId }),
+    }).catch(() => null)
     setGmailSending(false)
-    if (!(res instanceof Response)) {
-      toast.error(t('builder.emailFailed'), { description: requestErrorMessage(t, res) })
+    if (!res) {
+      // Without a connection it never left; else the answer may have got lost, and the email is out
+      if (online) toast.error(t('messages.sendUnanswered'), { duration: 8000 })
+      else toast.error(t('builder.emailFailed'), { description: t('messages.network') })
       return
     }
 
@@ -596,29 +639,37 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       return
     }
 
-    toast.success(t('builder.emailSent'))
-    if (gmailPreview.uploadToDrive) void saveIssuedToDrive(gmailPreview.documentId)
+    const { already, sentAt } = await res.json().catch(() => ({}))
+    forgetSendIds(mail.documentId)
+    if (already) toast.info(t('dunning.already', { title: mail.subject, date: formatDate(sentAt, lang) }), { duration: 8000 })
+    else toast.success(t('builder.emailSent'))
+    if (gmailPreview.uploadToDrive) void prepare('drive', signal => saveIssuedToDrive(gmailPreview.documentId, signal))
     closeGmailPreview()
   }
 
   // The document is already issued when the modal opens, so a new document must still land on its page.
   function closeGmailPreview() {
-    const newDocId = gmailPreview?.newDocId
+    if (!gmailPreview) return
+    const { documentId: id, newDocId } = gmailPreview
     setGmailPreview(null)
-    if (newDocId) router.replace(`/${PATHS[type]}/${newDocId}`)
-    else router.refresh()
+    afterIssue({ number: doc?.number ?? issuedRef.current?.number ?? '', id, isNew: !!newDocId }, navigator.onLine)
   }
 
   function requestSent() {
-    withIssued(async issued => {
+    withIssued('issue', async issued => {
       toast.success(t('builder.issued', { number: issued.number }))
       afterIssue(issued)
     })
   }
 
+  // Named before issuing: the stored PDF stays as it is
+  const unprintable = pendingIssue
+    ? unprintableSigns({ type, language, tax_treatment: taxTreatment, notes, buyer_reference: form.buyerReference ?? defaultReference, items: lines }, client, settings)
+    : []
+
   const captionCls = 'text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider'
   const clientMissing = !client && (clientTried || editor.clientRequested || shownProblems.some(p => p.code === 'noClient'))
-  const needsClient = (action: () => void) => () => { if (!client) setClientTried(true); action() }
+  const needsClient = (action: () => void) => { if (!client) setClientTried(true); action() }
   const nextNumber = doc?.number ? '' : expectedNumber(settings, type, date || today())
   const restoreTime = editor.restoreOffer
     ? new Date(editor.restoreOffer.savedAt).toLocaleString(lang === 'de' ? 'de-AT' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })
@@ -640,14 +691,21 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         type={type}
         staleDate={pendingIssue?.staleDate ?? null}
         draftDate={date || today()}
+        // An emptied date is issued as today's, and a due date that follows it comes along; an empty one is counted by the terms
+        draftDue={!date && editor.dueFollows ? null : dueDate || addDays(date || today(), termDays(type, settings, client))}
         todayDue={type === 'invoice' && pendingIssue?.staleDate ? staleOverrides().dueDate ?? null : null}
         latestIssued={latestIssued}
         numberFor={d => expectedNumber(settings, type, d)}
         zeroTotal={pendingIssue?.zeroTotal ?? null}
+        uidMissing={clientUidMissing({ type, items: lines, discount: documentDiscount(form), taxTreatment, client }) ? clientDisplayName(client) : null}
+        zeroRate={zeroRateUnexplained({ type, items: lines, notes, taxTreatment })}
         onConfirm={confirmIssue}
         onCancel={() => setPendingIssue(null)}
       >
         {pendingIssue && type === 'invoice' && editor.docId && <ProjectLinkWarning documentId={editor.docId} />}
+        {unprintable.length > 0 && (
+          <p role="alert" className="text-amber-700 dark:text-amber-300">{t('issueChecks.unprintable', { signs: unprintable.join(' ') })}</p>
+        )}
       </IssueDialog>
 
       <RepriceDialog offer={clientRates.offer} currency={currency} onApply={clientRates.applyOffer} onCancel={clientRates.dismissOffer} />
@@ -685,6 +743,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       {doc?.number && doc.status !== 'draft' && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           <strong>{t('builder.issuedWarning', { number: doc.number })}</strong> {t('builder.issuedWarningBody')}
+          {/* A credit note can't be cancelled, and what is cancelled already needs no Storno */}
+          {type !== 'credit_note' && doc.status !== 'cancelled' && <> {t(`builder.issuedCorrect.${type}`)}</>}
         </div>
       )}
 
@@ -702,7 +762,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       {doc?.number && !doc.pdf_path && (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-sm text-amber-800 dark:text-amber-300 flex flex-col sm:flex-row sm:items-center gap-3">
           <p className="flex-1"><strong>{t('archive.missingTitle')}</strong> {t('archive.missingBody')}</p>
-          <Button type="button" variant="outline" onClick={archiveNow} disabled={saving} className="shrink-0 self-start sm:self-auto bg-white dark:bg-neutral-900">
+          <Button type="button" variant="outline" onClick={archiveNow} disabled={locked} className="shrink-0 self-start sm:self-auto bg-white dark:bg-neutral-900">
             <Archive size={13} /> {t('archive.create')}
           </Button>
         </div>
@@ -711,8 +771,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       {doc?.number && doc.pdf_path && !doc.drive_file_id && settings.drive_folder_id && settings.gmail_connected && (
         <div role="status" className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 px-4 py-3 text-sm text-neutral-600 dark:text-neutral-300 flex flex-col sm:flex-row sm:items-center gap-3">
           <p className="flex-1"><strong>{t('archive.driveMissingTitle')}</strong> {t('archive.driveMissingBody')}</p>
-          <Button type="button" variant="outline" onClick={saveToDrive} disabled={saving} className="shrink-0 self-start sm:self-auto bg-white dark:bg-neutral-900">
-            <HardDrive size={13} /> {t('builder.saveToDrive')}
+          <Button type="button" variant="outline" onClick={saveToDrive} disabled={locked} className="shrink-0 self-start sm:self-auto bg-white dark:bg-neutral-900">
+            {preparing === 'drive' ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> : <HardDrive size={13} />} {t('builder.saveToDrive')}
           </Button>
         </div>
       )}
@@ -734,21 +794,23 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         <div className="space-y-1.5">
           <div className="flex flex-col sm:flex-row gap-3">
             <div role="group" aria-labelledby={`${uid}-number`} className="flex-1 min-w-0 space-y-1.5">
-              <span id={`${uid}-number`} className="block text-sm leading-none font-medium">{t('issueChecks.number')}</span>
+              <span id={`${uid}-number`} className="block text-sm leading-none font-medium">{t(!doc?.number && nextNumber ? 'issueChecks.numberNext' : 'issueChecks.number')}</span>
               <p className={`${CONTROL_HEIGHT} flex items-center px-2.5 rounded-lg border border-dashed border-neutral-200 dark:border-neutral-700 text-sm ${doc?.number ? '' : 'text-neutral-500 dark:text-neutral-400'}`}>
                 <span className="truncate">
-                  {doc?.number ?? (nextNumber ? `${t('issueChecks.numberDraft')} · ${t('issueChecks.numberNext', { number: nextNumber })}` : t('issueChecks.numberDraft'))}
+                  {doc?.number ?? (nextNumber || t('issueChecks.numberDraft'))}
                 </span>
               </p>
             </div>
             <div className="flex-1 space-y-1.5">
               <Label htmlFor={`${uid}-date`}>{t('builder.date')}</Label>
-              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch({ date: v })} />
+              <DateInput id={`${uid}-date`} value={date} onValueChange={v => patch(doc?.number ? { date: v } : dateChangeTerms(type, settings, form, client, v, editor.dueFollows))} />
             </div>
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor={`${uid}-due`}>{type === 'invoice' ? t('builder.dueDate') : t('builder.validUntil')}</Label>
-              <DateInput id={`${uid}-due`} value={dueDate} onValueChange={v => patch({ dueDate: v })} />
-            </div>
+            {hasDueDate(type) && (
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor={`${uid}-due`}>{type === 'invoice' ? t('builder.dueDate') : t('builder.validUntil')}</Label>
+                <DateInput id={`${uid}-due`} value={dueDate} onValueChange={v => patch({ dueDate: v })} />
+              </div>
+            )}
           </div>
           {!doc?.number && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('issueChecks.numberHint')}</p>}
         </div>
@@ -765,7 +827,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
             {showDetails ? t('builder.hideDetails') : t('builder.showDetails')}
           </button>
 
-          <div className={`grid grid-cols-2 sm:grid-cols-5 gap-3 ${showDetails ? 'block' : 'hidden'} sm:grid`}>
+          {/* Up to 70rem (an upright iPad) four columns: five leave a date no room for its year */}
+          <div className={`grid grid-cols-2 sm:grid-cols-4 min-[70rem]:grid-cols-[repeat(2,minmax(0,1fr))_minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] gap-3 ${showDetails ? 'block' : 'hidden'} sm:grid`}>
             <div className="space-y-1.5">
               <Label htmlFor={`${uid}-language`}>{t('builder.language')}</Label>
               <Select id={`${uid}-language`} value={language} onChange={e => patch({ language: e.target.value as Language })}>
@@ -780,7 +843,7 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
               </p>
               {currency !== 'EUR' && <p id={`${uid}-currency-note`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('issueChecks.currencyLegacy')}</p>}
             </div>
-            <div className="col-span-2 sm:col-span-1 space-y-1.5">
+            <div className="col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-tax`}>{t('builder.taxTreatment')}</Label>
               <Select id={`${uid}-tax`} value={taxTreatment} onChange={e => patch({ taxTreatment: e.target.value as TaxTreatment })}>
                 <option value="at_vat">{t('taxTreatments.at_vat')}</option>
@@ -788,12 +851,12 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
                 <option value="non_eu">{t('taxTreatments.non_eu')}</option>
               </Select>
             </div>
-            <div className="space-y-1.5">
+            <div className="sm:col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-service-from`}>{t('builder.serviceFrom')}</Label>
               <DateInput id={`${uid}-service-from`} value={form.serviceDate} onValueChange={v => patch({ serviceDate: v })}
                 aria-invalid={shownProblems.some(p => p.code === 'noServiceDate' || periodProblem(p)) || undefined} />
             </div>
-            <div className="space-y-1.5">
+            <div className="sm:col-span-2 min-[70rem]:col-span-1 space-y-1.5">
               <Label htmlFor={`${uid}-service-to`}>{t('builder.serviceTo')}</Label>
               <DateInput id={`${uid}-service-to`} value={form.serviceDateEnd} min={form.serviceDate || undefined} onValueChange={v => patch({ serviceDateEnd: v })}
                 aria-invalid={shownProblems.some(p => p.code === 'periodEndBeforeStart' && p.index == null) || undefined} />
@@ -902,15 +965,17 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
       )}
 
       <ActionBar
-        saving={saving}
+        saving={locked}
+        preparing={preparing}
+        previewing={!!previewing}
         gmailConnected={settings.gmail_connected}
         saveStatus={editor.saveStatus}
         canSaveDraft={!doc}
         canIssue={!doc || doc.status === 'draft'}
-        onPreview={needsClient(() => void downloadPdf())}
+        onPreview={() => needsClient(() => void preview(true, downloadPdf, () => toast.error(t('messages.api.pdf_failed'))))}
         onDownload={savePdf}
         onDrive={saveToDrive}
-        onEmail={needsClient(settings.gmail_connected ? sendViaGmail : openInEmail)}
+        onEmail={() => needsClient(settings.gmail_connected ? sendViaGmail : openInEmail)}
         onSaveDraft={() => void editor.saveDraft()}
         onIssue={requestSent}
       />

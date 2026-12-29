@@ -15,8 +15,9 @@ import { z } from 'zod'
 import { amountsOf, cutIbans, lineHold, pageHold, purposeOf, type BatchRefusal } from '@/lib/expenses/batch'
 import { LINE_TEXT, type LineSettings } from '@/lib/expenses/book'
 import { receiptAttached } from '@/lib/expenses/ai-page'
-import { accountsErrorText, lineOnPage, openUnsure, wholeUnsure, type LinePill } from '@/lib/expenses/line-state'
+import { accountsErrorText, heldForPhoto, lineOnPage, openUnsure, wholeUnsure, type LinePill } from '@/lib/expenses/line-state'
 import { MAX_BOOK } from '@/lib/expenses/limits'
+import { linesWithPhoto } from '@/lib/expenses/receipt-inbox'
 import { handReceipt } from '@/lib/expenses/receipt-state'
 import { analyseStored, openLines, type LineView } from '@/lib/expenses/statement'
 import type { MatchedTransaction, UncertainPart } from '@/lib/expenses/types'
@@ -188,7 +189,11 @@ const listStatementLines = defineTool({
   async run(args, ctx) {
     const settings = await ctx.settings() as unknown as LineSettings
     const now = Date.now()
-    const [open, inOtherBatch] = await Promise.all([openLines(ctx.supabase, OPEN_LINES_READ), pendingBatchLines(ctx, now)])
+    const [open, inOtherBatch, withPhoto] = await Promise.all([
+      openLines(ctx.supabase, OPEN_LINES_READ), pendingBatchLines(ctx, now),
+      // Not read, the list is shown without it: preparing looks again, and stops
+      linesWithPhoto(ctx.supabase, settings).catch(() => new Set<string>()),
+    ])
     const inRange = open
       .filter(l => (!args.date_from || String(l.booked_on) >= args.date_from) && (!args.date_to || String(l.booked_on) <= args.date_to))
       .sort(byDateId)
@@ -221,7 +226,7 @@ const listStatementLines = defineTool({
     const at = new Map(chosen.map((l, i) => [l.id, i]))
     let taken = chosen.length
     for (const v of view.lines) {
-      const p = lineOnPage(v, v.line.review ?? {}, year => view.accounts[year] ?? null, listsMissing)
+      const p = heldForPhoto(lineOnPage(v, v.line.review ?? {}, year => view.accounts[year] ?? null, listsMissing), withPhoto)
       const line = statementLine(p, lineHold(v.line, now, inOtherBatch) ?? pageHold(p), view.acknowledged?.[v.line.id])
       chars += JSON.stringify(line).length + 1
       if (lines.length && chars > LIST_BUDGET) {

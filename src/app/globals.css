@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
-/* Wide enough for a document line in one row (its columns need 568 px, and the description some more): below
+/* Wide enough for a document line in one row (its columns need 576 px, and the description some more): below
    the sidebar's width (md) from 46rem on, beside the sidebar from 60rem. A phone held sideways is narrower */
 @custom-variant linerow {
   @media (min-width: 46rem) and (max-width: 47.99rem), (min-width: 60rem) {
@@ -165,5 +165,16 @@
 @media (prefers-reduced-motion: no-preference) {
   .animate-fade-in {
     animation: fade-in 0.18s ease-out;
+  }
+}
+
+/* „Bewegung reduzieren“: a placeholder stands still, and what would slide in is there at once. Not for spinners:
+   one says that something is running, and stops only where it says so itself (motion-reduce). */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+  .transition-all {
+    transition: none;
   }
 }

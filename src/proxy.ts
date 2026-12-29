@@ -2,6 +2,8 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { safeNextPath } from '@/app/auth/safe-next'
 import { pendingTotpFactor } from '@/app/auth/mfa'
+import { anonymousUiLang, UI_LANG_COOKIE } from '@/app/auth/ui-lang'
+import { CHECK_MS, signInUnchecked, uncheckedPage } from '@/app/auth/unchecked'
 import { PORTAL_TOKEN_HEADER, portalPageToken } from '@/app/portal/html-lang'
 
 const PUBLIC_PATHS = ['/login', '/favicon.ico', '/manifest.webmanifest']
@@ -29,6 +31,7 @@ export async function proxy(request: NextRequest) {
 
   let response = NextResponse.next({ request })
 
+  const limit = AbortSignal.timeout(CHECK_MS)
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -43,10 +46,18 @@ export async function proxy(request: NextRequest) {
           cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
         },
       },
+      // Over the limit it counts as the server's own failure: after no answer at all the library would ask again
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: limit }).catch(err => {
+        if (limit.aborted) return new Response(null, { status: 500 })
+        throw err
+      }) },
     },
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  const unchecked = !user && signInUnchecked(error)
+  // The library clears the session when the Auth server fails to renew it: it stays, for the next try
+  if (unchecked && !response.cookies.getAll().some(cookie => cookie.value)) response = NextResponse.next({ request })
   // With a verified authenticator, a password-only (aal1) session is not signed in yet.
   const mfaPending = user ? (await pendingTotpFactor(supabase.auth, user)) !== null : false
   const signedIn = !!user && !mfaPending
@@ -65,6 +76,11 @@ export async function proxy(request: NextRequest) {
 
   if (signedIn || isPublicPath(pathname)) return response
 
+  if (unchecked && pathname.startsWith('/api/')) return withCookies(NextResponse.json({ error: 'The sign-in could not be checked', code: 'sign_in_unchecked' }, { status: 503 }))
+  if (unchecked) {
+    const lang = anonymousUiLang(request.cookies.get(UI_LANG_COOKIE)?.value, request.headers.get('accept-language'))
+    return withCookies(new NextResponse(uncheckedPage(lang, `${pathname}${search}`), { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }))
+  }
   if (pathname.startsWith('/api/')) return withCookies(NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 }))
   const login = new URL('/login', request.url)
   if (mfaPending) login.searchParams.set('mfa', '1')

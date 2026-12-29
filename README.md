@@ -66,6 +66,18 @@ Run SQL in the Supabase SQL editor (the storage policies need the `postgres` rol
   `BOOKAMAT_MIGRATION.sql` are history and are never run on their own.
 - A new migration also updates `supabase/schema.sql`, so both stay in step. A function that is
   redefined starts from its latest definition (later files win).
+- A page's reads throw when they fail (`.throwOnError()`), so the page says that it could not be
+  loaded and offers „Erneut versuchen“. Taken as "no rows", a failed read said „Nicht gefunden“ for an
+  invoice that is there, or left VAT out of the report. `page-reads.test.ts` holds every loader and
+  page to it. A result told only once before such a reload is kept with `useShownOnce`.
+- A sorted read ends in a column that never ties (`id`, or an issued document's `number`). Rows that
+  tie come back in any order, so invoices of one date swapped places from one load to the next.
+  `list-order.test.ts` holds every read to it.
+- Money, hours, clients and projects the page stores itself get their `id` there (`tryIds`, `newId`). An
+  answer can get lost after the row was stored: pressed again, the button finds that row and stores no
+  second one. To hours, clients and projects it writes only what was typed differently since. The payment
+  “Bezahlt” records gets an `id` that follows from the invoice and the payments counted
+  (`closingPaymentId`), so two requests at the same moment store it once.
 
 ## Supabase Auth
 
@@ -81,6 +93,18 @@ Authentication → URL Configuration:
 
 Turn off public sign-ups (Authentication → Providers → Email); only the owner is listed in
 `app_users` anyway. Two-factor sign-in (TOTP) is optional and set up under Account.
+
+Mado asks the Auth server on every request who is signed in, the proxy first and then the page or the
+request itself. When it fails or has said nothing after ten seconds (`CHECK_MS`; the Auth server gives a
+request ten itself, and Vercel waits 25 s for the proxy), nobody is let in, but nobody is told to sign in
+again either: a page offers „Erneut versuchen“, a request of the app gets the code `sign_in_unchecked`,
+and a session that could not be renewed just then is kept (`src/app/auth/unchecked.ts`). An open page
+renews its session itself and keeps it the same way. Without one it asks the database for nothing: as the
+public it would change no row, get no error and say „Gespeichert“. „Abmelden“ takes the session off the
+device even when the Auth server can't be told, and no other open tab keeps what its own renewal brings
+later (`signOutHere`, all in `src/lib/supabase/client.ts`). One case is left open: a request of another
+tab for which the proxy is renewing the session at that very moment sets the cookie again with its
+answer.
 
 ## Google
 
@@ -102,11 +126,21 @@ document's copy, so nothing is uploaded twice. When the account may not add fold
 folder, the PDF is saved in the chosen folder itself. Gmail attaches the same stored PDF; the
 browser never sends one.
 
+“Senden” tapped again because the first answer got lost sends nothing twice, nor the next level of a
+reminder under the same text: an email from the editor is known by the id its history keeps, a
+reminder by the last one recorded. Once the page is loaded anew that id is forgotten, and an email goes
+out again; the history on the page then shows the first one.
+
 ## Issued PDFs
 
 Issuing stores the document's PDF once, in the `documents` bucket (the archive copy). Every later
 copy is that file: the download in Mado, emails and reminders, the client portal, the Drive copy, the Bookamat
 attachment, the PDF inside a Peppol e-invoice and the ZIP of a period's PDFs under Reports.
+Before that the issue dialogs and what Claude prepares point out, and never refuse, a due date before the
+document's own date or already over, and a business without its UID on an invoice of more than €10,000 with Austrian VAT
+(§ 11 UStG; a final invoice counts with the whole service, before its deductions). The editor, the status menu
+and Claude also point out a line with 0 % beside Austrian VAT whose reason stands neither in the invoice's lines nor
+in its notes (the PDF footer is not read).
 
 A cancelled document (an invoice cancelled by its Storno credit note, a cancelled quote) is shown
 and sent with a red stamp across its first page, in the document's language: “STORNIERT” with
@@ -118,6 +152,12 @@ e-invoice. The stamp is laid over the stored copy each time the PDF goes out
 (`src/lib/pdf/stamp.ts`); the stored copy itself, the Drive copy, the Bookamat attachment and the
 ZIP export stay exactly as issued. Should stamping fail, the PDF goes out unstamped and the server
 log says so.
+
+The PDFs print in Noto Sans, which has Latin, Greek and Cyrillic letters. A sign it lacks is spelled
+with signs it has (`→` as `->`, `≤` as `<=`, `✓` as `[x]`), an emoji is left out, and anything else
+(Hebrew, Chinese, `∞`) shows as `�`, in the editor's preview as in the issued PDF. Before
+issuing, the editor and the page that approves what Claude prepared name the signs that go missing.
+Emails and e-invoices keep the text as typed.
 
 The PDF footer (Settings → PDF Footer) takes the variables of the document's email plus
 `{{vat}}`. On a credit note the amounts (`{{total}}`, `{{subtotal}}`, `{{balance_due}}`,
@@ -318,6 +358,10 @@ invoice level by level:
 - level 2, the 1. Mahnung, and every later level add the fee (Mahnspesen) and the late payment
   interest (Verzugszinsen) on the open balance for the days since the due date.
 
+Every reminder sent from Gmail has the Mahnung and the invoice as issued attached, as its text says.
+When one of the two PDFs cannot be made, nothing is sent and the level stays; the daily run tries
+again the next day.
+
 An invoice is overdue from the day after its due date. The daily run sets the status for every
 invoice; when the due date of an issued invoice is changed in the editor, that invoice gets its
 status (overdue or sent) right after the save, by the same rule. A paid or cancelled invoice is
@@ -338,7 +382,10 @@ does not. Both need `supabase/migrations/20261107_dunning.sql` (the trigger
 
 The **Kontoauszug** page (`/bank`, sidebar; `/invoices/import` leads there) reads a bank statement
 once, in the browser (CAMT.053-XML, a CSV with its columns mapped, or easybank's CSV read
-directly):
+directly). The upload box and the dashboard („Kontoauszug bis …“) name the day of the newest line
+stored so far, so the next export can start there; with several accounts read it is the one on the
+invoices, or else the first business account with lines (`src/lib/expenses/read-until.ts`). Only
+easybank's lines are stored.
 
 - **Einnahmen** — the credits are matched to open invoices and recorded as payments once
   confirmed (Mado then books them in Bookamat, one booking per payment). Below them, **Andere
@@ -361,13 +408,14 @@ only: its lines are stored in Mado (`bank_lines`, one row per line, keyed by the
 wrote it), so a line not booked today is still there tomorrow without the file, and what the owner
 sets on a line is saved as it changes. Only the owner books them: from this page, or by approving in
 Mado a batch Claude prepared (9d). Claude may prepare batches of up to 25 lines the page ticks by
-itself („Bereit“: never a KI-Vorschlag, never a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“);
-the owner checks each batch in Mado and approves it with a current authenticator code, or rejects
-it, and Mado books it with this page's own code (`bookLines`), each line only as approved and
-without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In
-the chat Claude reads the open debits with `list_statement_lines` (each line as the page shows it,
-its state and whether it can be batched, without IBANs, the bank's cells, receipt texts or Claude's
-stored answers) and prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
+itself („Bereit“: never a KI-Vorschlag, never a Buchungsregel's line in „Beleg fehlt“ or „Prüfen“,
+never one without a Beleg that a photo under „Belege“ may belong to, also one taken before the
+approval); the owner checks each batch in Mado and approves it with a current authenticator code, or
+rejects it, and Mado books it with this page's own code (`bookLines`), each line only as approved and
+without correcting a booking Bookamat refuses (`src/lib/expenses/batch.ts`). In the chat Claude reads
+the open debits with `list_statement_lines` (each line as the page shows it, its state and whether it
+can be batched, without IBANs, the bank's cells, receipt texts or Claude's stored answers) and
+prepares a batch with `prepare_expense_booking` (`src/lib/mcp/tools/expenses.ts`).
 Both need the connection's permission „Kontoauszug“ (`mado:statement`), the second also
 „Endgültige Aktionen vorbereiten“ (`mado:irreversible`); a connection made before has it once
 Claude is connected again and the owner keeps it ticked on the consent page. There is no daily
@@ -631,7 +679,7 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
       as well: a line booked before takes no photo any more.
     - A line a photo may belong to that didn't go there — two debits fit, or you had the line open —
       is not ticked by itself: „Foto wartet unter „Belege““. Assign it there, or tick the line and
-      book it without the photo. Claude's batches don't know of such a photo.
+      book it without the photo. Claude's batches leave it out.
     - A tick you gave goes when a photo comes; a line you took out stays out. Nothing is booked
       before you tap „Buchen“.
     - Change the phone's split and it is yours; remove it („Aufteilung entfernen“) and the line is
@@ -639,8 +687,9 @@ Claude Opus 5.6, as Bookmatic's Job 1 made one (`src/lib/expenses/classifier*.ts
     - It is attached by itself only while nothing else can be meant: the card was used on the
       receipt's day or before six the next morning, the amount is what you confirmed (in a restaurant
       a tip up to 25 % more, at the same merchant), and there is no second such debit or photo. Nor
-      when the bank names the restaurant at another debit that fits with a tip, or when an Austrian
-      bill meets another merchant's debit abroad. Else it is offered.
+      when the bank names the restaurant at another debit that fits with a tip, or the merchant at an
+      equal one that has its Beleg (a receipt photographed twice), or when an Austrian bill meets
+      another merchant's debit abroad. Else it is offered.
     - What you enter goes with the photo wherever it is: also while it is being attached or removed.
       An entry changed on another device in the meantime is shown, never overwritten. A line that is
       booked or being booked doesn't change any more.
@@ -725,11 +774,14 @@ about, never taken for certain, when it is of neither the bank date, the day of 
 Buchungsdatum the owner set, when it has another title than the debit gets from its Buchungsregel
 or the owner, when it is on another Zahlungsmittelkonto, when the owner has said of another one
 that it is not this payment, or when it may be another line's: the credit a Mado document was paid
-with, or one they skipped (unless another certain booking is left for this line). After „Trotzdem
+with, one they skipped, or one the statement import recorded on an invoice while Mado knows no booking
+of it (unless another certain booking is left for this line). A credit recorded that way takes no
+booking from another line. After „Trotzdem
 buchen“ a line is asked about the next booking it may be, also one another line is put away for, and
 is free only when there is none; no other line loses its booking by it. After an „Überspringen“ an
 equal line of the days before may come back with a question about its own booking, and after its
-„Überspringen“ the one before it: one of them may be the payment nobody booked. A booking is posted
+„Überspringen“ the one before it: one of them may be the payment nobody booked. Of equal credits, the
+one whose bank text names an invoice has the booking that names it. A booking is posted
 once: a claim per line, a journal written before the post, a lost answer looked up in Bookamat
 before anything is posted again (never a booking Mado saw there before the post, nor one recorded
 elsewhere since), the booking recorded on the line (`bookamat_bookings.bank_line_id`, unique). A receipt
@@ -890,8 +942,14 @@ Create the new year in Bookamat before its first booking. Until then nothing dat
 statement page and Claude's list say „Jahr 2027 fehlt in Bookamat — dort anlegen, dann den Kontoauszug
 neu hochladen“ (the page without a file shows debits only: a credit needs its statement),
 „Buchungsregeln“, a receipt's form and a document's sync „In Bookamat gibt es das Wirtschaftsjahr 2027
-noch nicht“, and the old year's payments are booked as before. „Mit Bookamat abgleichen“ (Einstellungen
-→ Integrationen) checks what Mado booked of invoices and credit notes, not the expenses.
+noch nicht“, and the old year's payments are booked as before. Until then „Buchungsregeln“ and „Konten
+laden“ offer the old year's accounts: a rule names its accounts, and Settings keep the ids with their
+year. „Mit Bookamat abgleichen“ (Einstellungen → Integrationen) checks what Mado booked of invoices and
+credit notes, not the expenses.
+
+From 1 to 15 January the date of a payment or refund entered by hand asks for December („Schon im Dezember
+eingegangen?“): it starts with today, and it decides the year and the VAT quarter. A payment dated before
+its invoice (a mistyped year) is pointed out under the date all year round, and taken all the same.
 
 ## Crons
 
@@ -900,7 +958,7 @@ noch nicht“, and the old year's payments are booked as before. „Mit Bookamat
 | Path | Schedule (UTC) | Does |
 |---|---|---|
 | `/api/cron/recurring` | `0 6 * * *` | Creates (and optionally issues) the invoices of due recurring schedules; a period that overlaps one an invoice of the schedule already covers is skipped and logged, so no day is billed twice (see below); a client changed from a Claude connection and not saved in Mado since gets drafts (checked again just before numbering, and no archive copy is made from it). |
-| `/api/cron/reminders` | `0 8 * * *` | Books payments (part payments too, one booking each) and refunds in Bookamat when automatic sync is on — money from 1 January of last year on; a document with older money still to book is logged as held for the owner; when Bookamat is busy or at its request limit the run books no more and the rest waits for the next day — marks past-due invoices overdue (and overdue ones whose due date now lies ahead sent again) and sends the reminders that are due; a client changed from a Claude connection and not saved in Mado since gets neither a booking nor a reminder, nor does an address Claude wrote get a reminder, nor an invoice or credit note whose payments or refunds Claude changed a booking or a reminder until the owner confirms them. |
+| `/api/cron/reminders` | `0 8 * * *` | Books payments (part payments too, one booking each) and refunds in Bookamat when automatic sync is on — money from 1 January of last year on; a document with older money still to book is logged as held for the owner; when Bookamat is busy or at its request limit the run books no more and the rest waits for the next day — marks past-due invoices overdue (and overdue ones whose due date now lies ahead sent again) and sends the reminders that are due, none of them started later than 45 seconds into the run (the rest waits for the next day); a client changed from a Claude connection and not saved in Mado since gets neither a booking nor a reminder, nor does an address Claude wrote get a reminder, nor an invoice or credit note whose payments or refunds Claude changed a booking or a reminder until the owner confirms them. |
 
 Vercel sends `Authorization: Bearer $CRON_SECRET`; a call without it gets 401.
 
@@ -912,7 +970,9 @@ invoices. The schedule editor shows, before saving, the invoice the schedule cre
 service period), the periods it skips, the days no invoice of the schedule covers (with “Bill
 from”, which starts the next period on the first of them), how many invoices are already due, and
 later periods that will be skipped too; it saves the date of that next invoice, and refuses a save
-from an editor opened before a run moved the schedule on. The schedule list, the template banner
+from an editor opened before a run moved the schedule on. It also names another schedule of the client
+with the same name that bills days this one still bills, as far as both go, and “Resume” in the list
+asks first then: a resumed schedule catches up on every period it missed. The schedule list, the template banner
 on the invoice page and Claude's `list_recurring` show the same next invoice and uncovered days.
 A run that finds the schedule changed under it (an edit while it generates) stops and leaves the
 edit in place. The same skip happens when a generated invoice's service period is moved into the
@@ -924,7 +984,13 @@ schedule covers them or the owner clicks “Dismiss” in the list; bill them wi
 if needed. Days the schedule's next invoice, or a later one, will bill (after “Bill from” in the
 editor, for example) are not shown. A run creates at most 12 invoices per schedule; a longer backlog follows with the next
 runs, as the editor says. “Generate now” while another run is creating the same upcoming period
-creates nothing (“this period already exists”) rather than the period after it.
+creates nothing (“this period already exists”) rather than the period after it. An invoice whose
+lines could not be written holds no period: the run removes it again, or the next one does, and the
+period is created afresh (a draft the owner saved without lines stays). An invoice of a schedule that
+issues them stays a draft when issuing fails twice or its run is cut off before it. No later run issues
+it, as the owner may have changed it or left it so: “Generate now” and the cron log say that it is a
+draft, and the schedule list shows it as the last invoice. A generated invoice names only its own
+period: the service dates of the template's lines are not copied, and a duplicate keeps none either.
 
 A schedule bills whole periods up to its end date. In arrears those are the periods that are over by
 then, each billed by an invoice dated the day after it: with 31 December as the end date the last
@@ -936,6 +1002,11 @@ dismissed. Past its last invoice a schedule is ended; an existing one can also b
 billed so far, by an end date before its next period is over (in advance: before it starts). Whether an
 invoice still comes is decided in one place, `pastEnd` in `src/lib/utils/recurring.ts`.
 
+Cancelling its template (with a Storno, or as a draft) stops a schedule for good, a paused one too. The
+dialog says so before, and from then on the schedule list, the invoice page and `list_recurring` say that
+it stopped and why, instead of naming a next invoice. It can't be resumed or get another template: another
+invoice, e.g. a copy, is made recurring. One that had ended before stays ended.
+
 A new price: a template that is still a draft is edited, and the next invoice has the new price. An
 issued template stays as it is, because editing it changes that invoice's own amount in Mado: end its
 schedule with the last day at the old price, duplicate it, change the price in the copy and make the
@@ -943,8 +1014,9 @@ copy recurring from the day after (“Edit schedule” says so). The dialog open
 the billing in advance of the client's newest schedule of the same name; issuing automatically is
 chosen anew. It names every other schedule of the client that bills days of the first period too, or
 that stopped up to three months before it and leaves days unbilled, and offers to start right after
-it (“Bill from”), unless that one goes on without an end date. Invoices that belong to no schedule it
-doesn't know, so it asks to check for one before such days are billed. The service period in the
+it (“Bill from”), unless that one goes on without an end date. Days since the template that a schedule
+of the same name bills are not named as unbilled. Invoices that belong to no schedule it doesn't know,
+so it asks to check for one before such days are billed. The service period in the
 header of an issued template (from–to) is not billed by its new schedule again: that one starts after
 it. “Select all” in the invoice list leaves template drafts out.
 

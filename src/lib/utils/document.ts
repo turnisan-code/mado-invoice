@@ -14,6 +14,10 @@ type CalcItem = {
   discount_value?: number | null
 }
 
+const natural = new Intl.Collator('de', { numeric: true })
+// Document numbers as they count: R-2026-9 before R-2026-11. The database compares them as text.
+export const compareNumbers = (a: string | null, b: string | null): number => natural.compare(a ?? '', b ?? '')
+
 // PostgREST returns embedded rows in storage order, which drifts from sort_order once
 // items are rewritten; section math and rendering depend on the real order.
 export function orderItems<T>(items: T[]): T[] {
@@ -192,7 +196,7 @@ export function calcTotals(
   return { subtotal: roundCents(net + deducted), discount_amount, vat_groups, total_vat, total, total_paid, balance_due: roundCents(total - total_paid) }
 }
 
-type TaxNoteSettings = Pick<Settings, 'tax_note_reverse_charge_de' | 'tax_note_reverse_charge_en' | 'tax_note_non_eu_de' | 'tax_note_non_eu_en'>
+type TaxNoteSettings = Partial<Pick<Settings, 'tax_note_reverse_charge_de' | 'tax_note_reverse_charge_en' | 'tax_note_non_eu_de' | 'tax_note_non_eu_en'>>
 
 // The owner's note in the document's language, else the built-in one (print.taxNote).
 export function getTaxNote(taxTreatment: string, lang: 'de' | 'en', settings?: TaxNoteSettings | null): string | null {

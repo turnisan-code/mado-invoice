@@ -6,16 +6,18 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Plus, Trash2, GripVertical, Check, X, Eye, EyeOff, Copy, Pencil, ChevronRight, ChevronUp, ChevronDown, Search } from 'lucide-react'
 import { formatDate, formatMoney } from '@/lib/utils/document'
+import { draftNames, nextSortOrder } from '@/lib/utils/catalogue'
 import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { SearchInput } from '@/components/ui/SearchInput'
 import type { CatalogueItem, CatalogueUsage, Unit, VatRate } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
-import { dbErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, dbErrorMessage } from '@/lib/api-errors'
 import { dropIndex, moveItem, type DropEdge } from './builder/model'
 import { useReorder } from './builder/useReorder'
 
@@ -32,14 +34,6 @@ type PendingDelete = { kind: 'item'; id: string } | { kind: 'category'; cat: str
 const areaCls = `${controlClass} min-h-16 py-2 field-sizing-content resize-none`
 const fieldCls = fieldClass
 const iconBtn = 'h-10 w-10 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors'
-
-// Trimmed names, or null when both are empty; a missing translation falls back to the other.
-function draftNames(d: Draft): { name_de: string; name_en: string } | null {
-  const de = (d.name_de ?? '').trim()
-  const en = (d.name_en ?? '').trim()
-  if (!de && !en) return null
-  return { name_de: de || en, name_en: en || de }
-}
 
 // The columns a user edits; id, active and sort_order are never written back from a draft.
 function editableFields(d: Draft, names: { name_de: string; name_en: string }) {
@@ -139,6 +133,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
   // The control a keyboard or button move came from, focused again once the item has moved.
   const refocus = useRef<{ id: string; control: 'handle' | 'up' | 'down' } | null>(null)
   const renameInFlight = useRef(false)
+  const addInFlight = useRef(false)
   const supabase = createClient()
   const { t, lang } = useT()
 
@@ -209,7 +204,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
 
   async function duplicateItem(item: CatalogueItem) {
     const suffix = t('catalogue.copySuffix')
-    const payload = { name_de: item.name_de + suffix, name_en: item.name_en + suffix, description_de: item.description_de, description_en: item.description_en, default_price: item.default_price, unit: item.unit, vat_rate: item.vat_rate, category: item.category, sort_order: items.length * 10, active: item.active }
+    const payload = { name_de: item.name_de + suffix, name_en: item.name_en + suffix, description_de: item.description_de, description_en: item.description_en, default_price: item.default_price, unit: item.unit, vat_rate: item.vat_rate, category: item.category, sort_order: nextSortOrder(items), active: item.active }
     const { data, error } = await supabase.from('catalogue_items').insert(payload).select().single()
     if (error) { failed(error); return }
     setItems([...items, data])
@@ -219,8 +214,11 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
   async function addItem() {
     const names = draftNames(addDraft)
     if (!names) { setFormError(t('catalogue.nameRequired')); return }
-    const payload = { ...editableFields(addDraft, names), sort_order: items.length * 10, active: true }
+    if (addInFlight.current) return
+    addInFlight.current = true
+    const payload = { ...editableFields(addDraft, names), sort_order: nextSortOrder(items), active: true }
     const { data, error } = await supabase.from('catalogue_items').insert(payload).select().single()
+    addInFlight.current = false
     if (error) { failed(error); return }
     setItems([...items, data])
     cancelAdd()
@@ -255,7 +253,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
     if (error) {
       setItems(previous)
       console.error('[catalogue] order not saved:', error.code, error.message)
-      toast.error(t('catalogue.orderFailed'))
+      toast.error(apiErrorMessage(t, error, t('catalogue.orderFailed')))
     }
   }
 
@@ -350,8 +348,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 dark:text-neutral-400 pointer-events-none" />
-          <input
-            type="search"
+          <SearchInput
             aria-label={t('catalogue.searchLabel')}
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -393,13 +390,13 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                       onKeyDown={e => { if (e.key === 'Escape') cancelRenameCat() }}
                       className="text-base md:text-xs font-semibold uppercase tracking-widest bg-transparent border-b border-neutral-400 dark:border-neutral-500 outline-none focus:border-neutral-700 dark:focus:border-neutral-200 text-neutral-700 dark:text-neutral-200 w-40 pb-0.5"
                     />
-                    <button type="submit" title={t('common.save')} aria-label={t('catalogue.saveSectionName')} className={`${iconBtn} text-green-600 hover:text-green-700 dark:text-green-400`}><Check size={14} /></button>
+                    <button type="submit" title={t('common.save')} aria-label={t('catalogue.saveSectionName')} className={`${iconBtn} text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300`}><Check size={14} /></button>
                     <button type="button" title={t('common.cancel')} aria-label={t('catalogue.cancelRenaming')} onClick={cancelRenameCat} className={`${iconBtn} text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200`}><X size={14} /></button>
                   </form>
                 ) : (
                   <>
                     <span className="text-xs font-semibold tracking-widest uppercase text-neutral-500 dark:text-neutral-400">{cat}</span>
-                    <span className="text-xs text-neutral-500 dark:text-neutral-600 font-medium">{group.length}</span>
+                    <span className="text-xs text-neutral-500 dark:text-neutral-400 font-medium">{group.length}</span>
                     <div className="flex items-center gap-0.5 ml-1 sm:[@media(hover:hover)]:opacity-0 sm:group-hover/header:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button type="button" onClick={() => startRenameCat(cat)} title={t('catalogue.rename')} aria-label={t('catalogue.renameSection', { name: cat })} className={`${iconBtn} text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200`}><Pencil size={12} /></button>
                       <button type="button" onClick={() => setPendingDelete({ kind: 'category', cat, count: items.filter(i => i.category === cat).length })} title={t('catalogue.deleteSection')} aria-label={t('catalogue.deleteSectionNamed', { name: cat })} className={`${iconBtn} text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400`}><Trash2 size={12} /></button>
@@ -455,7 +452,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                         <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5 leading-snug">{item.name_en}</p>
                       )}
                       {(item.description_de || item.description_en) && (
-                        <p className="text-xs text-neutral-500 dark:text-neutral-500 line-clamp-1 mt-0.5 leading-snug">{item.description_de || item.description_en}</p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-1 mt-0.5 leading-snug">{item.description_de || item.description_en}</p>
                       )}
                       {(usage[item.id]?.uses ?? 0) > 0 && (
                         <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 leading-snug">
@@ -470,7 +467,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                       <span className="mr-auto sm:mr-0 text-sm font-semibold tabular-nums text-neutral-900 dark:text-neutral-100 sm:min-w-[72px] sm:text-right">
                         {formatMoney(item.default_price)}
                       </span>
-                      <span className="hidden sm:inline-block text-xs text-neutral-500 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 rounded-md px-2 py-0.5 font-medium">
+                      <span className="hidden sm:inline-block text-xs text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 rounded-md px-2 py-0.5 font-medium">
                         {t(`units.${item.unit}` as DictKey)}
                       </span>
                       <span className="hidden sm:inline-block text-xs text-neutral-500 dark:text-neutral-400 w-8 text-right tabular-nums">

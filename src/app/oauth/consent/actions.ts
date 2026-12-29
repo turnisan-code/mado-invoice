@@ -35,6 +35,7 @@ export async function answerConsent(_prev: ConsentState, formData: FormData): Pr
   const code = String(formData.get('code') ?? '').replace(/\s+/g, '')
   if (!/^\d{6}$/.test(code)) return { error: 'code' }
   const owner = await consentOwner(await createClient())
+  if (owner.status === 'unchecked') return { error: 'failed' }
   if (owner.status !== 'ok') return { error: 'owner' }
 
   const scopes = grantedScopes(request.scopes, formData.getAll('scope'))

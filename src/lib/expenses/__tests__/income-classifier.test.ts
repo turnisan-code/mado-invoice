@@ -394,11 +394,12 @@ describe('failures — never a throw: the row’s message, no suggestion, „Nic
       assert.throws(() => incomeAnswer(a), (e: unknown) => e instanceof IncomeClassifierError && (e as Error).message === error)
     }
   })
-  test('an API error or a timeout: „KI-Vorschlag fehlgeschlagen“; once the signal aborted: the Analyse’s time is up', async () => {
+  test('an API error or a timeout: „KI-Vorschlag fehlgeschlagen“; once the signal aborted: the Analyse’s time is up', async t => {
+    t.mock.method(console, 'error', () => {})
     const timedOut = await classifyIncome(input(), {}, standIn(new Anthropic.APIConnectionTimeoutError()).messages)
     assert.deepEqual(timedOut, { error: 'KI-Vorschlag fehlgeschlagen — Zeitüberschreitung', status: 'unknown', note: null })
     const overloaded = await classifyIncome(input(), {}, standIn(new Error('529 Overloaded')).messages)
-    assert.deepEqual(overloaded, { error: 'KI-Vorschlag fehlgeschlagen — 529 Overloaded', status: 'unknown', note: null })
+    assert.deepEqual(overloaded, { error: 'KI-Vorschlag fehlgeschlagen — Claude ist gerade überlastet, später erneut fragen', status: 'unknown', note: null })
     const ctl = new AbortController()
     const pending = classifyIncome(input(), { signal: ctl.signal }, { create: () => new Promise<ReaderAnswer>(() => {}) })
     ctl.abort()

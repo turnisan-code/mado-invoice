@@ -3,7 +3,8 @@
 // A stand-in database and a stand-in Bookamat log every call in one sequence. Synthetic data only.
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { autoSyncBookamat, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
+import { autoSyncBookamat, credentialsOf, findBooking, resetBookamatSync, syncBookamatDocument, type BookamatSettings } from '@/lib/bookamat'
+import { bookamatState } from '@/lib/bookamat-client'
 import { fakeSupabase, hasFilter, type Op } from './fake-supabase'
 import { resetGate, setGateClock } from '@/lib/bookamat-gate'
 
@@ -37,9 +38,9 @@ type World = {
   lists?: 'limit'
   // `on: 'line'`: recorded on a statement line (PR 9a), not on a document
   recordedElsewhere?: { year: number; booking_id: string; on?: 'line' }[]
-  // What a post answers: 'ok' (default), a 502 from a gateway, or a 429: another request of the
-  // user running ('parallel', every time) or the hourly limit ('limit')
-  postAnswer?: 'ok' | '502' | 'parallel' | 'limit'
+  // What a post answers: 'ok' (default), a 502 from a gateway, a 409 with this body, or a 429:
+  // another request of the user running ('parallel', every time) or the hourly limit ('limit')
+  postAnswer?: 'ok' | '502' | { conflict: unknown } | 'parallel' | 'limit'
   // Another sync took the claim over before the journal was written.
   claimLost?: boolean
   payments?: typeof doc.payments
@@ -121,6 +122,7 @@ function setup(world: World) {
       if (world.postAnswer === '502') return new Response('{"detail":"Bad gateway"}', { status: 502 })
       if (world.postAnswer === 'parallel') return parallel429()
       if (world.postAnswer === 'limit') return limit429()
+      if (typeof world.postAnswer === 'object') return json(world.postAnswer.conflict, 409)
       bodies.push(JSON.parse(String(init?.body)))
       return json({ id: 99000 + bodies.length }, 201)
     }
@@ -249,7 +251,7 @@ const inserts = (db: ReturnType<typeof setup>) =>
   db.ops.filter(o => o.table === 'bookamat_bookings' && o.action === 'insert').map(o => o.values as { payment_id: string; booking_id: string; booked_on: string; amount: number })
 const journalEntries = (db: ReturnType<typeof setup>) =>
   db.ops.filter(o => o.table === 'documents' && o.action === 'update' && Array.isArray((o.values as { bookamat_pending?: unknown }).bookamat_pending))
-    .flatMap(o => (o.values as { bookamat_pending: { payment_id: string }[] }).bookamat_pending)
+    .flatMap(o => (o.values as { bookamat_pending: { payment_id: string; booking_id: string | null; before?: string[] }[] }).bookamat_pending)
 
 test('part payments: one booking each, on its own date, named as a part', async () => {
   const db = setup({ payments: parts, status: 'sent' })
@@ -300,6 +302,23 @@ test('a hand booking of one part payment stops the sync and names that payment',
   assert.deepEqual(posts(), [])
 })
 
+test('without a Kassa an invoice with a cash payment is not sent, its bank payment neither (as the hint at the setting says), and the list shows it as failed', async () => {
+  const payments = [parts[0], { ...parts[1], method: 'cash' }]
+  const db = setup({ payments })
+  const res = await syncBookamatDocument(db.client, settings, DOC)
+  assert.equal(!res.ok && res.code, 'cash_account_missing')
+  assert.deepEqual(posts(), [])
+  assert.deepEqual(journalWrites(), [])
+  const stored = db.ops.find(o => o.table === 'documents' && o.action === 'update' && 'bookamat_error' in (o.values as object))
+  const { bookamat_error } = stored?.values as { bookamat_error: string }
+  assert.match(bookamat_error, /kein Bookamat-Kassakonto ist eingestellt/)
+  assert.equal(bookamatState({ ...doc, payments, bookamat_bookings: [], bookamat_error, total: 840 }), 'failed')
+  // With one, both are booked, each on its day
+  const both = await syncBookamatDocument(setup({ payments }).client, { ...settings, bookamat_cash_account_id: 11 } as BookamatSettings, DOC)
+  assert.equal(both.ok, true, JSON.stringify(both))
+  assert.deepEqual(bodies.map(b => b.date), ['2026-06-15', '2026-07-15'])
+})
+
 // ─── What an earlier attempt left behind ─────────────────────────────────────
 
 const longAgo = '2026-06-15T08:00:00Z'
@@ -323,11 +342,7 @@ test('a lost answer is found among bookings no document has recorded, deleted on
     status: 'paid',
     bookings: [{ year: 2026, booking_id: '99001', amount: 420, kind: 'income', booked_on: '2026-06-15', pdf_attached_at: null, payment_id: P1 }],
     pending: [{ year: 2026, kind: 'income', payment_id: P2, booking_id: null, amount: 420, date: '2026-07-15', title, at: longAgo }],
-    titled: [
-      { id: 99001, status: '1', title, date: '2026-07-15' },
-      { id: 99007, status: '3', title, date: '2026-07-15' },
-      { id: 99009, status: '1', title, date: '2026-07-15' },
-    ],
+    titled: [income(99001, '2026-07-15', title, '420.00'), { ...income(99007, '2026-07-15', title, '420.00'), status: '3' }, income(99009, '2026-07-15', title, '420.00')],
     taken: ['99001'],
     years: { 2026: [income(99001, '2026-06-15', title, '420.00'), income(99009, '2026-07-15', title, '420.00')] },
     recordedElsewhere: [{ year: 2026, booking_id: '99001' }],
@@ -342,12 +357,82 @@ test('two bookings that may be the lost answer: only the owner can tell, nothing
   const title = 'RN-209906001 – Muster Client'
   const db = setup({
     pending: [{ year: 2026, kind: 'income', payment_id: P1, booking_id: null, amount: 840, date: '2026-06-15', title, at: longAgo }],
-    titled: [{ id: 99003, status: '1', title, date: '2026-06-15' }, { id: 99004, status: '1', title, date: '2026-06-15' }],
+    titled: [income(99003, '2026-06-15', title, '840.00'), income(99004, '2026-06-15', title, '840.00')],
   })
   const res = await syncBookamatDocument(db.client, settings, DOC)
   assert.equal(!res.ok && res.code, 'unknown_outcome')
   assert.deepEqual(inserts(db), [])
   assert.deepEqual(posts(), [])
+})
+
+test('a booking of its title and day that was there before the post, set aside with „trotzdem buchen“ or not, is never taken as the lost answer\'s; one of another amount made since is the owner\'s to tell', async () => {
+  const title = 'RN-209906001 – Muster Client'
+  const aside = income(71001, '2026-06-15', title, '840.00')
+  const paidOut = (id: number, amount: string) => ({ ...income(id, '2026-06-15', title, amount), amounts: [{ group: '2', amount }] })
+  const expense = paidOut(71002, '3.50')
+  const acknowledge = ['71001', '71003'].map(bookingId => ({ year: 2026, bookingId, paymentId: P1 }))
+  // The journal keeps them, and none of another day or title
+  const first = setup({ years: { 2026: [aside, expense, income(71003, '2026-06-14', title, '840.00'), income(71004, '2026-06-15', 'Honorar', '55.00')] }, postAnswer: '502' })
+  const lost = await syncBookamatDocument(first.client, settings, DOC, { acknowledge })
+  assert.equal(!lost.ok && lost.code, 'unconfirmed')
+  const [entry] = journalEntries(first)
+  assert.deepEqual(entry.before, ['71001', '71002'])
+  const next = async (there: unknown[], at = longAgo) => {
+    log = []; bodies = []
+    const db = setup({ pending: [{ ...entry, at }], titled: there, years: { 2026: there } })
+    return { db, res: await syncBookamatDocument(db.client, settings, DOC) }
+  }
+  // The one made since is the lost answer's
+  const own = income(99001, '2026-06-15', title, '840.00')
+  const found = await next([aside, expense, own])
+  assert.equal(found.res.ok, true, JSON.stringify(found.res))
+  assert.deepEqual(inserts(found.db).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+  assert.deepEqual(posts(), [])
+  // None made since: open for two minutes, then never arrived. The owner is asked again about the
+  // one they set aside; nothing is booked on it. One of another amount, or an expense: it may be the
+  // payment's, changed in Bookamat since, so it's neither taken nor is the payment booked once more
+  for (const [since, at, code] of [
+    [[], new Date().toISOString(), 'unconfirmed'], [[], longAgo, 'external_duplicate'],
+    [[income(99001, '2026-06-15', title, '843.00')], longAgo, 'unknown_outcome'], [[paidOut(99001, '840.00')], longAgo, 'unknown_outcome'],
+  ] as const) {
+    const { db, res } = await next([aside, expense, ...since], at)
+    assert.equal(!res.ok && res.code, code)
+    assert.deepEqual(inserts(db), [])
+    assert.deepEqual(posts(), [])
+  }
+  // … and with nothing to ask about, the payment is booked
+  const again = await next([expense])
+  assert.equal(again.res.ok, true, JSON.stringify(again.res))
+  assert.equal(posts().length, 1)
+  assert.deepEqual(inserts(again.db).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+})
+
+test('a refund\'s lost answer is the booking that pays its amount back', async () => {
+  const [title, date] = ['GU-209906001 – Muster Client', '2026-06-15']
+  const entry = { year: 2026, kind: 'refund', amount: 40, title, date } as const
+  const find = (amount: string) => findBooking(setup({ titled: [income(99005, date, title, amount)] }).client, credentialsOf(settings), entry)
+  assert.equal(await find('-40.00'), '99005')
+  await assert.rejects(find('40.00'), { code: 'unknown_outcome' })
+})
+
+test('a conflict books nothing on the booking it names: the attempt stays open, and the next sync looks in Bookamat', async () => {
+  const title = 'RN-209906001 – Muster Client'
+  // One set aside with „trotzdem buchen“, another document's, money the search had no reason to name, and the payment's own
+  const there = [income(71001, '2026-06-15', 'Überweisung', '840.00'), income(71002, '2026-06-15', 'RN-209906002 – Other Client', '840.00'), income(71003, '2026-01-07', 'Honorar', '55.00')]
+  const recordedElsewhere = [{ year: 2026, booking_id: '71002' }]
+  for (const id of [71001, 71002, 71003, 99001]) {
+    const db = setup({ years: { 2026: there }, recordedElsewhere, postAnswer: { conflict: { id, detail: 'Gibt es schon' } } })
+    const res = await syncBookamatDocument(db.client, settings, DOC, { acknowledge: [{ year: 2026, bookingId: '71001', paymentId: P1 }] })
+    assert.equal(!res.ok && res.code, 'unconfirmed', String(id))
+    assert.ok(!res.ok && res.error.includes('Bookamat 409: Gibt es schon'), !res.ok ? res.error : '')
+    assert.deepEqual(inserts(db), [])
+    assert.deepEqual(journalEntries(db).map(e => e.booking_id), [null])
+    if (id !== 99001) continue
+    const own = income(99001, '2026-06-15', title, '840.00')
+    const next = setup({ pending: journalEntries(db), titled: [own], years: { 2026: [...there, own] }, recordedElsewhere })
+    assert.equal((await syncBookamatDocument(next.client, settings, DOC)).ok, true)
+    assert.deepEqual(inserts(next).map(i => [i.booking_id, i.payment_id]), [['99001', P1]])
+  }
 })
 
 test('a booking handed back is recorded for the payment it names, and never guessed', async () => {
@@ -376,11 +461,11 @@ test('„trotzdem buchen“ counts for the payment it was said for', async () =>
 
 // ─── The daily job, „Buchung vergessen“ ──────────────────────────────────────
 
-test('the daily job books money from 1 January of last year on; older money is left to the owner', async () => {
+test('the daily job books money from 1 January of last year on, a part payment too; older money is left to the owner', async () => {
   const OLD = '00000000-0000-4000-8000-000000000003'
   const thisYear = Number(new Date().toISOString().slice(0, 4))
   const old = { ...doc, id: OLD, number: 'RN-209901001', date: `${thisYear - 3}-03-01`, mcp_payments_at: null, payments: [{ id: P2, date: `${thisYear - 3}-03-20`, amount: 840, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
-  const recent = { ...doc, mcp_payments_at: null, payments: [{ id: P1, date: `${thisYear}-01-15`, amount: 840, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
+  const recent = { ...doc, status: 'sent', mcp_payments_at: null, payments: [{ id: P1, date: `${thisYear}-01-15`, amount: 420, kind: 'payment', method: 'bank' }], bookamat_bookings: [] }
   const db = fakeSupabase((op: Op) => {
     log.push(`db ${op.table} ${op.action}`)
     if (op.table === 'documents' && op.action === 'select') return { data: op.single ? (op.filters.some(f => f[2] === OLD) ? old : recent) : [old, recent] }

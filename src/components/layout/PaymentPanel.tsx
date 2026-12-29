@@ -6,17 +6,19 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { formatDate, formatMoney, today, roundCents, settlesBalance } from '@/lib/utils/document'
+import { tryIds } from '@/lib/utils/try-ids'
 import { Trash2, Plus, CheckCircle2, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import type { BookamatPending, Currency, PaymentKind, PaymentMethod } from '@/types'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
-import { paymentDateIssue, paymentState, SMALL_DIFFERENCE } from '@/lib/status'
+import { asksForDecember, paidBeforeInvoice, paymentDateIssue, paymentState, SMALL_DIFFERENCE } from '@/lib/status'
 import { dbErrorMessage } from '@/lib/api-errors'
 import {
   BOOKING_COLUMNS, bookamatErrorMessage, bookingOfRow, duplicateCandidates, formatBookings, hasMoneyToBook, hasUnbookedMoney,
@@ -89,12 +91,13 @@ export default function PaymentPanel({
     setPayments(initial)
   }
   const [payDate, setPayDate] = useState(today())
-  const [dateIssue, setDateIssue] = useState<'required' | 'future' | null>(null)
+  const wrong = useWrongField<'date' | 'amount'>()
   const [amount, setAmount] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [reference, setReference] = useState('')
   const [method, setMethod] = useState<PaymentMethod>('bank')
   const [saving, setSaving] = useState(false)
+  const [tries] = useState(tryIds)
   const [overpay, setOverpay] = useState<{ amount: number; choice: 'fee' | 'payment' } | null>(null)
   const [writingOff, setWritingOff] = useState(false)
   const [writeOffReason, setWriteOffReason] = useState('')
@@ -141,6 +144,8 @@ export default function PaymentPanel({
   // Payments belong to issued, live invoices: a draft has no legal number yet and a cancelled
   // invoice has been replaced by its Storno.
   const canRecord = !!number && status !== 'cancelled' && !nothingDue
+  const december = asksForDecember(payDate, today())
+  const early = paidBeforeInvoice(payDate, date)
 
   // Skonto may be taken when the money arrived within the Skonto window and covers the total
   // less the Skonto; tiny leftovers (bank fees, rounding) can be written off instead.
@@ -201,10 +206,11 @@ export default function PaymentPanel({
     setSaving(true)
     try {
       let next = payments
-      const { error, settled, statusError } = await recordInvoicePayments(supabase, { id: documentId, status, total, payments }, rows, {
+      const { error, settled, statusError } = await recordInvoicePayments(supabase, { id: documentId, status, total, payments }, tries.give(rows, payments), {
         onInserted: added => { next = [...payments, ...added]; setPayments(next) },
       })
       if (error) { toast.error(dbErrorMessage(t, error)); return false }
+      tries.stored()
 
       const fee = rows.find(r => r.kind === 'fee')
       const kind = rows[0].kind
@@ -212,12 +218,10 @@ export default function PaymentPanel({
         : kind === 'skonto' ? t('payments.skontoRecorded')
         : kind === 'writeoff' ? (rows[0].note === t('payments.bankFeesNote') ? t('payments.bankFeesRecorded') : t('payments.writtenOffRecorded'))
         : t('payments.paymentRecorded')
-      if (settled) {
-        if (statusError) toast.error(dbErrorMessage(t, statusError))
-        toast.success(t('payments.recordedAndPaid', { label }))
-      } else {
-        toast.success(t('payments.recorded', { label }))
-      }
+      // One message: a second one would cover the first. An error without a code is an answer that got lost: the step may
+      // have worked
+      if (statusError) toast.error(statusError.code ? t('payments.recordedNotPaid', { label, error: dbErrorMessage(t, statusError) }) : t('payments.recordedPaidUnknown', { label }), { duration: 8000 })
+      else toast.success(t(settled ? 'payments.recordedAndPaid' : 'payments.recorded', { label }))
       // Each payment is booked when it arrives (D2), a part payment too. A rest the panel offers to
       // close (Skonto, bank charges) waits for the owner first, so a payment that settles the
       // invoice is not booked as a part; after that row the money is offered.
@@ -239,10 +243,10 @@ export default function PaymentPanel({
     if (!number) { toast.error(t('payments.issueBeforePayment')); return }
     if (status === 'cancelled') { toast.error(t('payments.cancelledInvoice')); return }
     const issue = paymentDateIssue(payDate, today())
-    setDateIssue(issue)
-    if (issue) { toast.error(t(issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture')); return }
+    if (issue) { wrong.say({ field: 'date', why: issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture' }); return }
     const amt = amount ?? 0
-    if (!amt || amt <= 0) { toast.error(t('payments.invalidAmount')); return }
+    if (!amt || amt <= 0) { wrong.say({ field: 'amount', why: 'payments.invalidAmount' }); return }
+    wrong.clear()
     // More than is open: most often a Mahnung paid with its fees and interest.
     if (amt > balanceDue + 0.005) { setOverpay({ amount: amt, choice: balanceDue > 0.005 ? 'fee' : 'payment' }); return }
     await submitPayment([paymentRow(amt)])
@@ -388,7 +392,7 @@ export default function PaymentPanel({
           ) : (
             <>
               <span>
-                {t('payments.balance')} <span className={overpaid ? 'text-red-600 font-semibold' : state === 'written_off' ? 'text-orange-600 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-600 font-semibold' : 'font-semibold text-amber-600'}>
+                {t('payments.balance')} <span className={overpaid ? 'text-red-600 dark:text-red-400 font-semibold' : state === 'written_off' ? 'text-orange-700 dark:text-orange-400 font-semibold' : fullyPaid ? 'text-green-700 dark:text-green-400 font-semibold' : 'font-semibold text-amber-700 dark:text-amber-400'}>
                   {overpaid ? t('payments.overpaidBy', { amount: formatMoney(-balanceDue, currency) })
                     : state === 'written_off' ? t('lifecycle.payments.writtenOff', { amount: formatMoney(writtenOff, currency) })
                     : fullyPaid ? t('payments.paidInFull') : formatMoney(balanceDue, currency)}
@@ -411,7 +415,7 @@ export default function PaymentPanel({
                   {p.note ? t('lifecycle.payments.creditNote', { number: p.note }) : t('lifecycle.payments.creditNotePlain')}
                 </Link>
               ) : kindLabel[p.kind] && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 shrink-0">{kindLabel[p.kind]}</span>
+                <span className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 shrink-0">{kindLabel[p.kind]}</span>
               )}
               {p.method === 'cash' && (p.kind === 'payment' || p.kind === 'fee') && (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 shrink-0">{t('payments.cashBadge')}</span>
@@ -444,7 +448,7 @@ export default function PaymentPanel({
                   type="button"
                   onClick={() => setPendingRemove(p)}
                   aria-label={t('payments.removePayment', { amount: formatMoney(p.amount, currency), date: formatDate(p.date, lang) })}
-                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -504,19 +508,24 @@ export default function PaymentPanel({
               required
               max={today()}
               aria-label={t('payments.paymentDate')}
-              aria-invalid={dateIssue ? true : undefined}
               value={payDate}
-              onChange={e => { setPayDate(e.target.value); setDateIssue(null) }}
+              onChange={e => { setPayDate(e.target.value); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('date', early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined)}
             />
             <MoneyInput
               aria-label={t('payments.amount', { currency })}
               placeholder={t('payments.amount', { currency })}
               value={amount}
-              onValueChange={setAmount}
+              onValueChange={v => { setAmount(v); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('amount')}
             />
           </div>
+          {wrong.why('date')}
+          {wrong.why('amount')}
+          {early && <p id={`${uid}-early`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(date, lang) })}</p>}
+          {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
           <div className="flex gap-2">
             <Select
               aria-label={t('payments.paymentMethod')}
@@ -561,7 +570,7 @@ export default function PaymentPanel({
         <div className="space-y-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
           <div className="flex items-center justify-between gap-x-3 gap-y-1 flex-wrap">
             {synced ? (
-              <span className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400 min-w-0">
+              <span className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400 min-w-0">
                 <CheckCircle2 size={13} className="shrink-0" />
                 <span className="break-words">{bookings.length ? t('books.sync.synced', { bookings: formatBookings(t, bookings) }) : t('payments.synced')}</span>
               </span>
@@ -589,12 +598,12 @@ export default function PaymentPanel({
                 </button>
               )}
               {bookings.length > 0 && (
-                <button type="button" onClick={() => setForget('booking')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-500 dark:hover:text-red-400`}>
+                <button type="button" onClick={() => setForget('booking')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-600 dark:hover:text-red-400`}>
                   {t('payments.forgetBooking')}
                 </button>
               )}
               {unsettled.length > 0 && (
-                <button type="button" onClick={() => setForget('unsettled')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-500 dark:hover:text-red-400`}>
+                <button type="button" onClick={() => setForget('unsettled')} disabled={!!bookamatBusy} className={`${linkBtn} hover:text-red-600 dark:hover:text-red-400`}>
                   {t('payments.discardUnsettled')}
                 </button>
               )}

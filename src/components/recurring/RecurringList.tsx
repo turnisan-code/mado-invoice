@@ -8,10 +8,11 @@ import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { formatDate, today } from '@/lib/utils/document'
-import { dismissUnbilled, notBilled, planNextPeriod, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
+import { dismissUnbilled, notBilled, planOf, rangeText, saveScheduleEdit, scheduleState, type CoveredPeriod, type ScheduleState } from '@/lib/utils/recurring'
 import { ScheduleFormFields } from '@/components/recurring/MakeRecurringDialog'
-import { formDefinition, validateSchedule, type ScheduleFormValues } from '@/components/recurring/schedule-form'
+import { billedTwice, formDefinition, sameName, twiceText, validateSchedule, type BilledTwice, type ScheduleFormValues } from '@/components/recurring/schedule-form'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { ClickableRow } from '@/components/lists/ListParts'
 import { useT } from '@/lib/i18n/client'
@@ -20,9 +21,12 @@ import { apiErrorMessage } from '@/lib/api-errors'
 import type { RecurringSchedule } from '@/types'
 
 export interface ScheduleRow extends RecurringSchedule {
-  source: { id: string; number: string | null; client: string } | null
+  client_id: string | null
+  source: { id: string; number: string | null; status: string; client: string } | null
   last: { id: string; number: string | null } | null
-  // The service periods its invoices already cover (listRecurringSchedules).
+  // The service period its template bills itself, and those its invoices already cover
+  // (listRecurringSchedules).
+  own: CoveredPeriod[]
   covered: CoveredPeriod[]
 }
 
@@ -37,8 +41,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editing, setEditing] = useState<ScheduleRow | null>(null)
   const [form, setForm] = useState<ScheduleFormValues | null>(null)
+  const wrong = useWrongField<keyof ScheduleFormValues>()
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<ScheduleRow | null>(null)
+  const [resuming, setResuming] = useState<{ schedule: ScheduleRow; twice: BilledTwice[] } | null>(null)
 
   const intervalLabel = (s: ScheduleRow) => t(`recurring.intervals.${s.interval}` as DictKey)
   const modeLabel = (s: ScheduleRow) => t(`recurring.modes.${s.mode}` as DictKey)
@@ -54,7 +60,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     if (!res) { toast.error(`${t('recurring.generateFailed')} ${t('messages.network')}`); return }
     if (!res.ok) {
       if (data.code === 'template_cancelled') {
-        // The generator paused the schedule; refresh so the row shows it.
+        // Cancelled since the list was loaded; refresh so the row says so.
         toast.error(t('recurring.templateCancelled'))
         router.refresh()
         return
@@ -63,7 +69,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       return
     }
     if (!data.documentId) {
-      // `notice`: the periods skipped because invoices of the schedule already cover part of them.
+      // `notice`: periods skipped because invoices of the schedule cover part of them, or an invoice still a draft
       toast.info(data.notice ?? t('recurring.nothingGenerated'))
       router.refresh()
       return
@@ -84,14 +90,23 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     setBusyId(s.id)
     const { error } = await supabase.from('recurring_schedules').update({ active }).eq('id', s.id)
     setBusyId(null)
-    if (error) { toast.error(t('recurring.updateFailed')); return }
+    setResuming(null)
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.updateFailed'))); return }
     toast.success(active ? t('recurring.resumedToast') : t('recurring.pausedToast'))
     router.refresh()
+  }
+
+  // Asks first when another schedule of the same name bills days this one would bill then
+  function resume(s: ScheduleRow) {
+    const twice = billedTwice(plans.get(s.id)!, s.covered, sameName(s, schedules))
+    if (twice.length) setResuming({ schedule: s, twice })
+    else void setActive(s, true)
   }
 
   function openEdit(s: ScheduleRow) {
     setForm({ name: s.name, interval: s.interval, next_date: s.next_date, anchor_day: null, end_date: s.end_date ?? '', in_advance: s.in_advance, mode: s.mode })
     setEditing(s)
+    wrong.clear()
   }
 
   // Saves the next date the editor shows (past the periods already covered); a moved next date
@@ -99,13 +114,13 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   async function saveEdit() {
     if (!editing || !form) return
     const invalid = validateSchedule(form, editing)
-    if (invalid) { toast.error(t(invalid)); return }
+    if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const before = stateOf(editing)
     const result = await saveScheduleEdit(supabase, editing, { name: form.name.trim(), mode: form.mode, ...formDefinition(form, editing) }, editing.covered)
     setSaving(false)
     if (!result.ok) {
-      toast.error(result.changed ? t('recurring.changedMeanwhile') : t('recurring.updateFailed'))
+      toast.error(result.changed ? t('recurring.changedMeanwhile') : apiErrorMessage(t, result.error, t('recurring.updateFailed')))
       if (result.changed) { setEditing(null); router.refresh() }
       return
     }
@@ -121,7 +136,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     setBusyId(s.id)
     const result = await dismissUnbilled(supabase, s)
     setBusyId(null)
-    if (!result.ok) toast.error(result.changed ? t('recurring.unbilledChanged') : t('recurring.updateFailed'))
+    if (!result.ok) toast.error(result.changed ? t('recurring.unbilledChanged') : apiErrorMessage(t, result.error, t('recurring.updateFailed')))
     else toast.success(t('recurring.unbilledDismissed'))
     router.refresh()
   }
@@ -130,11 +145,13 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
   // days no invoice of the schedule covers: just before it, and those a run skipped that neither an
   // invoice of the schedule nor one it still creates covers (notBilled).
   const asOf = today()
-  const plans = new Map(schedules.map(s => [s.id, planNextPeriod(s, s.covered, asOf)]))
+  const plans = new Map(schedules.map(s => [s.id, planOf(s, s.covered, s.source, asOf)]))
   // From the row itself: the one in the editor may be gone from the list
-  const stateOf = (s: ScheduleRow) => scheduleState(s, planNextPeriod(s, s.covered))
-  // null: the schedule creates no further invoice (ended), as its editor and list_recurring
-  // (next_invoice: null) say.
+  const stateOf = (s: ScheduleRow) => scheduleState(s, planOf(s, s.covered, s.source))
+  // With its template cancelled, no date in the editor brings another invoice
+  const copyable = (s: ScheduleRow) => s.source?.status !== 'cancelled'
+  // null: the schedule creates no further invoice (ended, or its template is cancelled), as its editor
+  // and list_recurring (next_invoice: null) say.
   const nextDate = (s: ScheduleRow) => {
     const plan = plans.get(s.id)!
     return plan.ended ? null : plan.date
@@ -143,9 +160,10 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     const plan = plans.get(s.id)!
     const open = !plan.ended
     const unbilled = notBilled(s.unbilled, s.covered, s, plan)
-    if (!open && !unbilled.ranges.length) return null
+    if (!open && copyable(s) && !unbilled.ranges.length) return null
     return (
       <>
+        {!copyable(s) && <span className="block">{t('recurring.templateCancelledHint')}</span>}
         {open && <span className="block">{t('recurring.nextFor', { start: formatDate(plan.period.start, lang), end: formatDate(plan.period.end, lang) })}</span>}
         {unbilled.ranges.length > 0 && (
           <span className="block text-amber-700 dark:text-amber-400">
@@ -169,7 +187,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     setSaving(true)
     const { error } = await supabase.from('recurring_schedules').delete().eq('id', deleting.id)
     setSaving(false)
-    if (error) { toast.error(t('recurring.deleteFailed')); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.deleteFailed'))); return }
     toast.success(t('recurring.deleted'))
     setDeleting(null)
     router.refresh()
@@ -183,14 +201,16 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
         <button type="button" onClick={() => generate(s)} disabled={busy || status !== 'active'} title={t('recurring.generateNow')} aria-label={t('recurring.generateNow')} className={actionClass}>
           <Zap size={15} />
         </button>
-        {status !== 'ended' && (
+        {(status === 'active' || status === 'paused') && (
           s.active
             ? <button type="button" onClick={() => setActive(s, false)} disabled={busy} title={t('recurring.pause')} aria-label={t('recurring.pause')} className={actionClass}><Pause size={15} /></button>
-            : <button type="button" onClick={() => setActive(s, true)} disabled={busy} title={t('recurring.resume')} aria-label={t('recurring.resume')} className={actionClass}><Play size={15} /></button>
+            : <button type="button" onClick={() => resume(s)} disabled={busy} title={t('recurring.resume')} aria-label={t('recurring.resume')} className={actionClass}><Play size={15} /></button>
         )}
-        <button type="button" onClick={() => openEdit(s)} disabled={busy} title={t('common.edit')} aria-label={t('common.edit')} className={actionClass}>
-          <Pencil size={15} />
-        </button>
+        {copyable(s) && (
+          <button type="button" onClick={() => openEdit(s)} disabled={busy} title={t('common.edit')} aria-label={t('common.edit')} className={actionClass}>
+            <Pencil size={15} />
+          </button>
+        )}
         <button type="button" onClick={() => setDeleting(s)} disabled={busy} title={t('common.delete')} aria-label={t('common.delete')} className={`${actionClass} hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30`}>
           <Trash2 size={15} />
         </button>
@@ -202,7 +222,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
     <div className="py-16 px-6 text-center">
       <Repeat size={32} className="mx-auto mb-3 text-neutral-200 dark:text-neutral-700" />
       <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('recurring.empty')}</p>
-      <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1 max-w-sm mx-auto">{t('recurring.emptyHint')}</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto">{t('recurring.emptyHint')}</p>
       <Link href="/invoices" className="mt-3 inline-block text-sm text-neutral-600 dark:text-neutral-400 underline underline-offset-2">
         {t('recurring.goToInvoices')}
       </Link>
@@ -292,7 +312,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
                     <StatusBadge status={status} label={statusLabel(status)} />
                   </td>
                   <td className="px-2 py-3 text-neutral-600 dark:text-neutral-400">
-                    {s.last ? <Link href={`/invoices/${s.last.id}`} className={`font-medium ${linkClass}`}>{docLabel(s.last)}</Link> : <span className="text-neutral-500 dark:text-neutral-500">{t('recurring.noLastInvoice')}</span>}
+                    {s.last ? <Link href={`/invoices/${s.last.id}`} className={`font-medium ${linkClass}`}>{docLabel(s.last)}</Link> : <span className="text-neutral-500 dark:text-neutral-400">{t('recurring.noLastInvoice')}</span>}
                   </td>
                   <td data-row-ignore className="pr-1 py-2 text-right">{renderActions(s)}</td>
                 </>
@@ -311,7 +331,7 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       <Dialog open={!!editing && !!form} onClose={() => setEditing(null)} title={t('recurring.editTitle')} description={editing && stateOf(editing) !== 'ended' && t(editing.source?.number ? 'recurring.newPrice' : 'recurring.newPriceDraft')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {form && (
           <form onSubmit={e => { e.preventDefault(); void saveEdit() }} className="space-y-4">
-            <ScheduleFormFields values={form} onChange={patch => setForm(f => (f ? { ...f, ...patch } : f))} disabled={saving} stored={editing} covered={editing?.covered ?? []} paused={!!editing && stateOf(editing) === 'paused'} />
+            <ScheduleFormFields values={form} onChange={patch => { setForm(f => (f ? { ...f, ...patch } : f)); wrong.clear() }} wrong={wrong} disabled={saving} stored={editing} covered={editing?.covered ?? []} others={editing ? sameName(editing, schedules) : []} paused={!!editing && stateOf(editing) === 'paused'} />
             <div className="flex gap-2 justify-end">
               <Button type="button" variant="outline" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={saving}>{saving ? t('common.saving') : t('common.save')}</Button>
@@ -321,9 +341,19 @@ export default function RecurringList({ schedules }: { schedules: ScheduleRow[] 
       </Dialog>
 
       <ConfirmDialog
+        open={!!resuming}
+        title={t('recurring.resumeTitle')}
+        description={resuming?.twice.map(o => <span key={o.id} className="block break-words">{twiceText(t, o, d => formatDate(d, lang))}</span>)}
+        confirmLabel={t('recurring.resume')}
+        busy={!!resuming && busyId === resuming.schedule.id}
+        onConfirm={() => { if (resuming) void setActive(resuming.schedule, true) }}
+        onCancel={() => setResuming(null)}
+      />
+
+      <ConfirmDialog
         open={!!deleting}
         title={t('recurring.deleteTitle')}
-        description={<>{t('recurring.deleteDesc')}{deleting && stateOf(deleting) !== 'ended' && ` ${t('recurring.deleteReplace')}`}</>}
+        description={<>{t('recurring.deleteDesc')}{deleting && stateOf(deleting) !== 'ended' && ` ${t(stateOf(deleting) === 'template_cancelled' ? 'recurring.deleteReplaceFirst' : 'recurring.deleteReplace')}`}</>}
         confirmLabel={saving ? t('common.deleting') : t('common.delete')}
         destructive
         busy={saving}

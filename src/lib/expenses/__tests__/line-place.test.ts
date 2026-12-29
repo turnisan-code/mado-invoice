@@ -1025,10 +1025,10 @@ describe('Ergebnis', () => {
     assert.equal(say(de, mixed.parts[0]), '1 gebucht · 2 nicht gebucht')
   })
 
-  test('bookedRange consecutive or not', () => {
-    assert.deepEqual(bookedRange(['900003', '900001', '900002'].map(id => booked(id))), { count: 3, first: '900001', last: '900003', consecutive: true })
-    assert.deepEqual(bookedRange(['900001', '900005'].map(id => booked(id))), { count: 2, first: '900001', last: '900005', consecutive: false })
-    assert.deepEqual(bookedRange([booked('900009'), err('a', 'timeout')]), { count: 1, first: '900009', last: '900009', consecutive: true })
+  test('bookedRange: the numbers of the bookings when they follow each other, a single one once (it read „1 gebucht · #9114–#9114“)', () => {
+    assert.deepEqual(bookedRange(['900003', '900001', '900002'].map(id => booked(id))), { count: 3, ids: '#900001–#900003' })
+    assert.deepEqual(bookedRange(['900001', '900005'].map(id => booked(id))), { count: 2, ids: null })
+    assert.deepEqual(bookedRange([booked('900009'), err('a', 'timeout')]), { count: 1, ids: '#900009' })
     assert.equal(bookedRange([err('a', 'timeout')]), null)
   })
 })

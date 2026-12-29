@@ -673,7 +673,7 @@ describe('texts (exact, „…“ quotes) and the notes a pick of another rule d
     assert.equal(GMAIL_TIME_NOTE, '⚠ Analyse-Zeit aufgebraucht — Beleg nicht gesucht: Beleg selbst anhängen oder neu analysieren')
     assert.equal(timeUpPick().plainNote, 'Analyse-Zeit aufgebraucht — kein Beleg nötig')
     assert.equal(CLASSIFIER_TIME_NOTE, 'Analyse-Zeit aufgebraucht — KI-Vorschlag übersprungen: Konten selbst wählen oder neu analysieren')
-    assert.equal(gmailFailedNote(new Error('invalid_grant')), '⚠ Gmail-Suche fehlgeschlagen — Beleg selbst anhängen (invalid_grant)')
+    assert.equal(gmailFailedNote('keine Verbindung zu Google'), '⚠ Gmail-Suche fehlgeschlagen — Beleg selbst anhängen (keine Verbindung zu Google)')
     assert.deepEqual([GMAIL_CANDIDATES_TITLE, GMAIL_PREVIEW, GMAIL_ATTACH, GMAIL_PREVIEW_TOO_LARGE, RECEIPT_DOUBT_CHIP],
       ['In Gmail gefunden, nicht angehängt', 'Vorschau', 'Anhängen', 'zu groß für die Vorschau (über 3 MB)', 'Beleg prüfen'])
     assert.equal(gmailReceiptLoadError('404'), 'Beleg aus Gmail nicht ladbar (404)')
@@ -759,7 +759,7 @@ describe('the list on the page: who found each candidate, which can be shown or 
         pickGmailReceipt([], [mail('msg-y10', SENDER), mail('msg-y11', SENDER)], ctx(tx))[k]!,
         timeUpPick()[k]!,
       ]),
-      gmailFailedNote(new Error('invalid_grant')), RECEIPT_NO_TEXT_NOTE, GMAIL_DRAFT_ROW_NOTE, GMAIL_TIME_PARTIAL_NOTE, gmailSameReceiptNote('15.06.2026 MUSTER TELEKOM 23,45 €'),
+      gmailFailedNote('keine Verbindung zu Google'), RECEIPT_NO_TEXT_NOTE, GMAIL_DRAFT_ROW_NOTE, GMAIL_TIME_PARTIAL_NOTE, gmailSameReceiptNote('15.06.2026 MUSTER TELEKOM 23,45 €'),
       gmailSameReceiptNote('15.06.2026 MUSTER TELEKOM 23,45 €', '15.06.2026 MUSTER TELEKOM 23,45 €'), gmailAttachedNote('Rechnung.pdf'),
     ]
     assert.ok(notes.length >= 20)

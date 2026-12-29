@@ -33,7 +33,7 @@ export type ApiErrorCode =
   | 'invalid_address' | 'no_email' | 'nothing_outstanding' | 'not_remindable' | 'no_share_link'
   | 'invalid_status' | 'payment_date_invalid' | 'too_many_rows' | 'nothing_to_apply' | 'apply_failed'
   | 'inactive' | 'template_cancelled' | 'generate_failed' | 'link_expired' | 'expired' | 'answered'
-  | 'too_many_files' | 'nothing_to_export' | 'server_error' | 'mfa_required'
+  | 'too_many_files' | 'nothing_to_export' | 'server_error' | 'mfa_required' | 'sign_in_unchecked'
   | 'deposit_bad_amount' | 'empty_quote' | 'quote_converted' | 'exceeds_quote'
 export type LifecycleErrorCode = `MI0${number}`
 // Why a document cannot be issued yet (src/lib/utils/issue-checks.ts). Line problems carry the
@@ -623,6 +623,9 @@ export interface BookamatPending {
   date: string
   title: string
   at: string
+  // Bookings of this title and date Bookamat had before the post, one the owner said is other money
+  // („trotzdem buchen“) too: never the one this attempt made
+  before?: string[]
 }
 
 export interface ReminderLogEntry {
@@ -664,6 +667,8 @@ export interface ReminderDraft {
   body: string
   attachments: string[]
   gmail: boolean
+  // The last reminder before this one, sent back with it: when another went out since, nothing is sent
+  lastSentAt: string | null
 }
 
 // One printed row between an invoice's total and its balance due: money received, an applied

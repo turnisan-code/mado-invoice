@@ -17,6 +17,8 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
   const request = readAuthRequest(blob)
   const supabase = await createClient()
   const owner = request ? await consentOwner(supabase) : null
+  // The error page, with „Erneut versuchen“: not „only the owner may do this“
+  if (owner?.status === 'unchecked') throw new Error('The sign-in could not be checked')
 
   if (!request || !blob || !owner || owner.status !== 'ok') {
     const message = !request ? t('mcp.consent.expired') : owner?.status === 'no_factor' ? t('mcp.consent.needsFactor') : t('mcp.consent.notOwner')

@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { CheckCircle, AlertTriangle, TrendingUp, Wallet, MessageSquare } from 'lucide-react'
+import { CheckCircle, AlertTriangle, ChevronRight, TrendingUp, Wallet, MessageSquare } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import RevenueChart, { type MonthData } from '@/components/charts/RevenueChart'
@@ -12,9 +12,13 @@ import ApplyCreditNotesButton from '@/components/layout/ApplyCreditNotesButton'
 import { clientDisplayName as clientName } from '@/lib/utils/clients'
 import DashboardCamera from '@/components/receipts/DashboardCamera'
 import { expenseOwnerOf } from '@/lib/expenses/owner'
+import { readUntil } from '@/lib/expenses/read-until'
 import { dashboardInvoiceTotals as docTotals, loadDashboardFigures } from '@/lib/services/reports'
+import { pageTitle } from '@/lib/page-title'
 
 const card = 'bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700'
+
+export const generateMetadata = pageTitle('dashboard.title')
 
 export default async function DashboardPage() {
   const supabase = await createClient()
@@ -28,8 +32,10 @@ export default async function DashboardPage() {
     months: monthFigures,
   }, { data: settings }] = await Promise.all([
     loadDashboardFigures(supabase, now),
-    supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle(),
+    supabase.from('settings').select('owner_name, uid_number, iban, own_ibans').maybeSingle().throwOnError(),
   ])
+  // The last day the bank statements read in reach to
+  const statementUntil = (await readUntil(supabase, settings))?.booked_on
 
   // Last 12 months bar chart from payment dates
   const monthLabels = t('dashboard.months').split(',')
@@ -50,7 +56,7 @@ export default async function DashboardPage() {
       value: outstandingCount,
       amount: outstanding,
       sub: overdue.length > 0 ? t('dashboard.overdueCount', { count: overdue.length }) : null,
-      subColor: overdue.length > 0 ? 'text-red-500' : undefined,
+      subColor: overdue.length > 0 ? 'text-red-600 dark:text-red-400' : undefined,
       icon: Wallet,
       color: 'text-amber-600 bg-amber-50 dark:bg-amber-950',
       href: '/invoices?status=outstanding',
@@ -105,6 +111,14 @@ export default async function DashboardPage() {
 
       <DashboardCamera owner={expenseOwnerOf(settings ?? {})} />
 
+      {/* On a phone a row like the one to „Belege“ above it, else a line under the title */}
+      {statementUntil && (
+        <Link href="/bank" className="-mt-5 md:-mt-4 flex md:inline-flex min-h-11 md:min-h-0 items-center justify-between gap-2 rounded-lg px-1 md:px-0 text-sm text-neutral-600 dark:text-neutral-400 hover:text-foreground dark:hover:text-foreground">
+          {t('dashboard.statementUntil', { date: formatDate(statementUntil, lang) })}
+          <ChevronRight size={18} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500 md:hidden" />
+        </Link>
+      )}
+
       {/* The most actionable warning first */}
       {overdue.length > 0 && (
         <Link href="/invoices?status=overdue" className="flex items-center gap-3 px-4 py-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl text-sm text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors">
@@ -136,7 +150,7 @@ export default async function DashboardPage() {
       {unapplied.length > 0 && (
         <div className="flex items-start gap-3 px-4 py-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl text-sm text-amber-800 dark:text-amber-300 flex-wrap sm:flex-nowrap">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
-          <span className="flex-1 min-w-0">
+          <span className="flex-1 basis-60 min-w-0">
             <strong>{n(unapplied.length, t('lifecycle.credit.unappliedOne', { count: unapplied.length }), t('lifecycle.credit.unappliedOther', { count: unapplied.length }))}</strong>
             {' '}{t('lifecycle.credit.unappliedHint')}
           </span>

@@ -1,13 +1,13 @@
 // What the create and the edit dialog of a recurring schedule share, without the components: the
-// form's values, the schedule they describe, the check before saving, and what a new schedule opens
-// with and says about the client's others.
+// form's values, the schedule they describe, the check before saving, what a new schedule opens with,
+// and what is said about the client's others.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { DictKey } from '@/lib/i18n'
+import type { DictKey, TFn } from '@/lib/i18n'
 import { listRecurringSchedules } from '@/lib/services/queries'
 import type { RecurringInterval, RecurringMode, RecurringSchedule } from '@/types'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { orderItems, today } from '@/lib/utils/document'
-import { anchorDayFor, defaultNextDate, definitionStartingOn, overlapping, ownPeriod, periodOn, periodsBilled, planNextPeriod, scheduleState, shiftDays, type CoveredPeriod, type PeriodDefinition, type PeriodPlan } from '@/lib/utils/recurring'
+import { anchorDayFor, defaultNextDate, definitionStartingOn, overlapping, ownPeriod, periodOn, periodsBilled, planNextPeriod, planOf, rangeText, scheduleState, shiftDays, uncoveredIn, type CoveredPeriod, type PeriodDefinition, type PeriodPlan, type ScheduleTemplate } from '@/lib/utils/recurring'
 
 export interface ScheduleFormValues {
   name: string
@@ -35,11 +35,11 @@ export function formDefinition(values: ScheduleFormValues, stored: Pick<PeriodDe
 // A new schedule creates at least one invoice (`own`: the period its template bills itself). An
 // existing one may also end with what it has billed already: it is then saved as ended
 // (saveScheduleEdit), as the plan under the form says.
-export function validateSchedule(values: ScheduleFormValues, stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, own: readonly CoveredPeriod[] = []): DictKey | null {
-  if (!values.name.trim()) return 'recurring.nameRequired'
-  if (!values.next_date) return 'recurring.nextDateRequired'
+export function validateSchedule(values: ScheduleFormValues, stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, own: readonly CoveredPeriod[] = []): { field: keyof ScheduleFormValues; why: DictKey } | null {
+  if (!values.name.trim()) return { field: 'name', why: 'recurring.nameRequired' }
+  if (!values.next_date) return { field: 'next_date', why: 'recurring.nextDateRequired' }
   const def = formDefinition(values, stored)
-  if (!stored && planNextPeriod(def, billedUpTo(own, def)).ended) return 'recurring.endBeforeNext'
+  if (!stored && planNextPeriod(def, billedUpTo(own, def)).ended) return { field: 'end_date', why: 'recurring.endBeforeNext' }
   return null
 }
 
@@ -65,8 +65,9 @@ export function newSchedule(values: ScheduleFormValues, own: readonly CoveredPer
   return { ...def, name: values.name.trim(), mode: values.mode, next_date: planNextPeriod(def, billedUpTo(own, def)).date }
 }
 
-// Another schedule of the same client, with the period its template bills itself and those its invoices cover
-export type OtherSchedule = PeriodDefinition & Pick<RecurringSchedule, 'id' | 'name' | 'active'> & { own: CoveredPeriod[]; covered: CoveredPeriod[] }
+// Another schedule of the same client, with its template, the period that one bills itself and those its
+// invoices cover
+export type OtherSchedule = PeriodDefinition & Pick<RecurringSchedule, 'id' | 'name' | 'active'> & { source: ScheduleTemplate; own: CoveredPeriod[]; covered: CoveredPeriod[] }
 
 // What "Make recurring" opens with: the form's proposal, the period the invoice bills itself and the
 // client's other schedules. Read as the dialog opens: the editor on the same page may have changed the
@@ -107,12 +108,20 @@ export type OtherNote = Pick<OtherSchedule, 'id' | 'name'> & { until: string | n
 // What stopped longer ago than a quarter is not taken over from
 const SHORT_BY_DAYS = 92
 
+// What another schedule bills up to `until`, its template's own period included
+const billedBy = (o: OtherSchedule, until: string): CoveredPeriod[] => [...o.own, ...periodsBilled(o, o.covered, o.source, until)]
+
 // The days the dialog names as billed by no invoice: after a period that was skipped, and for a new
-// schedule also those since its template's own one, which may be any old invoice. Not said again where
-// one of `notes` (besideOthers) offers to bill from the same day.
-export function gapToSay(plan: Pick<PeriodPlan, 'gap' | 'period' | 'skipped'>, stored: boolean, notes: readonly OtherNote[] = []): CoveredPeriod | null {
-  const gap = plan.gap && (stored || plan.skipped.length || plan.gap.start >= shiftDays(plan.period.start, -SHORT_BY_DAYS)) ? plan.gap : null
-  return gap && notes.some(o => o.until && shiftDays(o.until, 1) === gap.start) ? null : gap
+// schedule also those since its template's own one, which may be any old invoice, without those that one
+// of `others` of the same name bills (under another name it may be another service). Not said again where
+// one of `notes` (besideOthers) offers to bill from the same day. `from`: the day "Bill from" offers; null
+// when the last of them stop before the next period, as it would bill the days in between again.
+export function gapToSay(plan: Pick<PeriodPlan, 'gap' | 'period' | 'skipped'>, stored: boolean, name = '', others: readonly OtherSchedule[] = [], notes: readonly OtherNote[] = []): { ranges: CoveredPeriod[]; from: string | null } {
+  const { gap } = plan
+  if (!gap || !(stored || plan.skipped.length || gap.start >= shiftDays(plan.period.start, -SHORT_BY_DAYS))) return { ranges: [], from: null }
+  const ranges = uncoveredIn(gap, others.filter(o => o.name === name.trim()).flatMap(o => billedBy(o, gap.end)))
+    .filter(r => !notes.some(o => o.until && shiftDays(o.until, 1) === r.start))
+  return { ranges, from: ranges.find(r => r.end === gap.end)?.start ?? null }
 }
 
 // The client's other schedules a new one bills days twice with, or leaves days unbilled after, e.g. the
@@ -120,20 +129,54 @@ export function gapToSay(plan: Pick<PeriodPlan, 'gap' | 'period' | 'skipped'>, s
 // bill something else.
 export function besideOthers(def: PeriodDefinition, own: readonly CoveredPeriod[], others: readonly OtherSchedule[]): OtherNote[] {
   const { period } = planNextPeriod(def, billedUpTo(own, def))
-  const billed = (o: OtherSchedule, until: string) => [...o.own, ...periodsBilled(o, o.covered, until)]
   return others.flatMap((o): OtherNote[] => {
-    const ends = o.active && !o.end_date ? [] : billed(o, o.end_date ?? period.end).map(p => p.end)
+    const state = scheduleState(o, planOf(o, o.covered, o.source))
+    const ends = state === 'active' && !o.end_date ? [] : billedBy(o, o.end_date ?? period.end).map(p => p.end)
     const until = ends.length ? ends.reduce((a, b) => (a > b ? a : b)) : null
-    const note = { id: o.id, name: o.name, until, paused: scheduleState(o, planNextPeriod(o, o.covered)) === 'paused' }
-    if (overlapping(billed(o, period.end), period).length) return [{ ...note, short: false }]
+    const note = { id: o.id, name: o.name, until, paused: state === 'paused' }
+    if (overlapping(billedBy(o, period.end), period).length) return [{ ...note, short: false }]
     const from = until && shiftDays(until, 1)
     if (!from || from >= period.start || from < shiftDays(period.start, -SHORT_BY_DAYS)) return []
     const bills = (days: readonly CoveredPeriod[]) => overlapping(days, { start: from, end: from }).length > 0
     // Followed on already: by the template itself, a schedule of the same name or one that starts right then
     const followed = bills(own) || others.some(s => {
-      const days = billed(s, from)
+      const days = billedBy(s, from)
       return bills(days) && (s.name === o.name || !days.some(d => d.start < from))
     })
     return followed ? [] : [{ ...note, short: true }]
   }).sort((a, b) => (a.until ?? '9999').localeCompare(b.until ?? '9999'))
 }
+
+// A schedule without an end date bills for good. Not the last day a date can name: the one after it is
+// compared too (uncoveredIn).
+const OPEN_END = '9999-01-01'
+
+// The days a schedule still bills, those it has missed included
+function daysAhead(plan: PeriodPlan, covered: readonly CoveredPeriod[]): CoveredPeriod[] {
+  if (plan.ended) return []
+  return uncoveredIn({ start: plan.period.start, end: plan.last?.period.end ?? OPEN_END }, [...covered, ...(plan.later?.uncovered ?? [])])
+}
+
+// The client's other schedules that bill days an existing one still bills (`plan` and `covered`: as its
+// form or the list has it), e.g. a copy with a new price once the old one's end date moves out, and which
+// days: up to the last ones both bill, `end` null when neither has an end date. Resumed, a schedule catches
+// up on all it missed, so the days since its next date count too.
+export type BilledTwice = Pick<OtherSchedule, 'id' | 'name'> & { ranges: { start: string; end: string | null }[] }
+
+export function billedTwice(plan: PeriodPlan, covered: readonly CoveredPeriod[], others: readonly OtherSchedule[]): BilledTwice[] {
+  const mine = daysAhead(plan, covered)
+  return others.flatMap((o): BilledTwice[] => {
+    const theirs = [...o.own, ...o.covered, ...(o.active ? daysAhead(planOf(o, o.covered, o.source), o.covered) : [])]
+    // The days of mine that theirs cover
+    const both = mine.flatMap(days => uncoveredIn(days, uncoveredIn(days, theirs)))
+    return both.length ? [{ id: o.id, name: o.name, ranges: both.map(r => ({ start: r.start, end: r.end === OPEN_END ? null : r.end })) }] : []
+  })
+}
+
+// Which of them that is asked of: those of the same name, as a copy gets it (readTemplate). Under another
+// name it is most likely another service, billed beside this one for good.
+export const sameName = <S extends { id: string; name: string; client_id: string | null }>(schedule: S, all: readonly S[]): S[] =>
+  all.filter(o => o.id !== schedule.id && !!schedule.client_id && o.client_id === schedule.client_id && o.name === schedule.name)
+
+export const twiceText = (t: TFn, { name, ranges }: BilledTwice, day: (date: string) => string): string =>
+  t('recurring.plan.twice', { name, ranges: ranges.map(({ start, end }) => (end ? rangeText({ start, end }, day) : t('recurring.plan.from', { start: day(start) }))).join(', ') })

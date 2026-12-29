@@ -9,6 +9,7 @@ import { parsePeriod, periodLabel, periodParams, MAX_PDFS, MIN_YEAR, type Period
 import { loadIstReport } from '@/lib/services/reports'
 import ApplyCreditNotesButton from '@/components/layout/ApplyCreditNotesButton'
 import { clientDisplayName as clientName } from '@/lib/utils/clients'
+import { pageTitle } from '@/lib/page-title'
 
 // FinanzOnline field names stay German in both UI languages; everything else follows the UI.
 const KZ_BASE: Record<number, string> = {
@@ -20,6 +21,8 @@ const KZ_BASE: Record<number, string> = {
 const card = 'bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 overflow-hidden'
 const cardHead = 'px-5 py-4 border-b border-neutral-100 dark:border-neutral-800'
 const fileLink = 'flex items-center gap-1.5 text-sm px-3 py-2 sm:py-1.5 rounded-md border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors text-neutral-700 dark:text-neutral-300'
+
+export const generateMetadata = pageTitle('reports.title')
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<PeriodParams> }) {
   const { t, lang } = await getT()

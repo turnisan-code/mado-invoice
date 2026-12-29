@@ -536,8 +536,7 @@ export function useReceipts({ owner, page, readAll, every = 0, attach, onSaved, 
   const uploadError = (l: LocalPhoto | null) => {
     if (!l || !isFailed(l.upload)) return null
     if (typeof l.upload !== 'object') return words(l.upload)
-    const { error } = l.upload
-    return isLost(l) ? t('receipts.lostOne') : error === UNREAD.error ? t('receipts.loadFailed') : t('expenses.receiptFailed', { error })
+    return isLost(l) ? t('receipts.lostOne') : l.upload.error === UNREAD.error ? t('receipts.loadFailed') : t('expenses.receiptFailed', { error: words(l.upload) })
   }
 
   const changed = !!openLocal && isChanged(openLocal)

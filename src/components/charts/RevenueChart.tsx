@@ -11,6 +11,9 @@ export interface MonthData {
   current: boolean
 }
 
+// A fifth of the chart's width, on a phone more
+const BARS = 'h-[max(7rem,20cqw)]'
+
 export default function RevenueChart({ months, currency = 'EUR', label }: { months: MonthData[]; currency?: string; label?: string }) {
   const { t, lang } = useT()
   const [hovered, setHovered] = useState<number | null>(null)
@@ -18,12 +21,7 @@ export default function RevenueChart({ months, currency = 'EUR', label }: { mont
   const [keyboard, setKeyboard] = useState(false)
   const max = Math.max(...months.map(m => m.revenue), 1)
   const start = Math.max(0, months.findIndex(m => m.current))
-
-  const W = 600
-  const H = 120
-  const BAR_GAP = 4
-  const barW = (W - BAR_GAP * (months.length - 1)) / months.length
-  const LABEL_H = 20
+  const share = (m: MonthData) => Math.max(0, (m.revenue / max) * 100)
 
   // One tab stop for the whole chart; the arrow keys, Home and End move between the months.
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -40,7 +38,10 @@ export default function RevenueChart({ months, currency = 'EUR', label }: { mont
     setHovered(next)
   }
 
-  const announced = keyboard && hovered != null ? months[hovered] : null
+  const active = hovered != null ? months[hovered] : null
+  const announced = keyboard ? active : null
+  // Where its middle is, in % of the width; its amount is shifted by the same share, so it never leaves the chart
+  const at = hovered != null ? ((hovered + 0.5) / months.length) * 100 : 0
 
   return (
     <div className="w-full" style={{ fontFamily: 'inherit' }}>
@@ -71,100 +72,34 @@ export default function RevenueChart({ months, currency = 'EUR', label }: { mont
         onKeyDown={onKeyDown}
         className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-4 focus-visible:ring-offset-white dark:focus-visible:ring-offset-neutral-900"
       >
-        <svg
-          viewBox={`0 0 ${W} ${H + LABEL_H}`}
-          className="w-full"
-          style={{ overflow: 'visible' }}
-          aria-hidden="true"
-          onMouseLeave={() => { if (!keyboard) setHovered(null) }}
-        >
-          {months.map((m, i) => {
-            const x = i * (barW + BAR_GAP)
-            const barH = Math.max((m.revenue / max) * H, m.revenue > 0 ? 3 : 0)
-            const y = H - barH
-            const isHov = hovered === i
-
-            return (
-              <g key={m.yearMonth} onMouseEnter={() => setHovered(i)} onClick={() => setHovered(i)}>
-                {/* hit area; with keyboard focus it carries the focus ring */}
-                <rect
-                  x={x - 1}
-                  y={1}
-                  width={barW + 2}
-                  height={H + LABEL_H - 1}
-                  rx={4}
-                  fill="transparent"
-                  strokeWidth={2}
-                  className={keyboard && isHov ? 'stroke-neutral-900 dark:stroke-neutral-100' : 'stroke-transparent'}
-                />
-
-                {/* bar */}
-                <rect
-                  x={x}
-                  y={y}
-                  width={barW}
-                  height={barH}
-                  rx={3}
-                  className={
-                    m.current
-                      ? 'fill-neutral-800 dark:fill-neutral-100'
-                      : isHov
-                      ? 'fill-neutral-400 dark:fill-neutral-500'
-                      : 'fill-neutral-200 dark:fill-neutral-700'
-                  }
-                  style={{ transition: 'fill 0.12s' }}
-                />
-
-                {/* month label */}
-                <text
-                  x={x + barW / 2}
-                  y={H + LABEL_H - 2}
-                  textAnchor="middle"
-                  className="fill-neutral-400 dark:fill-neutral-500"
-                  style={{ fontSize: 9 }}
-                >
-                  {m.label}
-                </text>
-
-                {/* tooltip: by keyboard also for a month without revenue */}
-                {isHov && (m.revenue > 0 || keyboard) && (
-                  <g>
-                    {(() => {
-                      const tipW = 90
-                      const tipH = 30
-                      const tipX = Math.min(Math.max(x + barW / 2 - tipW / 2, 0), W - tipW)
-                      const tipY = Math.max(y - tipH - 6, 0)
-                      const label = formatMoney(m.revenue, currency)
-                      return (
-                        <>
-                          <rect x={tipX} y={tipY} width={tipW} height={tipH} rx={4} className="fill-neutral-900 dark:fill-neutral-100" />
-                          <text
-                            x={tipX + tipW / 2}
-                            y={tipY + 12}
-                            textAnchor="middle"
-                            className="fill-white dark:fill-neutral-900"
-                            style={{ fontSize: 10, fontWeight: 600 }}
-                          >
-                            {label}
-                          </text>
-                          <text
-                            x={tipX + tipW / 2}
-                            y={tipY + 24}
-                            textAnchor="middle"
-                            className="fill-neutral-300 dark:fill-neutral-600"
-                            style={{ fontSize: 9 }}
-                          >
-                            {m.label}
-                          </text>
-                        </>
-                      )
-                    })()}
-                  </g>
-                )}
-              </g>
-            )
-          })}
-        </svg>
+        {/* No drawing that is scaled: on a phone its words were 5 px high */}
+        <div className="@container relative" aria-hidden="true" onMouseLeave={() => { if (!keyboard) setHovered(null) }}>
+          <div className="flex gap-[3px] @lg:gap-1.5">
+            {months.map((m, i) => (
+              <div key={m.yearMonth} onMouseEnter={() => setHovered(i)} onClick={() => setHovered(i)}
+                className={`flex-1 min-w-0 rounded ${keyboard && hovered === i ? 'ring-2 ring-neutral-900 dark:ring-neutral-100' : ''}`}>
+                <div className={`${BARS} flex items-end`}>
+                  <div style={{ height: `${share(m)}%` }}
+                    className={`w-full rounded-[3px] transition-colors ${m.revenue > 0 ? 'min-h-[3px]' : ''} ${
+                      m.current ? 'bg-neutral-800 dark:bg-neutral-100'
+                      : hovered === i ? 'bg-neutral-400 dark:bg-neutral-500'
+                      : 'bg-neutral-200 dark:bg-neutral-700'}`} />
+                </div>
+                <div className="pt-1 text-center text-[11px] leading-4 @lg:text-xs text-neutral-500 dark:text-neutral-400">{m.label}</div>
+              </div>
+            ))}
+          </div>
+          {/* The amount: by keyboard also for a month without revenue */}
+          {active && (active.revenue !== 0 || keyboard) && (
+            <div className={`absolute inset-x-0 top-0 ${BARS} pointer-events-none`}>
+              <div style={{ left: `${at}%`, transform: `translateX(-${at}%)`, bottom: `min(calc(${share(active)}% + 6px), calc(100% - 2.5rem))` }}
+                className="absolute rounded px-2 py-1 text-center text-xs whitespace-nowrap ring-2 ring-white dark:ring-neutral-900 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900">
+                <div className="font-semibold tabular-nums">{formatMoney(active.revenue, currency)}</div>
+                <div className="text-[11px] text-neutral-300 dark:text-neutral-600">{active.label}</div>
+              </div>
+            </div>
+          )}
+        </div>
         <p className="sr-only" aria-live="polite">
           {announced ? t('views.chartKeyboard.value', { month: announced.label, year: announced.yearMonth.slice(0, 4), amount: formatMoney(announced.revenue, currency, lang) }) : ''}
         </p>

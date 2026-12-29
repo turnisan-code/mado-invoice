@@ -21,10 +21,11 @@ import { Select } from '@/components/ui/select'
 import { controlClass, fieldClass } from '@/components/ui/control'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import { BookamatReconcile } from '@/components/bookamat/BookamatReconcile'
 import { isValidBic, isValidEmail, isValidIban, isValidVatId, normalizeBic, normalizeIban, normalizeVatId } from '@/lib/utils/validation'
 import { formatDate, getTaxNote, viennaDate } from '@/lib/utils/document'
-import { NUMBER_TOKENS, counterHintText, formatDocumentNumber, hasYearToken, nextCounter, nextNumberHint, numberFormatIssue, numberPrefixIssue } from '@/lib/utils/numbering'
+import { NUMBER_TOKENS, counterHintText, formatDocumentNumber, hasYearToken, nextCounter, nextNumberHint, numberFormatIssue, numberPrefixIssue, restartComes } from '@/lib/utils/numbering'
 import { listIssuedNumbers } from '@/lib/services/queries'
 import type { DocumentType, EmailTemplateKind, TaxTreatment, Unit, VatRate } from '@/types'
 
@@ -396,6 +397,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     bankAccounts: { id: number; title: string }[]
     costAccounts: { id: number; title: string }[]
     vatAccounts:  { id: number; title: string }[]
+    // This year, while it isn't in Bookamat: the lists are the year before's
+    missing?: number
     // Chosen before, and not in these lists: their places in bookamatIds
     lost: number[]
   } | null>(null)
@@ -412,6 +415,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     settings?.google_last_error ? { message: settings.google_last_error, code: null, at: settings.google_last_error_at } : null)
   const [testing, setTesting] = useState<'google' | 'bookamat' | null>(null)
   const [confirmBookamatDisconnect, setConfirmBookamatDisconnect] = useState(false)
+  // Nothing is booked without these two (isBookamatConfigured)
+  const bookamatReady = bookamatBankId !== '' && bookamatCostId !== ''
   const bookamatIds = [bookamatBankId, bookamatCashId, bookamatCostId, bookamatVat0, bookamatVatRc, bookamatVatNonEu, bookamatVat10, bookamatVat13, bookamatVat20]
   const bookamatIdSetters = [setBookamatBankId, setBookamatCashId, setBookamatCostId, setBookamatVat0, setBookamatVatRc, setBookamatVatNonEu, setBookamatVat10, setBookamatVat13, setBookamatVat20]
   // What is saved, so Cancel in edit mode can go back to it.
@@ -425,6 +430,9 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
       settings?.bookamat_vat_account_10, settings?.bookamat_vat_account_13, settings?.bookamat_vat_account_20,
     ].map(id => id ?? ''),
   })
+  // Anything typed or chosen that a „Speichern“ still has to save, in whichever section
+  const unsaved = Object.values(dirty).some(Boolean) || driveDirty || bookamatApiKey !== '' || bookamatUsername !== savedBookamat.username
+    || bookamatIds.some((id, i) => id !== savedBookamat.ids[i])
 
   // ── Last focused ref (for variable insertion) ────────────────────────────────
   const lastFocused = useRef<{ el: HTMLTextAreaElement | HTMLInputElement; setter: (v: string) => void } | null>(null)
@@ -897,7 +905,8 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setBookamatApiKey('')
     setBookamatAccounts(null)
     setEditingBookamat(false)
-    toast.success(t('settings.integrations.bookamat.connected'))
+    if (bookamatReady) toast.success(t('settings.integrations.bookamat.connected'))
+    else toast.warning(t('books.errors.not_configured'))
   }
 
   async function removeBookamatKey() {
@@ -992,12 +1001,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setUploadingLogo(true)
     const path = `logo.${ext}`
     const { error } = await supabase.storage.from('logos').upload(path, file, { upsert: true, contentType: file.type })
-    if (error) { toast.error(t('messages.api.database')); setUploadingLogo(false); return }
+    if (error) { toast.error(error.name === 'StorageUnknownError' ? t('messages.network') : apiErrorMessage(t, { code: error.statusCode })); setUploadingLogo(false); return }
     const { data } = supabase.storage.from('logos').getPublicUrl(path)
     const url = `${data.publicUrl}?t=${Date.now()}`
     const { error: saveError } = await supabase.from('settings').update({ logo_url: url }).eq('id', settings.id)
     setUploadingLogo(false)
-    if (saveError) { toast.error(t('messages.api.database')); return }
+    if (saveError) { saveFailed(saveError); return }
     setLogoUrl(url)
     toast.success(t('settings.company.logoUploaded'))
   }
@@ -1007,7 +1016,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
     setRemovingLogo(true)
     const { error } = await supabase.from('settings').update({ logo_url: null }).eq('id', settings.id)
     setRemovingLogo(false)
-    if (error) { toast.error(t('messages.logo.removeFailed')); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('messages.logo.removeFailed'))); return }
     setConfirmRemoveLogo(false)
     setLogoUrl('')
     toast.success(t('settings.company.logoRemoved'))
@@ -1130,7 +1139,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmRemoveLogo(true)}
                     aria-label={t('settings.company.removeLogo')}
-                    className="absolute -top-2.5 -right-2.5 h-7 w-7 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900 transition-colors"
+                    className="absolute -top-2.5 -right-2.5 h-7 w-7 after:absolute after:-inset-2 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900 transition-colors"
                   >
                     <X size={12} className="text-neutral-600 dark:text-neutral-300" />
                   </button>
@@ -1147,7 +1156,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 </div>
               ) : (
                 <div className="h-16 w-16 rounded-xl border-2 border-dashed border-neutral-200 dark:border-neutral-700 flex items-center justify-center shrink-0">
-                  <span className="text-[10px] text-neutral-500 dark:text-neutral-500 text-center leading-tight px-1">{t('settings.company.noLogo')}</span>
+                  <span className="text-[10px] text-neutral-500 dark:text-neutral-400 text-center leading-tight px-1">{t('settings.company.noLogo')}</span>
                 </div>
               )}
               <div className="space-y-1.5">
@@ -1327,7 +1336,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
             {/* One row per doc type */}
             {NUMBER_ROWS.map(row => {
               const yearInFormat = hasYearToken(docs[row.fmtKey])
-              const cy = counterYear(row)
+              const restart = restartComes(docs[row.numKey] ?? 1, counterYear(row), thisYear)
               const rowErrors = [docsErrors[row.prefixKey], docsErrors[row.fmtKey]].filter(Boolean)
               // The next number's error (a refused save, or a duplicate that would be) or else its
               // hint, in one place the field points to and a screen reader announces.
@@ -1350,7 +1359,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="{prefix}-{YYYY}-{NNN}" />
                     </div>
                     <div className="space-y-1 min-w-0 col-span-2 sm:col-span-1">
-                      <label htmlFor={`${uid}-${row.numKey}`} className={`${lbl} sm:sr-only`}>{t('settings.numbering.next')}</label>
+                      <label htmlFor={`${uid}-${row.numKey}`} className={`${lbl} block sm:sr-only`}>{t('settings.numbering.next')}</label>
                       <MoneyInput id={`${uid}-${row.numKey}`} integer className={`${inp} min-w-0 sm:w-full w-24`} value={docs[row.numKey]}
                         aria-invalid={!!counterError || undefined}
                         aria-describedby={`${uid}-${row.numKey}-hint`}
@@ -1383,9 +1392,11 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                             ? t('clientData.numbering.resetYearlyNeedsYear')
                             : !docs[row.resetKey]
                               ? null
-                              : cy !== null && cy < thisYear
+                              : restart === 'next'
                                 ? t('clientData.numbering.restartsNext')
-                                : t('clientData.numbering.restartsAt', { year: Math.max(cy ?? thisYear, thisYear) + 1 })}
+                                : restart === 'after'
+                                  ? t('clientData.numbering.restartsAfter')
+                                  : t('clientData.numbering.restartsAt', { year: restart })}
                         </span>
                       </span>
                     </label>
@@ -1578,7 +1589,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 <button key={type} type="button"
                   aria-pressed={footerDocTab === type}
                   onClick={() => { forgetFocused(); setFooterDocTab(type) }}
-                  className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${footerDocTab === type ? 'bg-white dark:bg-neutral-900 shadow-sm text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}>
+                  className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${footerDocTab === type ? 'bg-white dark:bg-neutral-900 shadow-sm text-neutral-900 dark:text-neutral-100' : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}>
                   {type === 'invoice' ? t('settings.footer.invoice') : type === 'quote' ? t('settings.footer.quote') : t('settings.footer.creditNote')}
                 </button>
               ))}
@@ -1756,7 +1767,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   className={`px-3 h-7 text-xs font-medium rounded-md transition-colors ${
                     activeDocTab === type
                       ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                   }`}
                 >
                   {t(DOC_TAB_LABEL[type])}
@@ -1775,7 +1786,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   className={`px-3 h-6 text-xs font-medium rounded-md transition-colors ${
                     activeLang === lang
                       ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                      : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                   }`}
                 >
                   {lang === 'de' ? 'DE' : 'EN'}
@@ -1829,7 +1840,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       className={`px-3 h-6 text-xs font-medium rounded-md transition-colors ${
                         previewLevel === level
                           ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
                       }`}
                     >
                       {reminderTitle(level, activeLang)}
@@ -1904,7 +1915,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
                     disabled={disconnecting}
-                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
+                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
                   >
                     {disconnecting ? t('settings.integrations.google.disconnecting') : t('settings.integrations.google.disconnect')}
                   </button>
@@ -1946,7 +1957,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
                     disabled={disconnecting}
-                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
+                    className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors"
                   >
                     {disconnecting ? t('common.removing') : t('settings.integrations.google.remove')}
                   </button>
@@ -1983,7 +1994,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
             ) : (
               <div className="space-y-3">
                 {!driveScopeGranted && (
-                  <p className="text-xs text-amber-600 dark:text-amber-500">
+                  <p className="text-xs text-amber-700 dark:text-amber-500">
                     {t('settings.integrations.drive.notConfirmed')}
                     <a href="/api/gmail/auth" className="underline">{t('settings.integrations.drive.reconnectLink')}</a>
                   </p>
@@ -2002,7 +2013,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                 </div>
                 <div className="flex items-center gap-3">
                   {driveSaved.id && !driveDirty && (
-                    <span className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
+                    <span className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400">
                       <CheckCircle size={13} />
                       {driveSaved.name || driveSaved.id}
                     </span>
@@ -2036,7 +2047,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   <span className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400 min-w-0">
                     <CheckCircle size={14} className="shrink-0" />
                     <span className="truncate">{bookamatUsername}</span>
-                    {bookamatBankId !== '' && <span className="text-green-600/60 dark:text-green-400/60">{t('settings.integrations.bookamat.accountsConfigured')}</span>}
+                    {bookamatReady && <span>{t('settings.integrations.bookamat.accountsConfigured')}</span>}
                   </span>
                   <span className="flex items-center gap-3">
                     <button
@@ -2051,7 +2062,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         type="button"
                         onClick={() => setConfirmRemoveKey(true)}
                         disabled={savingBookamat}
-                        className="text-xs px-2 py-2 -my-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                        className="text-xs px-2 py-2 -my-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                       >
                         {t('settings.integrations.bookamat.removeKey')}
                       </button>
@@ -2060,7 +2071,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       type="button"
                       onClick={() => setConfirmBookamatDisconnect(true)}
                       disabled={savingBookamat}
-                      className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                      className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                     >
                       {t('books.settings.disconnect')}
                     </button>
@@ -2084,8 +2095,9 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                     {t('books.settings.lastError', { date: bookamatError.at ? formatDate(bookamatError.at, lang) : '—', error: bookamatError.message })}
                   </p>
                 )}
-                {bookamatKeySaved && bookamatBankId !== '' && bookamatCostId !== '' && <BookamatReconcile writes={bookamatWrites} />}
-                {bookamatKeySaved && bookamatBankId !== '' && bookamatCostId !== '' && (
+                {!bookamatReady && <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{t('books.errors.not_configured')}</p>}
+                {bookamatKeySaved && bookamatReady && <BookamatReconcile writes={bookamatWrites} />}
+                {bookamatKeySaved && bookamatReady && (
                   <label className="flex items-start gap-2 text-sm cursor-pointer">
                     <input
                       type="checkbox"
@@ -2128,7 +2140,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                         type="button"
                         onClick={() => setConfirmRemoveKey(true)}
                         disabled={savingBookamat}
-                        className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                        className="text-xs px-2 py-2 -my-2 -mr-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                       >
                         {t('settings.integrations.bookamat.removeSavedKey')}
                       </button>
@@ -2147,11 +2159,12 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                   </Button>
                 ) : (
                   <div className="space-y-4 pt-1 border-t border-neutral-100 dark:border-neutral-800">
+                    {bookamatAccounts.missing && <p className="pt-1 text-xs text-amber-700 dark:text-amber-400">{t('books.settings.yearBefore', { missing: bookamatAccounts.missing, year: bookamatAccountsYear ?? '' })}</p>}
                     <div className="space-y-1.5 pt-1">
                       <label className={lbl} htmlFor={`${uid}-bookamatBankId`}>{t('settings.integrations.bookamat.bankAccount')}</label>
                       <Select id={`${uid}-bookamatBankId`}
                         value={bookamatBankId}
-                        onChange={e => setBookamatBankId(Number(e.target.value))}
+                        onChange={e => setBookamatBankId(e.target.value ? Number(e.target.value) : '')}
                       >
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.bankAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
@@ -2174,7 +2187,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       <label className={lbl} htmlFor={`${uid}-bookamatCostId`}>{t('settings.integrations.bookamat.incomeAccount')}</label>
                       <Select id={`${uid}-bookamatCostId`}
                         value={bookamatCostId}
-                        onChange={e => setBookamatCostId(Number(e.target.value))}
+                        onChange={e => setBookamatCostId(e.target.value ? Number(e.target.value) : '')}
                       >
                         <option value="">{t('common.selectPlaceholder')}</option>
                         {bookamatAccounts.costAccounts.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
@@ -2233,7 +2246,7 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
                       type="button"
                       onClick={() => setConfirmBookamatDisconnect(true)}
                       disabled={savingBookamat}
-                      className="text-xs px-2 py-2 rounded-md text-neutral-500 hover:text-red-500 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                      className="text-xs px-2 py-2 rounded-md text-neutral-500 hover:text-red-600 dark:text-neutral-400 dark:hover:text-red-400 transition-colors disabled:opacity-50"
                     >
                       {t('books.settings.disconnect')}
                     </button>
@@ -2245,10 +2258,11 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
         </div>}
 
         {/* Kept mounted, so saved and unsaved values survive switching sections like the others' state. */}
-        <div hidden={activeSection !== 'einvoice'}><EInvoiceCard settings={settings} /></div>
+        <div hidden={activeSection !== 'einvoice'}><EInvoiceCard settings={settings} dirty={!!dirty.einvoice} onDirty={on => (on ? markDirty : clearDirty)('einvoice')} /></div>
 
       </div>
 
+      <LeaveGuard when={unsaved} />
       <ConfirmDialog
         open={!!confirmBack}
         title={t('settings.numbering.backTitle')}
@@ -2296,20 +2310,19 @@ export default function SettingsForm({ settings, bookamatWrites = true }: Props)
 
 // ── E-invoice ─────────────────────────────────────────────────────────────────
 // The studio's Peppol address; empty sends 9914 (Austrian VAT number) with the UID.
-function EInvoiceCard({ settings }: { settings: PublicSettings | null }) {
+function EInvoiceCard({ settings, dirty, onDirty }: { settings: PublicSettings | null; dirty: boolean; onDirty: (on: boolean) => void }) {
   const supabase = createClient()
   const { t } = useT()
   const uid = useId()
   const [peppol, setPeppol] = useState({ scheme: settings?.peppol_scheme ?? '', id: settings?.peppol_id ?? '' })
   const [error, setError] = useState<string | null>(null)
-  const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const ownUid = normalizeVatId(settings?.uid_number ?? '')
 
   function change(field: 'scheme' | 'id', value: string) {
     setPeppol(p => ({ ...p, [field]: value }))
     setError(null)
-    setDirty(true)
+    onDirty(true)
   }
 
   async function save() {
@@ -2327,7 +2340,7 @@ function EInvoiceCard({ settings }: { settings: PublicSettings | null }) {
       return
     }
     setPeppol({ scheme, id })
-    setDirty(false)
+    onDirty(false)
     toast.success(t('einvoice.settings.saved'))
   }
 

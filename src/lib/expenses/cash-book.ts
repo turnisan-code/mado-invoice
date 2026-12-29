@@ -21,7 +21,7 @@ import type { BookamatAccounts } from './types'
 import { cashHit, cashSide, sameBill } from './cash-match'
 import type { CashAsk, CashRequest } from './cash-receipt'
 import { bookingOf, cashPaidIn, cashPhoto, cashStateOf, cashTitle, cashWith, CASH_COLUMNS, noCashTable, type CashRow } from './cash-rows'
-import { addDays, CARD_LAG_DAYS, assignDuplicates } from './duplicates'
+import { addDays, CARD_LAG_DAYS, assignDuplicates, yearKey } from './duplicates'
 import { withSidecars } from './drop-match'
 import { keptData, sidecarOf, type InboxStorage, type Sidecar } from './inbox-files'
 import { readBookingsInWindow, readRecorded } from './lines'
@@ -270,7 +270,7 @@ export async function bookCash(supabase: SupabaseClient, settings: LineSettings,
     const w = { from: entry.date, until: addDays(entry.date, CARD_LAG_DAYS) }
     const window = await readBookingsInWindow(creds, w, deadline)
     const recorded = await readRecorded(supabase, [year, year + 1])
-    const like = window.filter(b => !recorded.onLines.has(b.id) && !recorded.onDocuments.has(b.id) && !recorded.onCash.has(b.id) && assignDuplicates([{
+    const like = window.filter(b => !recorded.onLines.has(yearKey(b)) && !recorded.onDocuments.has(yearKey(b)) && !recorded.onCash.has(yearKey(b)) && assignDuplicates([{
       date: entry.date, amount: side.bill ?? side.total, netAmount: side.total, income: false, direction: 'forward', restaurant: side.tips, bank: kassa.name, title: prep.payload.title,
     }], [b])[0])
     const is = like.find(b => String(b.id) === req.is)

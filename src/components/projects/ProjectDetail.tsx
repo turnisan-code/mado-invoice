@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, FileText, Pencil, Plus, Receipt, Trash2, Undo2 } from 'lucide-react'
@@ -11,12 +11,13 @@ import { listCardClass, listCardsClass, listTableClass } from '@/components/list
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents } from '@/lib/utils/document'
 import { clientDisplayName } from '@/lib/utils/clients'
-import { budgetUse, entryAmount, entryRate, expensePrice, formatDuration, isUnbilled, projectTotals } from '@/lib/projects'
+import { budgetUse, entryAmount, entryRate, expensePrice, formatDuration, isUnbilled, minutesAtProjectRate, projectTotals } from '@/lib/projects'
 import { statusLabelKey } from '@/lib/status'
 import { deleteProject as removeProject } from '@/lib/services/lifecycle'
 import { deleteEntry, releaseEntries } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { Project, ProjectExpense, TimeEntry, VatRate } from '@/types'
 import ProjectDialog, { type ClientOption } from './ProjectDialog'
 import TimeEntryDialog from './TimeEntryDialog'
@@ -25,6 +26,7 @@ import InvoiceUnbilledDialog from './InvoiceUnbilledDialog'
 import ProjectTimer, { clearProjectTimer } from './ProjectTimer'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { budgetBarColor, cardClass, iconButtonClass, inputClass, projectStatusColor } from './ui'
 
 export type LinkedInvoice = { id: string; number: string | null; status: string; date: string }
@@ -66,7 +68,19 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [editing, setEditing] = useState(false)
   const [deletingProject, setDeletingProject] = useState(false)
-  const [timeDialog, setTimeDialog] = useState<{ entry?: TimeEntry } | null>(null)
+  // `stopped`: the timer's entry, already saved. The page loads anew only once its window is closed: a load that
+  // fails would take the window away with what was typed there. A window that is open by then stays the one it is:
+  // turned into the timer's, it would store the time typed there over the timer's
+  const [timeDialog, setTimeDialog] = useState<{ entry?: TimeEntry; stopped?: true } | null>(null)
+  // So does the page gone back to, when this one is left with that window open or before the time is saved: the
+  // browser shows each page of its history as it was read, this one too, with the old hours
+  const stopped = !!timeDialog?.stopped
+  useEffect(() => (stopped ? () => router.refresh() : undefined), [stopped, router])
+  const gone = useRef(false)
+  useEffect(() => {
+    gone.current = false
+    return () => { gone.current = true }
+  }, [])
   const [expenseDialog, setExpenseDialog] = useState<{ expense?: ProjectExpense } | null>(null)
   const [invoicing, setInvoicing] = useState(false)
   const [releasing, setReleasing] = useState<(Target & { number: string }) | null>(null)
@@ -106,7 +120,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       expenseIds: releasing.kind === 'expense' ? [releasing.id] : [],
     })
     setBusy(false)
-    if (error || !released) { toast.error(t('projects.entries.releaseFailed')); return }
+    if (error || !released) { toast.error(apiErrorMessage(t, error, t('projects.entries.releaseFailed'))); return }
     toast.success(t('projects.entries.released'))
     setReleasing(null)
     router.refresh()
@@ -117,7 +131,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     setBusy(true)
     const { deleted, error } = await deleteEntry(supabase, deleting.kind, deleting.id)
     setBusy(false)
-    if (error || !deleted) { toast.error(t('projects.entries.deleteFailed')); return }
+    if (error || !deleted) { toast.error(apiErrorMessage(t, error, t('projects.entries.deleteFailed'))); return }
     toast.success(t('projects.entries.deleted'))
     setDeleting(null)
     router.refresh()
@@ -130,7 +144,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       setBusy(false)
       // projects_delete_guard: entries were billed since the page loaded.
       if (billed) { setDeletingProject(false); toast.info(t('projects.form.deleteBilled')); router.refresh(); return }
-      toast.error(t('projects.form.deleteFailed'))
+      toast.error(apiErrorMessage(t, error, t('projects.form.deleteFailed')))
       return
     }
     clearProjectTimer(project.id)
@@ -149,7 +163,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     }
     return state === 'unbilled'
       ? <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300">{t('projects.entries.unbilled')}</span>
-      : <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400">{t('projects.entries.nonBillable')}</span>
+      : <span className="text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400">{t('projects.entries.nonBillable')}</span>
   }
 
   function rowActions(row: Row, target: Target, edit: () => void) {
@@ -169,7 +183,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
     )
   }
 
-  const description = (text: string) => text || <span className="text-neutral-500 dark:text-neutral-500">{t('projects.entries.noDescription')}</span>
+  const description = (text: string) => text || <span className="text-neutral-500 dark:text-neutral-400">{t('projects.entries.noDescription')}</span>
   const th = 'px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 text-left'
   const thRight = 'px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 text-right'
   const entryCount = (count: number) => n(count, t('projects.entries.entryOne', { count }), t('projects.entries.entryOther', { count }))
@@ -204,7 +218,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
   }
 
   const emptyRows = (empty: string) => (
-    <p className="px-4 py-10 text-center text-sm text-neutral-500 dark:text-neutral-500">{filtersActive ? t('projects.entries.noMatch') : empty}</p>
+    <p className="px-4 py-10 text-center text-sm text-neutral-500 dark:text-neutral-400">{filtersActive ? t('projects.entries.noMatch') : empty}</p>
   )
 
   return (
@@ -242,7 +256,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
       {/* Actions */}
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
         <Button type="button" onClick={() => setTimeDialog({})}><Plus size={14} /> {t('projects.logTime')}</Button>
-        <ProjectTimer projectId={project.id} onStopped={entry => setTimeDialog({ entry })} />
+        <ProjectTimer projectId={project.id} onStopped={entry => { if (gone.current) router.refresh(); else setTimeDialog(open => ({ ...(open ?? { entry }), stopped: true })) }} />
         <Button type="button" variant="outline" onClick={() => setExpenseDialog({})}><Receipt size={14} /> {t('projects.addExpense')}</Button>
         <Button type="button" variant="outline" onClick={() => setInvoicing(true)} disabled={!unbilledEntries.length && !unbilledExpenses.length} title={!unbilledEntries.length && !unbilledExpenses.length ? t('projects.invoice.nothing') : undefined}>
           <FileText size={14} /> {t('projects.invoice.button')}
@@ -257,7 +271,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
         <div className={`${cardClass} p-4`}>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('projects.detail.unbilled')}</p>
-          <p className={`text-lg font-semibold tabular-nums ${totals.unbilledAmount > 0 ? 'text-amber-600' : ''}`}>{formatMoney(totals.unbilledAmount)}</p>
+          <p className={`text-lg font-semibold tabular-nums ${totals.unbilledAmount > 0 ? 'text-amber-700 dark:text-amber-400' : ''}`}>{formatMoney(totals.unbilledAmount)}</p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{t('projects.hours', { hours: formatDuration(totals.unbilledMinutes) })}</p>
         </div>
         <div className={`${cardClass} p-4`}>
@@ -267,7 +281,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
         <div className={`${cardClass} p-4 space-y-2`}>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('projects.detail.budget')}</p>
-          {use.hours === null && use.amount === null && <p className="text-sm text-neutral-500 dark:text-neutral-500">{t('projects.detail.noBudget')}</p>}
+          {use.hours === null && use.amount === null && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('projects.detail.noBudget')}</p>}
           {use.hours !== null && budgetBar(use.hours, t('projects.detail.budgetHours', { used: formatDuration(totals.minutes), budget: formatDuration((project.budget_hours ?? 0) * 60) }))}
           {use.amount !== null && budgetBar(use.amount, t('projects.detail.budgetAmount', { used: formatMoney(totals.value), budget: formatMoney(project.budget_amount ?? 0) }))}
         </div>
@@ -292,7 +306,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
               className={`flex-1 sm:flex-none px-5 h-11 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === key ? 'border-neutral-900 dark:border-white text-neutral-900 dark:text-white' : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'}`}
             >
               {key === 'time' ? t('projects.detail.time') : t('projects.detail.expenses')}
-              <span className="ml-1.5 text-xs text-neutral-500 dark:text-neutral-500 tabular-nums">{key === 'time' ? entries.length : expenses.length}</span>
+              <span className="ml-1.5 text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{key === 'time' ? entries.length : expenses.length}</span>
             </button>
           ))}
         </div>
@@ -302,7 +316,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
             <Select value={filters.billing} onChange={e => setFilters(f => ({ ...f, billing: e.target.value as Billing }))} aria-label={t('projects.filters.label')} className="sm:w-auto">
               {(['all', 'unbilled', 'billed', 'nonBillable'] as const).map(b => <option key={b} value={b}>{t(`projects.filters.${b}`)}</option>)}
             </Select>
-            <input type="search" value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} placeholder={t('projects.filters.search')} aria-label={t('projects.filters.search')} className={`${inputClass} sm:w-56`} />
+            <SearchInput value={filters.q} onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} placeholder={t('projects.filters.search')} aria-label={t('projects.filters.search')} className={`${inputClass} sm:w-56`} />
             <label className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
               <span className="shrink-0">{t('projects.filters.from')}</span>
               <input type="date" value={filters.from} onChange={e => setFilters(f => ({ ...f, from: e.target.value }))} className={`${inputClass} sm:w-auto min-w-0`} />
@@ -429,21 +443,21 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
                   {t('projects.entries.totalExpenses', { count: expenseCount(shownExpenses.length), amount: formatMoney(shownExpenseAmount) })}
                 </p>
               )}
-              <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-500">{t('projects.detail.vatNote')}</p>
+              <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-400">{t('projects.detail.vatNote')}</p>
             </>
           )}
-          {hasBilled && <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-500">{t('projects.entries.locked')}</p>}
+          {hasBilled && <p className="px-4 pb-3 text-xs text-neutral-500 dark:text-neutral-400">{t('projects.entries.locked')}</p>}
         </div>
       </div>
 
       {/* Invoices */}
       <div className={`${cardClass} overflow-hidden`}>
         <p className="px-5 py-4 text-sm font-medium border-b border-neutral-100 dark:border-neutral-800">{t('projects.detail.invoices')}</p>
-        {invoices.length === 0 && <p className="px-5 py-6 text-sm text-neutral-500 dark:text-neutral-500">{t('projects.detail.noInvoices')}</p>}
+        {invoices.length === 0 && <p className="px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400">{t('projects.detail.noInvoices')}</p>}
         <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
           {invoices.map(inv => (
             <Link key={inv.id} href={`/invoices/${inv.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
-              <span className="text-sm font-medium flex-1 min-w-0">{inv.number ?? <span className="font-normal text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</span>
+              <span className="text-sm font-medium flex-1 min-w-0">{inv.number ?? <span className="font-normal text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}</span>
               <span className="text-xs text-neutral-500 dark:text-neutral-400">{formatDate(inv.date, lang)}</span>
               <StatusBadge status={inv.status} label={t(statusLabelKey(inv.status))} />
             </Link>
@@ -451,7 +465,7 @@ export default function ProjectDetail({ project, client, entries, expenses, invo
         </div>
       </div>
 
-      {editing && <ProjectDialog project={project} clients={clients} lockClient={hasBilled} onClose={() => setEditing(false)} />}
+      {editing && <ProjectDialog project={project} clients={clients} lockClient={hasBilled} openMinutes={minutesAtProjectRate(entries)} onClose={() => setEditing(false)} />}
       {timeDialog && (
         <TimeEntryDialog
           projects={[{ id: project.id, name: project.name, client: clientName, hourly_rate: project.hourly_rate }]}

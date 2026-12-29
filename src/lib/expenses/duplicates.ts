@@ -21,12 +21,16 @@
 //   reaches back to it.
 // - A debit paid 1.–15. January: a booking on 31.12. as well (the 15-day rule), only asked about.
 import type { EasybankTransaction } from '@/lib/expenses/types'
+import { bookingKey } from '@/lib/bookamat-search'
 import { invoiceKey, invoiceIndexKey, madoInvoiceKey } from './invoice-parsing'
 import { payDay } from './booking-dates'
 import { cents } from './money'
 import { NEW_STAMP_CODES, STAMP_CODES, accountLine, holderNameOf } from './own-transfer'
 
 export const CARD_LAG_DAYS = 5
+
+// Bookamat counts each year's bookings anew: around New Year two of them can have one number
+export const yearKey = (b: { id: number; date: string }) => bookingKey(Number(b.date.slice(0, 4)), String(b.id))
 
 // The fields of a bookamat booking this needs (structurally a BookamatBooking).
 export type BookingLike = {
@@ -172,6 +176,9 @@ export type PaymentRow = {
   // Mado: the name of the Zahlungsmittelkonto this money is on, when known. A booking on another
   // one (a purchase paid in cash) is never certainly this payment
   bank?: string | null
+  // Mado: the invoice numbers this credit's bank text names. A booking naming one of them is this credit's
+  // before an equal one's; one naming another still counts: a transfer may pay two invoices, booked under one
+  names?: readonly string[]
   // Mado: the bookings the owner said are not this payment („trotzdem buchen“)
   not?: ReadonlySet<number>
   // 'forward' expense rows only: a restaurant receipt (the book route: its Steuerkonto is
@@ -255,7 +262,8 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
   // „RN_202605943 - …“)
   const titleMatch = (!!row.title && normTitle(row.title) === normTitle(b.title)) ||
     (row.titles ?? []).some(t => normTitle(t) === normTitle(b.title)) ||
-    (row.income && !!row.invoiceKey && invoiceKey(b.title) === row.invoiceKey)
+    (row.income && !!row.invoiceKey && invoiceKey(b.title) === row.invoiceKey) ||
+    !!row.names?.includes(invoiceKey(b.title) ?? '')
   // „Bereits gebucht“ only for the day of payment and, when the row's title is known,
   // the same title: „Internet Studio“ and „Internet Home Office“ share a day and an
   // amount, and one booked must not make the other look booked. A row whose rules tie
@@ -271,16 +279,16 @@ function candidate(row: PaymentRow, b: BookingLite): { certain: boolean; fits: b
 // is used for one row only: same day and same title first, then same day, then the
 // nearest date — so of two 40,52 € Magenta debits on one day, only one is „bereits
 // gebucht“ when only one booking exists. The bookings the owner said are not a row's
-// payment are in its `not`; those in `excludeIds` are out for every row.
+// payment are in its `not`; those in `exclude` (by `yearKey`) are out for every row.
 export function assignDuplicates(
   rows: PaymentRow[],
   bookings: BookingLite[],
-  excludeIds: ReadonlySet<number> = new Set(),
+  exclude: ReadonlySet<string> = new Set(),
 ): (DuplicateMatch | null)[] {
   const pairs: ({ r: number; b: BookingLite } & NonNullable<ReturnType<typeof candidate>>)[] = []
   rows.forEach((row, r) => {
     for (const b of bookings) {
-      if (excludeIds.has(b.id) || row.not?.has(b.id)) continue
+      if (exclude.has(yearKey(b)) || row.not?.has(b.id)) continue
       const c = candidate(row, b)
       if (c) pairs.push({ r, b, ...c })
     }
@@ -297,9 +305,9 @@ export function assignDuplicates(
     x.r - y.r ||
     x.b.id - y.b.id)
   const out: (DuplicateMatch | null)[] = rows.map(() => null)
-  const used = new Set<number>()
+  const used = new Set<string>()
   for (const p of pairs) {
-    if (out[p.r] || used.has(p.b.id)) continue
+    if (out[p.r] || used.has(yearKey(p.b))) continue
     out[p.r] = {
       id: p.b.id, title: p.b.title, date: p.b.date, total: p.b.total, certain: p.certain,
       ...(p.b.bank ? { bank: p.b.bank } : {}),
@@ -307,7 +315,7 @@ export function assignDuplicates(
       ...(p.elsewhere ? { elsewhere: true as const } : {}),
       ...(p.yearEnd ? { onlyAsked: true as const } : {}),
     }
-    used.add(p.b.id)
+    used.add(yearKey(p.b))
   }
   return out
 }

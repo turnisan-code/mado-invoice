@@ -76,6 +76,7 @@ export function GmailDialog({ preview, setPreview, sending, driveConfigured, onC
                       id={`${uid}-${field}`}
                       type="text"
                       inputMode="email"
+                      autoCapitalize="none"
                       autoComplete="off"
                       value={preview[field]}
                       onChange={e => edit({ [field]: e.target.value })}
@@ -99,7 +100,12 @@ export function GmailDialog({ preview, setPreview, sending, driveConfigured, onC
               <textarea id={`${uid}-body`} value={preview.body} onChange={e => edit({ body: e.target.value })} rows={7}
                 className={cn(controlClass, 'py-2 resize-none')} />
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('builder.pdfAttached', { filename: preview.filename })}</p>
+            {/* A draft is issued before this opens, so there is always a stored PDF: the one the server attaches */}
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('builder.pdfAttached')}{' '}
+              <a href={`/api/documents/${preview.documentId}/pdf`} target="_blank" rel="noopener" title={t('documents.issuedPdfTitle')}
+                className="inline-block py-2 -my-2 underline underline-offset-2 hover:text-neutral-700 dark:hover:text-neutral-200">{preview.filename}</a>
+            </p>
           </div>
           {preview.einvoiceFormat && (
             <div className="space-y-1">

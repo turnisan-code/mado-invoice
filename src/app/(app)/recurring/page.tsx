@@ -2,6 +2,9 @@ import { createClient } from '@/lib/supabase/server'
 import RecurringList, { type ScheduleRow } from '@/components/recurring/RecurringList'
 import { getT } from '@/lib/i18n/server'
 import { listRecurringSchedules } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('recurring.title')
 
 export default async function RecurringPage() {
   const supabase = await createClient()

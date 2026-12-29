@@ -7,6 +7,15 @@ export function catalogueName(item: Pick<CatalogueItem, 'name_de' | 'name_en'>, 
   return (lang === 'de' ? item.name_de || item.name_en : item.name_en || item.name_de) || ''
 }
 
+// The names typed for an item, trimmed, or null when both are empty: an item without a name is a blank
+// row in the catalogue and on a document. A missing translation is saved as the other.
+export function draftNames(d: { name_de?: string | null; name_en?: string | null }): { name_de: string; name_en: string } | null {
+  const de = (d.name_de ?? '').trim()
+  const en = (d.name_en ?? '').trim()
+  if (!de && !en) return null
+  return { name_de: de || en, name_en: en || de }
+}
+
 // The text a picked catalogue item puts on a document line: the name in the document language,
 // then its long description on the lines below. A missing translation falls back to the other.
 export function catalogueLineText(item: LineSource, lang: Language): string {
@@ -14,6 +23,9 @@ export function catalogueLineText(item: LineSource, lang: Language): string {
   const description = (lang === 'de' ? item.description_de || item.description_en : item.description_en || item.description_de)?.trim()
   return description ? `${name}\n${description}` : name
 }
+
+// The place of a new item: after every other one. Their number says nothing, as some were deleted or began at 10.
+export const nextSortOrder = (items: readonly Pick<CatalogueItem, 'sort_order'>[]): number => Math.max(-10, ...items.map(i => i.sort_order)) + 10
 
 // A client's rate card: catalogue item id → the client's own price for it.
 export type RateMap = Record<string, number>

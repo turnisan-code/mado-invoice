@@ -8,10 +8,11 @@ import { today, addDays, viennaDate } from '@/lib/utils/document'
 import { markOverdueInvoices } from '@/lib/utils/overdue'
 import { getIssuedPdf } from '@/lib/pdf/snapshot'
 import type { PdfDocument } from '@/lib/pdf/render'
-import { invoiceTotals, renderReminderPdf } from '@/lib/pdf/reminder'
+import { invoiceTotals } from '@/lib/pdf/reminder'
 import { fillSubject, fillTemplate, templateLang, usesVariable } from '@/lib/templates'
 import { logEvent } from '@/lib/events'
 import { heldBackAddress, unattendedCopies } from '@/lib/services/email-compose'
+import { reminderFiles } from '@/lib/services/reminders'
 import type { Settings } from '@/types'
 import { clearGoogleTokens, getAuthorizedGoogle, isGoogleAuthError } from '@/lib/google/client'
 import { GOOGLE_REAUTH_CODE, GOOGLE_REAUTH_MESSAGE } from '@/lib/google/reauth'
@@ -20,6 +21,9 @@ import { autoSyncBookamat, type AutoSyncResult } from '@/lib/bookamat'
 import { pruneActions } from '@/lib/mcp/oauth/store'
 
 export const maxDuration = 60
+// No reminder starts later than this in the run: cut off between sending one and recording it, the
+// client would get the same one again the next day.
+const START_UNTIL = 45_000
 
 type Skipped = { number: string; reason: string }
 
@@ -60,6 +64,7 @@ export async function GET(req: NextRequest) {
   const denied = authorizeCron(req)
   if (denied) return denied
 
+  const started = Date.now()
   const supabase = createServiceClient()
 
   // Flip past-due invoices to 'overdue' first; reminders below only see that status.
@@ -170,7 +175,11 @@ export async function GET(req: NextRequest) {
   let reauth = false
   const errors: string[] = []
 
-  for (const { invoice, level } of due) {
+  for (const [i, { invoice, level }] of due.entries()) {
+    if (Date.now() - started > START_UNTIL) {
+      errors.push(`left for the next run, the time was up: ${due.slice(i).map(d => d.invoice.number).join(', ')}`)
+      break
+    }
     const client = invoice.clients!
     const number = invoice.number!
     const lang = templateLang(invoice.language)
@@ -185,21 +194,14 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // The Mahnung asks for the open balance plus fee and interest; the invoice goes along as
-    // issued (its frozen copy, as every outgoing copy).
+    // Without its PDFs the reminder waits for the next run, at the level it has.
     const totals = invoiceTotals(invoice)
-    const attachments: MailAttachment[] = []
+    let attachments: MailAttachment[]
     try {
-      const mahnung = await renderReminderPdf(invoice, settings, level, totals)
-      attachments.push({ filename: mahnung.filename, content: mahnung.buffer })
-    } catch (pdfErr) {
-      console.warn(`[cron/reminders] Mahnung PDF failed for ${number}:`, pdfErr)
-    }
-    try {
-      const issued = await getIssuedPdf(supabase, invoice.id, 'on_demand')
-      attachments.push({ filename: issued.filename, content: issued.buffer })
-    } catch (pdfErr) {
-      console.warn(`[cron/reminders] invoice PDF failed for ${number}:`, pdfErr)
+      attachments = await reminderFiles(supabase, invoice, settings, level)
+    } catch (err) {
+      errors.push(`${number}: not sent, a PDF could not be made (${err instanceof Error ? err.message : String(err)})`)
+      continue
     }
 
     const figures = reminderFigures({ dueDate: invoice.due_date, balance: totals.balance_due, issuer: settings, level, lang })
@@ -221,8 +223,9 @@ export async function GET(req: NextRequest) {
       })
 
       const sentAt = new Date().toISOString()
+      const record = () => supabase.from('documents').update({ reminder_sent_at: sentAt, reminder_level: level }).eq('id', invoice.id)
       const [{ error: markErr }, { error: logErr }] = await Promise.all([
-        supabase.from('documents').update({ reminder_sent_at: sentAt, reminder_level: level }).eq('id', invoice.id),
+        record().then(first => (first.error ? record() : first)),
         supabase.from('reminder_log').insert({ document_id: invoice.id, level, sent_at: sentAt, to_email: client.email, subject }),
       ])
       if (markErr) errors.push(`${number}: sent but reminder level not recorded (${markErr.message})`)

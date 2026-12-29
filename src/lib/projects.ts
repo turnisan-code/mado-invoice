@@ -68,6 +68,10 @@ export function expensePrice(expense: ExpenseAmounts): number {
 export const isBilled = (row: BillingState) => row.invoiced_document_id !== null
 export const isUnbilled = (row: BillingState) => row.billable && row.invoiced_document_id === null
 
+// What a new rate of the project also changes: the time still to bill without a rate of its own.
+export const minutesAtProjectRate = (entries: readonly (BillingState & Pick<TimeEntry, 'minutes' | 'rate'>)[]) =>
+  entries.reduce((sum, e) => sum + (isUnbilled(e) && e.rate == null ? e.minutes : 0), 0)
+
 export interface ProjectTotals {
   minutes: number
   billableMinutes: number
@@ -236,6 +240,18 @@ export function linesNet(lines: readonly InvoiceLine[]): number {
   return roundCents(lines.reduce((s, l) => s + (l.line_type === 'item' ? lineAmount(l) : 0), 0))
 }
 
+// The ticks where unbilled entries are put on an invoice: all rows but those taken out, or, after „Keine auswählen“,
+// none but those put in. So a row that a load of the page brings while that window is open is ticked like the rest
+export type Ticks = { all: boolean; but: ReadonlySet<string> }
+
+export const ticked = (ticks: Ticks, id: string) => ticks.all !== ticks.but.has(id)
+
+export function toggleTick(ticks: Ticks, id: string): Ticks {
+  const but = new Set(ticks.but)
+  if (!but.delete(id)) but.add(id)
+  return { ...ticks, but }
+}
+
 // "2 time entries and 1 expense", leaving out a kind with none.
 export function entriesLabel(t: TFn, time: number, expenses: number): string {
   const parts = [
@@ -258,6 +274,10 @@ export function readTimer(projectId: string): number | null {
     return null
   }
 }
+
+// The id of the entry a timer becomes: the project's, with the start as its last part. It is the
+// same at every stop, so one whose answer got lost is changed by the next and not stored twice.
+export const timerEntryId = (projectId: string, startedAt: number) => projectId.slice(0, 24) + startedAt.toString(16).padStart(12, '0')
 
 // The entry a timer stopped at `now` becomes: dated the (Vienna) day it started, at least a minute
 // and at most a day long; `capped` when it ran longer than that.

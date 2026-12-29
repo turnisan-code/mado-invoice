@@ -108,19 +108,45 @@ export function clientTerms(type: DocumentType, settings: TermsSettings, client:
 const sameSkonto = (value: number | '', term: number | null) =>
   value === '' ? term === null : term !== null && Number(value) === Number(term)
 
-// What changing the client sets on an unissued document: the due date from the new client's terms
-// and, only while the form still holds the previous client's Skonto, the new client's. A Skonto
-// set or cleared by hand stays.
+/** A credit note is due on no day: it has neither a term of payment nor a validity. */
+export const hasDueDate = (type: DocumentType): boolean => type !== 'credit_note'
+
+// The due date still is the one the client's terms give for the date, so it follows them; one set by
+// hand stays. An empty one is filled in from the terms when the document is issued.
+const dueFollows = (type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client?: Pick<Client, 'payment_days'> | null) =>
+  f.dueDate === addDays(f.date || today(), termDays(type, settings, client))
+
+// The editor settles that when the due date is set (`last`: as settled before), not anew for every date
+// that passes by: for one of them the terms may give the very day that was typed.
+export interface SettledDue { dueDate: string; follows: boolean }
+export const settleDue = (type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client?: Pick<Client, 'payment_days'> | null, last?: SettledDue): SettledDue =>
+  last?.dueDate === f.dueDate ? last : { dueDate: f.dueDate, follows: dueFollows(type, settings, f, client) }
+
+// What a new date sets on an unissued document
+export function dateChangeTerms(
+  type: DocumentType, settings: TermsSettings, f: Pick<FormState, 'date' | 'dueDate'>, client: Pick<Client, 'payment_days'> | null | undefined, date: string,
+  follows = dueFollows(type, settings, f, client),
+): Partial<Pick<FormState, 'date' | 'dueDate'>> {
+  return date && follows ? { date, dueDate: addDays(date, termDays(type, settings, client)) } : { date }
+}
+
+// What changing the client sets on an unissued document: the due date and the Skonto of the new
+// client's terms, each only while the form still holds what the previous client's gave. What was set
+// or cleared by hand stays, but for an empty due date.
 export function clientChangeTerms(
   type: DocumentType,
   settings: TermsSettings,
-  f: Pick<FormState, 'date' | 'skontoPercent' | 'skontoDays'>,
-  previous: Pick<Client, 'skonto_percent' | 'skonto_days'> | null | undefined,
+  f: Pick<FormState, 'date' | 'dueDate' | 'skontoPercent' | 'skontoDays'>,
+  previous: TermsClient | null | undefined,
   next: TermsClient,
+  follows = dueFollows(type, settings, f, previous),
 ): Partial<Pick<FormState, 'dueDate' | 'skontoPercent' | 'skontoDays'>> {
-  const terms = clientTerms(type, settings, next, f.date || today())
+  const { dueDate, ...skonto } = clientTerms(type, settings, next, f.date || today())
   const prev = skontoTerms(type, settings, previous)
-  return sameSkonto(f.skontoPercent, prev.percent) && sameSkonto(f.skontoDays, prev.days) ? terms : { dueDate: terms.dueDate }
+  return {
+    ...(hasDueDate(type) && (!f.dueDate || follows) ? { dueDate } : {}),
+    ...(sameSkonto(f.skontoPercent, prev.percent) && sameSkonto(f.skontoDays, prev.days) ? skonto : {}),
+  }
 }
 
 export function linesFromItems(items: DocumentItem[]): LineItem[] {
@@ -142,14 +168,14 @@ export function linesFromItems(items: DocumentItem[]): LineItem[] {
 
 // What the editor opens with. A new document opened for a client starts with that client's
 // language, tax and terms. A stored due date is kept; a new document, or a draft without one
-// (e.g. a duplicate), follows the client's terms, as issuing would; a Storno has none.
+// (e.g. a duplicate), follows the client's terms, as issuing would; a credit note has none.
 // EUR only: an issued document keeps the currency it was written in, a credit note the one of
 // the invoice it corrects; any other draft (a duplicate, a converted quote) becomes EUR.
 export function initialForm(type: DocumentType, settings: PublicSettings, clients: Client[], doc?: EditorDocument, defaultClientId?: string): FormState {
   const initialClient = !doc && defaultClientId ? clients.find(c => c.id === defaultClientId) ?? null : null
   const skonto = skontoTerms(type, settings, initialClient)
-  const dueDate = doc && (doc.due_date || doc.number || doc.cancels_document_id)
-    ? doc.due_date ?? ''
+  const dueDate = doc && (doc.due_date || doc.number) || !hasDueDate(type)
+    ? doc?.due_date ?? ''
     : addDays(doc?.date || today(), termDays(type, settings, doc ? clients.find(x => x.id === doc.client_id) : initialClient))
   return {
     clientId: doc?.client_id ?? defaultClientId ?? '',

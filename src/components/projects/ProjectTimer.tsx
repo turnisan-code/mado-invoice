@@ -1,14 +1,14 @@
 'use client'
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
 import { Play, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
-import { formatDuration, readTimer, timerEntry, timerKey } from '@/lib/projects'
+import { formatDuration, readTimer, timerEntry, timerEntryId, timerKey } from '@/lib/projects'
 import { saveTimeEntry } from '@/lib/services/projects'
 import { useT } from '@/lib/i18n/client'
+import { knownApiError } from '@/lib/api-errors'
 import type { TimeEntry } from '@/types'
 
 // Same-tab changes; other tabs hear the storage event.
@@ -57,9 +57,8 @@ function elapsedLabel(ms: number): string {
 }
 
 // Start/stop on the project page. Stopping saves the time as a billable entry dated the day the
-// timer started and hands it over for a description.
+// timer started and hands it over for a description; the page loads it once that window is closed.
 export default function ProjectTimer({ projectId, onStopped }: { projectId: string; onStopped: (entry: TimeEntry) => void }) {
-  const router = useRouter()
   const supabase = createClient()
   const { t } = useT()
   const startedAt = useProjectTimer(projectId)
@@ -70,13 +69,15 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     if (startedAt === null) return
     setSaving(true)
     const { date, minutes, capped } = timerEntry(startedAt, Date.now())
-    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes, description: '', billable: true })
+    // An entry is billable by default. Not sent: after a lost answer it may have been unticked elsewhere
+    const { entry: data, error } = await saveTimeEntry(supabase, { project_id: projectId, date, minutes }, undefined, timerEntryId(projectId, startedAt))
     setSaving(false)
-    if (error || !data) { toast.error(t('projects.timer.failed')); return }
+    if (error) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
     writeTimer(projectId, null)
+    // An earlier stop was stored, only its answer got lost, and that entry is billed by now: it stays as it is
+    if (!data) { toast.warning(t('projects.timer.billed', { duration: formatDuration(minutes) }), { duration: 8000 }); return }
     if (capped) toast.warning(t('projects.timer.capped'))
     else toast.success(t('projects.timer.stopped', { duration: formatDuration(minutes) }))
-    router.refresh()
     onStopped(data)
   }
 

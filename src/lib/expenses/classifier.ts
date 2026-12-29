@@ -28,7 +28,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { AiSuggestion, BookamatAccounts, EasybankTransaction, Vendor } from './types'
-import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
+import { aiFailureText, answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { isPurchaseTaxAccount, isSalesTaxAccount, type TaxAccountLike } from './tax-accounts'
@@ -714,12 +714,9 @@ export function readClassifierResponse(msg: ClassifierResponse): ExpenseAnswer {
   return out.data
 }
 
-// The row's message for a failed classification: the answer's own, or the API's (a timeout, an
-// abort, a rate limit, an error status) as it came
+// The row's message for a failed classification: the answer's own, or why the API gave none
 export function classifierErrorText(e: unknown): string {
-  if (e instanceof ClassifierAnswerError) return e.message
-  const message = e instanceof Error ? e.message : String(e)
-  return `KI-Vorschlag fehlgeschlagen — ${message.slice(0, 300)}`
+  return e instanceof ClassifierAnswerError ? e.message : `KI-Vorschlag fehlgeschlagen — ${aiFailureText(e)}`
 }
 
 // One classification's outcome: the guarded suggestion (null: Claude found no account) with
@@ -748,6 +745,7 @@ export async function classifyExpense(
     const answer = readClassifierResponse(msg)
     return { suggestion: guardedExpenseSuggestion(answer, input), answer, model: msg.model || CLASSIFIER_MODEL }
   } catch (e) {
+    if (!(e instanceof ClassifierAnswerError)) console.error('[expenses] Claude:', e instanceof Error ? e.message : String(e))
     return { error: classifierErrorText(e) }
   }
 }

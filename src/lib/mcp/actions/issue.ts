@@ -69,6 +69,13 @@ export function issueNotices(preview: IssuePreview): Worded[] {
     if (d.issue_date !== d.date) out.push(notice('mcp.approve.notices.redated', { number, date: { date: d.date } }))
     if (d.date_kept) out.push(notice('mcp.approve.notices.dateKept', { number, date: { date: d.date } }))
     if (d.before_latest) out.push(notice('mcp.approve.notices.beforeLatest', { number, date: { date: d.issue_date }, latest: d.before_latest.number, latestDate: { date: d.before_latest.date } }))
+    if (d.due_before_date && d.due_date) {
+      out.push(notice(d.type === 'quote' ? 'mcp.approve.notices.validBeforeDate' : 'mcp.approve.notices.dueBeforeDate', { number, due: { date: d.due_date }, date: { date: d.issue_date } }))
+    }
+    if (d.due_over && d.due_date) out.push(notice(d.type === 'quote' ? 'mcp.approve.notices.validOver' : 'mcp.approve.notices.dueOver', { number, due: { date: d.due_date } }))
+    if (d.client_uid_missing) out.push(notice('mcp.approve.notices.clientUid', { number, client: clip(d.client?.name) }))
+    if (d.zero_rate_unexplained) out.push(notice('mcp.approve.notices.zeroRate', { number }))
+    if (d.unprintable.length) out.push(notice('mcp.approve.notices.unprintable', { number, signs: clip(d.unprintable.join(' ')) }))
     if (d.zero_total) out.push(notice('mcp.approve.notices.zeroTotal', { number }))
     if (d.unlinked) out.push(notice('mcp.approve.notices.unlinked', { number, entries: entries(d.unlinked.time, d.unlinked.expenses) }))
     if (d.credits) out.push(notice('mcp.approve.notices.creditApplied', { number, invoice: d.credits.number ?? '' }))

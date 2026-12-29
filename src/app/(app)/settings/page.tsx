@@ -4,11 +4,14 @@ import SettingsForm from '@/components/forms/SettingsForm'
 import { toPublicSettings } from '@/lib/public-settings'
 import { bookamatWritesAllowed } from '@/lib/deployment'
 import { getT } from '@/lib/i18n/server'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('settings.title')
 
 export default async function SettingsPage() {
   const supabase = await createClient()
   const { t } = await getT()
-  const { data: settings } = await supabase.from('settings').select('*').single()
+  const { data: settings } = await supabase.from('settings').select('*').maybeSingle().throwOnError()
   const publicSettings = settings ? toPublicSettings(settings) : null
 
   return (

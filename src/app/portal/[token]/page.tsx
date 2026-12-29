@@ -2,7 +2,7 @@ import React, { cache } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { Clock, Download } from 'lucide-react'
-import QuoteActions from './QuoteActions'
+import QuoteActions, { QuoteBadge } from './QuoteActions'
 import CopyButton from './CopyButton'
 import PortalEffects from './PortalEffects'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -11,6 +11,7 @@ import { paymentTermsText } from '@/lib/templates'
 import { fetchBuyerReference, fetchCreditReference, fetchStorno } from '@/lib/utils/document-reference'
 import { countryName } from '@/lib/utils/country'
 import { epcBeneficiary, generateEpcQr } from '@/lib/utils/epc-qr'
+import { isUuid } from '@/lib/auth'
 import { isShareExpired } from '@/lib/share'
 import { isExpired } from '@/lib/status'
 import { paymentLineLabel, summarizePayments } from '@/lib/payment-summary'
@@ -25,18 +26,20 @@ import type { Client, Document, DocumentItem, Payment, Settings } from '@/types'
 type SharedDocument = Document & { document_items: DocumentItem[] | null; payments: Payment[] | null; clients: Client | null }
 
 // One lookup per request, shared by generateMetadata and the page. The service client reads past
-// RLS, so nothing from settings beyond what the page prints may reach the browser.
+// RLS, so nothing from settings beyond what the page prints may reach the browser. A failed read
+// throws: the client is asked to try again (error.tsx), never told that the link is invalid.
 const loadShared = cache(async (token: string) => {
+  if (!isUuid(token)) return null
   const supabase = createServiceClient()
   const { data } = await supabase
     .from('documents')
     .select('*, document_items(*), payments(*), clients(*)')
     .eq('share_token', token)
     .maybeSingle()
+    .throwOnError()
   const doc = data as SharedDocument | null
   if (!doc?.number || !doc.clients) return null
-  const { data: settings } = await supabase.from('settings').select('*').single()
-  if (!settings) return null
+  const { data: settings } = await supabase.from('settings').select('*').single().throwOnError()
   // A client a Claude session created or changed, not saved by the owner in Mado since
   // (clients.mcp_written_at, 20261105_mcp_drafts.sql): what Claude wrote there reaches nobody
   // unattended, so until then the page leaves out the recipient block and the client's default
@@ -137,6 +140,14 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
   // As on the PDF: the net per rate only where it differs from the net amount.
   const netPerRate = (!deduction && totals.discount_amount > 0) || totals.vat_groups.length > 1
   const columns = showVatColumn ? 5 : 4
+  // A phone shows only the first and the last column: a label that spanned the hidden ones there would
+  // push its amount to the right of all the others
+  const sumLabel = (look: string, label: string) => (
+    <>
+      <td className={`sm:hidden px-4 text-right text-xs text-neutral-500 ${look}`}>{label}</td>
+      <td colSpan={columns - 1} className={`hidden sm:table-cell px-4 text-right text-xs text-neutral-500 ${look}`}>{label}</td>
+    </>
+  )
 
   const issuer = issuerBlocks(settings, t, lang)
   const docPeriod = servicePeriod(doc.service_date, doc.service_date_end, lang)
@@ -183,7 +194,9 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
           )}
           {expired
             ? <StatusBadge status="expired" label={t('lifecycle.portal.expired')} className="inline-block" />
-            : statusShown && <StatusBadge status={doc.status} label={statusLabel(t, doc.status)} className="inline-block" />}
+            : doc.type === 'quote' && doc.status === 'sent'
+              ? <QuoteBadge lang={lang} />
+              : statusShown && <StatusBadge status={doc.status} label={statusLabel(t, doc.status)} className="inline-block" />}
           {doc.status === 'cancelled' && storno && (
             <div className="text-xs text-red-700">{t('pdfPortal.cancelStamp.storno', { number: storno.number, date: formatDate(storno.date, lang) })}</div>
           )}
@@ -255,14 +268,14 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
               if (lt === 'heading') {
                 return (
                   <tr key={i} className="border-b border-neutral-100">
-                    <td colSpan={columns} className="px-4 py-2.5 font-semibold text-neutral-900 whitespace-pre-line break-words">{item.description}</td>
+                    <td colSpan={columns} className="px-4 py-2.5 font-semibold text-neutral-900 whitespace-pre-line wrap-anywhere">{item.description}</td>
                   </tr>
                 )
               }
               if (lt === 'text') {
                 return (
                   <tr key={i} className="border-b border-neutral-100">
-                    <td colSpan={columns} className="px-4 py-2 text-neutral-500 text-xs whitespace-pre-line break-words">{item.description}</td>
+                    <td colSpan={columns} className="px-4 py-2 text-neutral-500 text-xs whitespace-pre-line wrap-anywhere">{item.description}</td>
                   </tr>
                 )
               }
@@ -271,19 +284,17 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
                 return (
                   <React.Fragment key={i}>
                     <tr className="border-b border-neutral-100 bg-neutral-50">
-                      <td colSpan={columns - 1} className="px-4 py-2 text-right text-xs text-neutral-500 uppercase tracking-wide font-medium">{t('pdfPortal.section.subtotal')}</td>
+                      {sumLabel('py-2 uppercase tracking-wide font-medium', t('pdfPortal.section.subtotal'))}
                       <td className={`px-4 py-2 text-right font-semibold whitespace-nowrap ${sec.discount > 0 ? 'line-through text-neutral-500' : 'text-neutral-900'}`}>{money(sec.gross)}</td>
                     </tr>
                     {sec.discount > 0 && (
                       <>
                         <tr className="border-b border-neutral-100 bg-neutral-50">
-                          <td colSpan={columns - 1} className="px-4 py-1.5 text-right text-xs text-neutral-500">
-                            {sec.percent != null ? t('pdfPortal.section.discountPercent', { percent: pct(sec.percent) }) : t('pdfPortal.section.discount')}
-                          </td>
+                          {sumLabel('py-1.5', sec.percent != null ? t('pdfPortal.section.discountPercent', { percent: pct(sec.percent) }) : t('pdfPortal.section.discount'))}
                           <td className="px-4 py-1.5 text-right text-xs text-neutral-500 whitespace-nowrap">{money(-sec.discount)}</td>
                         </tr>
                         <tr className="border-b border-neutral-200 bg-neutral-50">
-                          <td colSpan={columns - 1} className="px-4 py-2 text-right text-xs text-neutral-500 uppercase tracking-wide font-semibold">{t('pdfPortal.section.net')}</td>
+                          {sumLabel('py-2 uppercase tracking-wide font-semibold', t('pdfPortal.section.net'))}
                           <td className="px-4 py-2 text-right font-bold text-neutral-900 whitespace-nowrap">{money(sec.net)}</td>
                         </tr>
                       </>
@@ -302,7 +313,7 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
               return (
                 <tr key={i} className="border-b border-neutral-100">
                   <td className="px-4 py-3 align-top">
-                    <div className="text-neutral-900 whitespace-pre-line break-words">{item.description}</div>
+                    <div className="text-neutral-900 whitespace-pre-line wrap-anywhere">{item.description}</div>
                     {period && <div className="text-xs text-neutral-500 mt-0.5">{period.text}</div>}
                     {lineOff > 0 && (
                       <div className="text-xs text-neutral-500 mt-0.5">

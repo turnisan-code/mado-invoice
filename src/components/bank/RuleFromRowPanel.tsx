@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type Ref } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useT } from '@/lib/i18n/client'
@@ -70,7 +71,7 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
   const { t } = useT()
   const [d, setD] = useState<RuleDraft>(draft)
   const [keywords, setKeywords] = useState(draft.match_strings.join('\n'))
-  const [ba, setBa] = useState({ amount: String(draft.ba_amount), tax: String(draft.ba_tax) })
+  const [ba, setBa] = useState<{ amount: number | null; tax: number | null }>({ amount: draft.ba_amount, tax: draft.ba_tax })
   const nameInput = useRef<HTMLInputElement>(null)
   const titleId = `rule-from-row-${lineId}`
   const idOf = (part: string) => `${titleId}-${part}`
@@ -80,7 +81,6 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
   useEffect(() => { nameInput.current?.focus() }, [])
 
   const set = <K extends keyof RuleDraft>(key: K, value: RuleDraft[K]) => setD(x => ({ ...x, [key]: value }))
-  const num = (v: string) => (v.trim() === '' ? NaN : Number(v.replace(',', '.')))
   const final: RuleDraft = {
     ...d,
     name: d.name.trim(),
@@ -90,8 +90,8 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
     country: d.country.trim().toUpperCase(),
     vatin: d.vatin.trim(),
     title_template: d.title_template.trim(),
-    ba_amount: num(ba.amount),
-    ba_tax: num(ba.tax),
+    ba_amount: ba.amount ?? NaN,
+    ba_tax: ba.tax ?? NaN,
   }
   const problems = ruleDraftProblems(final)
   const problemOf = (field: RuleDraftField) => problems.find(p => p.field === field)
@@ -136,12 +136,18 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
       </label>
     )
   }
-  const field = (name: RuleDraftField, value: string, onChange: (v: string) => void, opts: { type?: string; hint?: string; inputRef?: Ref<HTMLInputElement> } = {}) => (
+  const numberField = (name: RuleDraftField, value: number | null, onChange: (v: number | null) => void) => (
     <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
       <span className="block font-medium">{t(FIELD_LABEL[name])}</span>
-      <Input ref={opts.inputRef} type={opts.type ?? 'text'} value={value} disabled={frozen} onChange={e => onChange(e.target.value)}
+      <MoneyInput value={value} disabled={frozen} onValueChange={onChange} {...invalidProps(name)} />
+    </label>
+  )
+  const field = (name: RuleDraftField, value: string, onChange: (v: string) => void, opts: { hint?: string; inputRef?: Ref<HTMLInputElement> } = {}) => (
+    <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <span className="block font-medium">{t(FIELD_LABEL[name])}</span>
+      <Input ref={opts.inputRef} value={value} disabled={frozen} onChange={e => onChange(e.target.value)}
         {...invalidProps(name, !!opts.hint && idOf(`hint-${name}`))} />
-      {opts.hint && <span id={idOf(`hint-${name}`)} className="block text-[11px] text-neutral-400">{opts.hint}</span>}
+      {opts.hint && <span id={idOf(`hint-${name}`)} className="block text-[11px] text-neutral-500 dark:text-neutral-400">{opts.hint}</span>}
     </label>
   )
 
@@ -175,7 +181,7 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
         <span className="block font-medium">{t('bookingRules.keywords')}</span>
         <Textarea rows={2} value={keywords} disabled={frozen} onChange={e => setKeywords(e.target.value)}
           {...invalidProps('match_strings', idOf('keywords-hint'), short.length > 0 && idOf('keywords-short'), fits > 0 && idOf('keywords-fits'))} />
-        <span id={idOf('keywords-hint')} className="block text-[11px] text-neutral-400">{t('bookingRules.keywordsHint')}</span>
+        <span id={idOf('keywords-hint')} className="block text-[11px] text-neutral-500 dark:text-neutral-400">{t('bookingRules.keywordsHint')}</span>
       </label>
       {(short.length > 0 || fits > 0) && (
         <div className="space-y-1">
@@ -207,8 +213,8 @@ export default function RuleFromRowPanel({ lineId, draft, lists, year, busy, loc
             {rates.map(r => <option key={r} value={r}>{r} %</option>)}
           </Select>
         </label>
-        {field('ba_amount', ba.amount, v => setBa(x => ({ ...x, amount: v })), { type: 'number' })}
-        {field('ba_tax', ba.tax, v => setBa(x => ({ ...x, tax: v })), { type: 'number' })}
+        {numberField('ba_amount', ba.amount, v => setBa(x => ({ ...x, amount: v })))}
+        {numberField('ba_tax', ba.tax, v => setBa(x => ({ ...x, tax: v })))}
         {field('country', d.country, v => set('country', v))}
         {field('vatin', d.vatin, v => set('vatin', v))}
       </div>

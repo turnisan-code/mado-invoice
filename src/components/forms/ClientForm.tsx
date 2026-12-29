@@ -15,6 +15,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { MoneyInput, formatLocaleNumber } from '@/components/ui/MoneyInput'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import { ChevronDown, X } from 'lucide-react'
 import { isValidVatId, normalizeVatId } from '@/lib/utils/validation'
 import { isCountryCode, suggestTaxTreatment } from '@/lib/utils/country'
@@ -66,7 +67,7 @@ function TagInput({ value, onChange }: { value: string[]; onChange: (tags: strin
         {value.map(tag => (
           <span key={tag} className="flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
             {tag}
-            <button type="button" onClick={() => onChange(value.filter(x => x !== tag))} aria-label={t('clients.form.removeTag', { tag })} className="h-5 w-5 -mr-1 flex items-center justify-center rounded-full text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-100">
+            <button type="button" onClick={() => onChange(value.filter(x => x !== tag))} aria-label={t('clients.form.removeTag', { tag })} className="relative h-5 w-5 -mr-1 flex items-center justify-center rounded-full text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-100 after:absolute after:-inset-1.5">
               <X size={10} />
             </button>
           </span>
@@ -93,7 +94,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const { t } = useT()
   const schema = useMemo(() => clientSchema(t), [t])
   const initial = useMemo(() => toClientValues(client, defaults), [client, defaults])
-  const { register, control, handleSubmit, setValue, getValues, formState: { errors, isSubmitting } } = useForm<Values>({
+  const { register, control, handleSubmit, setValue, getValues, reset, formState: { errors, isSubmitting, isDirty } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: initial,
   })
@@ -103,6 +104,8 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [pending, setPending] = useState<{ payload: Payload; duplicates: Duplicate[] } | null>(null)
+  // A new client's id: saved again after a lost answer, it is still one client
+  const [newId] = useState(() => crypto.randomUUID())
 
   const [country, uidNumber, taxTreatment] = useWatch({ control, name: ['country', 'uid_number', 'tax_treatment'] })
   const hasValidUid = (v: string) => isValidVatId(normalizeVatId(v))
@@ -121,7 +124,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
     const found = await findDuplicateClients(supabase, {
       email: p.email && p.email.toLowerCase() !== (client?.email ?? '').toLowerCase() ? p.email : null,
       uid: p.uid_number && p.uid_number !== client?.uid_number ? p.uid_number : null,
-    }, client?.id)
+    }, client?.id ?? newId)
     return found.map(d => ({
       id: d.client.id,
       label: clientWithNumber(d.client),
@@ -145,8 +148,10 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
       onSaved?.()
       router.refresh()
     } else {
-      const { client: created, error } = await saveClient(supabase, payload)
+      const { client: created, error } = await saveClient(supabase, payload, undefined, newId)
       if (error || !created) { setSaving(false); if (error) failed(error); return }
+      // The form stays until the client's page is there: nothing in it is unsaved any more
+      reset(getValues())
       toast.success(t('clients.form.created'))
       router.push(`/clients/${created.id}`)
     }
@@ -183,8 +188,10 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
   const nameDescribedBy = [messageId('name'), `${uid}-name-rule`].filter(Boolean).join(' ')
 
   return (
-    <form onSubmit={handleSubmit(onValid)} noValidate className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    // Two fields share a row where the form, not the window, is wide enough to show an e-mail address in half of it:
+    // on a client's page it is a column, and a phone never is
+    <form onSubmit={handleSubmit(onValid)} noValidate className="@container space-y-4">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('name')} label={t('clients.form.name')} error={errorOf('name')}>
           <Input id={id('name')} {...register('name')} placeholder={t('clients.form.namePlaceholder')} aria-invalid={!!errors.name || undefined} aria-describedby={nameDescribedBy} />
         </Field>
@@ -226,7 +233,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
           <p className="text-xs text-amber-700 dark:text-amber-400">{t('clientData.form.countryUnknown', { value: legacyCountry })}</p>
         )}
       </Field>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('email')} label={t('clients.form.email')} error={errorOf('email')}>
           <Input id={id('email')} type="email" inputMode="email" autoComplete="email" {...register('email')} aria-invalid={!!errors.email || undefined} aria-describedby={messageId('email')} />
         </Field>
@@ -235,7 +242,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
       <Field id={id('cc_emails')} label={t('dunning.clientCc')} error={errorOf('cc_emails')} hint={t('dunning.clientCcHint')}>
-        <Input id={id('cc_emails')} inputMode="email" autoComplete="off" {...register('cc_emails')} aria-invalid={!!errors.cc_emails || undefined} aria-describedby={messageId('cc_emails', true)} />
+        <Input id={id('cc_emails')} inputMode="email" autoCapitalize="none" autoComplete="off" {...register('cc_emails')} aria-invalid={!!errors.cc_emails || undefined} aria-describedby={messageId('cc_emails', true)} />
       </Field>
       <Field id={id('uid_number')} label={t('clients.form.uid')} error={errorOf('uid_number')}>
         <Input
@@ -248,7 +255,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         />
       </Field>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('tax_treatment')} label={t('clients.form.taxTreatment')}>
           <Select id={id('tax_treatment')} {...register('tax_treatment', { onChange: () => setTaxManual(true) })}>
             {TAX_OPTIONS.map(o => <option key={o} value={o}>{t(`taxTreatments.${o}`)}</option>)}
@@ -270,7 +277,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('payment_days')} label={t('clients.form.paymentDays')} error={errorOf('payment_days')} hint={t('clientData.form.paymentDaysHint')}>
           <Controller
             control={control}
@@ -298,7 +305,7 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         </Field>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3">
         <Field id={id('skonto_percent')} label={t('rates.skontoPercent')} error={errorOf('skonto_percent')}>
           <Controller
             control={control}
@@ -397,13 +404,14 @@ export default function ClientForm({ client, defaults, countries, onSaved, onCan
         <div className="ml-auto flex items-center gap-2">
           {onCancel
             ? <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>
-            : <Link href="/clients" className={buttonVariants({ variant: 'outline' })}>{t('common.cancel')}</Link>}
+            : <Link href="/clients" data-leaves="" className={buttonVariants({ variant: 'outline' })}>{t('common.cancel')}</Link>}
           <Button type="submit" disabled={busy}>
             {busy ? t('common.saving') : client ? t('clients.form.saveChanges') : t('clients.form.createClient')}
           </Button>
         </div>
       </div>
 
+      <LeaveGuard when={isDirty} />
       <ConfirmDialog
         open={!!pending}
         title={t('clientData.form.duplicateTitle')}

@@ -465,12 +465,58 @@ describe('an entry on the phone', () => {
       assert.deepEqual([s.there?.with, two.saves.find('P')?.sending, two.saves.find('P')?.unsent?.entry.with], ['Clara', null, 'Berta'], late)
     }
   })
+  test('… over a draft saved here since it does go, and that stays as a change to it: „Passt“ on that is no conflict', async () => {
+    for (const late of ['the store', 'the session']) {
+      const s = server(), disk: Disk = new Map()
+      let now = Date.parse(T(1))
+      const o = { send: s.send, now: () => (now += 1000) }
+      const one = phone(disk, o)
+      await one.saves.start('a')
+      one.saves.add('P', file(1), T(1)); await some()
+      s.net = false
+      await one.saves.save('P', NOTE('', 'Anna', true).entry, { base: null }); await some()
+      s.net = true
+      let opens = 0
+      const real = phone(disk).store
+      const two = phone(disk, { ...o, open: async () => (late === 'the store' && !opens++ ? null : real) })
+      if (late === 'the store') await two.saves.start('a')
+      await two.saves.save('P', NOTE('', 'Berta', false).entry, { base: null })
+      if (late === 'the store') two.saves.wake(); else await two.saves.start('a')
+      await some(); two.saves.wake(); await some()
+      const p = two.saves.find('P')
+      assert.deepEqual([s.log, s.there?.with, p?.sending, p?.unsent?.entry.with], [['Berta', 'Anna', 'Anna'], 'Anna', null, 'Berta'], late)
+      // Still there the next time, and taken over as any change
+      const three = phone(disk, o)
+      await three.saves.start('a'); await some()
+      const kept = three.saves.find('P')?.unsent
+      assert.equal(kept?.entry.with, 'Berta', late)
+      await three.saves.save('P', NOTE('', 'Berta', true).entry, { base: kept!.base })
+      assert.deepEqual([s.there?.with, s.there?.confirmed, three.saves.find('P')?.failed, three.saves.find('P')?.unsent], ['Berta', true, null, null], late)
+    }
+  })
   test('… nor do words an open form of the last visit left: they are a change too', async () => {
     const s = server()
     const d = phone(new Map(), { send: s.send, jots: new Map([['P old', JOT('n1', 'Ann', 'send')]]) })
     await d.saves.save('P', NOTE('', 'Clara', false).entry, { base: null })
     await d.saves.start('a'); await some()
     assert.deepEqual([s.log, d.saves.find('P')?.sending, d.saves.find('P')?.unsent?.entry.with], [['Clara'], null, 'Ann'])
+  })
+  test('… but one put away before another tab’s „Passt“ is no change to it', async () => {
+    const s = server(), disk: Disk = new Map()
+    let now = Date.parse(T(1)), go = () => {}
+    const o = { send: s.send, now: () => (now += 1000) }
+    const answered = new Promise<void>(r => { go = r })
+    const one = phone(disk, { ...o, send: async r => { const saved = await s.send(r); await answered; return saved } })
+    await one.saves.start('a')
+    one.saves.add('P', file(1), T(1)); await some()
+    const draft = one.saves.save('P', NOTE('', 'Berta', false).entry, { base: null }); await some()
+    const two = phone(disk, o)
+    await two.saves.start('a'); await some()
+    s.net = false
+    await two.saves.save('P', NOTE('', 'Anna', true).entry, { base: s.there!.at }); await some()
+    go(); await draft; await some()
+    const { send, kept } = disk.get('P')!.record
+    assert.deepEqual([send?.entry.with, kept, one.saves.find('P')?.unsent?.entry.with], ['Anna', null, 'Anna'])
   })
   test('three in a row on a slow network, and Mado ended when the second had just arrived: no conflict with oneself', async () => {
     // Also where the first was sent twice: the answer to one before it was lost

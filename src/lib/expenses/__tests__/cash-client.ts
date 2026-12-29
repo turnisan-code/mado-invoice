@@ -2,8 +2,10 @@
 // world's database, and its files as the bucket.
 import type { world } from './cash-world'
 
-// `keeps`: the bucket refuses to remove anything
-export const seat: { w: ReturnType<typeof world> | null; signedIn: boolean; keeps?: boolean } = { w: null, signedIn: true }
+// `keeps`: the bucket refuses to remove anything. `authError`: why the Auth server names nobody. `aal`: with an authenticator,
+// `codeError`: what is said to its code
+type Aal = { currentLevel?: string; nextLevel?: string; factors?: { status: string }[] }
+export const seat: { w: ReturnType<typeof world> | null; signedIn: boolean; keeps?: boolean; authError?: { status?: number } | null; aal?: Aal; codeError?: { status?: number } | null } = { w: null, signedIn: true }
 const none = { statusCode: '404', status: 404, message: 'Object not found' }
 
 export async function createClient() {
@@ -19,7 +21,10 @@ export async function createClient() {
   }) }
   const db = w.db.client as unknown as { from: (t: string) => unknown }
   return { from: db.from.bind(db), rpc: w.rpc, storage, auth: {
-    getUser: async () => ({ data: { user: seat.signedIn ? { id: '11111111-1111-4111-8111-111111111111', factors: [] } : null } }),
-    mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: 'aal1', nextLevel: 'aal1' } }) },
+    getUser: async () => ({ data: { user: seat.signedIn ? { id: '11111111-1111-4111-8111-111111111111', factors: seat.aal?.factors ?? [] } : null }, error: seat.authError ?? null }),
+    mfa: {
+      getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: seat.aal?.currentLevel ?? 'aal1', nextLevel: seat.aal?.nextLevel ?? 'aal1' } }),
+      challengeAndVerify: async () => ({ error: seat.codeError ?? null }),
+    },
   } }
 }

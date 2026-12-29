@@ -23,11 +23,11 @@ const DESCRIPTION_CLS = `${controlClass} ${CONTROL_MIN_HEIGHT} py-2 sm:py-1 lead
 // The unit and VAT columns are narrow: less padding, the chevron closer to the edge.
 const NARROW_SELECT = { className: 'pl-1.5 pr-5', style: { backgroundPosition: 'right 0.25rem center' } }
 const iconBtn = 'flex items-center justify-center rounded-md transition-colors shrink-0'
-const mutedBtn = 'text-neutral-500 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300'
+const mutedBtn = 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300'
 
 // The columns of the grid: handle, description, quantity, unit, price, [VAT], discount, date, delete.
 export function itemColumns(vatApplies: boolean) {
-  return `16px 1fr 70px 80px 90px ${vatApplies ? '60px ' : ''}24px 24px 32px`
+  return `16px 1fr 70px 88px 90px ${vatApplies ? '60px ' : ''}24px 24px 32px`
 }
 
 export interface LineIssues { description: boolean; quantity: boolean; price: boolean; date: boolean; discount: boolean }
@@ -85,7 +85,7 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
   )
   const deleteBtn = (className = '') => (
     <button type="button" onClick={remove} aria-label={t('builder.removeLine')}
-      className={`h-11 w-11 linerow:h-9 linerow:w-8 ${iconBtn} text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 ${className}`}>
+      className={`h-11 w-11 linerow:h-9 linerow:w-8 ${iconBtn} text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 ${className}`}>
       <Trash2 size={14} />
     </button>
   )
@@ -222,7 +222,8 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
         </div>
         {deleteBtn('linerow:order-last')}
       </div>
-      <div className="grid grid-cols-2 gap-3 linerow:contents">
+      {/* On a phone the unit needs more than half: „pauschal“ would read „pausc“ */}
+      <div className="grid grid-cols-[minmax(0,11fr)_minmax(0,7fr)] gap-3 linerow:contents">
         <div className="space-y-1 linerow:space-y-0 linerow:contents">
           <label htmlFor={`${uid}-qty`} className="block text-xs text-neutral-500 dark:text-neutral-400 linerow:sr-only">{t('builder.qtyUnit')}</label>
           <div className="flex gap-1.5 linerow:contents">
@@ -273,7 +274,7 @@ export function LineRow({ line, index, count, lines, currency, language, vatAppl
             onValueChange={v => update({ service_date_end: v || null })} />
           {(line.service_date || line.service_date_end) && (
             <button type="button" onClick={() => { update({ service_date: null, service_date_end: null }); setPopover(null) }}
-              className="text-xs py-2 -my-1 text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+              className="text-xs py-2 -my-1 text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors">
               {t('builder.clearDate')}
             </button>
           )}

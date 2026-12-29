@@ -394,7 +394,7 @@ export async function loadClientDeposits(supabase: SupabaseClient, clientId: str
 export async function loadQuoteDeposits(supabase: SupabaseClient, quoteId: string): Promise<DepositInvoice[]> {
   const { data, error } = await supabase.from('documents').select(DEPOSIT_COLS)
     .eq('type', 'invoice').eq('converted_from_id', quoteId).in('invoice_kind', ['advance', 'partial'])
-    .order('created_at')
+    .order('created_at').order('id')
   if (error) throw failure(error)
   return withCreditsAndFinals(supabase, (data ?? []) as unknown as DepositRow[])
 }

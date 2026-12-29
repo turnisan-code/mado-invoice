@@ -10,11 +10,13 @@ import { cn } from '@/lib/utils'
 import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import { countryName, countryOptions } from '@/lib/utils/country'
 import { CLIENT_DEFAULTS_COLUMNS, clientDisplayName, toClientDefaults } from '@/lib/utils/clients'
+import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import type { DictKey } from '@/lib/i18n'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { statusLabelKey } from '@/lib/status'
 import { getClientDetail } from '@/lib/services/queries'
+import { clientTitle } from '@/lib/page-title'
 
 const typeRoute: Record<string, string> = {
   invoice: 'invoices',
@@ -22,8 +24,11 @@ const typeRoute: Record<string, string> = {
   credit_note: 'credit-notes',
 }
 
+export const generateMetadata = clientTitle
+
 export default async function ClientDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
+  if (!isUuid(id)) notFound()
   const supabase = await createClient()
   const { t, lang } = await getT()
   const statusLabel = (status: string) => t(`status.${status}` as DictKey)
@@ -31,7 +36,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
 
   const detail = await getClientDetail<Parameters<typeof toClientDefaults>[0]>(supabase, id, now, CLIENT_DEFAULTS_COLUMNS)
   if (!detail) notFound()
-  const { client, documents: allDocs, totalRevenue, openBalance, invoiceCount, settings, catalogue, rates } = detail
+  const { client, documents: allDocs, documentCount, totalRevenue, openBalance, invoiceCount, settings, catalogue, rates } = detail
 
   const displayName = clientDisplayName(client)
   const subtitle = [client.client_number, client.company && client.name ? client.name : null].filter(Boolean).join(' · ')
@@ -64,7 +69,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
         </div>
         <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4">
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('clients.openBalance')}</p>
-          <p className={`text-lg font-semibold ${openBalance > 0 ? 'text-amber-600' : ''}`}>
+          <p className={`text-lg font-semibold ${openBalance > 0 ? 'text-amber-700 dark:text-amber-400' : ''}`}>
             {formatMoney(openBalance, client.currency)}
           </p>
         </div>
@@ -78,14 +83,14 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
       <ClientProjects client={client} />
 
       {/* Main grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[26rem_1fr] gap-6">
         {/* Client details and rate card */}
         <div className="space-y-6 min-w-0">
           <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
             <ClientEditSection client={client} countryLabel={countryName(client.country, lang)} defaults={toClientDefaults(settings)} countries={countryOptions(lang)} />
           </div>
           <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-5">
-            <ClientRates clientId={id} catalogue={catalogue ?? []} initialRates={(rates ?? []).map(r => ({ ...r, price: Number(r.price) }))} />
+            <ClientRates clientId={id} catalogue={catalogue} initialRates={rates.map(r => ({ ...r, price: Number(r.price) }))} />
           </div>
         </div>
 
@@ -105,7 +110,7 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
           <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
             {allDocs.length === 0 && (
               <div className="px-5 py-12 text-center">
-                <p className="text-sm text-neutral-500 dark:text-neutral-500">{t('clients.noDocuments')}</p>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('clients.noDocuments')}</p>
                 <Link href={`/invoices/new?client=${id}`} className="mt-2 inline-block text-sm text-neutral-600 dark:text-neutral-400 underline underline-offset-2">
                   {t('clients.createFirstInvoice')}
                 </Link>
@@ -120,15 +125,21 @@ export default async function ClientDetailPage({ params }: { params: Promise<{ i
                 >
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium">
-                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500 font-normal">{t('common.draft')}</span>}
+                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400 font-normal">{t('common.draft')}</span>}
                     </div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">{t(`docTypes.${doc.type}` as DictKey)} · {formatDate(doc.date, lang)}</div>
+                    <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{t(`docTypes.${doc.type}` as DictKey)} · {formatDate(doc.date, lang)}</div>
                   </div>
                   <span className="text-sm font-medium shrink-0">{formatMoney(total, doc.currency)}</span>
                   <StatusBadge status={shown} label={t(statusLabelKey(shown))} className="shrink-0" />
                 </Link>
               )
             })}
+            {documentCount > allDocs.length && (
+              <p className="px-5 py-3 text-xs text-neutral-500 dark:text-neutral-400">
+                {t('clients.documentsLatest', { shown: allDocs.length, count: documentCount })}{' '}
+                <Link href={`/invoices?client=${id}`} className="underline underline-offset-2">{t('clients.allInvoices')}</Link>
+              </p>
+            )}
           </div>
         </div>
       </div>

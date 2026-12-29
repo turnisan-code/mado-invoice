@@ -1,4 +1,4 @@
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer'
+import { Document, Page, View, StyleSheet, Image } from '@react-pdf/renderer'
 import { makeT, n } from '@/lib/i18n'
 import { templateDate, templateMoney, templatePercent, senderName } from '@/lib/templates'
 import { countryName } from '@/lib/utils/country'
@@ -9,6 +9,7 @@ import type { SecretSettingsKey } from '@/lib/public-settings'
 import type { Client, Language, PaymentSummaryLine, Settings } from '@/types'
 import { PDF_FONT_FAMILY } from './fonts'
 import { IssuerFooter, PDF_PAGE_X, footerPaddingBottom, issuerFooterColumns } from './IssuerFooter'
+import { Text } from './text'
 
 // Same page frame and footer as InvoiceDocument, so a Mahnung reads as part of the same correspondence.
 const s = StyleSheet.create({

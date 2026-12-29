@@ -8,6 +8,7 @@ import { calcTotals, roundCents, settlesBalance, today } from '@/lib/utils/docum
 import { documentPdfUrl, documentUrl } from '../config'
 import { McpToolError } from '../errors'
 import { exact, fingerprintOf } from '../fingerprint'
+import { scheduleStopped } from '../recurring'
 import { defineAction, type ServiceContext } from '../types'
 import { claudeWrittenAt, codedError, itemsState, notice, paymentsState, printedClient, refuseClaudeClient } from './common'
 import { clip, entries, money, word, type Worded } from './words'
@@ -74,6 +75,7 @@ async function loadStorno(ctx: ServiceContext, invoiceId: string) {
     expenses: await count(ctx, 'project_expenses', 'invoiced_document_id', invoice.id),
     deposits: invoice.invoice_kind === 'final' ? await count(ctx, 'documents', 'final_invoice_id', invoice.id) : 0,
   }
+  const stops = await scheduleStopped(ctx.supabase, invoice)
   const fingerprint = fingerprintOf({
     today: day,
     invoice: {
@@ -85,8 +87,9 @@ async function loadStorno(ctx: ServiceContext, invoiceId: string) {
     client: { ...printedClient(invoice.clients), mcp_written_at: claudeWrittenAt(invoice.clients) },
     numbering: numberingOf(settings, 'credit_note'),
     released,
+    ...(stops ? { schedule: stops.id } : {}),
   })
-  return { invoice, settings, today: day, total, settled, released, fingerprint }
+  return { invoice, settings, today: day, total, settled, released, stops, fingerprint }
 }
 
 const argsSchema = z.object({
@@ -111,6 +114,7 @@ export const stornoAction = defineAction<Args>({
     if (refund > 0.005) notices.push(notice('mcp.approve.notices.stornoRefund', { amount: money(refund, currency) }))
     if (s.released.time || s.released.expenses) notices.push(notice('mcp.approve.notices.stornoReleases', { entries: entries(s.released.time, s.released.expenses) }))
     if (s.released.deposits) notices.push(notice(s.released.deposits === 1 ? 'mcp.approve.notices.stornoDepositsOne' : 'mcp.approve.notices.stornoDeposits', { count: s.released.deposits }))
+    if (s.stops) notices.push(notice('mcp.approve.notices.stopsSchedule', { name: clip(s.stops.name) }))
     if (s.settings.drive_folder_id && s.settings.gmail_refresh_token) notices.push(notice('mcp.approve.notices.drive'))
     const summary = notice('mcp.approve.labels.storno', { number, creditNote, amount: money(s.total, currency) })
     return {

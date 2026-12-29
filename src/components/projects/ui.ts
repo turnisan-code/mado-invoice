@@ -12,7 +12,7 @@ export const cardClass = 'bg-white dark:bg-neutral-900 rounded-xl border border-
 export const projectStatusColor: Record<ProjectStatus, string> = {
   active: 'text-green-700 bg-green-100 dark:bg-green-950 dark:text-green-300',
   done: 'text-blue-700 bg-blue-100 dark:bg-blue-950 dark:text-blue-300',
-  archived: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
+  archived: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
 
 // A budget bar turns amber from 80 % and red once it is used up.

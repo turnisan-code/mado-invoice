@@ -25,10 +25,11 @@ import { cutIbans, prepareBatch, readBatchState, dupText, type Batch, type Batch
 import { bookLines, type LineResult, type LineSettings } from '@/lib/expenses/book'
 import { LINE_SETTINGS_COLUMNS } from '@/lib/expenses/input'
 import { MAX_BOOK } from '@/lib/expenses/limits'
+import { linesWithPhoto } from '@/lib/expenses/receipt-inbox'
 import { bucketReceipt } from '@/lib/expenses/receipt-load'
 import type { DictKey } from '@/lib/i18n'
 import { appUrl } from '../config'
-import type { McpToolError } from '../errors'
+import { McpToolError } from '../errors'
 import { fingerprintOf } from '../fingerprint'
 import { defineAction, type ActionOutcome, type ServiceContext } from '../types'
 import { notice, refuse } from './refuse'
@@ -237,9 +238,9 @@ export const bookExpensesAction = defineAction<Args, unknown, Input>({
   inputSchema,
   async prepare(ctx, input) {
     const settings = await ctx.settings()
-    const inOtherBatch = await pendingBatchLines(ctx)
+    const [inOtherBatch, withPhoto] = await Promise.all([pendingBatchLines(ctx), linesWithPhoto(ctx.supabase, settings)])
     const batch = await prepareBatch(ctx.supabase, settings as unknown as LineSettings, input.line_ids, {
-      deadline: ctx.deadline - PREPARE_MARGIN_MS, inOtherBatch,
+      deadline: ctx.deadline - PREPARE_MARGIN_MS, inOtherBatch, withPhoto,
     })
     if (!batch.ready) throw refusedBatch(ctx, batch)
     const ready = batch.lines as ReadyLine[]
@@ -259,8 +260,15 @@ export const bookExpensesAction = defineAction<Args, unknown, Input>({
       fingerprint: batchFingerprint(batch.state, settings),
     }
   },
+  // A receipt photographed since may be a line's Beleg, and a line once booked takes no photo: a change
+  // like any other. Not read, the lines stand as prepared: preparing did look
   async fingerprint(ctx, args) {
-    const [state, settings] = await Promise.all([readBatchState(ctx.supabase, args.lines.map(l => l.id)), ctx.settings()])
+    const settings = await ctx.settings()
+    const ids = args.lines.map(l => l.id)
+    const [state, withPhoto] = await Promise.all([
+      readBatchState(ctx.supabase, ids), linesWithPhoto(ctx.supabase, settings).catch(() => new Set<string>()),
+    ])
+    if (ids.some(id => withPhoto.has(id))) throw new McpToolError('state_changed')
     return batchFingerprint(state, settings)
   },
   // Lines one after another, as „N buchen“ books them; a line's failure is its result, never the

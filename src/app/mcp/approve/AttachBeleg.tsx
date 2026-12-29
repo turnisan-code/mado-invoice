@@ -10,7 +10,7 @@ import { apiErrorMessage } from '@/lib/api-errors'
 import { useT } from '@/lib/i18n/client'
 
 // Answers whose own words are not the owner's to read (as „Kontoauszug“ words them)
-const GENERIC_CODES = new Set(['invalid_request', 'unauthorized', 'mfa_required', 'settings_missing', 'database', 'not_found', 'server_error'])
+const GENERIC_CODES = new Set(['invalid_request', 'unauthorized', 'mfa_required', 'sign_in_unchecked', 'settings_missing', 'database', 'not_found', 'server_error'])
 
 export default function AttachBeleg({ lineId }: { lineId: string }) {
   const { t } = useT()

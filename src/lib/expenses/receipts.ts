@@ -474,15 +474,18 @@ export type HandPdf = Pick<BankLineHandRead, 'sha256' | 'pages' | 'text' | 'read
  * the one step, before anything reads it — so the same photo never lands on two lines, whatever
  * happens to its read. A PDF another line holds is attached all the same, unclaimed: one invoice
  * paid in two debits is real, and its read says so (readHandReceipt `alsoOn`). Never in place of
- * another Beleg: only a tab opened before that one came would ask it. The same path again (the
- * answer lost on the way) is done already.
+ * another Beleg: only a tab opened before that one came would ask it — but for the one from Gmail the
+ * page shows as dropped (`instead`: its path), which goes in the same step: refused, the line keeps
+ * it. The same path again (the answer lost on the way) is done already.
  */
 export async function claimHandReceipt(
   supabase: SupabaseClient, lineId: string, receipt: { path: string; name: string }, deps: Pick<HandReadDeps, 'load'>,
+  instead?: { path: string; storage: Pick<ReceiptStorage, 'remove'> },
 ): Promise<void> {
   const line = await loadLine(supabase, lineId)
-  if (line.receipt_path === receipt.path) return
-  if (line.receipt_path) throw new ReceiptError('has_receipt', RECEIPT_TEXT.hasNow, 409)
+  const old = line.receipt_path
+  if (old === receipt.path) return
+  if (old && (old !== instead?.path || handReceipt(line))) throw new ReceiptError('has_receipt', RECEIPT_TEXT.hasNow, 409)
   const bytes = await deps.load(receipt.path)
   if (!bytes) throw new ReceiptError('receipt_gone', HAND_TEXT.gone, 404)
   const label = rowLabel(lineTransaction(line))
@@ -498,6 +501,7 @@ export async function claimHandReceipt(
   }
   if (result.status === 'not_found') throw new BookamatError('not_found', 'Kontozeile nicht gefunden', 404)
   if (result.status !== 'ok') throw new ReceiptError('line_changed', RECEIPT_TEXT.changed, 409)
+  if (old) await instead?.storage.remove([old])
 }
 
 // What the photo reader takes a file as, by its bytes: no other image is read

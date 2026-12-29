@@ -174,9 +174,9 @@ function writtenAddresses(before: Pick<Client, 'email' | 'cc_emails'> | null, af
 }
 
 // A client that already has this email or VAT ID is only a warning in the client form; here the
-// call is refused until Claude confirms with allow_duplicate.
+// call is refused until Claude confirms with allow_duplicate, and fails when nobody could look.
 async function duplicatesOf(supabase: SupabaseClient, email: string | null, uid: string | null, exceptId?: string) {
-  const found = await findDuplicateClients(supabase, { email, uid }, exceptId)
+  const found = await findDuplicateClients(supabase, { email, uid }, exceptId, true)
   return found.map(d => ({ id: d.client.id, client: clientWithNumber(d.client), reasons: d.reasons }))
 }
 
@@ -275,7 +275,7 @@ const createDocument = defineTool({
     const settings = await ctx.settings()
     const pub = toPublicSettings(settings)
     const client = await loadClient(ctx.supabase, args.client_id)
-    let f = applyHeader(args.type, initialForm(args.type, pub, [client], undefined, client.id), args, { settings: pub, client, followDate: true })
+    let f = applyHeader(args.type, initialForm(args.type, pub, [client], undefined, client.id), args, { settings: pub, client })
     if (args.type === 'invoice' && args.invoice_kind) f = { ...f, invoiceKind: args.invoice_kind }
     const catalogue = await loadCatalogue(ctx.supabase, client.id, args.lines)
     f = { ...f, lines: newLines(args.lines, { language: f.language, catalogue, settings: pub }) }
@@ -293,7 +293,7 @@ const createDocument = defineTool({
 const updateDocument = defineTool({
   name: 'update_document',
   title: 'Update draft',
-  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new client brings its language, tax treatment and terms. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
+  description: "Edit a DRAFT invoice, quote or credit note; anything with a number is refused (correct issued documents with a credit note or Storno). Header fields change only when given; a new date takes the due date along and a new client brings its language, tax treatment and terms, but a due date or Skonto set by hand stays. Lines: either `lines` (the full new list; give a line's id to keep it) or `line_ops`. A final invoice's deduction lines follow its deposits and cannot be edited. If the owner has the draft open in Mado's editor, its next autosave writes the editor's version back; ask them to close it first. The template of a recurring schedule (get_document shows recurring_template), whatever its mode, is refused; recurring_template.note says how a new price is set up.",
   scope: 'mado:write',
   inputSchema: z.object({
     id,
@@ -326,7 +326,7 @@ const updateDocument = defineTool({
 
     // The stored lines as they are: the editor's blank first line of an empty document is no line.
     let f: FormState = { ...initialForm(doc.type, pub, list, { ...doc, items: doc.document_items ?? [] }), lines: linesFromItems(doc.document_items ?? []) }
-    f = applyHeader(doc.type, f, header, { settings: pub })
+    f = applyHeader(doc.type, f, header, { settings: pub, client: previous })
     let client = previous
     if (header.client_id && header.client_id !== doc.client_id) {
       client = list.find(c => c.id === header.client_id) ?? null
@@ -753,7 +753,7 @@ const saveProjectTool = defineTool({
     client_id: id.optional(),
     name: z.string().max(160).optional(),
     status: z.enum(PROJECT_STATUSES as ['active', 'done', 'archived']).optional(),
-    hourly_rate: z.number().min(0).max(100_000).nullable().optional().describe('Net EUR for time entries without a rate of their own.'),
+    hourly_rate: z.number().min(0).max(100_000).nullable().optional().describe('Net EUR for time entries without a rate of their own, those logged and not billed yet included.'),
     budget_hours: z.number().min(0).max(1_000_000).nullable().optional().describe('0 or null: no budget.'),
     budget_amount: z.number().min(0).max(MAX_AMOUNT).nullable().optional().describe('Net EUR; 0 or null: no budget.'),
     notes: z.string().max(10_000).optional(),
@@ -763,8 +763,8 @@ const saveProjectTool = defineTool({
     const current = args.id ? await loadProject(ctx.supabase, args.id) : null
     if (current && args.client_id && args.client_id !== current.client_id) {
       const [{ count: time }, { count: expenses }] = await Promise.all([
-        ctx.supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null),
-        ctx.supabase.from('project_expenses').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null),
+        ctx.supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null).throwOnError(),
+        ctx.supabase.from('project_expenses').select('id', { count: 'exact', head: true }).eq('project_id', current.id).not('invoiced_document_id', 'is', null).throwOnError(),
       ])
       if ((time ?? 0) + (expenses ?? 0) > 0) throw invalid('This project has billed entries, so it stays with its client.')
     }
@@ -778,7 +778,7 @@ const saveProjectTool = defineTool({
       notes: args.notes ?? current?.notes ?? '',
     }
     const problem = projectProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     if (!current) await loadClient(ctx.supabase, values.client_id)
     const { id: savedId, error } = await saveProject(ctx.supabase, projectRow(values), current?.id)
     if (error) throw error
@@ -827,7 +827,7 @@ const logTime = defineTool({
     const minutes = minutesOf(args.duration)
     const rate = args.rate ?? null
     const problem = timeEntryProblem({ project_id: project.id, date: args.date, minutes, rate })
-    if (problem || minutes === null) throw invalid(ctx.t(problem ?? 'projects.time.durationInvalid'))
+    if (problem || minutes === null) throw invalid(ctx.t(problem?.why ?? 'projects.time.durationInvalid'))
     const { entry, error } = await saveTimeEntry(ctx.supabase, { project_id: project.id, date: args.date, minutes, description: (args.description ?? '').trim(), billable: args.billable ?? true, rate })
     if (error) throw error
     if (!entry) throw notFound()
@@ -858,7 +858,7 @@ const logExpense = defineTool({
       billable: args.billable ?? true, markup_percent: args.markup_percent ?? null,
     }
     const problem = expenseProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     const { expense, error } = await saveExpense(ctx.supabase, expenseRow(project.id, values))
     if (error) throw error
     if (!expense) throw notFound()
@@ -900,7 +900,7 @@ const updateEntry = defineTool({
       const rate = p.rate !== undefined ? p.rate : entry.rate
       const date = p.date ?? entry.date
       const problem = timeEntryProblem({ project_id: entry.project_id, date, minutes, rate })
-      if (problem || minutes === null) throw invalid(ctx.t(problem ?? 'projects.time.durationInvalid'))
+      if (problem || minutes === null) throw invalid(ctx.t(problem?.why ?? 'projects.time.durationInvalid'))
       const { entry: saved, error: saveErr } = await saveTimeEntry(ctx.supabase, {
         project_id: entry.project_id, date, minutes, description: (p.description ?? entry.description).trim(), billable: p.billable ?? entry.billable, rate,
       }, entry.id)
@@ -922,7 +922,7 @@ const updateEntry = defineTool({
       markup_percent: p.markup_percent !== undefined ? p.markup_percent : expense.markup_percent,
     }
     const problem = expenseProblem(values)
-    if (problem) throw invalid(ctx.t(problem))
+    if (problem) throw invalid(ctx.t(problem.why))
     const { expense: saved, error: saveErr } = await saveExpense(ctx.supabase, expenseRow(expense.project_id, values), expense.id)
     if (saveErr) throw saveErr
     if (!saved) throw invalid(BILLED)
@@ -941,7 +941,7 @@ const deleteEntryTool = defineTool({
     const { deleted, error } = await deleteEntry(ctx.supabase, args.kind, args.id)
     if (error) throw error
     if (!deleted) {
-      const { data } = await ctx.supabase.from(args.kind === 'time' ? 'time_entries' : 'project_expenses').select('invoiced_document_id').eq('id', args.id).maybeSingle()
+      const { data } = await ctx.supabase.from(args.kind === 'time' ? 'time_entries' : 'project_expenses').select('invoiced_document_id').eq('id', args.id).maybeSingle().throwOnError()
       if (data?.invoiced_document_id) throw invalid(BILLED)
       throw notFound()
     }

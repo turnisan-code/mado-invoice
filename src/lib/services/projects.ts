@@ -5,6 +5,7 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import type { DictKey } from '@/lib/i18n'
 import { logEvent } from '@/lib/events'
 import { buildInvoiceLines } from '@/lib/projects'
+import { insertOnce } from '@/lib/utils/try-ids'
 import type { InvoiceGrouping, Project, ProjectExpense, ProjectStatus, TimeEntry, VatRate } from '@/types'
 
 export type ProjectValues = {
@@ -17,11 +18,14 @@ export type ProjectValues = {
   notes: string
 }
 
-export function projectProblem(v: ProjectValues): DictKey | null {
-  if (!v.client_id) return 'projects.form.clientRequired'
-  if (!v.name.trim()) return 'projects.form.nameRequired'
-  if ([v.hourly_rate, v.budget_hours, v.budget_amount].some(n => n !== null && n < 0)) return 'projects.form.negative'
-  return null
+// What keeps a form from being saved: the field it is about, and the sentence
+type Problem<F> = { field: F; why: DictKey } | null
+
+export function projectProblem(v: ProjectValues): Problem<keyof ProjectValues> {
+  if (!v.client_id) return { field: 'client_id', why: 'projects.form.clientRequired' }
+  if (!v.name.trim()) return { field: 'name', why: 'projects.form.nameRequired' }
+  const negative = (['hourly_rate', 'budget_hours', 'budget_amount'] as const).find(field => (v[field] ?? 0) < 0)
+  return negative ? { field: negative, why: 'projects.form.negative' } : null
 }
 
 export function projectRow(v: ProjectValues) {
@@ -42,13 +46,14 @@ export async function saveProject(
   supabase: SupabaseClient,
   row: ReturnType<typeof projectRow>,
   id?: string,
+  newId?: string,
 ): Promise<{ id: string | null; error: PostgrestError | null }> {
   if (id) {
     const { error } = await supabase.from('projects').update(row).eq('id', id)
     return { id: error ? null : id, error }
   }
-  const { data, error } = await supabase.from('projects').insert(row).select('id').single()
-  return { id: (data?.id as string | undefined) ?? null, error }
+  const { data, error } = await insertOnce(supabase, 'projects', row, newId)
+  return { id: (data?.[0]?.id as string | undefined) ?? null, error }
 }
 
 export type TimeEntryRow = {
@@ -60,26 +65,31 @@ export type TimeEntryRow = {
   rate?: number | null
 }
 
-export function timeEntryProblem(v: { project_id: string; date: string; minutes: number | null; rate: number | null }): DictKey | null {
-  if (!v.project_id) return 'projects.time.projectRequired'
-  if (!v.date) return 'projects.time.dateRequired'
-  if (v.minutes === null) return 'projects.time.durationInvalid'
-  if (v.rate !== null && v.rate < 0) return 'projects.time.rateInvalid'
+type TimeChecked = { project_id: string; date: string; minutes: number | null; rate: number | null }
+
+export function timeEntryProblem(v: TimeChecked): Problem<keyof TimeChecked> {
+  if (!v.project_id) return { field: 'project_id', why: 'projects.time.projectRequired' }
+  if (!v.date) return { field: 'date', why: 'projects.time.dateRequired' }
+  if (v.minutes === null) return { field: 'minutes', why: 'projects.time.durationInvalid' }
+  if (v.rate !== null && v.rate < 0) return { field: 'rate', why: 'projects.time.rateInvalid' }
   return null
 }
 
-// A new entry, or a change to an unbilled one; `entry` is null when an update matched nothing
-// (billed or deleted meanwhile).
-export async function saveTimeEntry(
-  supabase: SupabaseClient,
-  row: TimeEntryRow | Partial<TimeEntryRow>,
-  id?: string,
-): Promise<{ entry: TimeEntry | null; error: PostgrestError | null }> {
+export type EntryKind = 'time' | 'expense'
+
+const ENTRY_TABLE: Record<EntryKind, 'time_entries' | 'project_expenses'> = { time: 'time_entries', expense: 'project_expenses' }
+
+// A new entry (`newId`: insertOnce), or a change to an unbilled one; `entry` is null when an update
+// matched nothing (billed or deleted meanwhile).
+async function saveEntry<T>(supabase: SupabaseClient, kind: EntryKind, row: object, id?: string, newId?: string): Promise<{ entry: T | null; error: PostgrestError | null }> {
   const { data, error } = id
-    ? await supabase.from('time_entries').update(row).eq('id', id).is('invoiced_document_id', null).select('*')
-    : await supabase.from('time_entries').insert(row).select('*')
-  return { entry: ((data ?? [])[0] as TimeEntry | undefined) ?? null, error }
+    ? await supabase.from(ENTRY_TABLE[kind]).update(row).eq('id', id).is('invoiced_document_id', null).select('*')
+    : await insertOnce(supabase, ENTRY_TABLE[kind], row, newId, true)
+  return { entry: ((data ?? [])[0] as T | undefined) ?? null, error }
 }
+
+export const saveTimeEntry = (supabase: SupabaseClient, row: TimeEntryRow | Partial<TimeEntryRow>, id?: string, newId?: string) =>
+  saveEntry<TimeEntry>(supabase, 'time', row, id, newId)
 
 export type ExpenseValues = {
   date: string
@@ -90,11 +100,11 @@ export type ExpenseValues = {
   markup_percent: number | null
 }
 
-export function expenseProblem(v: ExpenseValues): DictKey | null {
-  if (!v.date) return 'projects.time.dateRequired'
-  if (!v.description.trim()) return 'projects.expense.descriptionRequired'
-  if (v.net_amount === null || v.net_amount <= 0) return 'projects.expense.amountRequired'
-  if (v.markup_percent !== null && (v.markup_percent < 0 || v.markup_percent > 1000)) return 'projects.expense.markupInvalid'
+export function expenseProblem(v: ExpenseValues): Problem<keyof ExpenseValues> {
+  if (!v.date) return { field: 'date', why: 'projects.time.dateRequired' }
+  if (!v.description.trim()) return { field: 'description', why: 'projects.expense.descriptionRequired' }
+  if (v.net_amount === null || v.net_amount <= 0) return { field: 'net_amount', why: 'projects.expense.amountRequired' }
+  if (v.markup_percent !== null && (v.markup_percent < 0 || v.markup_percent > 1000)) return { field: 'markup_percent', why: 'projects.expense.markupInvalid' }
   return null
 }
 
@@ -114,16 +124,11 @@ export async function saveExpense(
   supabase: SupabaseClient,
   row: ReturnType<typeof expenseRow>,
   id?: string,
+  newId?: string,
 ): Promise<{ expense: ProjectExpense | null; error: PostgrestError | null }> {
-  const { data, error } = id
-    ? await supabase.from('project_expenses').update(row).eq('id', id).is('invoiced_document_id', null).select('*')
-    : await supabase.from('project_expenses').insert(row).select('*')
-  return { expense: ((data ?? [])[0] as ProjectExpense | undefined) ?? null, error }
+  const { entry, error } = await saveEntry<ProjectExpense>(supabase, 'expense', row, id, newId)
+  return { expense: entry, error }
 }
-
-export type EntryKind = 'time' | 'expense'
-
-const ENTRY_TABLE: Record<EntryKind, 'time_entries' | 'project_expenses'> = { time: 'time_entries', expense: 'project_expenses' }
 
 // `deleted` is false when the entry was billed or is gone already.
 export async function deleteEntry(supabase: SupabaseClient, kind: EntryKind, id: string): Promise<{ deleted: boolean; error: PostgrestError | null }> {
@@ -175,11 +180,13 @@ export async function invoiceProjectEntries(
 ): Promise<InvoiceProjectResult> {
   if (!timeEntryIds.length && !expenseIds.length) return { ok: false, code: 'nothing', message: 'Nothing to invoice' }
 
-  const [{ data: project, error: projectErr }, { data: settings }] = await Promise.all([
+  const [{ data: project, error: projectErr }, { data: settings, error: settingsErr }] = await Promise.all([
     supabase.from('projects').select('*').eq('id', projectId).maybeSingle(),
     supabase.from('settings').select('default_vat_rate').maybeSingle(),
   ])
-  if (projectErr) return { ok: false, code: 'failed', message: projectErr.message, error: projectErr }
+  // Without the settings the lines would silently get 20 % VAT, whatever the owner's default is.
+  const failed = projectErr ?? settingsErr
+  if (failed) return { ok: false, code: 'failed', message: failed.message, error: failed }
   if (!project) return { ok: false, code: 'not_found', message: 'Project not found' }
 
   let entries: TimeEntry[]

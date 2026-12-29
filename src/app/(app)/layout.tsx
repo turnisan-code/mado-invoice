@@ -1,6 +1,8 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { AlertTriangle } from 'lucide-react'
+import { signInUnchecked } from '@/app/auth/unchecked'
 import { createClient } from '@/lib/supabase/server'
 import { getT } from '@/lib/i18n/server'
 import { isGoogleExpired } from '@/lib/public-settings'
@@ -9,9 +11,14 @@ import MobileHeader from '@/components/layout/MobileHeader'
 import PageTransition from '@/components/layout/PageTransition'
 import PhotosWaiting from '@/components/receipts/PhotosWaiting'
 
+// The pages' own titles are in lib/page-title.ts. Set here and not for the whole site: the client's page and the
+// approval and consent pages have titles that stand alone.
+export const metadata: Metadata = { title: { template: '%s · Mado Invoice', default: 'Mado Invoice' } }
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (!user && signInUnchecked(error)) throw error
   if (!user) redirect('/login')
 
   // A revoked or expired Google grant (invalid_grant) stops Gmail sending, Drive archiving and

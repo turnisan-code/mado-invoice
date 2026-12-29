@@ -152,3 +152,9 @@ export function toToolError(err: unknown, t: TFn): ToolError {
   console.error('[mcp] tool failed:', err instanceof Error ? `${err.name}: ${err.message}` : typeof err)
   return { code: 'internal', message: t('messages.api.server_error') }
 }
+
+// Comparing a prepared action with the books failed: refused now (issued, billed, gone since) means
+// that it changed, a failed read says nothing about it.
+export function readFailed(err: unknown, t: TFn): boolean {
+  return ['database', 'bookamat_database', 'internal'].includes(toToolError(err, t).code)
+}

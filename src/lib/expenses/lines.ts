@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankBookingKind, BankLine, BankLineReceiptSearch, BankLineReview, BookingRule } from '@/types'
 import { BookamatError, bookamatFetch, type BookamatCredentials } from '@/lib/bookamat'
-import { PAGED_ORDERING } from '@/lib/bookamat-search'
+import { bookingKey, PAGED_ORDERING } from '@/lib/bookamat-search'
 import { isImportedPayment } from '@/lib/services/payments'
 import { vendorsOf } from './rules'
 import {
@@ -20,7 +20,7 @@ import { receiptChecks } from './receipt-checks'
 import { entryDate, receiptFigures, withReceiptData, type Prepared } from './receipt-data'
 import { isForeignCurrency } from './vat-origin'
 import { transactionOfCells } from './csv-parser'
-import { normTitle, toBookingLite, yearsOf, type BookingLike, type BookingLite } from './duplicates'
+import { normTitle, toBookingLite, yearKey, yearsOf, type BookingLike, type BookingLite } from './duplicates'
 import { cashHit, cashSide } from './cash-match'
 import { bookingOf, cashPaidIn, cashStateOf, cashTitle, type CashRow } from './cash-rows'
 import { CLAIM_TTL_MS, liveBooking } from './post-booking'
@@ -231,34 +231,34 @@ export async function readBookingsInWindow(creds: BookamatCredentials, w: { from
 
 const PAGE = 1000
 
+// The bookings Mado recorded, by `yearKey`
 export type Recorded = {
   // Receipts paid in cash that were booked from the phone
-  onCash: Set<number>
+  onCash: Set<string>
   // Bookings Mado recorded on a document (an invoice's payment, a credit note's refund)
-  onDocuments: Set<number>
+  onDocuments: Set<string>
   // Bookings Mado recorded on a statement line, by line
-  onLines: Map<number, string>
-  // Those document bookings whose payment the statement import recorded (payments.import_ref):
-  // the money of that statement line, accounted for there, and no other line's
-  ofImportedPayment: Set<number>
+  onLines: Map<string, string>
+  // Those document bookings whose payment the statement import recorded (payments.import_ref), with that
+  // line's key: the money of that statement line, accounted for there, and no other line's
+  ofImportedPayment: Map<string, string>
 }
 
 // The bookings Mado recorded in these years, read page by page
 export async function readRecorded(supabase: SupabaseClient, years: readonly number[]): Promise<Recorded> {
-  const onDocuments = new Set<number>()
-  const onCash = new Set<number>()
-  const onLines = new Map<number, string>()
-  const ofImportedPayment = new Set<number>()
+  const onDocuments = new Set<string>()
+  const onCash = new Set<string>()
+  const onLines = new Map<string, string>()
+  const ofImportedPayment = new Map<string, string>()
   if (!years.length) return { onDocuments, onLines, onCash, ofImportedPayment }
-  const byPayment = new Map<string, number>()
+  const byPayment = new Map<string, string>()
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase.from('bookamat_bookings').select('id, year, booking_id, bank_line_id, document_id, payment_id')
       .in('year', [...years]).order('id').range(from, from + PAGE - 1)
     if (error) throw new BookamatError('database', error.message)
-    const rows = (data ?? []) as { booking_id: string; bank_line_id: string | null; document_id: string | null; payment_id: string | null }[]
+    const rows = (data ?? []) as { year: number; booking_id: string; bank_line_id: string | null; document_id: string | null; payment_id: string | null }[]
     for (const r of rows) {
-      const id = Number(r.booking_id)
-      if (!Number.isFinite(id)) continue
+      const id = bookingKey(r.year, r.booking_id)
       if (r.bank_line_id) onLines.set(id, r.bank_line_id)
       else if (r.document_id) {
         onDocuments.add(id)
@@ -272,7 +272,7 @@ export async function readRecorded(supabase: SupabaseClient, years: readonly num
     const { data, error } = await supabase.from('payments').select('id, import_ref').in('id', paymentIds.slice(i, i + 200))
     if (error) throw new BookamatError('database', error.message)
     for (const p of (data ?? []) as { id: string; import_ref: string | null }[]) {
-      if (isImportedPayment(p)) ofImportedPayment.add(byPayment.get(p.id)!)
+      if (isImportedPayment(p)) ofImportedPayment.set(byPayment.get(p.id)!, p.import_ref!)
     }
   }
   return { onDocuments, onLines, onCash, ofImportedPayment }
@@ -309,11 +309,11 @@ const CASH_DAYS = 3
 // through: this check may have missed it by a moment. `bank`: the line's own account; a booking the owner
 // moved there in Bookamat, as the question says, is paid in cash no more and asked about like any other. One
 // the check didn't find by itself only once its amount is right too, or a skipped line has it
-function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<number>, bank: string | null | undefined, bookings: readonly BookingLite[], theirs: ReadonlySet<number>): MatchedTransaction {
+function withCash(row: MatchedTransaction, ack: readonly number[], cash: readonly CashRow[], onCash: ReadonlySet<string>, bank: string | null | undefined, bookings: readonly BookingLite[], theirs: ReadonlySet<number>): MatchedTransaction {
   const idOf = (c: CashRow) => Number(bookingOf(c)?.booking_id) || 0
   const found = row.duplicate_of
   const moved = !!bank && normTitle(found?.bank) === normTitle(bank)
-  if (found) return onCash.has(found.id) ? askedAbout({ ...row, duplicate_of: { ...found, ...(moved ? {} : { cash: true as const }) } }) : row
+  if (found) return onCash.has(yearKey(found)) ? askedAbout({ ...row, duplicate_of: { ...found, ...(moved ? {} : { cash: true as const }) } }) : row
   const tx = row.transaction
   if (!cash.length || ownTransfer(tx) || cardSettlement(tx) || isNonBookable(tx)) return row
   const hits = cash.filter(c => (idOf(c) || ['running', 'unclear'].includes(cashStateOf(c, Date.now()))) && !ack.includes(idOf(c))
@@ -367,6 +367,15 @@ export async function checkDuplicates(
       return (data ?? []) as StoredLine[]
     }
     const [openLines, skippedLines] = await Promise.all([near('open'), near('skipped')])
+    // A credit the statement import recorded is its invoice's payment, never booked from its line: it stays open,
+    // and takes no booking another credit may have. A debit meets no credit: nothing to read for it
+    const credits = given.some(g => g.built.kind === 'bank_income') ? openLines.filter(l => lineKind(l) === 'bank_income').map(l => l.line_key) : []
+    const onInvoices = new Set<string>()
+    for (let i = 0; i < credits.length; i += 200) {
+      const { data, error } = await supabase.from('payments').select('import_ref').in('import_ref', credits.slice(i, i + 200))
+      if (error) throw new BookamatError('database', error.message)
+      for (const p of (data ?? []) as { import_ref: string }[]) onInvoices.add(p.import_ref)
+    }
     const ids = new Set(given.map(g => g.line.id))
     const withRows = (lines: readonly StoredLine[]) => lines.filter(l => !ids.has(l.id)).flatMap(l => {
       try {
@@ -376,7 +385,7 @@ export async function checkDuplicates(
         return [{ line: l, built: lineRow(l, vendorsOf(rules, lists), lists, ai) }]
       } catch { return [] }
     })
-    const all = [...given, ...withRows(openLines)].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))
+    const all = [...given, ...withRows(openLines.filter(l => !onInvoices.has(l.line_key)))].sort((a, b) => String(a.line.booked_on).localeCompare(String(b.line.booked_on)) || a.line.id.localeCompare(b.line.id))
     const analysed = all.map(a => toAnalysed(a.line, a.built))
     const skipped = withRows(skippedLines).map(a => toAnalysed(a.line, a.built))
     const w = duplicateWindow([...analysed, ...skipped])!
@@ -395,7 +404,7 @@ export async function checkDuplicates(
     const cash = paid.filter((_, k) => asked[k] !== null)
     const live = [...bookings, ...(asked as (Partial<BookingLike> | null | undefined)[]).flatMap(b => (typeof b?.title === 'string' && typeof b.date === 'string' && Array.isArray(b.amounts) && b.amounts.length && b.amounts.every(a => a?.amount) ? [toBookingLite({ ...b, id: Number(b.id) } as BookingLike)] : []))]
     // Bookings recorded on a line, or of a payment the statement import recorded, are those lines'
-    const index = bookings.filter(b => !recorded.onLines.has(b.id) && !recorded.ofImportedPayment.has(b.id))
+    const index = bookings.filter(b => !recorded.onLines.has(yearKey(b)) && !recorded.ofImportedPayment.has(yearKey(b)))
     const checked = annotateDuplicates(analysed, index)
     // A line the owner skipped may be booked: one of these is then its booking, and an open line put away
     // for it would be booked by nobody. Those told „not this one“ have fewer left to choose from: they go
@@ -408,21 +417,34 @@ export async function checkDuplicates(
       for (const r of annotateDuplicates(skipped.filter(l => !!l.ack?.length === told), free)) if (r.duplicate_of) theirs.add(r.duplicate_of.id)
     }
     const left = theirs.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id))) : checked
-    // The same assignment without what the owner said: a document's booking stays its own line's
-    const bare = annotateDuplicates(analysed.map(a => ({ ...a, ack: [] })), index)
-    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(m.id) ? m : null))
-    const documents = new Set(ofDocument.flatMap(m => (m ? [m.id] : [])))
+    // So may a credit recorded on an invoice while Mado knows no booking of it: made by hand, that booking waits
+    // for the transfer's question, and an equal credit put away for it would be booked by nobody. `beside`: what
+    // the open lines have beside those too
+    const booked = new Set(recorded.ofImportedPayment.values())
+    const unbooked = withRows(openLines.filter(l => onInvoices.has(l.line_key) && !booked.has(l.line_key))).map(a => toAnalysed(a.line, a.built))
+    const invoices = new Set(annotateDuplicates(unbooked, index.filter(b => !theirs.has(b.id) && !recorded.onDocuments.has(yearKey(b)))).flatMap(r => (r.duplicate_of?.certain ? [r.duplicate_of.id] : [])))
+    const beside = invoices.size ? annotateDuplicates(analysed, index.filter(b => !theirs.has(b.id) && !invoices.has(b.id))) : left
+    // The same assignment without what the owner said: a document's booking stays its own line's, also once that
+    // one is skipped. An equal line is then only asked about it: held for it, it would be booked by nobody
+    const unsaid = [...skipped, ...analysed].map(a => ({ ...a, ack: [] }))
+    const bare = annotateDuplicates(unsaid, index).slice(skipped.length)
+    // Given another booking of its amount there (a purchase paid in cash, say), a skipped one may be a document's
+    // money all the same: that is seen where only the documents' bookings are given
+    const ofSkipped = new Set(annotateDuplicates(unsaid, index.filter(b => recorded.onDocuments.has(yearKey(b)))).slice(0, skipped.length).flatMap(r => (r.duplicate_of ? [yearKey(r.duplicate_of)] : [])))
+    const ofDocument = bare.map(({ duplicate_of: m }) => (m && !m.elsewhere && !m.onlyAsked && recorded.onDocuments.has(yearKey(m)) && !ofSkipped.has(yearKey(m)) ? m : null))
     const documentMatches = new Map<string, DuplicateInfo>()
     const acknowledged = new Map<string, BookingLite[]>()
     const byId = new Map(bookings.map(b => [b.id, b]))
     all.forEach((a, k) => {
       if (!ids.has(a.line.id)) return
       // „Bereits gebucht“ puts a line away unseen. It is only asked where another line may stand for the
-      // booking: a document's own, or one the owner skipped, unless a certain one is left beside that
+      // booking: a document's own, one the owner skipped or one recorded on an invoice, unless a certain one is
+      // left beside that
       const found = checked[k].duplicate_of
       const skippedOnes = !!found && !left[k].duplicate_of?.certain && (found.certain || theirs.has(found.id))
+      const invoiceOnes = !!found?.certain && !beside[k].duplicate_of?.certain
       const m = ofDocument[k]
-      rows.set(a.line.id, found && (skippedOnes || (documents.has(found.id) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
+      rows.set(a.line.id, found && (skippedOnes || invoiceOnes || (recorded.onDocuments.has(yearKey(found)) && m?.id !== found.id)) ? askedAbout(checked[k], skippedOnes) : checked[k])
       if (m) documentMatches.set(a.line.id, m)
       if (a.built.kind === 'expense') rows.set(a.line.id, withCash(rows.get(a.line.id) as MatchedTransaction, a.line.review?.ack_duplicate_ids ?? [], cash, recorded.onCash, analysed[k].bank, live, theirs))
       const acked = (a.line.review?.ack_duplicate_ids ?? []).flatMap(id => byId.get(Number(id)) ?? [])

@@ -9,12 +9,14 @@ import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { fieldClass } from '@/components/ui/control'
+import { useWrongField, type WrongField } from '@/components/ui/useWrongField'
 import { formatDate, today } from '@/lib/utils/document'
 import { MAX_PERIODS_PER_RUN, planNextPeriod, rangeText, shiftDays, type CoveredPeriod, type PeriodDefinition } from '@/lib/utils/recurring'
 import { flushPendingEdits } from '@/lib/issued-pdf'
-import { besideOthers, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, validateSchedule, type OtherSchedule, type ScheduleFormValues } from './schedule-form'
+import { besideOthers, billedTwice, billedUpTo, formDefinition, gapToSay, newSchedule, readTemplate, startingOn, twiceText, validateSchedule, type OtherSchedule, type ScheduleFormValues } from './schedule-form'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
+import { apiErrorMessage } from '@/lib/api-errors'
 import type { RecurringInterval, RecurringMode } from '@/types'
 
 export const INTERVALS: RecurringInterval[] = ['weekly', 'monthly', 'quarterly', 'half_yearly', 'yearly']
@@ -23,9 +25,9 @@ const inputClass = fieldClass
 const labelClass = 'block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1'
 
 // What the schedule creates next as the form stands (planNextPeriod): the invoice's date and service
-// period, or that it creates none (any more); for a new schedule the client's others that bill the
-// same days or leave days unbilled before it, with "Bill from", which starts it right after them; the
-// periods skipped because invoices of the schedule (of a new one: its template) already cover them;
+// period, or that it creates none (any more); the client's other schedules that bill the same days, for a
+// new schedule also those that leave days unbilled before it, with "Bill from", which starts it right after
+// them; the periods skipped because invoices of the schedule (of a new one: its template) already cover them;
 // the days no invoice covers, with "Bill from", which makes the next period start on the first of
 // them; with an end date the last invoice, the days up to that date that none bills and those after
 // it that one bills all the same; how many invoices are already due; and later periods skipped too.
@@ -58,8 +60,9 @@ function SchedulePlan({ values, stored, covered, others, paused, onChange, disab
   }
   const first = plan.skipped[0]
   const last = plan.skipped[plan.skipped.length - 1]
-  const notes = plan.ended ? [] : besideOthers(def, covered, others)
-  const gap = gapToSay(plan, !!stored, notes)
+  const notes = stored || plan.ended ? [] : besideOthers(def, covered, others)
+  const twice = stored ? billedTwice(plan, covered, others) : []
+  const gap = gapToSay(plan, !!stored, values.name, stored ? [] : others, notes)
   const invoice = (key: DictKey, i: { date: string; period: CoveredPeriod }) => t(key, { date: day(i.date), start: day(i.period.start), end: day(i.period.end) })
   const only = plan.last?.date === plan.date
   return (
@@ -75,11 +78,12 @@ function SchedulePlan({ values, stored, covered, others, paused, onChange, disab
             : t('recurring.plan.besideOpen', { name: o.name })}
         </p>
       ))}
+      {twice.map(o => <p key={o.id} className="text-amber-700 dark:text-amber-400 break-words">{twiceText(t, o, day)}</p>)}
       {first && <p>{stored ? t('recurring.plan.skipped', { start: day(first.start), end: day(last.end) }) : t('recurring.plan.own', { range: rangeText(covered[0], day) })}</p>}
-      {gap && (
+      {gap.ranges.length > 0 && (
         <p className="text-amber-700 dark:text-amber-400">
-          {t(stored ? 'recurring.plan.gap' : 'recurring.plan.gapNew', { range: rangeText(gap, day) })}
-          {billFrom(gap.start)}
+          {t(stored ? 'recurring.plan.gap' : 'recurring.plan.gapNew', { range: ranges(gap.ranges) })}
+          {gap.from && billFrom(gap.from)}
         </p>
       )}
       {plan.last && !only && <p className="text-neutral-700 dark:text-neutral-300">{invoice('recurring.plan.last', plan.last)}</p>}
@@ -107,11 +111,12 @@ function SchedulePlan({ values, stored, covered, others, paused, onChange, disab
 
 // Shared by the create dialog here and the edit dialog in RecurringList. `stored` and `covered`:
 // the schedule being edited and the periods its invoices cover; when creating one, `covered` is the
-// period its template bills itself and `others` the client's other schedules. `paused`: it stays
+// period its template bills itself. `others`: the client's other schedules. `paused`: it stays
 // paused when saved, so nothing due is created until it is resumed.
-export function ScheduleFormFields({ values, onChange, disabled = false, stored = null, covered = [], others = [], paused = false }: {
+export function ScheduleFormFields({ values, onChange, disabled = false, stored = null, covered = [], others = [], paused = false, wrong }: {
   values: ScheduleFormValues
   onChange: (patch: Partial<ScheduleFormValues>) => void
+  wrong: WrongField<keyof ScheduleFormValues>
   disabled?: boolean
   stored?: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null
   covered?: readonly CoveredPeriod[]
@@ -125,7 +130,8 @@ export function ScheduleFormFields({ values, onChange, disabled = false, stored 
     <div className="space-y-3">
       <div>
         <label htmlFor={`${id}-name`} className={labelClass}>{t('recurring.name')}</label>
-        <input id={`${id}-name`} type="text" value={values.name} onChange={e => onChange({ name: e.target.value })} maxLength={120} disabled={disabled} className={inputClass} />
+        <input id={`${id}-name`} type="text" value={values.name} onChange={e => onChange({ name: e.target.value })} maxLength={120} disabled={disabled} className={inputClass} {...wrong.mark('name')} />
+        {wrong.why('name')}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -136,12 +142,14 @@ export function ScheduleFormFields({ values, onChange, disabled = false, stored 
         </div>
         <div>
           <label htmlFor={`${id}-next`} className={labelClass}>{t('recurring.nextDate')}</label>
-          <input id={`${id}-next`} type="date" value={values.next_date} onChange={e => onChange({ next_date: e.target.value, anchor_day: null })} disabled={disabled} className={inputClass} />
+          <input id={`${id}-next`} type="date" value={values.next_date} onChange={e => onChange({ next_date: e.target.value, anchor_day: null })} disabled={disabled} className={inputClass} {...wrong.mark('next_date')} />
+          {wrong.why('next_date')}
         </div>
       </div>
       <div>
         <label htmlFor={`${id}-end`} className={labelClass}>{t('recurring.endDate')}</label>
-        <input id={`${id}-end`} type="date" value={values.end_date} onChange={e => onChange({ end_date: e.target.value })} disabled={disabled} className={inputClass} />
+        <input id={`${id}-end`} type="date" value={values.end_date} onChange={e => onChange({ end_date: e.target.value })} disabled={disabled} className={inputClass} {...wrong.mark('end_date')} />
+        {wrong.why('end_date')}
       </div>
       <div>
         <label className="flex items-center gap-2.5 text-sm text-neutral-700 dark:text-neutral-300 cursor-pointer select-none">
@@ -169,6 +177,7 @@ export default function MakeRecurringDialog({ invoiceId }: { invoiceId: string }
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState<Awaited<ReturnType<typeof readTemplate>> | null>(null)
+  const wrong = useWrongField<keyof ScheduleFormValues>()
   const router = useRouter()
   const supabase = createClient()
   const { t } = useT()
@@ -180,6 +189,7 @@ export default function MakeRecurringDialog({ invoiceId }: { invoiceId: string }
     try {
       if (!(await flushPendingEdits(invoiceId))) { toast.error(t('messages.unsavedEdits')); return }
       setForm(await readTemplate(supabase, invoiceId))
+      wrong.clear()
     } catch (err) {
       console.error('[recurring] invoice or schedules not read:', err)
       toast.error(t('messages.generic'))
@@ -191,10 +201,10 @@ export default function MakeRecurringDialog({ invoiceId }: { invoiceId: string }
   async function create() {
     if (!form) return
     const invalid = validateSchedule(form.values, null, form.own)
-    if (invalid) { toast.error(t(invalid)); return }
+    if (invalid) { wrong.say(invalid); return }
     setSaving(true)
     const { error } = await supabase.from('recurring_schedules').insert({ source_document_id: invoiceId, ...newSchedule(form.values, form.own) })
-    if (error) { toast.error(t('recurring.createFailed')); setSaving(false); return }
+    if (error) { toast.error(apiErrorMessage(t, error, t('recurring.createFailed'))); setSaving(false); return }
     toast.success(t('recurring.created'))
     router.push('/recurring')
   }
@@ -207,7 +217,7 @@ export default function MakeRecurringDialog({ invoiceId }: { invoiceId: string }
       <Dialog open={!!form} onClose={() => setForm(null)} title={t('recurring.dialogTitle')} description={t('recurring.dialogDesc')} busy={saving} panelClassName="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {form && (
           <form onSubmit={e => { e.preventDefault(); void create() }} className="space-y-4">
-            <ScheduleFormFields values={form.values} onChange={patch => setForm(f => f && { ...f, values: { ...f.values, ...patch } })} disabled={saving} covered={form.own} others={form.others} />
+            <ScheduleFormFields values={form.values} onChange={patch => { setForm(f => f && { ...f, values: { ...f.values, ...patch } }); wrong.clear() }} wrong={wrong} disabled={saving} covered={form.own} others={form.others} />
             <div className="flex gap-2 justify-end">
               <Button type="button" variant="outline" onClick={() => setForm(null)} disabled={saving}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={saving}>{saving ? t('recurring.creating') : t('recurring.create')}</Button>

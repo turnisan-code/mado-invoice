@@ -14,6 +14,7 @@ import TimeEntryDialog, { type ProjectOption } from './TimeEntryDialog'
 import { TimerDot } from './ProjectTimer'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { cn } from '@/lib/utils'
 import { budgetBarColor, cardClass, inputClass, projectStatusColor } from './ui'
 
@@ -51,7 +52,7 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
   const statusBadge = (s: ProjectStatus) => (
     <span className={`text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${projectStatusColor[s]}`}>{t(`projects.statuses.${s}`)}</span>
   )
-  const budget = (p: ProjectRow) => p.budgetShare === null ? <span className="text-neutral-500 dark:text-neutral-500">—</span> : (
+  const budget = (p: ProjectRow) => p.budgetShare === null ? <span className="text-neutral-500 dark:text-neutral-400">—</span> : (
     <span className="inline-flex items-center gap-2 tabular-nums">
       <span className="h-1.5 w-14 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden" aria-hidden>
         <span className={`block h-full rounded-full ${budgetBarColor(p.budgetShare)}`} style={{ width: `${Math.min(100, p.budgetShare * 100)}%` }} />
@@ -64,7 +65,7 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
     <div className="py-16 px-6 text-center">
       <FolderKanban size={32} className="mx-auto mb-3 text-neutral-200 dark:text-neutral-700" />
       <p className="text-sm text-neutral-500 dark:text-neutral-400">{projects.length ? t('projects.noMatch') : t('projects.empty')}</p>
-      {!projects.length && <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-1 max-w-sm mx-auto">{t('projects.emptyHint')}</p>}
+      {!projects.length && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto">{t('projects.emptyHint')}</p>}
     </div>
   )
 
@@ -79,7 +80,7 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
       </div>
 
       <div className="flex gap-2 flex-wrap">
-        <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={t('projects.searchPlaceholder')} aria-label={t('projects.searchLabel')} className={cn(inputClass, 'flex-1 min-w-48 sm:max-w-sm')} />
+        <SearchInput value={q} onChange={e => setQ(e.target.value)} placeholder={t('projects.searchPlaceholder')} aria-label={t('projects.searchLabel')} className={cn(inputClass, 'flex-1 min-w-48 sm:max-w-sm')} />
         <Select value={status} onChange={e => setStatus(e.target.value as StatusFilter)} aria-label={t('projects.columns.status')} className="w-auto">
           {PROJECT_STATUSES.map(s => <option key={s} value={s}>{t(`projects.statuses.${s}`)}</option>)}
           <option value="all">{t('common.all')}</option>
@@ -132,7 +133,7 @@ export default function ProjectList({ projects, clients }: { projects: ProjectRo
                 </td>
                 <td className="px-4 py-3">{statusBadge(p.status)}</td>
                 <td className="px-4 py-3 text-right tabular-nums">{p.totals.unbilledMinutes ? formatDuration(p.totals.unbilledMinutes) : '—'}</td>
-                <td className={`px-4 py-3 text-right tabular-nums ${p.totals.unbilledAmount > 0 ? 'text-amber-600 font-medium' : ''}`}>{formatMoney(p.totals.unbilledAmount)}</td>
+                <td className={`px-4 py-3 text-right tabular-nums ${p.totals.unbilledAmount > 0 ? 'text-amber-700 dark:text-amber-400 font-medium' : ''}`}>{formatMoney(p.totals.unbilledAmount)}</td>
                 <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">{budget(p)}</td>
               </ClickableRow>
             ))}

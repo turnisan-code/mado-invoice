@@ -79,7 +79,7 @@ export default function DashboardCamera({ owner }: { owner: ExpenseOwner }) {
 export function ReceiptsLink({ children }: { children?: React.ReactNode }) {
   const { t } = useT()
   return (
-    <Link href="/receipts" className="flex min-h-11 items-center justify-between gap-2 rounded-lg px-1 text-sm text-neutral-600 hover:text-foreground dark:text-neutral-400">
+    <Link href="/receipts" className="flex min-h-11 items-center justify-between gap-2 rounded-lg px-1 text-sm text-neutral-600 dark:text-neutral-400 hover:text-foreground dark:hover:text-foreground">
       <span className="min-w-0">{children ? <><span className="sr-only">{t('nav.receipts')}: </span>{children}</> : t('nav.receipts')}</span>
       <ChevronRight size={18} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500" />
     </Link>

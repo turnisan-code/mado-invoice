@@ -17,6 +17,7 @@ import {
   searchClass, primaryLinkClass, listCardClass, listCardsClass, listTableClass, rowStateClass, listDate, type ListHeadProps,
 } from './ListParts'
 import { Select } from '@/components/ui/select'
+import { SearchInput } from '@/components/ui/SearchInput'
 
 const STATUSES = ['active', 'inactive', 'lead'] as const
 
@@ -132,7 +133,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
   }
 
   const tagChip = (value: string) => (
-    <span key={value} className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">{value}</span>
+    <span key={value} className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">{value}</span>
   )
   const empty = (
     <EmptyState
@@ -169,7 +170,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
 
       <div className="space-y-3">
         <div className="flex gap-3 flex-wrap">
-          <input type="search" aria-label={t('clients.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('views.clients.searchPlaceholder')} className={searchClass} />
+          <SearchInput aria-label={t('clients.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('views.clients.searchPlaceholder')} className={searchClass} />
           <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
             <option value="">{t('status.allStatuses')}</option>
             {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
@@ -211,7 +212,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
                     {(c.client_number || contactLine(c)) && (
                       <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{[c.client_number, contactLine(c)].filter(Boolean).join(' · ')}</p>
                     )}
-                    <p className="hidden sm:block text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                    <p className="hidden sm:block text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                       {[countryName(c.country, lang), taxLabel(c.tax_treatment), lastInvoicedMap[c.id] && `${t('clients.lastInvoice')} ${listDate(lastInvoicedMap[c.id], lang)}`].filter(Boolean).join(' · ')}
                     </p>
                     {(c.tags ?? []).length > 0 && <div className="flex flex-wrap items-center gap-2 mt-1 max-sm:[&>:nth-child(n+3)]:hidden">{(c.tags ?? []).map(tagChip)}</div>}
@@ -219,7 +220,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="flex flex-col items-end gap-1.5">
                       <StatusBadge status={c.status} label={statusLabel(c.status)} />
-                      {balance(c) > 0 && <span className="text-xs text-amber-600 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance(c)) })}</span>}
+                      {balance(c) > 0 && <span className="text-xs text-amber-700 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance(c)) })}</span>}
                     </div>
                     <ChevronRight size={14} aria-hidden="true" className="text-neutral-400 dark:text-neutral-600" />
                   </div>
@@ -252,7 +253,7 @@ export default function ClientList({ clients, lastInvoicedMap = {}, balanceMap =
                 <td className="px-4 py-3">
                   <div className="flex gap-1 flex-wrap">{(c.tags ?? []).map(tagChip)}</div>
                 </td>
-                <td className={`px-4 py-3 text-right whitespace-nowrap ${balance(c) > 0 ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-500'}`}>
+                <td className={`px-4 py-3 text-right whitespace-nowrap ${balance(c) > 0 ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
                   {balance(c) > 0 ? formatMoney(balance(c)) : '—'}
                 </td>
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 text-xs whitespace-nowrap">

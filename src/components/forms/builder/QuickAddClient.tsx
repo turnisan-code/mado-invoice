@@ -51,6 +51,8 @@ export function QuickAddClient({ open, initialName, settings, language, onClose,
   const [duplicates, setDuplicates] = useState<ClientDuplicate[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [wasOpen, setWasOpen] = useState(false)
+  // The new client's id: added again after a lost answer, it is still one client
+  const [newId, setNewId] = useState<string>()
 
   if (open !== wasOpen) {
     setWasOpen(open)
@@ -64,6 +66,7 @@ export function QuickAddClient({ open, initialName, settings, language, onClose,
       setTaxManual(false)
       setErrors({})
       setDuplicates(null)
+      setNewId(crypto.randomUUID())
     }
   }
 
@@ -88,14 +91,14 @@ export function QuickAddClient({ open, initialName, settings, language, onClose,
     setBusy(true)
     const supabase = createClient()
     if (!duplicates) {
-      const existing = await findDuplicateClients(supabase, { email, uid: normalizeVatId(vatId) || null })
+      const existing = await findDuplicateClients(supabase, { email, uid: normalizeVatId(vatId) || null }, newId)
       if (existing.length) {
         setBusy(false)
         setDuplicates(existing)
         return
       }
     }
-    const { client: data, error } = await saveClient(supabase, quickClientPayload({ name, company, email, country, vatId, tax, language }))
+    const { client: data, error } = await saveClient(supabase, quickClientPayload({ name, company, email, country, vatId, tax, language }), undefined, newId)
     setBusy(false)
     if (error || !data) {
       if (error) console.error('[editor] client not created:', error.code, error.message)

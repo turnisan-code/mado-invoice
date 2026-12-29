@@ -208,20 +208,22 @@ function describe(event: DocumentEvent, t: TFn, lang: UiLang, currency: string):
   }
 }
 
-// Newest first. Renders nothing until something has happened to the document.
+// Newest first. Renders nothing until something has happened to the document; a failed read throws, as
+// the page's own reads do.
 export default async function DocumentHistory({ documentId, currency }: { documentId: string; currency: string }) {
   const supabase = await createClient()
-  const [{ t, lang }, { data, error }] = await Promise.all([
+  const [{ t, lang }, { data }] = await Promise.all([
     getT(),
     supabase
       .from('document_events')
       .select('id, document_id, created_at, type, detail, actor')
       .eq('document_id', documentId)
       .order('created_at', { ascending: false })
-      .limit(200),
+      .order('id')
+      .limit(200)
+      .throwOnError(),
   ])
-  if (error) console.error('[DocumentHistory]', error.message)
-  const events = (data ?? []) as DocumentEvent[]
+  const events = data as DocumentEvent[]
   if (!events.length) return null
 
   const when = new Intl.DateTimeFormat(lang === 'de' ? 'de-AT' : 'en-GB', {

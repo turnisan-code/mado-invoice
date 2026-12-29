@@ -12,8 +12,9 @@ import type { BookingRule, ReceiptEntry } from '@/types'
 import { BookamatError, type BookamatCredentials } from '@/lib/bookamat'
 import { viennaDate, cardDay, cardMoment, realIso } from './booking-dates'
 import { inboxName, isCardPhoto, withSidecars } from './drop-match'
-import { keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
-import { matchPhotos, maybeAnothers, paidBy, type MatchAnswer } from './photo-match'
+import { bucketInbox, keptData, sidecarOf, sixAtATime, type Sidecar } from './inbox-files'
+import { expenseOwnerOf, setExpenseOwner, type OwnerSettings } from './owner'
+import { matchPhotos, maybeAnothers, paidBy, photoLines, type MatchAnswer } from './photo-match'
 import { entryOf, noDebitYet, receiptFigures, type AccountChip, type CashState, type InboxPhoto } from './receipt-data'
 import { cardDebits, dropCandidates, type DropDeps } from './receipt-drop'
 import { shaKey } from './receipt-match'
@@ -111,7 +112,7 @@ async function linesWith(supabase: SupabaseClient, photos: readonly InboxPhoto[]
   return out
 }
 
-async function inboxPhotos(supabase: SupabaseClient, deps: InboxDeps): Promise<InboxPhoto[]> {
+async function inboxPhotos(supabase: SupabaseClient, deps: Pick<InboxDeps, 'inbox'>): Promise<InboxPhoto[]> {
   const files = (await deps.inbox.list()).filter(f => isCardPhoto(f.path))
   const photos = await sixAtATime(files, f => photoAt(f, deps))
   const lines = await linesWith(supabase, photos)
@@ -251,7 +252,7 @@ function withSharedRemovals(photos: readonly InboxPhoto[]): InboxPhoto[] {
  * bill says cash, since some print that whatever was used, and beside a debit that can't take it but may
  * be another shop's. Nothing is written.
  */
-export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expensesFrom: string, opts: { now?: () => number } = {}): Promise<MatchAnswer> {
+export async function matchInbox(supabase: SupabaseClient, deps: Pick<InboxDeps, 'inbox'>, expensesFrom: string, opts: { now?: () => number } = {}): Promise<MatchAnswer> {
   const [listed, rows, newest] = await Promise.all([
     inboxPhotos(supabase, deps), dropCandidates(supabase, expensesFrom, (opts.now ?? Date.now)()), newestBookedOn(supabase),
   ])
@@ -279,4 +280,15 @@ export async function matchInbox(supabase: SupabaseClient, deps: InboxDeps, expe
   const labelOf = (c: (typeof rows)[number]['c']) => { const at = cardMoment(c.tx); return at ? `${c.label} · Karte ${at}` : c.label }
   const lines = Object.fromEntries(rows.filter(r => named.has(r.c.id)).map(r => [r.c.id, { label: labelOf(r.c), amount: r.c.tx.amount, booked_on: String(r.line.booked_on) }]))
   return { pairs, open, lines, near }
+}
+
+/**
+ * The lines a photo that waits here may belong to, for Claude's batches (batch.ts): „Kontoauszug“ attaches
+ * it or holds its line as it opens, and a batch is prepared without that page. One not read yet names none.
+ */
+export async function linesWithPhoto(supabase: SupabaseClient, settings: OwnerSettings & { expenses_from?: string | null }): Promise<Set<string>> {
+  const inbox = bucketInbox(supabase)
+  if (!settings.expenses_from || !(await inbox.list()).some(f => isCardPhoto(f.path))) return new Set()
+  setExpenseOwner(expenseOwnerOf(settings))
+  return photoLines(await matchInbox(supabase, { inbox }, settings.expenses_from))
 }

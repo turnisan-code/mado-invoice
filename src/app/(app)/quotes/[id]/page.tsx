@@ -12,21 +12,26 @@ import ClaudeClientNotice from '@/components/layout/ClaudeClientNotice'
 import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import { formatDate } from '@/lib/utils/document'
+import { isUuid } from '@/lib/auth'
 import { getT } from '@/lib/i18n/server'
 import MarkResponsesRead from './MarkResponsesRead'
 import { QuoteDepositList, QuoteInvoicingActions } from './QuoteDeposits'
+import { documentTitle } from '@/lib/page-title'
+
+export const generateMetadata = documentTitle('quote')
 
 export default async function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
+  if (!isUuid(id)) notFound()
   const supabase = await createClient()
   const { t, lang } = await getT()
 
   const [{ data: doc }, { data: settings }, { data: clients }, { data: catalogue }, { count: unreadResponses }] = await Promise.all([
-    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'quote').single(),
-    supabase.from('settings').select('*').single(),
-    supabase.from('clients').select('*').order('name'),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order'),
-    supabase.from('document_events').select('id', { count: 'exact', head: true }).eq('document_id', id).eq('type', 'portal_responded').is('read_at', null),
+    supabase.from('documents').select('*, document_items(*), payments(*)').eq('id', id).eq('type', 'quote').maybeSingle().throwOnError(),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
+    supabase.from('document_events').select('id', { count: 'exact', head: true }).eq('document_id', id).eq('type', 'portal_responded').is('read_at', null).throwOnError(),
   ])
 
   if (!doc) notFound()
@@ -34,7 +39,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
   const publicSettings = toPublicSettings(settings)
   const docWithItems = { ...doc, items: doc.document_items ?? [], payments: doc.payments ?? [] }
-  const client = (clients ?? []).find(c => c.id === doc.client_id)
+  const client = clients.find(c => c.id === doc.client_id)
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
@@ -43,7 +48,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         backLabel={t('documents.backToQuotes')}
         title={
           <>
-            <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}</h1>
+            <h1 className="text-xl sm:text-2xl font-semibold truncate">{doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}</h1>
             {doc.issued_at && <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('documents.issued', { date: formatDate(doc.issued_at, lang) })}</p>}
           </>
         }
@@ -70,8 +75,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         <DocumentBuilder
           type="quote"
           settings={publicSettings}
-          clients={clients ?? []}
-          catalogue={catalogue ?? []}
+          clients={clients}
+          catalogue={catalogue}
           document={docWithItems}
         />
       </div>

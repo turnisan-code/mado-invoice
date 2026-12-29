@@ -382,6 +382,8 @@ export class World {
       const newest = words.findLast(w => w.kind === 'passt' && seen(w))
       const counts = [this.entries.get(path), this.lines.get(sha)?.entry, this.lines.get(raw)?.entry].flatMap(e => (e ? [e.with] : []))
       if (newest && counts.length && !this.multi && !this.others && same.length === 1 && !counts.includes(newest.entry.with) && !has(newest, true)) this.bad.push(`the server has ${counts} for ${path}, though ${newest.entry.with} came later`)
+      // … and a change put away after it is there as well, or still here to be said
+      if (last?.kind === 'draft' && counts.length && !this.multi && !this.others && same.length === 1 && !words.some(w => w.n >= last.n && (counts.includes(w.entry.with) || has(w, false) || open(w)))) this.bad.push(`CHANGE GONE UNSAID: ${last.entry.with} for ${path}, the server has ${counts}`)
     }
   }
 }

@@ -17,6 +17,7 @@ import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn, type UiLang } from '@/lib/i18n'
 import { apiErrorMessage } from '@/lib/api-errors'
 import { clientDisplayName } from '@/lib/utils/clients'
+import { useShownOnce } from '@/lib/utils/shown-once'
 
 // A statement as the page read it (lib/bank/parse.ts): the „Kontoauszug“ page holds it, so both
 // tabs work on the one file.
@@ -53,6 +54,8 @@ interface InvoiceLabel { id: string; number: string; client: string }
 interface ImportResult extends ImportResponse {
   /** Labels captured when the import started: after router.refresh() the paid invoices leave `invoices`. */
   invoices: InvoiceLabel[]
+  /** The statement's lines: they name the refused ones. */
+  transactions: BankTransaction[]
 }
 
 const CHECKBOX_CLS = 'h-4 w-4 shrink-0 rounded border-neutral-300 dark:border-neutral-600 accent-blue-500 disabled:opacity-40'
@@ -60,7 +63,7 @@ const PILL: Record<string, string> = {
   high: 'text-green-700 bg-green-100 dark:bg-green-950 dark:text-green-300',
   medium: 'text-amber-700 bg-amber-100 dark:bg-amber-950 dark:text-amber-300',
   manual: 'text-blue-700 bg-blue-100 dark:bg-blue-950 dark:text-blue-300',
-  none: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
+  none: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
 const WARNING_CODES = ['reversal', 'noDate', 'noAmount', 'fewCells', 'noHeader', 'noEntries', 'xml', 'unmapped'] as const
 export const MAX_WARNINGS = 8
@@ -166,7 +169,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
   const [confirmOverpay, setConfirmOverpay] = useState(false)
   // What the credits beyond an open balance are: dunning fees and interest, or an overpayment.
   const [excessAs, setExcessAs] = useState<'fee' | 'payment'>('fee')
-  const [result, setResult] = useState<ImportResult | null>(null)
+  const [result, setResult] = useShownOnce<ImportResult>('import', invoices, !!statement)
 
   const plural = (count: number, one: DictKey, other: DictKey) => n(count, t(one, { count }), t(other, { count }))
 
@@ -176,7 +179,6 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     () => (parsed ? matchTransactions(parsed.transactions, invoices, imported, { otherPrefixes, closed: closedInvoices }) : []),
     [parsed, invoices, imported, otherPrefixes, closedInvoices],
   )
-  const txById = useMemo(() => new Map(rows.map(r => [r.transaction.id, r.transaction])), [rows])
   const credits = rows.filter(r => r.status === 'match' || r.status === 'unmatched')
   const skipped = rows.filter(r => r.status !== 'match' && r.status !== 'unmatched')
 
@@ -286,7 +288,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     }
     const response: ImportResponse | null = await res.json().catch(() => null)
     if (!response) { toast.error(t('bankImport.importFailed', { error: t('messages.generic') })); router.refresh(); return }
-    setResult({ ...response, invoices: labels })
+    setResult({ ...response, invoices: labels, transactions: rows.map(r => r.transaction) })
     router.refresh()
   }
 
@@ -298,7 +300,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     return (
       <div className="space-y-0.5">
         <span title={reasons || undefined} className={`inline-block text-xs px-2 py-0.5 rounded-full font-medium ${PILL[kind]}`}>{label}</span>
-        {reasons && <p className="text-[11px] text-neutral-500 dark:text-neutral-500 leading-tight">{reasons}</p>}
+        {reasons && <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-tight">{reasons}</p>}
         {(kind === 'high' || kind === 'medium') && !r.exactNumber && (
           <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-tight">{t(r.reasons.includes('number') ? 'bankImport.numberPartHint' : 'bankImport.checkHint')}</p>
         )}
@@ -348,7 +350,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
   function recordedLine(r: MatchRow) {
     if (!r.recorded || invoiceFor(r) !== r.invoiceId) return null
     return (
-      <p className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+      <p className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
         <AlertTriangle size={12} className="shrink-0" /> {t('bankImport.recordedHint', { amount: money(r.recorded.amount, r.transaction.currency), date: formatDate(r.recorded.date, lang) })}
       </p>
     )
@@ -358,7 +360,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
     const excess = isChecked(r) ? excessFor(invoiceFor(r)) : 0
     if (excess <= 0.005) return null
     return (
-      <p className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+      <p className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
         <AlertTriangle size={12} className="shrink-0" /> {t('bankImport.overpayHint', { amount: money(excess, r.transaction.currency) })}
       </p>
     )
@@ -404,7 +406,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
         {result.errors.length > 0 && (
           <ul className="text-xs text-neutral-600 dark:text-neutral-300 space-y-1">
             {result.errors.map((e, i) => {
-              const tx = txById.get(e.transaction_id)
+              const tx = result.transactions.find(x => x.id === e.transaction_id)
               return (
                 <li key={i}>
                   {tx ? `${formatDate(tx.date, lang)} · ${money(tx.amount, tx.currency)} · ${tx.counterparty ?? ''}` : e.transaction_id}
@@ -461,7 +463,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
               <h2 className="text-sm font-semibold">{t('bankImport.reviewTitle')}</h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bankImport.reviewHint')}</p>
               {invoices.length === 0 && (
-                <p className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 mt-2"><AlertTriangle size={13} /> {t('bankImport.noOpenInvoices')}</p>
+                <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 mt-2"><AlertTriangle size={13} /> {t('bankImport.noOpenInvoices')}</p>
               )}
             </div>
 
@@ -485,7 +487,7 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
                             <p className="text-sm font-semibold shrink-0">{money(r.transaction.amount, r.transaction.currency)}</p>
                           </div>
                           <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate" title={r.transaction.text}>{r.transaction.text || '—'}</p>
-                          <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                             {formatDate(r.transaction.date, lang)}{spesen(r.transaction) && ` · ${spesen(r.transaction)}`}
                           </p>
                         </div>
@@ -576,10 +578,10 @@ export default function BankImport({ statement, onStatement, onRemap, invoices, 
           </section>
 
           <div className="sticky bottom-[calc(3.5rem_+_env(safe-area-inset-bottom))] md:bottom-0 z-10 -mx-4 sm:mx-0 px-4 py-3 bg-white/95 dark:bg-neutral-900/95 backdrop-blur border-t sm:border sm:rounded-xl border-neutral-200 dark:border-neutral-700 flex items-center justify-between gap-3">
-            <p className="text-sm min-w-0 truncate">
+            <p className="text-sm min-w-0">
               <span className="font-medium">{plural(chosen.length, 'bankImport.selectedOne', 'bankImport.selectedOther')}</span>
               <span className="text-neutral-500 dark:text-neutral-400"> · {money(chosenTotal, currency)}</span>
-              {excessTotal > 0.005 && <span className="text-amber-600 dark:text-amber-400"> · {t('bankImport.overpayHint', { amount: money(excessTotal, currency) })}</span>}
+              {excessTotal > 0.005 && <span className="text-amber-700 dark:text-amber-400"> · {t('bankImport.overpayHint', { amount: money(excessTotal, currency) })}</span>}
             </p>
             <Button type="button" onClick={() => void doImport()} disabled={!chosen.length || busy} className="shrink-0 px-4">
               {busy ? t('bankImport.importing') : t('bankImport.importButton')}

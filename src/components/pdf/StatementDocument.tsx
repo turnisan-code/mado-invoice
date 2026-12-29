@@ -1,4 +1,4 @@
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer'
+import { Document, Page, View, StyleSheet, Image } from '@react-pdf/renderer'
 import { makeT } from '@/lib/i18n'
 import { templateDate, templateMoney, senderName, formatIban } from '@/lib/templates'
 import { countryName } from '@/lib/utils/country'
@@ -8,6 +8,7 @@ import type { StatementRow, StatementSum } from '@/lib/statement'
 import type { SecretSettingsKey } from '@/lib/public-settings'
 import type { Client, Language, Settings } from '@/types'
 import { PDF_FONT_FAMILY } from './fonts'
+import { Text } from './text'
 
 // Same page frame as the invoice and the Mahnung, so a statement reads as part of the same
 // correspondence.

@@ -10,17 +10,18 @@ import { useT } from '@/lib/i18n/client'
 import type { TFn } from '@/lib/i18n'
 import type { Client, DocumentType } from '@/types'
 import type { PublicSettings } from '@/lib/public-settings'
+import { addDays, today } from '@/lib/utils/document'
 import { draftPayload, saveDraft as writeDraft, type DraftSaveMode } from '@/lib/services/drafts'
 import {
-  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, initialForm, lineValues, savedKeyOf, storedKeyOf,
-  type EditorDocument, type FormState, type LineItem,
+  AUTOSAVE_DELAY, PATHS, adoptLineIds, contentKeyOf, dateChangeTerms, initialForm, lineValues, savedKeyOf, settleDue, storedKeyOf, termDays,
+  type EditorDocument, type FormState, type LineItem, type SettledDue,
 } from './model'
 import { BUYER_REFERENCE_EVENT, ISSUE_DATE_EVENT, type BuyerReferenceDetail, type IssueDateDetail } from './events'
 
 // Unsaved edits kept on this device per document ('new' until the draft exists). `base` is the
 // saved key the edits started from: a server copy that moved on since then is newer. It is null
 // until the draft and its items were first saved.
-export interface Backup { savedAt: number; base: string | null; form: FormState }
+export interface Backup { savedAt: number; base: string | null; form: FormState; due?: SettledDue }
 
 function readBackup(key: string): Backup | null {
   try {
@@ -28,7 +29,7 @@ function readBackup(key: string): Backup | null {
     if (!raw) return null
     const b = JSON.parse(raw) as Partial<Backup> | null
     if (!b || typeof b.savedAt !== 'number' || !b.form || !Array.isArray(b.form.lines)) return null
-    return { savedAt: b.savedAt, base: typeof b.base === 'string' ? b.base : null, form: b.form }
+    return { savedAt: b.savedAt, base: typeof b.base === 'string' ? b.base : null, form: b.form, due: b.due }
   } catch {
     return null
   }
@@ -85,6 +86,11 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const [restoreOffer, setRestoreOffer] = useState<Backup | null>(null)
   // Save draft (or Cmd+S) without a client: the picker shows why, next to it.
   const [clientRequested, setClientRequested] = useState(false)
+  // Whether the due date follows the date and the client, as settled when it was last set
+  const client = clients.find(c => c.id === form.clientId)
+  const [lastDue, setLastDue] = useState(() => settleDue(type, settings, form, client))
+  const due = settleDue(type, settings, form, client, lastDue)
+  if (due !== lastDue) setLastDue(due)
 
   const formKey = savedKeyOf(type, form)
   const contentKey = contentKeyOf(form)
@@ -95,9 +101,6 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const savedKeyRef = useRef(initialKeys.saved)
   // The document date the database holds; an autosave never replaces it with an empty field.
   const storedDateRef = useRef<string | null>(doc?.date ?? null)
-  // The due date last written. On an issued invoice a new one can change its status, start its
-  // reminders over and add to its history, so the page reloads its data after such a save.
-  const savedDueRef = useRef<string | null>(doc?.due_date ?? null)
   // False from inserting a new draft until its items are written too.
   const savedOnceRef = useRef(!!doc)
   // Mounted without a document at a document's URL (see the restore effect): never insert one.
@@ -131,7 +134,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     const f = formRef.current
     if (!isDirty(f)) return
     const base = docIdRef.current && savedOnceRef.current ? savedKeyRef.current : null
-    writeBackup(backupKey(docIdRef.current), { savedAt: Date.now(), base, form: f })
+    writeBackup(backupKey(docIdRef.current), { savedAt: Date.now(), base, form: f, due })
   }
 
   function cancelAutoSave() {
@@ -188,8 +191,6 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       }
       if (saved.error) throw saved.error.kind === 'database' ? dbSaveError(saved.error.error, t) : new SaveError(t('common.unknownError'))
       const id = saved.id!
-      const dueMoved = fields.due_date !== savedDueRef.current
-      savedDueRef.current = fields.due_date
 
       // A cleared date counts as saved: the stored one stays until a new date is entered.
       savedKeyRef.current = JSON.stringify([{ ...fields, date: storedDateRef.current ?? fields.date }, lineValues(effective.lines)])
@@ -208,8 +209,9 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       // Edits made while this was being written stay backed up, now against what was saved.
       if (isDirty(formRef.current)) backupNow()
       else removeBackup(backupKey(id))
-      // The status badge, the reminders and the history of an issued invoice follow at once.
-      if (mountedRef.current && (saved.statusChanged || (dueMoved && type === 'invoice' && !!doc?.number))) router.refresh()
+      // What is open on an issued invoice, its status, its reminders and its history follow at once: the payment card and
+      // „Bezahlt“ go by them.
+      if (mountedRef.current && (saved.statusChanged || (type === 'invoice' && !!doc?.number))) router.refresh()
       return id
     } finally {
       pendingWritesRef.current--
@@ -220,6 +222,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   // Resolves once everything queued so far is written.
   function flush(): Promise<void> {
     cancelAutoSave()
+    dueForEmptiedDate()
     if (issuingRef.current || !isDirty(formRef.current) || !canPersist(formRef.current)) return writeChain.current
     setAutoSaving(true)
     return serialized(async () => {
@@ -243,6 +246,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
       return
     }
     cancelAutoSave()
+    fillEmptiedDate()
     setSaving(true)
     try {
       const id = await serialized(() => persist(formRef.current, 'save'))
@@ -261,6 +265,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     const f: FormState = { ...formRef.current, ...restoreOffer.form, currency: form.currency }
     const lines = f.lines.map(l => ({ ...l, service_date_end: l.service_date_end ?? null }))
     setForm({ ...f, lines: adoptLineIds(lines, formRef.current.lines) })
+    setLastDue(settleDue(type, settings, f, clients.find(c => c.id === f.clientId), restoreOffer.due))
     offerPendingRef.current = false
     setRestoreOffer(null)
     toast.success(t('issueChecks.restored'))
@@ -278,6 +283,20 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   function applyOverrides(o: Partial<FormState>) {
     formRef.current = { ...formRef.current, ...o }
     setForm(s => ({ ...s, ...o }))
+  }
+
+  // An emptied date is saved and issued as today's: a due date that follows the terms comes along.
+  function fillEmptiedDate() {
+    if (!formRef.current.date) applyOverrides(dateChangeTerms(type, settings, formRef.current, client, today(), due.follows))
+  }
+
+  // An autosave writes the date stored before in place of an emptied one, in a new draft today's: a due
+  // date that follows the terms goes by that day, not by one typed and taken out again.
+  function dueForEmptiedDate() {
+    if (formRef.current.date || doc?.number || !due.follows) return
+    const dueDate = addDays(storedDateRef.current ?? today(), termDays(type, settings, client))
+    applyOverrides({ dueDate })
+    setLastDue({ dueDate, follows: true })
   }
 
   // Listeners, timers and the actions that run after issuing call the latest render's functions
@@ -400,9 +419,9 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
 
   const needsClient = !docId && !form.clientId && contentKey !== initialKeys.content
   const saveStatus = saveError
-    ? { text: t('builder.notSaved', { error: saveError }), cls: 'text-red-500' }
+    ? { text: t('builder.notSaved', { error: saveError }), cls: 'text-red-600 dark:text-red-400' }
     : autoSaving ? { text: t('common.saving'), cls: '' }
-    : needsClient ? { text: t('issueChecks.chooseClientToSave'), cls: 'text-amber-600 dark:text-amber-400' }
+    : needsClient ? { text: t('issueChecks.chooseClientToSave'), cls: 'text-amber-700 dark:text-amber-400' }
     : lastSaved ? { text: t('builder.saved', { time: lastSaved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), cls: '' }
     : null
 
@@ -411,6 +430,6 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
     docId, saving, setSaving, saveStatus, clientRequested,
     restoreOffer, restoreBackup, discardBackup,
     formRef, docIdRef, savedKeyRef, issuingRef,
-    persist, flush, serialized, cancelAutoSave, saveDraft, applyOverrides,
+    persist, flush, serialized, cancelAutoSave, saveDraft, applyOverrides, fillEmptiedDate, dueFollows: due.follows,
   }
 }

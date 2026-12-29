@@ -188,8 +188,8 @@ export async function loadBooking(
   }
   const listsOf = (year: number) => lists.get(year) ?? null
 
-  // The duplicate check the page showed: over every open line, read once
-  const open = [...byId.values()].filter(l => l.status === 'open').flatMap(l => {
+  // The duplicate check the page showed: over every open line but those credits, read once
+  const open = [...byId.values()].filter(l => l.status === 'open' && !(lineKind(l) === 'bank_income' && invoicePaid.has(l.line_key))).flatMap(l => {
     try {
       const l2 = listsOf(yearOf(l, lineTransaction(l)))
       return [{ ...l, built: lineRow(l, vendorsOf(rules, l2), l2, ai) }]
@@ -369,7 +369,13 @@ export async function bookLines(
       ? { id: line.id, ...r, date: r.date ?? String(line.booked_on), ...(problems.length ? { problems } : {}) }
       : { id: line.id, ...r })
 
-    const result = await underClaim(supabase, creds, { ...LINE_ROW, id: line.id, receipt: line }, {
+    // A Beleg from Gmail the row dropped (another rule picked) is none of this line's booking, nor
+    // said to be missing from one an earlier attempt made: „Beleg anhängen“ refuses it
+    const built = load.builtOf.get(line.id)
+    const kept = !built || receiptKept(line, built.kind === 'expense' ? built.row : null)
+    const receipt = kept ? line : { ...line, receipt_path: null }
+
+    const result = await underClaim(supabase, creds, { ...LINE_ROW, id: line.id, receipt }, {
       deadline: opts.deadline,
       // Only with the receipt it was loaded with: one a Gmail search or „Anhängen“ put there
       // meanwhile is not the one this booking was prepared with (PR 9b)

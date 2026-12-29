@@ -3,7 +3,9 @@
 // only (googleapis, the PDF renderer).
 import 'server-only'
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
-import { sendGmail, reminderFigures, reminderVariables, reminderTemplates, nextReminderLevel, ensurePortalLink } from '@/lib/utils/reminder'
+import {
+  sendGmail, reminderFigures, reminderVariables, reminderTemplates, nextReminderLevel, ensurePortalLink, type MailAttachment,
+} from '@/lib/utils/reminder'
 import { today } from '@/lib/utils/document'
 import { canRemind } from '@/lib/status'
 import { getAuthorizedGoogle, googleFailure, type GoogleFailure } from '@/lib/google/client'
@@ -76,6 +78,16 @@ export async function composeReminder(
   return { subject: fillSubject(tpl.subject, vars), body: fillTemplate(tpl.body, vars), figures }
 }
 
+// The Mahnung (the open balance as of today) and the invoice as issued (its frozen copy, as every
+// outgoing copy). The text says that both are attached, so without one of them nothing is sent.
+export async function reminderFiles(supabase: SupabaseClient, invoice: PdfDocument, settings: Settings, level: number): Promise<MailAttachment[]> {
+  const [mahnung, issued] = await Promise.all([
+    renderReminderPdf(invoice, settings, level, invoiceTotals(invoice)),
+    getIssuedPdf(supabase, invoice.id, 'on_demand'),
+  ])
+  return [mahnung, issued].map(f => ({ filename: f.filename, content: f.buffer }))
+}
+
 export interface ReminderRequest {
   mode: ReminderMode
   // Validated addresses; `to` may be empty in manual mode.
@@ -98,12 +110,10 @@ export type ReminderSendFailure =
   | { ok: false; stage: 'pdf' | 'portal_link'; error: unknown }
   | { ok: false; stage: 'send'; failure: GoogleFailure }
 
-// mode 'gmail' sends the email with the Mahnung (the open balance as of today) and the invoice as
-// issued (its frozen copy, as every outgoing copy) attached; mode 'manual' only records a reminder
-// the owner sent from their own email app or by post. Either way the reminder is logged and the
-// invoice moves up one level.
+// mode 'gmail' sends the email with the Mahnung and the invoice attached; mode 'manual' only
+// records a reminder the owner sent from their own email app or by post. Either way the reminder is
+// logged and the invoice moves up one level.
 export async function sendReminder(supabase: SupabaseClient, { settings, invoice }: LoadedReminder, req: ReminderRequest): Promise<SentReminder | ReminderSendFailure> {
-  const totals = invoiceTotals(invoice)
   const level = reminderLevel(invoice, settings)
   const to = req.to.join(', ')
   let subject = req.subject
@@ -131,14 +141,7 @@ export async function sendReminder(supabase: SupabaseClient, { settings, invoice
 
     let files
     try {
-      const [mahnung, issued] = await Promise.all([
-        renderReminderPdf(invoice, settings, level, totals),
-        getIssuedPdf(supabase, invoice.id, 'on_demand'),
-      ])
-      files = [
-        { filename: mahnung.filename, content: mahnung.buffer },
-        { filename: issued.filename, content: issued.buffer },
-      ]
+      files = await reminderFiles(supabase, invoice, settings, level)
     } catch (error) {
       console.error('[invoices/reminder] PDF failed:', error)
       return { ok: false, stage: 'pdf', error }

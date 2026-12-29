@@ -18,3 +18,20 @@ test('every error page tries again with what Next hands it', () => {
   }
   assert.match(code('components/layout/RetryButton.tsx'), /ErrorPageProps = Pick<ErrorInfo, 'error' \| 'retry'>/)
 })
+
+// Next takes an error page away only for another path: a tap on the menu's link to this one, or Back to another period of
+// the report, loaded everything and still showed the error. Run in the browser too
+test('a tap on a link to this very page, and Back within it, are a try as well', () => {
+  const button = code('components/layout/RetryButton.tsx')
+  assert.match(button, /const again = \(\) => \{ if \(window\.location\.pathname === path\) startTransition\(retry\) \}/)
+  // Only what Next's link took over, and only a link to this path: any other tap leaves the page alone
+  assert.match(button, /e\.defaultPrevented && e\.target instanceof Element \? e\.target\.closest\('a'\) : null\s+if \(link\?\.origin === window\.location\.origin && link\.pathname === path\) again\(\)/)
+  for (const what of ["'click', tapped", "'popstate', again"]) for (const way of ['add', 'remove']) assert.ok(button.includes(`window.${way}EventListener(${what})`), `${way} ${what}`)
+  // No button that leads where one is
+  assert.match(code('app/(app)/error.tsx'), /\{!home && <Link href="\/dashboard"/)
+})
+
+test('a receipt can be photographed at the till while the database is down', () => {
+  assert.match(code('app/(app)/dashboard/error.tsx'), /<DashboardCamera owner=\{expenseOwnerOf\(\{\}\)\} \/>/)
+  assert.match(code('app/(app)/receipts/page.tsx'), /const \{ data: settings, error \} = await [^\n]*\.maybeSingle\(\)\n\s+if \(error\) console\.error\(.*\)\n\s+return <ReceiptsPage owner=\{expenseOwnerOf\(settings \?\? \{\}\)\} \/>/)
+})

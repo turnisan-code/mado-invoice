@@ -96,7 +96,7 @@ describe('withGmailCandidate — „Anhängen“: the candidate becomes the row�
 
   test('every note about the receipt it had and its search goes — a scan’s, a failed search’s, a draft’s —; the page’s and the rule’s stay', () => {
     const notes = [
-      RECEIPT_NO_TEXT_NOTE, gmailFailedNote(new Error('Backend Error')), GMAIL_DRAFT_ROW_NOTE, gmailSameReceiptNote('15.07.2026 NETZCOM AUSTRIA GMBH 40,50 €'),
+      RECEIPT_NO_TEXT_NOTE, gmailFailedNote('Gmail antwortet gerade nicht'), GMAIL_DRAFT_ROW_NOTE, gmailSameReceiptNote('15.07.2026 NETZCOM AUSTRIA GMBH 40,50 €'),
       '⚠ E-Mail „Ihre Bestellung“ vom 15.07.2026 gefunden, aber ohne PDF — Rechnung beim Händler holen und anhängen (eine Bestell- oder Zahlungsbestätigung ist keine Rechnung)',
       '⚠ Analyse-Zeit aufgebraucht — Beleg nicht gesucht: Beleg selbst anhängen oder neu analysieren',
       '⚠ Mit dem Beleg neu bewertet — bitte prüfen und ankreuzen', receiptFromOtherRuleNote([HOME]),

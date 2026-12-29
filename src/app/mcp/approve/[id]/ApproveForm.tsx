@@ -22,6 +22,7 @@ const REASON_KEYS: Record<Extract<ApproveFormResult, { ok: false }>['reason'], D
   busy: 'mcp.approve.errors.busy',
   origin: 'mcp.approve.errors.origin',
   unauthorized: 'mcp.approve.errors.unauthorized',
+  unchecked: 'messages.api.sign_in_unchecked',
   error: 'mcp.approve.errors.generic',
 }
 

@@ -3,6 +3,9 @@ import DocumentBuilder from '@/components/forms/DocumentBuilder'
 import { toPublicSettings } from '@/lib/public-settings'
 import SettingsMissing from '@/components/layout/SettingsMissing'
 import { getT } from '@/lib/i18n/server'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('documents.newQuote')
 
 export default async function NewQuotePage({ searchParams }: { searchParams: Promise<{ client?: string }> }) {
   const { client } = await searchParams
@@ -10,9 +13,9 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
   const { t } = await getT()
 
   const [{ data: settings }, { data: clients }, { data: catalogue }] = await Promise.all([
-    supabase.from('settings').select('*').single(),
-    supabase.from('clients').select('*').order('name'),
-    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order'),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
+    supabase.from('clients').select('*').order('name').order('id').throwOnError(),
+    supabase.from('catalogue_items').select('*').eq('active', true).order('sort_order').order('id').throwOnError(),
   ])
 
   if (!settings) return <SettingsMissing />
@@ -24,8 +27,8 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
         <DocumentBuilder
           type="quote"
           settings={toPublicSettings(settings)}
-          clients={clients ?? []}
-          catalogue={catalogue ?? []}
+          clients={clients}
+          catalogue={catalogue}
           defaultClientId={client}
         />
       </div>

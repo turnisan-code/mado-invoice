@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from '@react-pdf/renderer'
+import { StyleSheet, View } from '@react-pdf/renderer'
 import type { TFn } from '@/lib/i18n'
 import { issuerBlocks, type IssuerSettings } from '@/lib/document-labels'
 import type { Language } from '@/types'
+import { Text } from './text'
 
 // The issuer footer every printed document carries (invoice, quote, credit note, Mahnung): address
 // with the owner, contact with website and UID, and the bank details where money is asked for.

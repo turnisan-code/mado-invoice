@@ -198,9 +198,7 @@ export default function BookResult({ id, items, labels, worded, now, kindOf, pre
             <ChevronRight size={14} aria-hidden className="shrink-0 text-neutral-400 transition-transform group-open/booked:rotate-90" />
             <CheckCircle2 size={14} aria-hidden className="shrink-0 text-green-600 dark:text-green-400" />
             <span className="font-medium">
-              {range.consecutive
-                ? t('expenses.result.bookedFold', { count: range.count, first: range.first, last: range.last })
-                : t('expenses.result.bookedFoldSome', { count: range.count })}
+              {range.ids ? t('expenses.result.bookedFold', { count: range.count, ids: range.ids }) : t('expenses.result.bookedFoldSome', { count: range.count })}
             </span>
           </summary>
           <ul className="mt-2 pl-6 space-y-1.5 text-xs">

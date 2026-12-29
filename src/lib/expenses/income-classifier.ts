@@ -27,7 +27,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import * as z from 'zod/v4'
 import type { EasybankTransaction } from './types'
-import { answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
+import { aiFailureText, answerText, withSchemaRetry, SCHEMA_FAILED, SCHEMA_FAILED_TEXT, type AiCallOptions } from './ai-call'
 import { FALLBACK_BETA, STRUCTURED_OUTPUTS_BETA, type ReaderAnswer } from './pdf-reader'
 import { pdfReaderConfigured } from './reader-config'
 import { OWNER_NAME, promptCsvFields } from './own-transfer'
@@ -236,10 +236,7 @@ export function incomeExamplesTaught(input: Pick<IncomeClassifierInput, 'lists' 
   return incomeListsMissing(input.lists) ? [] : incomeExamplesOf(input)
 }
 export const incomeUnreadableNote = (detail: string): string => `KI-Vorschlag nicht lesbar — ${detail}`
-export function incomeFailedNote(e: unknown): string {
-  if (e instanceof Anthropic.APIConnectionTimeoutError) return 'KI-Vorschlag fehlgeschlagen — Zeitüberschreitung'
-  return `KI-Vorschlag fehlgeschlagen — ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`
-}
+export const incomeFailedNote = (e: unknown): string => `KI-Vorschlag fehlgeschlagen — ${aiFailureText(e)}`
 
 // A classification that cannot be used, with the row's message
 export class IncomeClassifierError extends Error {
@@ -314,7 +311,10 @@ export async function classifyIncome(
     answer = incomeAnswer(msg)
     model = msg.model || INCOME_CLASSIFIER_MODEL
   } catch (e) {
-    return failed(call.signal?.aborted ? CLASSIFIER_TIME_NOTE : e instanceof IncomeClassifierError ? e.message : incomeFailedNote(e))
+    if (call.signal?.aborted) return failed(CLASSIFIER_TIME_NOTE)
+    if (e instanceof IncomeClassifierError) return failed(e.message)
+    console.error('[expenses] Claude:', e instanceof Error ? e.message : String(e))
+    return failed(incomeFailedNote(e))
   }
   return { answer, model, ...incomeOutcomeOf(answer, input) }
 }

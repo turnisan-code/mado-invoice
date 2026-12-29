@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { createClient } from '@/lib/supabase/client'
+import { createClient, signOutHere } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { pendingTotpFactor } from '@/app/auth/mfa'
 import { authErrorKey } from '../_components/auth-errors'
@@ -39,7 +39,7 @@ export default function LoginForm({ next, linkError, mfaFactorId }: { next: stri
     setBusy(true)
     setError(null)
     try {
-      const supabase = createClient()
+      const supabase = createClient({ renew: false })
       const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password })
       if (signInError) {
         setError(t(authErrorKey(signInError)))
@@ -63,7 +63,7 @@ export default function LoginForm({ next, linkError, mfaFactorId }: { next: stri
     setBusy(true)
     setError(null)
     try {
-      const { error: verifyError } = await createClient().auth.mfa.challengeAndVerify({ factorId, code })
+      const { error: verifyError } = await createClient({ renew: false }).auth.mfa.challengeAndVerify({ factorId, code })
       if (!verifyError) { enterApp(); return }
       setError(t(authErrorKey(verifyError)))
       setCode('')
@@ -76,7 +76,7 @@ export default function LoginForm({ next, linkError, mfaFactorId }: { next: stri
   // Leaves no half-signed-in (aal1) session behind.
   async function cancelMfa() {
     setBusy(true)
-    await createClient().auth.signOut({ scope: 'local' }).catch(() => {})
+    await signOutHere()
     setBusy(false)
     setFactorId(null)
     setCode('')
@@ -89,7 +89,7 @@ export default function LoginForm({ next, linkError, mfaFactorId }: { next: stri
     setBusy(true)
     setError(null)
     try {
-      const { error: resetError } = await createClient().auth.resetPasswordForEmail(email, {
+      const { error: resetError } = await createClient({ renew: false }).auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
       })
       if (resetError) console.error('[login] password reset request failed:', resetError.message)

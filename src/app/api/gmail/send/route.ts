@@ -47,6 +47,15 @@ export async function POST(req: NextRequest) {
     return apiError(400, 'invalid_request', 'einvoice must be ebinterface or ubl, with a documentId')
   }
 
+  // „Senden“ tapped again because the answer got lost on the way: the history knows this very email, so it is out
+  // and does not go out twice. The answer says so, as it may have been sent again on purpose. A failed look at it
+  // stops nothing.
+  const sendId = isUuid(payload.sendId) ? payload.sendId as string : null
+  if (sendId && documentId) {
+    const { data: sent } = await supabase.from('document_events').select('created_at').eq('document_id', documentId).eq('type', 'emailed').eq('detail->>send_id', sendId).limit(1)
+    if (sent?.length) return NextResponse.json({ ok: true, already: true, sentAt: sent[0].created_at })
+  }
+
   // The attachment is the document's frozen copy, loaded (or made, when it is missing) by the
   // service: the browser sends no PDF, and any other field in the body is ignored. The editor
   // issues a draft before it can be emailed. The client's e-invoice goes along; nothing is sent
@@ -59,6 +68,7 @@ export async function POST(req: NextRequest) {
     subject,
     body,
     einvoice: einvoice === 'ebinterface' || einvoice === 'ubl' ? einvoice : null,
+    sendId,
   })
   if (result.ok) return NextResponse.json({ ok: true })
 

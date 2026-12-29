@@ -28,8 +28,8 @@ export default function ClientProjectsPanel({ client, projects }: { client: Clie
       <div className={`flex items-center justify-between gap-3 flex-wrap px-5 py-4 ${projects.length ? 'border-b border-neutral-100 dark:border-neutral-800' : ''}`}>
         <div className="min-w-0">
           <span className="text-sm font-medium">{t('projects.client.title')}</span>
-          {unbilled > 0 && <span className="ml-2 text-xs text-amber-600 tabular-nums">{t('projects.client.unbilled', { amount: formatMoney(unbilled) })}</span>}
-          {!projects.length && <span className="block text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">{t('projects.client.none')}</span>}
+          {unbilled > 0 && <span className="ml-2 text-xs text-amber-700 dark:text-amber-400 tabular-nums">{t('projects.client.unbilled', { amount: formatMoney(unbilled) })}</span>}
+          {!projects.length && <span className="block text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{t('projects.client.none')}</span>}
         </div>
         <div className="flex gap-2">
           <Button type="button" variant="outline" onClick={() => setStatement(true)} className="text-xs">

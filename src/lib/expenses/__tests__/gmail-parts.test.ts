@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  isGmailAuthError, isPdfPart, legacyPdfPart, pdfPartFor, pdfPartsOf, MAX_PDF_PARTS_PER_MESSAGE, type GmailPart,
+  gmailFailureText, isGmailAuthError, isPdfPart, legacyPdfPart, pdfPartFor, pdfPartsOf, MAX_PDF_PARTS_PER_MESSAGE, type GmailPart,
 } from '../gmail-parts'
 
 // The Gmail layer of P2-11 (PR „Job 1 fixes“ § 2.1 B): which parts of an e-mail are PDFs,
@@ -288,4 +288,16 @@ describe('wiring: Gmail is only read, each call within the search’s budget', (
       assert.ok(src.includes(`'https://www.googleapis.com/auth/${scope}'`), scope)
     }
   })
+})
+
+// The row said „(request to https://oauth2.googleapis.com/token failed, reason: …)“
+test('gmailFailureText — what happens now and then in words, anything else as Google wrote it', () => {
+  for (const [e, words] of [
+    [new Error('invalid_grant'), 'Google ist nicht mehr verbunden: in den Einstellungen neu verbinden'],
+    [new Error('request to https://oauth2.googleapis.com/token failed, reason: getaddrinfo ENOTFOUND oauth2.googleapis.com'), 'keine Verbindung zu Google'],
+    [new Error("Quota exceeded for quota metric 'Queries' and limit 'Queries per minute per user'"), 'zu viele Anfragen in kurzer Zeit'],
+    [new Error('Backend Error'), 'Gmail antwortet gerade nicht'],
+    [new Error('Invalid id value'), 'Invalid id value'],
+    ['x'.repeat(200), 'x'.repeat(120)],
+  ] as const) assert.equal(gmailFailureText(e), words)
 })

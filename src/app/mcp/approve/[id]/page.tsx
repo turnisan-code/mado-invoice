@@ -9,6 +9,7 @@ import { STATEMENT_PATH } from '@/lib/mcp/actions/book-expenses'
 import { ownerHold, type OwnerHold } from '@/lib/mcp/actions/common'
 import { isWorded, word } from '@/lib/mcp/actions/words'
 import { actionState, readAction } from '@/lib/mcp/confirm'
+import { readFailed } from '@/lib/mcp/errors'
 import { approvalCode, type ServiceContext } from '@/lib/mcp/types'
 import type { Settings } from '@/types'
 import { ActionPreview, ActionResult, Notices, StateBadge, wordedList } from '../ActionView'
@@ -29,8 +30,8 @@ export default async function ApprovalPage({ params }: { params: Promise<{ id: s
   if (!row) notFound()
 
   const [{ data: grant }, { data: settingsRow }] = await Promise.all([
-    supabase.from('mcp_grants').select('client_name, client_kind, revoked_at').eq('id', row.grant_id).maybeSingle(),
-    supabase.from('settings').select('*').single(),
+    supabase.from('mcp_grants').select('client_name, client_kind, revoked_at').eq('id', row.grant_id).maybeSingle().throwOnError(),
+    supabase.from('settings').select('*').maybeSingle().throwOnError(),
   ])
   const settings = settingsRow as Settings | null
   const state = actionState(row)
@@ -54,6 +55,7 @@ export default async function ApprovalPage({ params }: { params: Promise<{ id: s
       const def = actionKind(row.kind)
       changed = !def || await def.fingerprint(ctx, def.argsSchema.parse(row.args)) !== row.fingerprint
     } catch (err) {
+      if (readFailed(err, ctx.t)) throw err
       changed = true
       hold = ownerHold(err)
     }

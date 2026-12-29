@@ -30,6 +30,8 @@ export interface DocumentEmail {
   subject: string
   body: string
   einvoice: EInvoiceFormat | null
+  // The id the browser gave this email; the history keeps it, so that a second try is known as one
+  sendId?: string | null
   // Archive the frozen PDF to Drive after sending (never overwrites an archived file).
   uploadToDrive?: boolean
   // Fill a {{portal_link}} left in the text with the document's client-portal link, created on
@@ -122,6 +124,7 @@ export async function sendDocumentEmail(supabase: SupabaseClient, settings: Sett
       subject,
       attachment: attachment?.filename ?? null,
       ...(xml ? { einvoice: xml.filename } : {}),
+      ...(mail.sendId ? { send_id: mail.sendId } : {}),
     })
     if (xml) await logEvent(supabase, documentId, 'einvoice_exported', { format: xml.format, number: xml.number, pdf: xml.pdfEmbedded, emailed: to })
   }

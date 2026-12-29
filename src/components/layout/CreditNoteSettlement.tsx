@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -9,11 +9,13 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MoneyInput } from '@/components/ui/MoneyInput'
+import { useWrongField } from '@/components/ui/useWrongField'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/lists/StatusBadge'
 import { formatDate, formatMoney, roundCents, today } from '@/lib/utils/document'
-import { creditNoteOpen, creditNoteSettled, paymentDateIssue } from '@/lib/status'
+import { tryIds } from '@/lib/utils/try-ids'
+import { asksForDecember, creditNoteOpen, creditNoteSettled, paidBeforeInvoice, paymentDateIssue } from '@/lib/status'
 import { apiErrorMessage, dbErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import {
   BOOKING_COLUMNS, bookamatErrorMessage, bookamatState, bookingOfRow, duplicateCandidates, formatBookings, planBookings, requestBookamatAdopt,
@@ -35,6 +37,8 @@ interface Props {
   issued: boolean
   /** The credit note's number once issued (the Bookamat sync needs it). */
   number?: string | null
+  /** The credit note's own date. */
+  issuedOn: string
   total: number
   currency: Currency
   /** The invoice the credit note corrects, with what is still open on it. */
@@ -48,18 +52,20 @@ interface Props {
 // How an issued credit note is settled: applied to the open balance of its invoice (automatic on
 // issue) and/or paid back to the client. Refunds are money and reduce the VAT report's turnover
 // in the period they were paid; each is booked in Bookamat from here once recorded (D2).
-export default function CreditNoteSettlement({ creditNoteId, issued, number = null, total, currency, invoice, applied, refunds, bookamatConfigured = false }: Props) {
+export default function CreditNoteSettlement({ creditNoteId, issued, number = null, issuedOn, total, currency, invoice, applied, refunds, bookamatConfigured = false }: Props) {
   const [date, setDate] = useState(today())
-  const [dateIssue, setDateIssue] = useState<'required' | 'future' | null>(null)
+  const wrong = useWrongField<'date' | 'amount'>()
   const [amount, setAmount] = useState<number | null>(null)
   const [method, setMethod] = useState<PaymentMethod>('bank')
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const [tries] = useState(tryIds)
   const [confirmOver, setConfirmOver] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<Refund | null>(null)
   const router = useRouter()
   const supabase = createClient()
+  const uid = useId()
   const { t, lang } = useT()
 
   const appliedSum = roundCents(applied.reduce((s, r) => s + r.amount, 0))
@@ -69,6 +75,8 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
   const canApply = issued && !applied.length && !!invoice && invoice.open > 0.005 && open > 0.005
   const applyAmount = invoice ? roundCents(Math.min(open, invoice.open)) : 0
   const invoiceLabel = invoice?.number ?? t('common.draft')
+  const december = asksForDecember(date, today())
+  const early = paidBeforeInvoice(date, issuedOn)
 
   // The corrected invoice is an advance invoice an issued final invoice deducts with the money
   // received on it: refunds would change that money, so none is recorded or removed (MI022).
@@ -214,17 +222,18 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
 
   async function addRefund(allowOver = false) {
     const issue = paymentDateIssue(date, today())
-    setDateIssue(issue)
-    if (issue) { toast.error(t(issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture')); return }
+    if (issue) { wrong.say({ field: 'date', why: issue === 'required' ? 'lifecycle.payments.dateRequired' : 'lifecycle.payments.dateFuture' }); return }
     const amt = amount ?? 0
-    if (amt <= 0) { toast.error(t('payments.invalidAmount')); return }
+    if (amt <= 0) { wrong.say({ field: 'amount', why: 'payments.invalidAmount' }); return }
+    wrong.clear()
     if (amt > open + 0.005 && !allowOver) { setConfirmOver(true); return }
     setConfirmOver(false)
     setSaving(true)
     try {
-      const row = { date, amount: amt, method, reference: reference.trim() || null, note: note.trim() || null }
+      const [row] = tries.give([{ date, amount: amt, method, reference: reference.trim() || null, note: note.trim() || null }], refunds)
       const { error } = await recordRefund(supabase, creditNoteId, row)
       if (error) { toast.error(dbErrorMessage(t, error)); return }
+      tries.stored()
       toast.success(t('lifecycle.credit.refundRecorded'))
       setAmount(null)
       setReference('')
@@ -262,7 +271,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
         <h2 id="credit-settlement" className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('lifecycle.credit.title')}</h2>
         {issued && (settled
           ? <StatusBadge status="settled" label={t('lifecycle.states.settled')} />
-          : <span className="text-sm font-semibold text-amber-600">{t('lifecycle.credit.open', { amount: formatMoney(open, currency) })}</span>)}
+          : <span className="text-sm font-semibold text-amber-700 dark:text-amber-400">{t('lifecycle.credit.open', { amount: formatMoney(open, currency) })}</span>)}
       </div>
 
       {!issued ? (
@@ -316,7 +325,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
                   type="button"
                   onClick={() => setPendingRemove(r)}
                   aria-label={t('lifecycle.credit.removeRefund', { amount: formatMoney(r.amount, currency), date: formatDate(r.date, lang) })}
-                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                  className="ml-auto h-11 w-11 -mr-2 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -345,7 +354,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               type="button"
               onClick={() => setForget('booking')}
               disabled={syncing}
-              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
             >
               {t('payments.forgetBooking')}
             </button>
@@ -355,7 +364,7 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               type="button"
               onClick={() => setForget('unsettled')}
               disabled={syncing}
-              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+              className="px-2 py-2 -my-2 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
             >
               {t('payments.discardUnsettled')}
             </button>
@@ -402,19 +411,24 @@ export default function CreditNoteSettlement({ creditNoteId, issued, number = nu
               required
               max={today()}
               aria-label={t('lifecycle.credit.refundDate')}
-              aria-invalid={dateIssue ? true : undefined}
               value={date}
-              onChange={e => { setDate(e.target.value); setDateIssue(null) }}
+              onChange={e => { setDate(e.target.value); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('date', early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined)}
             />
             <MoneyInput
               aria-label={t('lifecycle.credit.refundAmount', { currency })}
               placeholder={t('lifecycle.credit.refundAmount', { currency })}
               value={amount}
-              onValueChange={setAmount}
+              onValueChange={v => { setAmount(v); wrong.clear() }}
               className="flex-1 min-w-0"
+              {...wrong.mark('amount')}
             />
           </div>
+          {wrong.why('date')}
+          {wrong.why('amount')}
+          {early && <p id={`${uid}-early`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('lifecycle.credit.refundBefore', { date: formatDate(issuedOn, lang) })}</p>}
+          {december && <p id={`${uid}-december`} className="text-xs text-neutral-500 dark:text-neutral-400">{t('lifecycle.credit.refundInDecember')}</p>}
           <div className="flex gap-2">
             <Select
               aria-label={t('payments.paymentMethod')}

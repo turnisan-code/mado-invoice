@@ -13,7 +13,7 @@ const API_ERROR_CODES: readonly ApiErrorCode[] = [
   'invalid_address', 'no_email', 'nothing_outstanding', 'not_remindable', 'no_share_link',
   'invalid_status', 'payment_date_invalid', 'too_many_rows', 'nothing_to_apply', 'apply_failed',
   'inactive', 'template_cancelled', 'generate_failed', 'link_expired', 'expired', 'answered',
-  'too_many_files', 'nothing_to_export', 'server_error', 'mfa_required',
+  'too_many_files', 'nothing_to_export', 'server_error', 'mfa_required', 'sign_in_unchecked',
   'deposit_bad_amount', 'empty_quote', 'quote_converted', 'exceeds_quote',
 ]
 
@@ -57,14 +57,26 @@ export function apiErrorMessage(t: TFn, payload: unknown, fallback?: string): st
   return knownApiError(t, payload) ?? fallback ?? t('messages.generic')
 }
 
-// A thrown fetch (offline, DNS, CORS) or a body that is not JSON.
+// A thrown fetch (offline, DNS, CORS, ended for want of an answer: some browsers say AbortError whatever the reason)
+// or a body that is not JSON.
 export function requestErrorMessage(t: TFn, err: unknown): string {
-  return err instanceof TypeError ? t('messages.network') : t('messages.generic')
+  return err instanceof TypeError || (err instanceof DOMException && /^(Timeout|Abort)Error$/.test(err.name)) ? t('messages.network') : t('messages.generic')
+}
+
+// The storage failed itself: its answer is a 5xx, or a 400 that names the 5xx only in its body
+export const storageDown = (error: { status?: number; statusCode?: string }) => (error.status ?? 0) >= 500 || Number(error.statusCode) >= 500
+
+// A failed upload: no answer at all is no connection, a 5xx the storage itself; without a session it is not even
+// asked (supabase/client.ts, which names a code); a refusal is its own text
+export function uploadErrorMessage(t: TFn, error: { name?: string; message: string; status?: number; statusCode?: string }): string {
+  if (error.name === 'StorageUnknownError') return t('messages.network')
+  if (storageDown(error)) return t('messages.api.server_error')
+  return knownApiError(t, { code: error.statusCode }) ?? error.message
 }
 
 // A Supabase call from the browser. Offline it does not throw: it answers with an error without a
 // code whose text is the failed fetch's ("TypeError: Failed to fetch"), worded as no connection.
 export function dbErrorMessage(t: TFn, error: { code?: string | null; message: string; details?: string | null }): string {
   if (!error.code && /^(TypeError|FetchError|AbortError):/.test(error.message)) return t('messages.network')
-  return lifecycleErrorMessage(error, t)
+  return knownApiError(t, error) ?? lifecycleErrorMessage(error, t)
 }

@@ -59,14 +59,17 @@ export function pastEnd(schedule: Pick<RecurringSchedule, 'end_date' | 'in_advan
   return !!schedule.end_date && (schedule.in_advance ? date : shiftDays(date, -1)) > schedule.end_date
 }
 
-export type ScheduleState = 'active' | 'paused' | 'ended'
+export type ScheduleState = 'active' | 'paused' | 'ended' | 'template_cancelled'
 
-// As the schedule list, the invoice page and Claude's tools name it. Ended: its plan (planNextPeriod)
-// names no further invoice, whether or not a run has switched it off yet; e.g. also when an invoice's
-// service period was extended over the last period. Any other inactive one is paused: by hand, or by
-// a run because its template was cancelled.
-export function scheduleState(schedule: Pick<RecurringSchedule, 'active'>, plan: Pick<PeriodPlan, 'ended'>): ScheduleState {
-  return plan.ended ? 'ended' : schedule.active ? 'active' : 'paused'
+// The status of the invoice a schedule copies
+export type ScheduleTemplate = { status: string } | null
+
+// As the schedule list, the invoice page and Claude's tools name it. Ended: its plan (planOf) names no
+// further invoice; e.g. also when an invoice's service period was extended over the last period.
+// Template cancelled: that stopped it before its end. Both whether or not a run has switched it off
+// yet. Any other inactive one is paused.
+export function scheduleState(schedule: Pick<RecurringSchedule, 'active'>, plan: Pick<PeriodPlan, 'ended' | 'stopped'>): ScheduleState {
+  return plan.stopped ? 'template_cancelled' : plan.ended ? 'ended' : schedule.active ? 'active' : 'paused'
 }
 
 // Whether `date` is the date of a period the schedule has still to generate (from next_date up to its
@@ -164,20 +167,27 @@ function joinRanges(ranges: readonly CoveredPeriod[]): CoveredPeriod[] {
 const COVERED_PAGE = 1000
 const COVERED_IDS = 100
 
+// An invoice as a run wrote it, which nobody has saved since (insertPeriodInvoice), and one whose lines
+// that run didn't get to.
+type RunState = { status: string; notes_internal: string | null }
+const unsaved = (d: RunState) => d.status === 'draft' && d.notes_internal === ''
+const unfinished = (d: RunState & { document_items: unknown[] }) => unsaved(d) && !d.document_items.length
+
 // The service periods the invoices of these schedules cover, by schedule (every invoice generated
-// for a schedule counts, drafts and cancelled ones included). Everything that creates or names a
-// schedule's next invoice reads them here.
+// for a schedule counts, drafts and cancelled ones included, but not an unfinished one: the next run
+// makes it anew). Everything that creates or names a schedule's next invoice reads them here.
 export async function coveredPeriods(supabase: SupabaseClient, scheduleIds: readonly string[]): Promise<Map<string, CoveredPeriod[]>> {
   const out = new Map<string, CoveredPeriod[]>(scheduleIds.map(id => [id, []]))
   for (let i = 0; i < scheduleIds.length; i += COVERED_IDS) {
     const ids = scheduleIds.slice(i, i + COVERED_IDS)
     for (let from = 0; ; from += COVERED_PAGE) {
-      const { data, error } = await supabase.from('documents').select('recurring_schedule_id, service_date, service_date_end')
+      const { data, error } = await supabase.from('documents').select('recurring_schedule_id, service_date, service_date_end, status, notes_internal, document_items(id)')
         .in('recurring_schedule_id', ids).not('service_date', 'is', null).not('service_date_end', 'is', null)
+        .limit(1, { referencedTable: 'document_items' })
         .order('service_date_end').order('id').range(from, from + COVERED_PAGE - 1)
       if (error) throw new Error(error.message)
-      const rows = (data ?? []) as { recurring_schedule_id: string; service_date: string; service_date_end: string }[]
-      for (const d of rows) out.get(d.recurring_schedule_id)?.push({ start: d.service_date, end: d.service_date_end })
+      const rows = (data ?? []) as (RunState & { recurring_schedule_id: string; service_date: string; service_date_end: string; document_items: unknown[] })[]
+      for (const d of rows) if (!unfinished(d)) out.get(d.recurring_schedule_id)?.push({ start: d.service_date, end: d.service_date_end })
       if (rows.length < COVERED_PAGE) break
     }
   }
@@ -194,8 +204,10 @@ export interface PeriodPlan {
   // The days between the last covered period before `period` and `period` that no invoice of the
   // schedule covers; null when `period` follows on directly or nothing came before it.
   gap: CoveredPeriod | null
-  // `date` is past the end date (pastEnd): the schedule creates no further invoice.
+  // The schedule creates no further invoice: `date` is past the end date (pastEnd), or it is `stopped`.
   ended: boolean
+  // Its template was cancelled before it ended (planOf)
+  stopped?: boolean
   // With an end date: the last invoice the schedule creates; null once it is ended (and when the end
   // date is further off than the walk goes).
   last: { date: string; period: CoveredPeriod } | null
@@ -265,6 +277,13 @@ export function planNextPeriod(def: PeriodDefinition, covered: readonly CoveredP
   return { date, period, skipped, gap, ended, last, rest, beyond, due, later }
 }
 
+// The plan of a stored schedule. Nothing is copied from a cancelled template any more, and cancelled is
+// final, so neither resuming nor a later end date brings another invoice.
+export function planOf(schedule: PeriodDefinition, covered: readonly CoveredPeriod[], template: ScheduleTemplate, asOf?: string): PeriodPlan {
+  const plan = planNextPeriod(schedule, covered, asOf)
+  return template?.status === 'cancelled' && !plan.ended ? { ...plan, ended: true, stopped: true, last: null, due: 0 } : plan
+}
+
 // The next date and anchor day that make the schedule's next period start on `start` (the editor's
 // "bill from" for a gap): that date itself in advance, one interval later in arrears.
 export function definitionStartingOn(def: Pick<PeriodDefinition, 'interval' | 'in_advance'>, start: string): Pick<PeriodDefinition, 'next_date' | 'anchor_day'> {
@@ -272,12 +291,14 @@ export function definitionStartingOn(def: Pick<PeriodDefinition, 'interval' | 'i
   return { next_date: def.in_advance ? start : advanceDate(start, def.interval, anchor), anchor_day: anchor }
 }
 
-// The anchor day an edited next date gets: the one the editor set (definitionStartingOn), the
-// schedule's own while the date is unchanged, else the day of the new date.
+// The anchor day an edited next date gets: the one the editor set (definitionStartingOn) or the
+// schedule's own while the date is unchanged, but only where it falls on that very date (31 also on
+// 30 November); else the day of the date. A weekly schedule moves on by days, so its anchor is the
+// day it started with: changed to months, its first period would be a few days or almost two months.
 export function anchorDayFor(stored: Pick<PeriodDefinition, 'next_date' | 'anchor_day'> | null, nextDate: string, explicit?: number | null): number {
-  if (explicit) return explicit
-  if (stored && stored.next_date === nextDate) return stored.anchor_day
-  return dayOfMonth(nextDate)
+  const [y, m, d] = parse(nextDate)
+  const anchor = explicit || (stored?.next_date === nextDate ? stored.anchor_day : d)
+  return Math.min(anchor, daysInMonth(y, m)) === d ? anchor : d
 }
 
 // ─── Days a run left unbilled ────────────────────────────────────────────────
@@ -335,17 +356,18 @@ function periodsAhead(def: PeriodDefinition, covered: readonly CoveredPeriod[], 
 }
 
 // The service period an issued invoice bills itself, made the template of a schedule: the schedule
-// starts after it. A draft bills nothing, and a single service day says nothing about its month.
-export function ownPeriod(doc: { number: string | null; service_date: string | null; service_date_end: string | null }): CoveredPeriod[] {
-  const { number, service_date: start, service_date_end: end } = doc
-  return number && start && end && end > start ? [{ start, end }] : []
+// starts after it. A draft bills nothing, nor does a cancelled one, and a single service day says
+// nothing about its month.
+export function ownPeriod(doc: { number: string | null; status?: string; service_date: string | null; service_date_end: string | null }): CoveredPeriod[] {
+  const { number, status, service_date: start, service_date_end: end } = doc
+  return number && status !== 'cancelled' && start && end && end > start ? [{ start, end }] : []
 }
 
 // The periods a schedule has billed and, while it is active, those it still bills, as far as `until`:
 // what a new schedule of the same client would bill a second time (besideOthers in schedule-form.ts).
-export function periodsBilled(schedule: PeriodDefinition & Pick<RecurringSchedule, 'active'>, covered: readonly CoveredPeriod[], until: string): CoveredPeriod[] {
+export function periodsBilled(schedule: PeriodDefinition & Pick<RecurringSchedule, 'active'>, covered: readonly CoveredPeriod[], template: ScheduleTemplate, until: string): CoveredPeriod[] {
   if (!schedule.active) return [...covered]
-  return [...covered, ...periodsAhead(schedule, covered, planNextPeriod(schedule, covered), until)]
+  return [...covered, ...periodsAhead(schedule, covered, planOf(schedule, covered, template), until)]
 }
 
 // The list's "Dismiss": forgets the recorded days. Only while the next date is still the one the list
@@ -421,9 +443,10 @@ export async function saveScheduleEdit(
 export interface GenerateResult {
   generated: { scheduleId: string; documentId: string; date: string }[]
   // Periods that already existed (retry after a crash, overlapping runs), so the cron log shows them,
-  // and periods that overlap one an invoice of the schedule already covers ('overlaps': a schedule
-  // whose interval, next date or billing in advance changed). Those are not generated, so no day is
-  // billed twice; `message` says so (worded as `errors`).
+  // with a `message` when the schedule issues its invoices and this one is still a draft; and periods
+  // that overlap one an invoice of the schedule already covers ('overlaps': a schedule whose interval,
+  // next date or billing in advance changed). Those are not generated, so no day is billed twice;
+  // `message` says so (both worded as `errors`).
   // `uncovered`: the days of a skipped period that no invoice covers, which stay unbilled; they are
   // recorded on the schedule (notBilled).
   skipped: { scheduleId: string; date: string; skipped: 'already_generated' | 'overlaps'; message?: string; covered?: CoveredPeriod[]; uncovered?: CoveredPeriod[] }[]
@@ -461,10 +484,10 @@ function paymentDaysOf(source: SourceDocument, defaultPaymentDays: number | null
 // (the recipient block of the stored PDF, the e-invoice data) and the due date comes from its
 // terms, so a schedule that issues automatically leaves such a client's invoice a draft until the
 // owner has saved the client: no invoice is numbered with data Claude wrote without anyone
-// approving it. Read afresh before each period is issued; a client read without the column (that
-// migration not applied) has not been changed by Claude. A Claude write landing after this read is
-// caught where it would be used: issueDocument checks the mark again just before the number is
-// taken and in the read the archive copy is rendered from (`unattended`).
+// approving it. Read afresh for each period; a client read without the column (that migration not
+// applied) has not been changed by Claude. A Claude write landing after this read is caught where it
+// would be used: issueDocument checks the mark again just before the number is taken and in the read
+// the archive copy is rendered from (`unattended`).
 async function clientChangedByClaude(supabase: SupabaseClient, clientId: string): Promise<boolean> {
   const { data, error } = await supabase.from('clients').select('*').eq('id', clientId).maybeSingle()
   if (error) throw new Error(error.message)
@@ -473,18 +496,25 @@ async function clientChangedByClaude(supabase: SupabaseClient, clientId: string)
 
 // How many days before its own date a period's invoice may move when that date is taken.
 const MAX_DAYS_BACK = 6
+const datesFor = (date: string) => Array.from({ length: MAX_DAYS_BACK + 1 }, (_, back) => shiftDays(date, -back))
 
-type PeriodInvoice = { id: string; date: string; dueDate: string }
+// Longer than any run lasts (maxDuration of the daily cron and of "Generate now": one minute).
+const RUN_MS = 5 * 60_000
 
-// An invoice of the schedule whose service period is exactly a period's (createPeriodInvoice).
-type PeriodHolder = { id: string; created_at: string | null }
+type PeriodInvoice = { id: string; date: string }
+
+// An invoice of the schedule that covers a day of a period (createPeriodInvoice).
+type PeriodHolder = RunState & {
+  id: string; created_at: string | null; service_date: string; service_date_end: string; document_items: { id: string }[]
+}
 
 type PeriodOutcome =
   | { created: PeriodInvoice }
-  // The period exists already: billed before (a next date moved back onto it), by a run that stopped
-  // before moving the schedule on, or by an overlapping run. `exists` is the invoice holding it; null
-  // when an overlapping run has just created it (found by its date after the insert was refused).
-  | { exists: PeriodHolder | null }
+  // The period exists already: billed before (a next date moved back onto it) or by a run that
+  // stopped before moving the schedule on. `exists` is the invoice holding it.
+  | { exists: PeriodHolder }
+  // Another run is making its invoice right now.
+  | { busy: true }
   // Invoices of the schedule already cover some of its days (an edited schedule).
   | { overlaps: CoveredPeriod[] }
 
@@ -494,40 +524,89 @@ type PeriodOutcome =
 // edited and the period overlaps one billed before; either way nothing is created, so no day is
 // billed twice. When another invoice of the schedule already holds `date`
 // (documents_recurring_period_key: one invoice per schedule and date, e.g. one moved to today by
-// hand), the draft takes the nearest free day before it, so no period is skipped.
-async function createPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, defaultPaymentDays: number | null): Promise<PeriodOutcome> {
+// hand), the draft takes the nearest free day before it, so no period is skipped. `issueDate`: the
+// date to try before those, for an invoice issued later than its own date.
+//
+// An invoice without its lines bills nothing, so it must not hold its period: left behind by a run
+// that was cut off between its two writes, it is removed and the period created afresh. Only as that
+// run wrote it (`unfinished`): a draft saved or cancelled since counts, with lines or without. One that
+// is younger than a run lasts is left to the run making it, and so is one of this very period that has
+// its lines: that run may still have to issue it, or remove it.
+async function createPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, defaultPaymentDays: number | null, issueDate: string | null): Promise<PeriodOutcome> {
   const period = periodOn(schedule, date)
   const paymentDays = paymentDaysOf(source, defaultPaymentDays)
 
-  const { data: holders, error: lookupErr } = await supabase.from('documents').select('id, created_at, service_date, service_date_end')
-    .eq('recurring_schedule_id', schedule.id).lte('service_date', period.end).gte('service_date_end', period.start)
+  const holders = async () => {
+    const { data, error } = await supabase.from('documents')
+      .select('id, created_at, status, notes_internal, service_date, service_date_end, document_items(id)')
+      .eq('recurring_schedule_id', schedule.id).lte('service_date', period.end).gte('service_date_end', period.start)
+    return { data: (data ?? []) as PeriodHolder[], error }
+  }
+  const { data: found, error: lookupErr } = await holders()
   if (lookupErr) throw new Error(lookupErr.message)
-  const rows = (holders ?? []) as (PeriodHolder & { service_date: string; service_date_end: string })[]
-  const same = rows.find(h => h.service_date === period.start && h.service_date_end === period.end)
-  if (same) return { exists: { id: same.id, created_at: same.created_at ?? null } }
+  const isSame = (h: Pick<PeriodHolder, 'service_date' | 'service_date_end'>) => h.service_date === period.start && h.service_date_end === period.end
+  const rows: PeriodHolder[] = []
+  for (const h of found) {
+    if ((unfinished(h) || (unsaved(h) && isSame(h))) && Date.now() - Date.parse(h.created_at ?? '') < RUN_MS) return { busy: true }
+    if (!unfinished(h)) { rows.push(h); continue }
+    const { data: removed, error } = await removeUnsaved(supabase, h.id)
+    if (error) throw new Error(error.message)
+    // Saved since it was read, or removed by another run
+    if (!removed?.length) return { busy: true }
+  }
+  const same = rows.find(isSame)
+  if (same) return { exists: same }
   if (rows.length) return { overlaps: rows.map(h => ({ start: h.service_date, end: h.service_date_end })) }
 
-  for (let back = 0; back <= MAX_DAYS_BACK; back++) {
-    const day = shiftDays(date, -back)
+  for (const day of issueDate ? [issueDate, ...datesFor(date)] : datesFor(date)) {
     const created = await insertPeriodInvoice(supabase, schedule, source, day, shiftDays(day, paymentDays), period)
-    if (created !== 'taken') return { created }
+    if (created !== 'taken') {
+      // The date keeps two runs apart only while both choose the same one: around midnight, or with the
+      // client changed in between, they don't. Each looks again, so at least one of them gives way.
+      if ((await holders()).data.every(h => h.id === created.id)) return { created }
+      await takeBack(supabase, created.id)
+      return { busy: true }
+    }
     const { data: holder, error: holderErr } = await supabase.from('documents').select('service_date, service_date_end')
       .eq('recurring_schedule_id', schedule.id).eq('date', day).limit(1).maybeSingle()
     if (holderErr) throw new Error(holderErr.message)
     if (!holder) throw new Error(`the invoice dated ${day} could not be read`)
     // An overlapping run has just created this very period.
-    if (holder.service_date === period.start && holder.service_date_end === period.end) return { exists: null }
+    if (isSame(holder)) return { busy: true }
   }
   throw new Error(`no free date for the invoice of ${period.start} to ${period.end}`)
+}
+
+// Removes an invoice only as a run wrote it (`unsaved`): what someone saves, cancels or issues at that very
+// moment stays.
+const removeUnsaved = (supabase: SupabaseClient, id: string) =>
+  supabase.from('documents').delete().eq('id', id).eq('status', 'draft').eq('notes_internal', '').is('number', null).select('id')
+
+async function takeBack(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await removeUnsaved(supabase, id)
+  if (error) console.error(`[recurring] unfinished invoice ${id} not removed:`, error.message)
 }
 
 // 'taken' when another invoice of the schedule already has `date`. What is copied from the template
 // here is what a Claude session may not change on the template of any recurring schedule
 // (documents_mcp_template_guard in 20261105_mcp_drafts.sql): keep both lists alike. What comes
 // from the client record instead (the due date from its terms, the recipient block at issue) is
-// held back by clientChangedByClaude.
+// held back by clientChangedByClaude. When a write fails here, or its answer is lost, what there is
+// of the invoice is removed again, and the period stays due.
 async function insertPeriodInvoice(supabase: SupabaseClient, schedule: RecurringSchedule, source: SourceDocument, date: string, dueDate: string, period: { start: string; end: string }): Promise<PeriodInvoice | 'taken'> {
-  const { data: doc, error } = await supabase.from('documents').insert({
+  // The id is chosen here, so that the invoice is found also when the insert's answer is lost
+  const id = crypto.randomUUID()
+  // The service dates of the template's lines (one made from a project has them on every line) are
+  // the template's own; this invoice bills the period in its header. A deduction line belongs to an
+  // invoice that the template deducts.
+  const items = (source.document_items ?? []).filter(item => item.line_type !== 'deduction').map(item => {
+    const copy: Record<string, unknown> = { ...item, document_id: id, service_date: null, service_date_end: null }
+    delete copy.id
+    delete copy.created_at
+    return copy
+  })
+  const { error } = await supabase.from('documents').insert({
+    id,
     type: 'invoice',
     status: 'draft',
     number: null,
@@ -546,29 +625,28 @@ async function insertPeriodInvoice(supabase: SupabaseClient, schedule: Recurring
     exchange_rate: 1,
     tax_treatment: source.tax_treatment,
     notes: source.notes ?? null,
-    notes_internal: null,
+    // Every save writes null or a text here (docFields): '' says that lines belong to it and nobody has
+    // saved it since a run made it (unsaved, unfinished).
+    notes_internal: items.length ? '' : null,
     discount_type: source.discount_type ?? null,
     discount_value: source.discount_value ?? null,
     skonto_percent: source.skonto_percent ?? null,
     skonto_days: source.skonto_days ?? null,
-  }).select('id').single()
+  })
 
   if (error) {
     if (error.code === '23505') return 'taken'
+    await takeBack(supabase, id)
     throw new Error(error.message)
   }
-
-  const items = (source.document_items ?? []).filter(item => item.line_type !== 'deduction').map(item => {
-    const copy: Record<string, unknown> = { ...item, document_id: doc.id }
-    delete copy.id
-    delete copy.created_at
-    return copy
-  })
   if (items.length > 0) {
     const { error: itemsErr } = await supabase.from('document_items').insert(items)
-    if (itemsErr) throw new Error(itemsErr.message)
+    if (itemsErr) {
+      await takeBack(supabase, id)
+      throw new Error(itemsErr.message)
+    }
   }
-  return { id: doc.id as string, date, dueDate }
+  return { id, date }
 }
 
 // Issue failures as the manual button shows them: in the UI language when the route passes t
@@ -593,6 +671,9 @@ function issueMessages({ t, describeError, describeDriveError, formatDate }: Wor
     clientChanged: (date: string) => t
       ? t('views.recurring.clientChanged', { date: day(date) })
       : `${date}: created as draft, not issued: the client was changed from a Claude connection; check it and save it in Mado, then issue the draft`,
+    stillDraft: (date: string) => t
+      ? t('views.recurring.stillDraft', { date: day(date) })
+      : `${date}: its invoice is still a draft, not issued; check it and issue it from its page`,
     overlaps: (date: string, period: CoveredPeriod, uncovered: CoveredPeriod[], ended: boolean) => {
       if (!t) return `${date}: not created, ${period.start} to ${period.end} overlaps an invoice this schedule already created${uncovered.length ? `; not billed: ${uncovered.map(p => `${p.start} to ${p.end}`).join(', ')}` : ''}`
       const vars = { date: day(date), start: day(period.start), end: day(period.end) }
@@ -612,12 +693,11 @@ function issueMessages({ t, describeError, describeDriveError, formatDate }: Wor
 // when it started) or older than it, by created_at (both set by the database). The run that created
 // it then moved the schedule past it, and the next date was moved back onto it since (the schedule
 // editor saved the date as typed before saveScheduleEdit): "Generate now" skips it, as the list
-// does, and goes on to the first free period. A newer invoice belongs to a run still going on (the
-// cron issuing it, a second tab) or to one that stopped before moving the schedule on; so does one
-// found only after the insert was refused (null). Without a last generated invoice (none yet, or
-// deleted), none was billed before.
-async function billedBefore(supabase: SupabaseClient, schedule: RecurringSchedule, holder: PeriodHolder | null): Promise<boolean> {
-  if (!holder || !schedule.last_document_id) return false
+// does, and goes on to the first free period. A newer invoice belongs to a run that stopped before
+// moving the schedule on. Without a last generated invoice (none yet, or deleted), none was billed
+// before.
+async function billedBefore(supabase: SupabaseClient, schedule: RecurringSchedule, holder: PeriodHolder): Promise<boolean> {
+  if (!schedule.last_document_id) return false
   if (holder.id === schedule.last_document_id) return true
   if (!holder.created_at) return false
   const { data, error } = await supabase.from('documents').select('created_at').eq('id', schedule.last_document_id).maybeSingle()
@@ -674,71 +754,76 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
       break
     }
 
-    const outcome = await createPeriodInvoice(supabase, schedule, source as SourceDocument, next, defaultPaymentDays)
+    let advanced = advanceDate(next, schedule.interval, schedule.anchor_day)
+    const issues = schedule.mode === 'issue'
+    // Read before there is an invoice: a read that fails then leaves the period due, not a draft that
+    // no later run issues.
+    const clientChanged = issues && await clientChangedByClaude(supabase, (source as SourceDocument).client_id)
+    // An invoice is dated the day it is issued: a period caught up late is issued with today's date
+    // and the due date from today, and keeps the period as its service period, so it never gets a
+    // number after invoices dated later than it. The period key allows one invoice per schedule and
+    // date, so only one catch-up can take today, and none when today is a period date of the schedule
+    // itself. The others stay drafts at their period's date and are reported: issued with that date,
+    // they would be dated before the day they were issued. It is created with that date, not moved to
+    // it: moved, it would leave its own date free for an overlapping run to bill the period again.
+    const late = issues && !clientChanged && next < asOf
+    const issueDate = late && !isUpcomingPeriodDate({ ...schedule, next_date: advanced }, asOf) ? asOf : null
+    const outcome = await createPeriodInvoice(supabase, schedule, source as SourceDocument, next, defaultPaymentDays, issueDate)
+    // The run making the invoice moves the schedule on itself. Moved on here, the period would never
+    // be billed if that run failed and removed its invoice again.
+    if ('busy' in outcome) {
+      result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'already_generated' })
+      break
+    }
     const created = 'created' in outcome ? outcome.created : null
     const documentId = created?.id ?? null
-    let advanced = advanceDate(next, schedule.interval, schedule.anchor_day)
     let unbilled: CoveredPeriod[] | null = null
     if (!created) {
       // Invoices of the schedule already cover the period at `next`: the very same period
-      // ('already_generated', quietly) or part of it (the schedule was edited: 'overlaps', worded,
-      // with the days left unbilled). This one and every following covered period are skipped in
-      // one step, up to the one planNextPeriod names: the date the editor, the list and
-      // list_recurring show.
+      // ('already_generated', quietly unless it was to be issued and wasn't) or part of it (the
+      // schedule was edited: 'overlaps', worded, with the days left unbilled). This one and every
+      // following covered period are skipped in one step, up to the one planNextPeriod names: the
+      // date the editor, the list and list_recurring show.
       if ('exists' in outcome && forced && !(await billedBefore(supabase, schedule, outcome.exists))) forced = false
       const covered = (await coveredPeriods(supabase, [schedule.id])).get(schedule.id) ?? []
       if ('overlaps' in outcome) covered.push(...outcome.overlaps)
       const plan = planNextPeriod({ ...schedule, next_date: next, end_date: null }, covered)
       if (plan.date > next) advanced = plan.date
+      // The run that made it was cut off before it was issued. No later run issues a draft it finds:
+      // the owner may have changed it or left it one on purpose.
+      const stillDraft = issues && 'exists' in outcome && outcome.exists.status === 'draft' ? messages.stillDraft(next) : null
       const skipped = plan.skipped.filter((p, k) => k === 0 || !pastEnd(schedule, p.date))
       const partly = skipped.some(p => !covered.some(c => c.start === p.start && c.end === p.end))
       if (partly || ('overlaps' in outcome && !skipped.length)) {
         const own = periodOn(schedule, next)
         const span = { start: skipped[0]?.start ?? own.start, end: skipped[skipped.length - 1]?.end ?? own.end }
         const uncovered = joinRanges(skipped.flatMap(p => uncoveredIn(p, covered)))
-        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: messages.overlaps(next, span, uncovered, pastEnd(schedule, advanced)), covered: overlapping(covered, span), uncovered })
+        result.skipped.push({ scheduleId: schedule.id, date: next, skipped: 'overlaps', message: [stillDraft, messages.overlaps(next, span, uncovered, pastEnd(schedule, advanced))].filter(Boolean).join(' '), covered: overlapping(covered, span), uncovered })
         // Kept on the schedule until an invoice covers them or the owner dismisses them (notBilled).
         if (uncovered.length) unbilled = await unbilledAfterSkip(supabase, schedule, covered, uncovered)
       } else {
-        for (const p of skipped.length ? skipped : [{ date: next }]) result.skipped.push({ scheduleId: schedule.id, date: p.date, skipped: 'already_generated' })
+        for (const p of skipped.length ? skipped : [{ date: next }]) {
+          result.skipped.push({ scheduleId: schedule.id, date: p.date, skipped: 'already_generated', ...(stillDraft && p.date === next ? { message: stillDraft } : {}) })
+        }
       }
     } else {
       periods++
       forced = false
       result.generated.push({ scheduleId: schedule.id, documentId: created.id, date: next })
-      // Why the invoice stays a draft in 'issue' mode; the log says it in either mode.
-      let held = created.date === next ? null : messages.dateHeld(next, created.date)
-      let date = created.date
-      // A client Claude changed: the draft keeps its period's dates (see clientChangedByClaude).
-      // Otherwise an invoice is dated the day it is issued: a period caught up late is issued with
-      // today's date and the due date from today, and keeps the period as its service period, so
-      // it never gets a number after invoices dated later than it. The period key allows one
-      // invoice per schedule and date, so only one catch-up can take today, and none when today is
-      // a period date of the schedule itself. The others stay drafts at their period's date and
-      // are reported: issued with that date, they would be dated before the day they were issued.
-      if (schedule.mode === 'issue' && await clientChangedByClaude(supabase, (source as SourceDocument).client_id)) {
-        held = messages.clientChanged(next)
-      } else if (schedule.mode === 'issue' && next < asOf) {
-        const later = advanceDate(next, schedule.interval, schedule.anchor_day)
-        if (isUpcomingPeriodDate({ ...schedule, next_date: later }, asOf)) {
-          held = messages.dateTaken(next)
-        } else {
-          const { error: dateErr } = await supabase.from('documents')
-            .update({ date: asOf, due_date: shiftDays(asOf, paymentDaysOf(source as SourceDocument, defaultPaymentDays)) })
-            .eq('id', created.id).is('number', null)
-          if (dateErr?.code === '23505') held = messages.dateTaken(next)
-          else if (dateErr) throw new Error(dateErr.message)
-          else {
-            date = asOf
-            held = null
-          }
-        }
-      }
+      // Why the invoice stays a draft in 'issue' mode; the log says it in either mode. For a client
+      // Claude changed the draft keeps its period's dates (see clientChangedByClaude).
+      let held: string | null = null
+      if (clientChanged) held = messages.clientChanged(next)
+      else if (late) held = created.date === asOf ? null : messages.dateTaken(next)
+      else if (created.date !== next) held = messages.dateHeld(next, created.date)
       if (held) {
         result.errors.push({ scheduleId: schedule.id, message: held })
-      } else if (schedule.mode === 'issue') {
+      } else if (issues) {
+        // A second try, as one failed read would leave the invoice a draft for good. What the first
+        // one numbered keeps its number.
+        const issueIt = () => issue(supabase, created.id, { unattended: true })
         try {
-          const { snapshotError, snapshotCode, driveError } = await issue(supabase, created.id, { unattended: true })
+          const { snapshotError, snapshotCode, driveError } = await issueIt().catch(issueIt)
           if (snapshotError) {
             result.errors.push({ scheduleId: schedule.id, message: snapshotCode === 'client_changed' ? messages.clientChangedIssued(next) : messages.snapshot(next), detail: snapshotError })
           }
@@ -747,12 +832,16 @@ async function runSchedule(supabase: SupabaseClient, schedule: RecurringSchedule
           // A client Claude changed after the check above: the invoice stays a draft, as held.
           const changed = !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'client_changed'
           result.errors.push({ scheduleId: schedule.id, message: changed ? messages.clientChanged(next) : messages.issue(next, err) })
-          // The draft gets its period's dates back, as a failed bulk issue does.
-          if (date !== created.date) {
-            const { error: restoreErr } = await supabase.from('documents')
-              .update({ date: created.date, due_date: created.dueDate })
-              .eq('id', created.id).is('number', null)
-            if (restoreErr) console.error(`[recurring] dates of ${created.id} not restored:`, restoreErr.message)
+          // The draft gets its period's dates, as after a failed bulk issue.
+          if (created.date !== next) {
+            for (const date of datesFor(next)) {
+              const { error: restoreErr } = await supabase.from('documents')
+                .update({ date, due_date: shiftDays(date, paymentDaysOf(source as SourceDocument, defaultPaymentDays)) })
+                .eq('id', created.id).is('number', null)
+              if (restoreErr?.code === '23505') continue
+              if (restoreErr) console.error(`[recurring] dates of ${created.id} not restored:`, restoreErr.message)
+              break
+            }
           }
         }
       }
@@ -797,19 +886,22 @@ export async function generateDueSchedules(
   opts: { scheduleId?: string; force?: boolean; issue: IssueDocumentFn } & Wording,
 ): Promise<GenerateResult> {
   const result: GenerateResult = { generated: [], skipped: [], errors: [] }
+  const unread = (error: { message: string }) => {
+    result.errors.push({ scheduleId: opts.scheduleId ?? '*', message: opts.t ? opts.t('messages.api.generate_failed') : error.message, detail: error.message })
+    return result
+  }
 
-  // Due-date fallback for clients without payment terms, loaded once for the whole run.
-  const { data: settings } = await supabase.from('settings').select('default_payment_days').maybeSingle()
+  // Due-date fallback for clients without payment terms, loaded once for the whole run. Unread, nothing
+  // is created: an invoice due after 14 days instead would not be noticed.
+  const { data: settings, error: settingsError } = await supabase.from('settings').select('default_payment_days').maybeSingle()
+  if (settingsError) return unread(settingsError)
   const defaultPaymentDays: number | null = settings?.default_payment_days ?? null
 
   let query = supabase.from('recurring_schedules').select('*').eq('active', true)
   if (opts.scheduleId) query = query.eq('id', opts.scheduleId)
   if (!opts.force) query = query.lte('next_date', asOf)
-  const { data: schedules, error } = await query.order('next_date')
-  if (error) {
-    result.errors.push({ scheduleId: opts.scheduleId ?? '*', message: opts.t ? opts.t('messages.api.generate_failed') : error.message, detail: error.message })
-    return result
-  }
+  const { data: schedules, error } = await query.order('next_date').order('id')
+  if (error) return unread(error)
 
   for (const schedule of (schedules ?? []) as RecurringSchedule[]) {
     try {

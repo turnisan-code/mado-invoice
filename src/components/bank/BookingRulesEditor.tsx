@@ -13,13 +13,15 @@ import { AlertTriangle, ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import LeaveGuard from '@/components/ui/LeaveGuard'
 import VendorHintsEditor from './VendorHintsEditor'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
-import { apiErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, dbErrorMessage } from '@/lib/api-errors'
 import { bookamatErrorMessage } from '@/lib/bookamat-client'
 import type { BookingRule } from '@/types'
 import type { BookamatAccounts } from '@/lib/expenses/types'
@@ -54,17 +56,24 @@ interface Props {
 export default function BookingRulesEditor({ rules, settingsId, invoiceIban, ownIbans, expensesFrom, year, vendorHints }: Props) {
   const { t } = useT()
   const router = useRouter()
-  const [lists, setLists] = useState<BookamatAccounts | null>(null)
+  // This year's, or last year's while this one is `missing` in Bookamat
+  const [lists, setLists] = useState<(BookamatAccounts & { missing?: number }) | null>(null)
+  const listsYear = lists?.year ?? year
   const [listsError, setListsError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [remove, setRemove] = useState<BookingRule | null>(null)
   const [ibans, setIbans] = useState(ownIbans.join('\n'))
   const [switchDate, setSwitchDate] = useState(expensesFrom ?? '')
+  const [hintsChanged, setHintsChanged] = useState(false)
+  // Both as last saved here: the page's own reload, which brings them too, may take a while or fail
+  const [saved, setSaved] = useState({ ibans: ownIbans.join('\n'), from: expensesFrom ?? '' })
+  const draftChanged = !!draft && JSON.stringify(draft) !== JSON.stringify(draft.id ? rules.find(r => r.id === draft.id) : EMPTY)
+  const unsaved = draftChanged || hintsChanged || switchDate !== saved.from || lines(ibans).join('\n') !== saved.ibans
 
   useEffect(() => {
     let active = true
-    fetch(`/api/expenses/accounts?year=${year}`)
+    fetch(`/api/expenses/accounts?year=${year}&before=1`)
       .then(async res => {
         const body = await res.json().catch(() => ({}))
         if (!active) return
@@ -101,6 +110,12 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     router.refresh()
   }
 
+  // The database's own text goes to the console, as on the settings page
+  function saveFailed(error: { code: string; message: string }) {
+    console.error('[booking rules] save failed:', error.code, error.message)
+    toast.error(dbErrorMessage(t, error))
+  }
+
   async function saveIbans() {
     const list = [...new Set(lines(ibans).map(normIban))]
     const bad = list.filter(i => !isIban(i))
@@ -108,8 +123,9 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     setBusy(true)
     const { error } = await createClient().from('settings').update({ own_ibans: list }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) { saveFailed(error); return }
     setIbans(list.join('\n'))
+    setSaved(s => ({ ...s, ibans: list.join('\n') }))
     toast.success(t('bookingRules.ibansSaved'))
     router.refresh()
   }
@@ -120,7 +136,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     setBusy(true)
     const { error } = await createClient().from('settings').update({ expenses_from: switchDate || null }).eq('id', settingsId)
     setBusy(false)
-    if (error) { toast.error(error.message); return }
+    if (error) { saveFailed(error); return }
+    setSaved(s => ({ ...s, from: switchDate }))
     toast.success(t('bookingRules.switchSaved'))
     router.refresh()
   }
@@ -133,17 +150,24 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         <span className="block font-medium">{label}</span>
         <Select value={value} onChange={e => onChange(e.target.value)}>
           <option value="">{emptyLabel}</option>
-          {!known && <option value={value}>{t('bookingRules.missingInYear', { title: value, year })}</option>}
+          {!known && <option value={value}>{t('bookingRules.missingInYear', { title: value, year: listsYear })}</option>}
           {options.map(a => <option key={a.id} value={a.name}>{a.name}</option>)}
         </Select>
       </label>
     )
   }
-  const field = (label: string, value: string | number | null, onChange: (v: string) => void, opts: { type?: string; hint?: string } = {}) => (
+  const field = (label: string, value: string | number | null, onChange: (v: string) => void, opts: { hint?: string } = {}) => (
     <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
       <span className="block font-medium">{label}</span>
-      <Input type={opts.type ?? 'text'} value={value ?? ''} onChange={e => onChange(e.target.value)} />
-      {opts.hint && <span className="block text-[11px] text-neutral-400">{opts.hint}</span>}
+      <Input value={value ?? ''} onChange={e => onChange(e.target.value)} />
+      {opts.hint && <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{opts.hint}</span>}
+    </label>
+  )
+  const numberField = (label: string, value: number | null, onChange: (v: number | null) => void, hint?: string) => (
+    <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
+      <span className="block font-medium">{label}</span>
+      <MoneyInput value={value} onValueChange={onChange} />
+      {hint && <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{hint}</span>}
     </label>
   )
 
@@ -151,7 +175,6 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
     const cost = lists?.cost_accounts?.find(a => a.name === d.cost_account)
     const pool = cost ? purchasePool(lists?.purchasetax_accounts, cost.purchasetaxaccounts) : purchaseSide
     const issues = ruleAccountIssues(d, lists)
-    const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')))
     return (
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-blue-200 dark:border-blue-900 p-4 sm:p-6 space-y-4">
         <h2 className="text-sm font-semibold">{d.id ? t('bookingRules.editTitle') : t('bookingRules.newTitle')}</h2>
@@ -164,8 +187,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         </div>
         <label className="block text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
           <span className="block font-medium">{t('bookingRules.keywords')}</span>
-          <Textarea rows={2} value={d.match_strings.join('\n')} onChange={e => set('match_strings', e.target.value.split(/\r?\n/))} />
-          <span className="block text-[11px] text-neutral-400">{t('bookingRules.keywordsHint')}</span>
+          <Textarea rows={2} value={d.match_strings.join('\n')} onChange={e => set('match_strings', e.target.value ? e.target.value.split(/\r?\n/) : [])} />
+          <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">{t('bookingRules.keywordsHint')}</span>
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {titleSelect(t('bookingRules.costAccount'), d.cost_account, lists?.cost_accounts ?? [], v => set('cost_account', v), t('expenses.choose'))}
@@ -179,8 +202,9 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
               {[...AT_VAT_RATES, 0].map(r => <option key={r} value={r}>{r} %</option>)}
             </Select>
           </label>
-          {field(t('expenses.baAmount'), d.ba_amount, v => set('ba_amount', num(v) ?? 0), { type: 'number' })}
-          {field(t('expenses.baTax'), d.ba_tax, v => set('ba_tax', num(v) ?? 0), { type: 'number', hint: t('bookingRules.baTaxHint') })}
+          {/* Emptied, a percentage keeps its value: 0 would book every debit of the rule as not deductible */}
+          {numberField(t('expenses.baAmount'), d.ba_amount, v => { if (v !== null) set('ba_amount', v) })}
+          {numberField(t('expenses.baTax'), d.ba_tax, v => { if (v !== null) set('ba_tax', v) }, t('bookingRules.baTaxHint'))}
           {field(t('expenses.country'), d.country, v => set('country', v))}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -188,8 +212,8 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
           {field(t('bookingRules.titleTemplate'), d.title_template, v => set('title_template', v), { hint: t('bookingRules.titleHint') })}
           {field(t('bookingRules.notesTemplate'), d.notes_template, v => set('notes_template', v))}
           <div className="grid grid-cols-2 gap-3">
-            {field(t('bookingRules.amountMin'), d.amount_min, v => set('amount_min', num(v)), { type: 'number' })}
-            {field(t('bookingRules.amountMax'), d.amount_max, v => set('amount_max', num(v)), { type: 'number' })}
+            {numberField(t('bookingRules.amountMin'), d.amount_min, v => set('amount_min', v))}
+            {numberField(t('bookingRules.amountMax'), d.amount_max, v => set('amount_max', v))}
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -201,7 +225,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
         </label>
         {issues.map(i => (
           <p key={i.field} className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
-            <AlertTriangle size={13} /> {t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year })}
+            <AlertTriangle size={13} /> {t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year: listsYear })}
           </p>
         ))}
         <div className="flex gap-2">
@@ -225,6 +249,7 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
       </div>
 
       {listsError && <p className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-400"><AlertTriangle size={14} /> {t('bookingRules.accountsFailed', { year, error: listsError })}</p>}
+      {lists?.missing && <p className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-400"><AlertTriangle size={14} className="shrink-0" /> {t('books.settings.yearBefore', { missing: lists.missing, year: listsYear })}</p>}
 
       {draft ? form(draft) : (
         <Button type="button" onClick={() => setDraft({ ...EMPTY })}><Plus size={14} /> {t('bookingRules.add')}</Button>
@@ -237,14 +262,14 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
           return (
             <div key={r.id} className="px-4 sm:px-6 py-3 flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{r.name}{!r.active && <span className="ml-2 text-xs text-neutral-400">{t('bookingRules.inactive')}</span>}</p>
+                <p className="text-sm font-medium">{r.name}{!r.active && <span className="ml-2 text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.inactive')}</span>}</p>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('bookingRules.summary', { keywords: r.match_strings.join(', ') || '—', cost: r.cost_account || '—', tax: r.tax_account || '—', rate: r.tax_percent, ba: r.ba_amount, baTax: r.ba_tax })}
                   {r.amount_min !== null || r.amount_max !== null ? ` · ${t('bookingRules.range', { min: r.amount_min ?? '—', max: r.amount_max ?? '—' })}` : ''}
                   {r.skip_receipt ? ` · ${t('bookingRules.noReceipt')}` : ''}
                 </p>
                 {issues.map(i => (
-                  <p key={i.field} className="text-[11px] text-amber-700 dark:text-amber-400">{t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year })}</p>
+                  <p key={i.field} className="text-[11px] text-amber-700 dark:text-amber-400">{t(i.issue === 'missing' ? 'bookingRules.issueMissing' : 'bookingRules.issueAmbiguous', { title: i.title, year: listsYear })}</p>
                 ))}
               </div>
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setDraft({ ...r })}>{t('bookingRules.edit')}</Button>
@@ -255,23 +280,25 @@ export default function BookingRulesEditor({ rules, settingsId, invoiceIban, own
       </section>
 
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 sm:p-6 space-y-3">
-        <h2 className="text-sm font-semibold">{t('bookingRules.switchTitle')}</h2>
+        <h2 id="rules-switch" className="text-sm font-semibold">{t('bookingRules.switchTitle')}</h2>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.switchHint')}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Input type="date" value={switchDate} onChange={e => setSwitchDate(e.target.value)} className="w-auto" />
+          <Input type="date" aria-labelledby="rules-switch" value={switchDate} onChange={e => setSwitchDate(e.target.value)} className="w-auto" />
           <Button type="button" variant="outline" disabled={busy || switchDate === (expensesFrom ?? '')} onClick={() => void saveSwitch()}>{t('common.save')}</Button>
-          {!expensesFrom && <span className="text-xs text-neutral-500">{t('bookingRules.switchNone')}</span>}
+          {!expensesFrom && <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.switchNone')}</span>}
         </div>
       </section>
 
       <section className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-4 sm:p-6 space-y-3">
-        <h2 className="text-sm font-semibold">{t('bookingRules.ibansTitle')}</h2>
+        <h2 id="rules-ibans" className="text-sm font-semibold">{t('bookingRules.ibansTitle')}</h2>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('bookingRules.ibansHint', { iban: invoiceIban || '—' })}</p>
-        <Textarea rows={3} value={ibans} onChange={e => setIbans(e.target.value)} placeholder="AT.. .... .... .... ...." />
+        <Textarea rows={3} aria-labelledby="rules-ibans" value={ibans} onChange={e => setIbans(e.target.value)} placeholder="AT.. .... .... .... ...." />
         <Button type="button" variant="outline" disabled={busy} onClick={() => void saveIbans()}>{t('common.save')}</Button>
       </section>
 
-      <VendorHintsEditor settingsId={settingsId} hints={vendorHints} />
+      <VendorHintsEditor settingsId={settingsId} hints={vendorHints} onChanged={setHintsChanged} />
+
+      <LeaveGuard when={unsaved} />
 
       <ConfirmDialog
         open={!!remove}

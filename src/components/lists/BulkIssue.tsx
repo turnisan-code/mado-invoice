@@ -7,14 +7,29 @@ import { useT } from '@/lib/i18n/client'
 import { n, type TFn, type UiLang } from '@/lib/i18n'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import { apiErrorMessage } from '@/lib/api-errors'
+import { discountOf } from '@/lib/deposits'
 import { entriesLabel } from '@/lib/projects'
+import { paidBeforeInvoice } from '@/lib/status'
 import { beforeLatest, hasIssueProblem, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
+import { clientDisplayName, type NamedClient } from '@/lib/utils/clients'
+import { clientUidMissing, dueBeforeDate, dueOver } from '@/lib/utils/issue-checks'
 
-export type BulkDraftInfo = { id: string; date: string | null; total: number }
+export type BulkDraftInfo = {
+  id: string
+  date: string | null
+  due_date: string | null
+  tax_treatment?: string | null
+  discount_type?: string | null
+  discount_value?: number | null
+  document_items: Parameters<typeof clientUidMissing>[0]['items']
+  total: number
+  clients: NamedClient & { uid_number?: string | null } | null
+}
 
 // The confirm dialog's part for the drafts a bulk action issues, as the issue dialog asks for one:
 // today's date for drafts dated earlier (on by default), an order the numbers would no longer
-// follow, zero totals, and for "Mark paid" a payment dated before its invoice.
+// follow, a due date before the document's own or over by now, a business without its UID, zero totals, and for
+// "Mark paid" a payment dated before its invoice.
 export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate, paidDate, currency = 'EUR' }: {
   type: 'invoice' | 'quote'
   drafts: BulkDraftInfo[]
@@ -30,7 +45,12 @@ export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate,
   const stale = drafts.filter(d => movesToToday(d.date, today))
   const issuedOn = (d: BulkDraftInfo) => redate && movesToToday(d.date, today) ? today : d.date
   const earlier = drafts.some(d => beforeLatest(issuedOn(d), latest))
-  const paidBefore = !!paidDate && /^\d{4}-\d{2}-\d{2}$/.test(paidDate) && drafts.some(d => (issuedOn(d) ?? '') > paidDate)
+  const paidBefore = !!paidDate && drafts.some(d => paidBeforeInvoice(paidDate, issuedOn(d)))
+  const dueBefore = drafts.filter(d => issuedOn(d) === d.date && dueBeforeDate(type, d.date, d.due_date))
+  const over = paidDate === undefined ? drafts.filter(d => issuedOn(d) === d.date && dueOver(type, d.date, d.due_date, today)) : []
+  const uidMissing = drafts.filter(d => clientUidMissing({ type, items: d.document_items, discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }))
+  // A draft has no number yet to name it by.
+  const clientsOf = (ds: BulkDraftInfo[]) => [...new Set(ds.map(d => clientDisplayName(d.clients)))].join(', ')
   const zero = drafts.filter(d => Math.abs(d.total) <= 0.005).length
   const amount = formatMoney(0, currency, lang)
 
@@ -52,6 +72,19 @@ export function BulkIssueNotice({ type, drafts, latest, today, redate, onRedate,
         <p role="alert" className="text-amber-700 dark:text-amber-300">
           {t('views.bulkIssue.earlierThanLatest', { number: latest.number, date: formatDate(latest.date, lang) })}
         </p>
+      )}
+      {dueBefore.length > 0 && (
+        <p role="alert" className="text-amber-700 dark:text-amber-300">
+          {t(type === 'quote' ? 'views.bulkIssue.validBefore' : 'views.bulkIssue.dueBefore', { clients: clientsOf(dueBefore) })}
+        </p>
+      )}
+      {over.length > 0 && (
+        <p role="alert" className="text-amber-700 dark:text-amber-300">
+          {t(type === 'quote' ? 'views.bulkIssue.validOver' : 'views.bulkIssue.dueOver', { clients: clientsOf(over) })}
+        </p>
+      )}
+      {uidMissing.length > 0 && (
+        <p role="alert" className="text-amber-700 dark:text-amber-300">{t('issueChecks.clientUid', { clients: clientsOf(uidMissing) })}</p>
       )}
       {zero > 0 && (
         <p role="alert" className="text-amber-700 dark:text-amber-300">

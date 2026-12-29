@@ -3,7 +3,7 @@
 // invoice deducts. Shared by the editor, the duplicate button and the Claude connector.
 // Browser-safe (supabase-js and the editor's pure model).
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
-import { docFields, itemsPayload, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
+import { docFields, hasDueDate, itemsPayload, termDays, clientTerms, type FormState } from '@/components/forms/builder/model'
 import { linkDeposit, unlinkDeposit, writeDeductions } from '@/lib/deposits'
 import { addDays, today } from '@/lib/utils/document'
 import { markOverdueInvoices } from '@/lib/utils/overdue'
@@ -26,7 +26,7 @@ export function draftPayload(
   const effective: FormState = {
     ...f,
     date: effectiveDate,
-    dueDate: f.dueDate || (mode === 'issue' && client ? addDays(effectiveDate, termDays(type, settings, client)) : ''),
+    dueDate: f.dueDate || (mode === 'issue' && client && hasDueDate(type) ? addDays(effectiveDate, termDays(type, settings, client)) : ''),
   }
   return { effective, fields: docFields(type, effective), items: itemsPayload(effective.lines), keepStoredDate: mode === 'auto' && !f.date }
 }
@@ -124,8 +124,10 @@ export type DuplicateResult =
   | { id: null; type: null; error: { stage: 'load' | 'copy'; cause: PostgrestError | null } }
 
 // A copy is a new document: dated today, due and with Skonto as the client's terms say, EUR, its
-// lines with new ids but without a final invoice's deduction lines. A copy that could not get its
-// lines is removed again.
+// lines with new ids but without a final invoice's deduction lines. It bills the service anew, so
+// neither it nor its lines keep a service date: the lines' old ones would be printed, and an invoice
+// with a date on every line is never asked for its own. A copy that could not get its lines is
+// removed again.
 export async function duplicateDocument(supabase: SupabaseClient, id: string): Promise<DuplicateResult> {
   const [{ data: doc, error }, { data: settings, error: settingsErr }] = await Promise.all([
     supabase.from('documents').select('*, document_items(*), clients(payment_days, skonto_percent, skonto_days)').eq('id', id).single(),
@@ -143,7 +145,7 @@ export async function duplicateDocument(supabase: SupabaseClient, id: string): P
       type: doc.type,
       client_id: doc.client_id,
       date,
-      due_date: type === 'credit_note' ? null : terms.dueDate,
+      due_date: hasDueDate(type) ? terms.dueDate : null,
       service_date: null,
       language: doc.language,
       // EUR only: a copy of an old USD/GBP document starts as a EUR draft.
@@ -173,7 +175,7 @@ export async function duplicateDocument(supabase: SupabaseClient, id: string): P
       const rest = { ...item }
       delete rest.id
       delete rest.created_at
-      return { ...rest, document_id: newDoc.id }
+      return { ...rest, document_id: newDoc.id, service_date: null, service_date_end: null }
     })
 
   if (items.length > 0) {

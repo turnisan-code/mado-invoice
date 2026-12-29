@@ -218,19 +218,30 @@ describe('classifyExpense — one classification by Claude Opus 5.6 (PR 9c)', ()
       assert.throws(() => readClassifierResponse(answer), (e: unknown) => e instanceof ClassifierAnswerError && (e as Error).message === error)
     }
   })
-  test('an API error, a timeout or an abort is the row’s error as it came, never thrown', async () => {
-    const timedOut = new Anthropic.APIConnectionTimeoutError()
-    assert.deepEqual(await classifyExpense(INPUT, { timeoutMs: 30_000, maxRetries: 0 }, standIn(timedOut).messages), { error: 'KI-Vorschlag fehlgeschlagen — Request timed out.' })
-    const limited = new Anthropic.RateLimitError(429, { type: 'error', error: { type: 'rate_limit_error', message: 'Too many requests' } }, undefined, new Headers())
-    const out = await classifyExpense(INPUT, {}, standIn(limited).messages)
-    assert.ok(out && 'error' in out)
-    assert.equal(out.error, `KI-Vorschlag fehlgeschlagen — ${limited.message}`)
-    assert.match(out.error, /^KI-Vorschlag fehlgeschlagen — 429 /)
+  // The row showed the SDK's message, which is the status and the answer's JSON: „529 {"type":"error","error":{"type":…“
+  test('an API error, a timeout or an abort is the row’s error in words, the log has it as it came; never thrown', async t => {
+    const logged = t.mock.method(console, 'error', () => {})
+    const api = (status: number, type: string, message: string) => Anthropic.APIError.generate(status, { type: 'error', error: { type, message } }, undefined, new Headers())
+    const cases: [Error, string][] = [
+      [new Anthropic.APIConnectionTimeoutError(), 'Zeitüberschreitung'],
+      [new Anthropic.APIConnectionError({ message: undefined }), 'keine Verbindung zu Claude, später erneut fragen'],
+      [api(529, 'overloaded_error', 'Overloaded'), 'Claude ist gerade überlastet, später erneut fragen'],
+      [api(429, 'rate_limit_error', 'Too many requests'), 'zu viele Anfragen in kurzer Zeit, gleich erneut fragen'],
+      [api(401, 'authentication_error', 'invalid x-api-key'), 'Anthropic nimmt den Schlüssel nicht an (ANTHROPIC_API_KEY)'],
+      [api(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), 'das Guthaben bei Anthropic ist aufgebraucht'],
+      [api(503, 'api_error', 'Internal server error'), 'Claude antwortet gerade nicht, später erneut fragen'],
+      // Anything else as the API wrote it, without the JSON around it
+      [api(404, 'not_found_error', 'model: claude-x'), '404 model: claude-x'],
+    ]
+    for (const [e, words] of cases) {
+      assert.deepEqual(await classifyExpense(INPUT, { timeoutMs: 30_000, maxRetries: 0 }, standIn(e).messages), { error: `KI-Vorschlag fehlgeschlagen — ${words}` })
+      assert.deepEqual(logged.mock.calls.at(-1)?.arguments, ['[expenses] Claude:', e.message])
+    }
     // Analyse's deadline came: aborted at once, whatever the call does
     const controller = new AbortController()
     controller.abort()
     const never: ClassifierMessages = { create: () => new Promise<ClassifierResponse>(() => {}) }
-    assert.deepEqual(await classifyExpense(INPUT, { signal: controller.signal }, never), { error: 'KI-Vorschlag fehlgeschlagen — Request was aborted.' })
+    assert.deepEqual(await classifyExpense(INPUT, { signal: controller.signal }, never), { error: 'KI-Vorschlag fehlgeschlagen — Zeitüberschreitung' })
     // A long message is cut for the row
     const long = await classifyExpense(INPUT, {}, standIn(new Error('x'.repeat(1000))).messages)
     assert.ok(long && 'error' in long)

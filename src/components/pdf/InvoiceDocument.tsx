@@ -1,4 +1,4 @@
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer'
+import { Document, Page, View, StyleSheet, Image } from '@react-pdf/renderer'
 import { clampPercent, formatDate, lineAmount, orderItems, sectionSummary } from '@/lib/utils/document'
 import { documentVariables, fillTemplate, paymentTermsText } from '@/lib/templates'
 import { paymentLineLabel, summarizePayments, type SummaryPayment } from '@/lib/payment-summary'
@@ -8,11 +8,13 @@ import {
   recipientLabel, servicePeriod, unitLabel,
 } from '@/lib/document-labels'
 import { deductionSummary, discountOf } from '@/lib/deposits'
+import { printable } from '@/lib/pdf/printable'
 import type { Settings, Client, DocumentType, InvoiceKind, Language, TaxTreatment, Currency, Unit, VatRate, LineType, DocumentTotals } from '@/types'
 import type { SecretSettingsKey } from '@/lib/public-settings'
 import type { DocReference } from '@/lib/utils/document-reference'
 import { PDF_FONT_FAMILY, preparePdfFonts, registerPdfFonts } from './fonts'
 import { IssuerFooter, PDF_PAGE_X, footerPaddingBottom, issuerFooterColumns } from './IssuerFooter'
+import { Text } from './text'
 
 const inBrowser = typeof window !== 'undefined'
 if (inBrowser) registerPdfFonts('/fonts')
@@ -25,7 +27,8 @@ const KEEP_ROW_LINES = 20
 const ROW_LINE_CHARS = 45
 
 function keepRowTogether(description: string) {
-  const lines = description.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / ROW_LINE_CHARS)), 0)
+  // As printed: Word's own line breaks count too.
+  const lines = printable(description).split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / ROW_LINE_CHARS)), 0)
   return lines <= KEEP_ROW_LINES
 }
 

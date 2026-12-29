@@ -223,6 +223,8 @@ export function createSaves(d: SavesDeps): Saves {
       theirs.kept ??= theirs.send
       theirs.send = null
     }
+    // … nor does a „Passt“ from then, which does, take a draft saved since with it: that stays as a change
+    else if (theirs.send && p.last && theirs.send.at < p.last.at && !mine.send && !mine.kept) mine.kept = { ...p.last, id: newId() }
     const notes = p.finished ? { send: null, kept: null } : joined(mine, theirs)
     let photo: PhotoRecord['photo'], bytes: ArrayBuffer | null | undefined, type = r?.type ?? ''
     if ((p.upload === 'ok' && !(p.gone && p.disk === 'lost')) || p.finished) [photo, bytes] = ['sent', null]

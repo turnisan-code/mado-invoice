@@ -71,7 +71,7 @@ describe('assignDuplicates — one booking per payment', () => {
     assert.equal(out[0]?.id, 2)
   })
   test('acknowledged bookings are skipped', () => {
-    assert.equal(assignDuplicates([debit('2026-07-10', 10)], [exp(1, 'A', '2026-07-10', '10.00')], new Set([1]))[0], null)
+    assert.equal(assignDuplicates([debit('2026-07-10', 10)], [exp(1, 'A', '2026-07-10', '10.00')], new Set(['2026:1']))[0], null)
   })
 })
 
@@ -205,7 +205,7 @@ describe('a debit with the tip on top (P2-3, forward only)', () => {
     assert.equal(out[0]?.id, 9002)
     assert.ok(!('viaTip' in out[0]!))
     // acknowledged („Trotzdem buchen“), the next attempt names the tip match
-    assert.equal(assignDuplicates([receipt(23.7)], [card(9001, '2026-10-01', '25.50'), card(9002, '2026-10-04', '23.70')], new Set([9002]))[0]?.viaTip, true)
+    assert.equal(assignDuplicates([receipt(23.7)], [card(9001, '2026-10-01', '25.50'), card(9002, '2026-10-04', '23.70')], new Set(['2026:9002']))[0]?.viaTip, true)
   })
   test('the account is carried next to it', () => {
     const csv = toBookingLite({ id: 9001, title: 'TESTCAFE NORD', date: '2026-10-03', amounts: [

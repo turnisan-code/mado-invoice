@@ -12,10 +12,11 @@ import { decodeStatement, parseStatement } from '@/lib/bank/parse'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey } from '@/lib/i18n'
+import { formatDate } from '@/lib/utils/document'
 import { MAX_WARNINGS, warningText, type LoadedStatement } from './BankImport'
 
-export default function StatementFile({ statement, onStatement }: { statement: LoadedStatement | null; onStatement: (s: LoadedStatement | null) => void }) {
-  const { t } = useT()
+export default function StatementFile({ statement, onStatement, readUntil }: { statement: LoadedStatement | null; onStatement: (s: LoadedStatement | null) => void; readUntil: string | null }) {
+  const { t, lang } = useT()
   const fileInput = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const [warningsOpen, setWarningsOpen] = useState(false)
@@ -58,7 +59,8 @@ export default function StatementFile({ statement, onStatement }: { statement: L
             <Upload size={20} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500" />
             <div className="min-w-0">
               <p className="text-sm font-medium">{t('bankImport.dropzone')}</p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('bankImport.dropzoneHint')}</p>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">{t('bankImport.dropzoneHint')}</p>
+              {readUntil && <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">{t('bankImport.readUntil', { date: formatDate(readUntil, lang) })}</p>}
             </div>
             <Button type="button" onClick={() => fileInput.current?.click()} className="px-4 sm:ml-auto shrink-0">{t('bankImport.chooseFile')}</Button>
           </div>
@@ -80,7 +82,7 @@ export default function StatementFile({ statement, onStatement }: { statement: L
             </p>
           </div>
           {privacyToggle('shrink-0 min-h-11 sm:min-h-8 text-sm text-neutral-500 dark:text-neutral-400')}
-          <button type="button" onClick={() => onStatement(null)} aria-label={t('bankImport.changeFile')} title={t('bankImport.changeFile')} className="h-11 w-11 -mr-3 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
+          <button type="button" onClick={() => onStatement(null)} aria-label={t('bankImport.changeFile')} title={t('bankImport.changeFile')} className="h-11 w-11 -mr-3 sm:h-8 sm:w-8 sm:-mr-1 shrink-0 flex items-center justify-center rounded-md text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors">
             <X size={16} />
           </button>
         </div>

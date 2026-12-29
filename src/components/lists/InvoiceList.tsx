@@ -5,18 +5,19 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Plus, FileText, Download, CheckCircle, Send, X, Trash2, Repeat, Landmark, FileWarning, BookCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatMoney, today } from '@/lib/utils/document'
+import { formatDate, formatMoney, today } from '@/lib/utils/document'
 import { toCsv, csvDate, downloadCsv } from '@/lib/utils/csv'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { ConfirmDialog, Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { fieldClass } from '@/components/ui/control'
+import { SearchInput } from '@/components/ui/SearchInput'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
 import { apiErrorMessage, requestErrorMessage } from '@/lib/api-errors'
 import { StatusBadge } from './StatusBadge'
-import { statusLabelKey } from '@/lib/status'
+import { asksForDecember, paidBeforeInvoice, statusLabelKey } from '@/lib/status'
 import {
   invoiceBalance as docBalance, invoiceListStatus as listStatus, invoiceShownStatus as shownStatus,
   invoiceTotal as docTotal, invoiceTotals as docTotals, isOpenInvoice as isOpen,
@@ -24,6 +25,7 @@ import {
 import { bookamatErrorMessage, bookamatState, formatBookings, hasMoneyToBook, requestBookamatSync } from '@/lib/bookamat-client'
 import { invoiceKindBadge } from '@/lib/document-labels'
 import { isIssuedNoteList, latestIssued, type IssuedNote } from '@/lib/utils/bulk-issue'
+import { useShownOnce } from '@/lib/utils/shown-once'
 import { BulkIssueNotice, BulkIssueResult } from './BulkIssue'
 import type { BookamatState, InvoiceKind } from '@/types'
 import { useListState, useSelection, paginate, compareBy, type ListConfig } from './useListState'
@@ -54,7 +56,7 @@ export interface Invoice {
   due_date: string | null
   currency: string | null
   client_id: string | null
-  clients: { name: string; company: string | null } | null
+  clients: { name: string; company: string | null; uid_number?: string | null } | null
   tax_treatment?: string | null
   discount_type?: string | null
   discount_value?: number | null
@@ -114,7 +116,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   const [bulkSync, setBulkSync] = useState<BulkSync | null>(null)
   // Drafts dated before today are issued with today's date unless the confirm says otherwise.
   const [redate, setRedate] = useState(true)
-  const [issueNotes, setIssueNotes] = useState<IssuedNote[] | null>(null)
+  const [issueNotes, setIssueNotes] = useShownOnce<IssuedNote[]>('invoices', invoices)
 
   const statusLabel = (s: string) => t(`status.${s}` as DictKey)
   const invoiceCount = (count: number) => n(count, t('invoices.countOne', { count }), t('invoices.countOther', { count }))
@@ -127,7 +129,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   )
   // An issued invoice should have its frozen PDF; without it the archive copy is missing.
   const noArchiveMarker = (
-    <span title={t('exports.lists.noArchive')} className="inline-flex text-amber-500 dark:text-amber-400">
+    <span title={t('exports.lists.noArchive')} className="inline-flex text-amber-600 dark:text-amber-400">
       <FileWarning size={13} aria-hidden="true" />
       <span className="sr-only">{t('exports.lists.noArchive')}</span>
     </span>
@@ -145,6 +147,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
   )
 
   const todayStr = today()
+  const december = asksForDecember(paidDate, todayStr)
   const latest = useMemo(() => latestIssued(invoices), [invoices])
 
   const clientOptions = useMemo(() => {
@@ -340,8 +343,11 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
 
   // The drafts a confirmed "Mark sent" or "Mark paid" issues first.
   const bulkDrafts = bulkConfirm === 'sent' || bulkConfirm === 'paid'
-    ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ id: d.id, date: d.date, total: docTotal(d) }))
+    ? selection.selectedVisible.filter(d => d.status === 'draft').map(d => ({ ...d, total: docTotal(d) }))
     : []
+  // … and the newest of the issued invoices "Mark paid" records money on: is the payment's day before it?
+  const newestOpen = bulkConfirm === 'paid' ? selection.selectedVisible.filter(isOpen).map(d => d.date ?? '').sort().at(-1) ?? '' : ''
+  const early = paidBeforeInvoice(paidDate, newestOpen)
   const actionLabel: Record<BulkAction, string> = { sent: t('invoices.actionSent'), paid: t('invoices.actionPaid'), delete: t('invoices.actionDelete') }
   const selectedCount = selection.count
   const empty = (
@@ -381,7 +387,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
       </ListHeader>
 
       <div className="flex gap-3 flex-wrap items-center">
-        <input type="search" aria-label={t('invoices.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
+        <SearchInput aria-label={t('invoices.searchLabel')} value={q} onChange={e => setFilters({ q: e.target.value })} placeholder={t('lists.searchPlaceholder')} className={searchClass} />
         <Select aria-label={t('common.status')} value={status} onChange={e => setFilters({ status: e.target.value })} className="w-auto">
           <option value="">{t('status.allStatuses')}</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
@@ -436,14 +442,14 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                       {markers(doc)}
                     </p>
                     <p className="text-sm text-neutral-500 dark:text-neutral-400 truncate">{clientLabel(doc) || '—'}</p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                       {listDate(doc.date, lang)}{doc.due_date && <span className="hidden sm:inline"> · {t('invoices.due')} {listDate(doc.due_date, lang)}</span>}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1.5 ml-auto shrink-0">
                     <p className="font-semibold text-sm">{formatMoney(docTotal(doc), doc.currency ?? undefined)}</p>
                     {isOpen(doc) && balance !== docTotal(doc) && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance, doc.currency ?? undefined) })}</p>
+                      <p className="text-xs text-amber-700 dark:text-amber-400">{t('invoices.openAmount', { amount: formatMoney(balance, doc.currency ?? undefined) })}</p>
                     )}
                     {statusBadge(doc)}
                     {bookamatBadge(doc)}
@@ -473,7 +479,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <Link href={`/invoices/${doc.id}`} className="font-medium hover:underline">
-                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-500">{t('common.draft')}</span>}
+                      {doc.number ?? <span className="text-neutral-500 dark:text-neutral-400">{t('common.draft')}</span>}
                     </Link>
                     {markers(doc)}
                   </div>
@@ -482,7 +488,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{listDate(doc.date, lang)}</td>
                 <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400 whitespace-nowrap">{listDate(doc.due_date, lang)}</td>
                 <td className="px-4 py-3 text-right font-medium">{formatMoney(docTotal(doc), doc.currency ?? undefined)}</td>
-                <td className={`px-4 py-3 text-right ${isOpen(doc) && docBalance(doc) > 0 ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-500'}`}>
+                <td className={`px-4 py-3 text-right ${isOpen(doc) && docBalance(doc) > 0 ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
                   {doc.status === 'draft' || doc.status === 'cancelled' ? '—' : formatMoney(docBalance(doc), doc.currency ?? undefined)}
                 </td>
                 <td className="px-4 py-3">
@@ -502,7 +508,7 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 </td>
                 <td className="px-4 py-2.5 text-right font-semibold">{formatMoney(totals.total, currency)}</td>
                 <td className="px-4 py-2.5 text-right font-semibold">{formatMoney(totals.open, currency)}</td>
-                <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-500">{t('invoices.open')}</td>
+                <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400">{t('invoices.open')}</td>
               </tr>
             </tfoot>
           )}
@@ -543,11 +549,13 @@ export default function InvoiceList({ invoices, recurringSourceIds = [], bookama
                 max={todayStr}
                 required
                 aria-invalid={paidDateInvalid || undefined}
-                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : undefined}
+                aria-describedby={paidDateInvalid ? `${uid}-paid-date-error` : early ? `${uid}-early${december ? ` ${uid}-december` : ''}` : december ? `${uid}-december` : undefined}
                 onChange={e => { setPaidDate(e.target.value); setPaidDateInvalid(false) }}
                 className={fieldClass}
               />
             </div>
+            {early && <p id={`${uid}-early`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.beforeInvoice', { date: formatDate(newestOpen, lang) })}</p>}
+            {december && <p id={`${uid}-december`} className="sm:col-span-2 sm:order-last text-xs text-neutral-500 dark:text-neutral-400">{t('payments.inDecember')}</p>}
             <div className="space-y-1">
               <label htmlFor={`${uid}-paid-method`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('payments.paymentMethod')}</label>
               <Select id={`${uid}-paid-method`} value={paidMethod} onChange={e => setPaidMethod(e.target.value as PaymentMethod)}>

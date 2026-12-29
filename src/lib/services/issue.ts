@@ -6,11 +6,14 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkIssuable } from '@/lib/pdf/issue'
 import { issueBulkDraft, lostEntries, startBulkIssue, type BulkDraft, type BulkIssue, type MovedDates } from '@/lib/pdf/bulk'
+import { discountOf } from '@/lib/deposits'
 import { todayIsPeriodDate } from '@/lib/utils/recurring'
 import { beforeLatest, issueOrder, movesToToday, type IssuedNote, type LatestIssued } from '@/lib/utils/bulk-issue'
 import { clientDisplayName } from '@/lib/utils/clients'
 import { fetchBuyerReference } from '@/lib/utils/document-reference'
 import { addDays, calcTotals } from '@/lib/utils/document'
+import { clientUidMissing, dueBeforeDate, dueOver, zeroRateUnexplained } from '@/lib/utils/issue-checks'
+import { unprintableSigns } from '@/lib/pdf/printable'
 import { closedYear, formatDocumentNumber, nextCounter } from '@/lib/utils/numbering'
 import { termDays } from '@/components/forms/builder/model'
 import type { DocumentType, IssueProblem, Settings } from '@/types'
@@ -269,6 +272,16 @@ export interface IssuePreviewDoc {
   // Billed time entries and expenses no longer on one of its lines.
   unlinked: { time: number; expenses: number } | null
   zero_total: boolean
+  // Due, or valid until, a day before the date it is issued with.
+  due_before_date: boolean
+  // … or a day that is over: a draft that keeps its old date.
+  due_over: boolean
+  // An invoice that should show the UID of its client, a business, which has none in Mado (§ 11 UStG).
+  client_uid_missing: boolean
+  // An invoice with Austrian VAT and a line at 0 % that says nowhere why (§ 11 UStG).
+  zero_rate_unexplained: boolean
+  // Signs in its texts the PDF cannot print (lib/pdf/printable.ts).
+  unprintable: string[]
   // A credit note takes its amount off this invoice's open balance when issued.
   credits: { id: string; number: string | null } | null
   // A client a Claude session created or changed and the owner has not saved in Mado since
@@ -306,7 +319,7 @@ export class IssueRefusal extends Error {
 // details }; a date too far ahead MI001; a closed numbering year MI002).
 export async function issuePreview(
   supabase: SupabaseClient,
-  settings: IssueSettings,
+  settings: IssueSettings & Partial<Settings>,
   drafts: readonly IssueDraftRow[],
   { redate, today, latestIssued }: { redate: boolean; today: string; latestIssued?: ReadonlyMap<DocumentType, LatestIssued | null> },
 ): Promise<IssuePreview> {
@@ -365,6 +378,7 @@ export async function issuePreview(
       if (data) credits = { id: data.id, number: data.number }
     }
     const claudeClient = d.clients?.mcp_written_at ? d.clients : null
+    const reference = await fetchBuyerReference(supabase, d, d.clients)
     docs.push({
       id: d.id,
       type: d.type,
@@ -379,9 +393,14 @@ export async function issuePreview(
       date_kept: plan.dateKept,
       unlinked: d.type === 'invoice' ? await lostEntries(supabase, d.id) : null,
       zero_total: gross === 0,
+      due_before_date: dueBeforeDate(d.type, plan.date, plan.due),
+      due_over: dueOver(d.type, plan.date, plan.due, today),
+      client_uid_missing: clientUidMissing({ type: d.type, items: d.document_items ?? [], discount: discountOf(d), taxTreatment: d.tax_treatment, client: d.clients }),
+      zero_rate_unexplained: zeroRateUnexplained({ type: d.type, items: d.document_items ?? [], notes: d.notes, taxTreatment: d.tax_treatment }),
+      unprintable: unprintableSigns({ ...d, buyer_reference: reference, items: d.document_items ?? [] }, d.clients, settings),
       credits,
       claude_client: claudeClient ? printedRecipient(claudeClient) : null,
-      claude_buyer_reference: claudeClient && d.buyer_reference == null ? await fetchBuyerReference(supabase, d, claudeClient) : null,
+      claude_buyer_reference: claudeClient && d.buyer_reference == null ? reference : null,
     })
   }
   return {

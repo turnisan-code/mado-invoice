@@ -8,7 +8,7 @@ import Logo from '@/components/ui/Logo'
 import LanguageToggle from '@/components/layout/LanguageToggle'
 import { ACCOUNT_ITEM, MOBILE_MORE, MOBILE_TABS, isNavActive } from '@/components/layout/nav'
 import { Dialog } from '@/components/ui/ConfirmDialog'
-import { createClient } from '@/lib/supabase/client'
+import { signOutHere } from '@/lib/supabase/client'
 import { useTheme } from 'next-themes'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n/client'
@@ -23,8 +23,7 @@ export default function MobileHeader() {
   async function signOut() {
     setMoreOpen(false)
     rememberUiLang(lang)
-    // This device only, as in the sidebar.
-    await createClient().auth.signOut({ scope: 'local' })
+    await signOutHere()
     // A full load on purpose, as in the sidebar: it drops the client router cache.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign('/login')
@@ -163,8 +162,9 @@ export default function MobileHeader() {
             <LanguageToggle iconSize={18} className="px-3 py-3 text-neutral-500 dark:text-neutral-400" />
             <button
               type="button"
+              data-signs-out=""
               onClick={signOut}
-              className="flex w-full items-center gap-3 px-3 py-3 rounded-xl text-sm text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+              className="flex w-full items-center gap-3 px-3 py-3 rounded-xl text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
             >
               <LogOut size={18} />
               {t('nav.signOut')}

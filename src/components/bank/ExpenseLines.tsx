@@ -36,6 +36,7 @@ import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { Select } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import RuleFromRowPanel from './RuleFromRowPanel'
@@ -46,7 +47,7 @@ import BookResult from './BookResult'
 import { createClient } from '@/lib/supabase/client'
 import { useT } from '@/lib/i18n/client'
 import { n, type DictKey, type TFn } from '@/lib/i18n'
-import { apiErrorMessage } from '@/lib/api-errors'
+import { apiErrorMessage, uploadErrorMessage } from '@/lib/api-errors'
 import { formatDate, formatMoney } from '@/lib/utils/document'
 import { oneByOne } from '@/lib/utils/one-by-one'
 import type { BankLineHandRead, BankLineReview, BankLineSplit } from '@/types'
@@ -79,7 +80,7 @@ import {
   bookInTurns, copyRefused, gmailHeld, localReviewShown, orphanAsks, photoKey, sameReview, tickOf, ASK_FLIGHT_MS, GMAIL_FLIGHT_MS, type GmailFlight, type Tick,
 } from '@/lib/expenses/statement-page'
 import {
-  beforeSwitchIds, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
+  beforeSwitchIds, bookAnywayDue, doneGroupOf, foundText, head, holdPlaces, needsOf, nextInGroup, okayOf, placeOf, problemField, resultHead, reviewKey, samePins, say, shortProblem, sortPlaces, summaryOf, warnNotes,
   DONE_LINE_ORDER, DONE_ORDER, NOTE_KEY,
   type ChipTone, type DoneKind, type Group, type LineCounts, type Pin, type Place, type PlaceCtx, type ProblemField, type ResultLabel, type TodoItem,
 } from '@/lib/expenses/line-place'
@@ -184,7 +185,7 @@ const PILL_CLS: Record<Pill, string> = {
   failed: 'text-red-700 bg-red-100 dark:bg-red-950 dark:text-red-300',
   blocked: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300',
   unknown: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300',
-  skipped: 'text-neutral-500 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
+  skipped: 'text-neutral-600 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-400',
 }
 // „Erledigt“: chips are text only, grey, or green for „Gebucht #id“
 const CHIP_DONE = 'text-neutral-500 dark:text-neutral-400'
@@ -261,7 +262,7 @@ const SAVE_DELAY_MS = 600
 // Lines per booking request: each request stays well inside the server's time
 const BOOK_CHUNK = 15
 // Codes the app words itself; the expense routes' own refusals come worded in `error`
-const GENERIC_CODES = new Set(['invalid_request', 'invalid_json', 'unauthorized', 'mfa_required', 'settings_missing', 'database', 'not_found', 'server_error', 'invalid_status'])
+const GENERIC_CODES = new Set(['invalid_request', 'invalid_json', 'unauthorized', 'mfa_required', 'sign_in_unchecked', 'settings_missing', 'database', 'not_found', 'server_error', 'invalid_status'])
 
 const lookup = (list?: BookamatAccount[] | null): AccountLookup => {
   const m = new Map((list ?? []).map(a => [a.id, a]))
@@ -702,10 +703,11 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     const bucket = createClient().storage.from('receipts')
     const { error } = await bucket.upload(path, file, { upsert: false, contentType: file.type || undefined })
     let attached = false
-    if (error) toast.error(t('expenses.receiptFailed', { error: error.message }))
+    if (error) toast.error(t('expenses.receiptFailed', { error: uploadErrorMessage(t, error) }))
     else if (!await saved([id])) await bucket.remove([path])
     else {
-      const res = await patchRes(id, { receipt: { path, name: file.name } })
+      // One from Gmail the row dropped gives way to it
+      const res = await patchRes(id, { receipt: { path, name: file.name }, ...(p.v.receiptDropped ? { receipt_seen: p.v.line.receipt_path } : {}) })
       attached = !!res?.ok
       if (attached) setSelection(s => without(s, [id]))
       if (attached && failed) toast.warning(t('expenses.receiptShrinkFailed'))
@@ -1469,7 +1471,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         {fieldLabel(label, unsure && locked === null)}
         {locked !== null
           ? <p className="text-sm text-neutral-700 dark:text-neutral-200 py-2">{t('expenses.locked', { value: locked })}</p>
-          : <Input type="number" min={0} max={100} step="0.01" value={String(value)} disabled={disabled} onChange={e => onChange(e.target.value)} />}
+          : <MoneyInput value={value} disabled={disabled} onValueChange={v => onChange(v === null ? '' : String(v))} />}
       </label>
     )
   }
@@ -1601,7 +1603,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
           {v.line.fee ? ` · ${t('expenses.fee', { amount: money(Number(v.line.fee)) })}` : ''}
         </p>
         {saving[v.line.id] && (
-          <span className={`sm:ml-auto inline-flex items-center gap-1 text-[11px] ${saving[v.line.id] === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-neutral-400'}`}>
+          <span className={`sm:ml-auto inline-flex items-center gap-1 text-[11px] ${saving[v.line.id] === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
             {saving[v.line.id] === 'saved' && <Check size={12} aria-hidden />}{t(`expenses.save.${saving[v.line.id]}`)}
           </span>
         )}
@@ -1611,7 +1613,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
     // 1. The Beleg: the one attached (read again, searched again), else „keiner“ with its upload and
     // Gmail search — unless „Zu tun › Beleg“ holds those; „Ohne Beleg buchen“ once per row
     const hasReceiptItem = todo.some(x => x.kind === 'receipt')
-    const upload = !locked && !v.line.receipt_path && (
+    const upload = !locked && !receiptAttached(v) && (
       // as the Buttons beside it: cn adds the focus ring of the input inside, and its data-slot and data-size,
       // so a phone wraps it as them
       <label data-slot="button" data-size="sm" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50')}>
@@ -1629,15 +1631,15 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex flex-wrap items-center gap-1.5 text-xs px-2 py-1 rounded-md bg-neutral-100 dark:bg-neutral-800">
           <Paperclip size={12} /> {v.line.receipt_name ?? t('expenses.receipt')}
-          {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
-          {handTag && <span className="text-[10px] text-neutral-500 dark:text-neutral-400">· {handTag}</span>}
+          {(v.line.receipt_search?.chosen || v.line.receipt_gmail) && <span className="text-[10px] text-neutral-600 dark:text-neutral-400">· {t('expenses.gmailTag')}</span>}
+          {handTag && <span className="text-[10px] text-neutral-600 dark:text-neutral-400">· {handTag}</span>}
           {v.receiptDropped && <span className="text-[10px] text-amber-700 dark:text-amber-400">· {t('expenses.receiptDropped')}</span>}
           <a href={`/api/bank-lines/${v.line.id}/receipt`} target="_blank" rel="noopener noreferrer"
             aria-label={t('expenses.receiptViewOf', { file: v.line.receipt_name ?? t('expenses.receipt') })}
             className="ml-1 inline-flex items-center gap-1 underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100">
             <Eye size={12} aria-hidden /> {t('expenses.receiptView')}
           </a>
-          {!locked && <button type="button" aria-label={t('expenses.receiptRemove')} onClick={() => void removeReceipt(p)} className="ml-1 text-neutral-500 hover:text-red-600"><X size={12} /></button>}
+          {!locked && <button type="button" aria-label={t('expenses.receiptRemove')} onClick={() => void removeReceipt(p)} className="relative ml-1 text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 after:absolute after:-inset-x-2 after:-inset-y-2.5"><X size={12} /></button>}
         </span>
         {canRead && (
           <Button type="button" variant="outline" size="sm" disabled={locked} aria-busy={reading[v.line.id] || undefined} onClick={() => void readReceipt(v.line.id)}>
@@ -1956,7 +1958,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
                       <div className="col-span-3 sm:col-span-1">{textField(t('expenses.splitLabel'), s.label, value => setSplits(splits.map((x, k) => (k === i ? { ...x, label: value } : x))), locked)}</div>
                       <label className="block text-xs space-y-1">
                         <span className={`block font-medium ${LABEL_CLS}`}>{t('expenses.splitAmount')}</span>
-                        <Input type="number" step="0.01" value={String(s.amount_gross)} disabled={locked} onChange={e => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: Number(e.target.value) || 0 } : x)))} />
+                        <MoneyInput value={s.amount_gross} disabled={locked} onValueChange={value => setSplits(splits.map((x, k) => (k === i ? { ...x, amount_gross: value ?? 0 } : x)))} />
                       </label>
                       {rateSelect(s.vat_percent, [...AT_VAT_RATES, 0], value => setSplits(splits.map((x, k) => (k === i ? lineAtRate(x, Number(value), lists, Number(payload.amounts[0]?.costaccount) || 0) : x))), t('expenses.rate'), accountsLocked)}
                       <button type="button" aria-label={t('common.remove')} disabled={locked} onClick={() => setSplits(splits.length > 2 ? splits.filter((_, k) => k !== i) : [])} className="h-9 w-9 flex items-center justify-center rounded-md text-neutral-500 hover:text-red-600 disabled:opacity-40">
@@ -1987,7 +1989,7 @@ export default function ExpenseLines({ kind, lines, accounts, accountsErrors, ow
         )}
         {!inRow.has('skip') && v.line.status === 'open' && !p.pendingLine && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => void setStatus(p, 'skipped')}>{t('expenses.skip')}</Button>}
         {!inRow.has('reopen') && v.line.status === 'skipped' && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void setStatus(p, 'open')}>{t('expenses.reopen')}</Button>}
-        {!inRow.has('bookAnyway') && p.dup && v.line.status === 'open' && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, p.dup!.id)}>{t('expenses.bookAnyway')}</Button>}
+        {!inRow.has('bookAnyway') && bookAnywayDue(p) && <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => ackDuplicate(v.line.id, p.dup!.id)}>{t('expenses.bookAnyway')}</Button>}
         {v.line.status === 'booked' && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setForget(v)}>{t('expenses.forget')}</Button>}
         {!inRow.has('discard') && p.pendingLine && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void discardAttempt(v)}>{t('expenses.discard')}</Button>}
       </div>

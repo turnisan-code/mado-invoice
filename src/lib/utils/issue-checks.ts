@@ -116,6 +116,66 @@ export function issueTotal(input: Pick<IssueCheckInput, 'items' | 'taxTreatment'
   return calcTotals(lines, [], null, input.taxTreatment).total
 }
 
+// Pointed out before issuing, never refused: with a due date before its own date an invoice is
+// overdue, and a quote expired, at once.
+export function dueBeforeDate(type: DocumentType, date: string | null, dueDate: string | null | undefined): boolean {
+  return type !== 'credit_note' && !!date && !!dueDate && dueDate < date
+}
+
+// An old draft that keeps its date can be due, or valid until, a day that is over by now: the same at
+// once, and the client may get the automatic reminder the day after the invoice.
+export function dueOver(type: DocumentType, date: string | null, dueDate: string | null | undefined, today: string): boolean {
+  return type !== 'credit_note' && !!dueDate && dueDate < today && !dueBeforeDate(type, date, dueDate)
+}
+
+// Likewise the UID of a business on an invoice of more than 10,000 € with Austrian VAT (§ 11 UStG): not
+// every client with a company name has one. The total the invoice states counts, VAT included (UStR 2000
+// Rz 1554): on a final invoice that of the whole service, before what it deducts, or a large job billed in
+// smaller invoices would never be asked about. Reverse charge always needs the UID (issueProblems).
+export function clientUidMissing({ type, items, discount, taxTreatment, client }: {
+  type: DocumentType
+  items: readonly Parameters<typeof calcTotals>[0][number][]
+  discount: Parameters<typeof calcTotals>[2]
+  taxTreatment: string | null | undefined
+  client: { company: string | null; uid_number?: string | null } | null | undefined
+}): boolean {
+  return type === 'invoice' && (!taxTreatment || taxTreatment === 'at_vat')
+    && !!client && !blank(client.company) && blank(client.uid_number)
+    && calcTotals(items.filter(i => !isDeductionLine(i)), [], discount, taxTreatment).total > 10_000
+}
+
+// Why a line has 0 %, as an invoice may say it. „befreit“ or „nicht“ count only beside the tax they speak of, and a
+// paragraph only with the law on VAT: „Kilometergeld (§ 26 EStG)“ or „Durchlauf 2 der Korrektur“ give no reason
+const TAX = String.raw`(?:(?:\b|umsatz|mehrwert)steuer(?:bar\w*|pflichtig\w*)?|\bust|\bmwst|\bvat|\btax(?:able)?)\b(?![ -]?(?:id|nr|no\b|num|reg))`
+// Nor do „Preise ohne USt“ or „Vielen Dank im Namen des Teams“: not after these words in the same sentence
+const notAfter = (words: string) => String.raw`(?<!\b(?:${words})\b[^.:!;\n]{0,40})`
+const ZERO_RATE_REASON = new RegExp([
+  // steuerfrei, USt.-frei, Steuerbefreiung, VAT exempt
+  String.raw`(?:steuer|\b(?:ust|mwst|vat|tax))[.\s-]{0,2}(?:be)?(?:frei|free|exempt)|zero.rated|\bexempt\b|\bbefreit (?:nach|gem|lt|laut)|echt befreit`,
+  // nicht steuerbar, keine USt, unterliegt nicht der Umsatzsteuer, outside the scope of VAT; USt entfällt
+  String.raw`${notAfter('preise?|prices?')}\b(?:nicht|keine?|ohne|befreit|not|no|without|free|outside|out of)\b[^.,;\n]{0,30}?${TAX}`,
+  String.raw`${TAX}\.?[^.,;\n]{0,20}?\b(?:nicht|entfällt|befreit|not)\b(?![^.,;\n]{0,30}(?:enthalt|includ))`,
+  // durchlaufender Posten, im Namen und auf Rechnung des Kunden, on your behalf, in the client's name
+  String.raw`durchlauf(?:end|pos)|durchl\. ?posten|${notAfter('danke?|thanks?')}\bi[mn] (?!eigene|meine|unsere)(?:\w+ )?namen\b|\bnamens (?:und|de[sr])\b|\bauf rechnung de[sr]\b`,
+  String.raw`disbursement|pass.through|${notAfter('danke?|thanks?')}\bbehalf\b|\bin (?:your |their |the (?:\S+['’]s? )?)name\b`,
+  // Übergang der Steuerschuld, innergemeinschaftliche Lieferung, § 6 Abs. 1 UStG
+  String.raw`steuerschuld|reverse.charge|innergemeinschaftlich|intra.community|ausfuhrlieferung|differenzbesteuer|kleinunternehm`,
+  String.raw`(?<!§ ?1[12]\b[^§\n]{0,20})\bustg\b|mwst.?syst|vat directive`,
+].join('|'), 'i')
+
+// Likewise a line with 0 % beside Austrian VAT whose reason no text of the invoice gives: an exemption has to
+// be named there (§ 11 UStG), and only what is passed on in the client's own name carries no VAT.
+export function zeroRateUnexplained({ type, items, notes, taxTreatment }: {
+  type: DocumentType
+  items: readonly Pick<IssueCheckItem, 'line_type' | 'description' | 'quantity' | 'unit_price' | 'vat_rate'>[]
+  notes: string | null | undefined
+  taxTreatment: string | null | undefined
+}): boolean {
+  return type === 'invoice' && (!taxTreatment || taxTreatment === 'at_vat')
+    && items.some(i => (i.line_type ?? 'item') === 'item' && i.vat_rate === 0 && !!i.quantity && !!i.unit_price)
+    && ![notes, ...items.map(i => i.description)].some(text => !!text && ZERO_RATE_REASON.test(text))
+}
+
 // Time entries and expenses billed on an invoice whose line is gone (a link lost before line ids
 // were kept): the invoice may bill less than their projects show as billed, so issuing warns.
 export function unlinkedEntries<T extends { document_item_id: string | null }>(billed: readonly T[], lineIds: readonly string[]): T[] {

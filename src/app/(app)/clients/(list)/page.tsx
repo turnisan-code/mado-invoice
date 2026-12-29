@@ -2,6 +2,9 @@ import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import ClientList, { type ClientRow } from '@/components/lists/ClientList'
 import { listClients } from '@/lib/services/queries'
+import { pageTitle } from '@/lib/page-title'
+
+export const generateMetadata = pageTitle('clients.title')
 
 export default async function ClientsPage() {
   const supabase = await createClient()
