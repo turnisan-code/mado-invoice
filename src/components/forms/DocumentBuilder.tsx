@@ -691,8 +691,8 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
         type={type}
         staleDate={pendingIssue?.staleDate ?? null}
         draftDate={date || today()}
-        // An emptied date is issued as today's, and the due date may come along
-        draftDue={(date && dueDate) || null}
+        // An emptied date is issued as today's, and a due date that follows it comes along; an empty one is counted by the terms
+        draftDue={!date && editor.dueFollows ? null : dueDate || addDays(date || today(), termDays(type, settings, client))}
         todayDue={type === 'invoice' && pendingIssue?.staleDate ? staleOverrides().dueDate ?? null : null}
         latestIssued={latestIssued}
         numberFor={d => expectedNumber(settings, type, d)}

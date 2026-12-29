@@ -68,11 +68,13 @@ test('it is said wherever issuing asks, about the dates the document gets', () =
   // Issued with today's date the due date is counted anew
   assert.match(dialog, /earlyDue = !redated && dueBeforeDate\(type, draftDate, draftDue\) \? draftDue : null/)
   assert.match(dialog, /\{earlyDue && \(\s*<p role="alert"[^>]*>\s*\{t\(type === 'quote' \? 'issueChecks\.validBeforeDate' : 'issueChecks\.dueBeforeDate'/)
-  // Not of an emptied date: it becomes today's, and a due date that follows the terms comes along
-  assert.match(read('components/forms/DocumentBuilder.tsx'), /draftDue=\{\(date && dueDate\) \|\| null\}/)
+  // An emptied date becomes today's, and only a due date that follows the terms comes along. An empty due date is the one
+  // the terms give for the date: of an old draft that keeps its own, it can be over as well
+  assert.match(read('components/forms/DocumentBuilder.tsx'), /draftDue=\{!date && editor\.dueFollows \? null : dueDate \|\| addDays\(date \|\| today\(\), termDays\(type, settings, client\)\)\}/)
   const menu = read('components/layout/DocumentStatusBar.tsx')
   assert.match(menu, /\.select\('date, due_date, /)
-  assert.match(menu, /draftDue: d\.due_date,/)
+  assert.match(menu, /const terms = termDays\(type, [^\n]*, client\)\s/)
+  assert.match(menu, /draftDue: d\.due_date \?\? addDays\(d\.date, terms\),/)
   assert.match(menu, /draftDue=\{issue\?\.draftDue \?\? null\}/)
   const bulk = read('components/lists/BulkIssue.tsx')
   assert.match(bulk, /dueBefore = drafts\.filter\(d => issuedOn\(d\) === d\.date && dueBeforeDate\(type, d\.date, d\.due_date\)\)/)

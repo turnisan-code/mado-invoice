@@ -176,12 +176,14 @@ export default function DocumentStatusBar({ document: doc, display, stopsSchedul
       const items = d.document_items ?? []
       const discount = discountOf(d)
       const total = calcTotals(items, [], discount, d.tax_treatment).total
+      const terms = termDays(type, { default_payment_days: s.default_payment_days ?? 14, default_quote_validity_days: s.default_quote_validity_days ?? 14 }, client)
       setIssue({
         status: newStatus,
         draftDate: d.date,
-        draftDue: d.due_date,
+        // Without one the database counts it from the date by the same terms
+        draftDue: d.due_date ?? addDays(d.date, terms),
         staleDate: d.date < todayStr ? d.date : null,
-        todayDue: addDays(todayStr, termDays(type, { default_payment_days: s.default_payment_days ?? 14, default_quote_validity_days: s.default_quote_validity_days ?? 14 }, client)),
+        todayDue: addDays(todayStr, terms),
         latestIssued: latest.data?.number ? { number: latest.data.number, date: latest.data.date } : null,
         numbering: s,
         zeroTotal: total === 0 ? formatMoney(0, d.currency ?? 'EUR') : null,
