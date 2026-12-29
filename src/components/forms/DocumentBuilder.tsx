@@ -677,6 +677,13 @@ export default function DocumentBuilder({ type, settings, clients: clientList, c
     ? new Date(editor.restoreOffer.savedAt).toLocaleString(lang === 'de' ? 'de-AT' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })
     : ''
 
+  // The document of this address is on its way (useDocumentForm)
+  if (editor.misplaced) return (
+    <div className="space-y-6 animate-pulse">
+      {[...Array(6)].map((_, i) => <div key={i} className="h-9 bg-neutral-100 dark:bg-neutral-800 rounded-md" />)}
+    </div>
+  )
+
   return (
     <div className="space-y-6">
       <GmailDialog

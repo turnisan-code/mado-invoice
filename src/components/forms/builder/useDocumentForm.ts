@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { FLUSH_EDITS_EVENT, type FlushEditsDetail } from '@/lib/issued-pdf'
@@ -91,6 +91,11 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [docId, setDocId] = useState<string | null>(doc?.id ?? null)
+  // The page „new“ at the address of a document that isn't open in it: Back to a draft that was created here, or a jump
+  // over the list from one such draft to another, where Next keeps this form. Nothing of it is shown then
+  // (DocumentBuilder), and the document itself is loaded, by the restore effect or the one after it.
+  const pathname = usePathname()
+  const misplaced = !doc && pathname !== `/${PATHS[type]}/new` && pathname !== `/${PATHS[type]}/${docId}`
   const [restoreOffer, setRestoreOffer] = useState<Backup | null>(null)
   // Save draft (or Cmd+S) without a client: the picker shows why, next to it.
   const [clientRequested, setClientRequested] = useState(false)
@@ -523,6 +528,14 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // The address changed under this form: what is open in it is saved as on leaving.
+  useEffect(() => {
+    if (!misplaced || misplacedRef.current) return
+    void latest.current.flush()
+    router.replace(pathname + window.location.search)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [misplaced, pathname])
+
   // Every edit is backed up on the device at once and written to the server 2 s later. The date
   // is watched on its own: an empty one and today's give the same formKey.
   useEffect(() => {
@@ -637,7 +650,7 @@ export function useDocumentForm({ type, settings, clients, doc, defaultClientId 
   return {
     form, formKey, patch, setLines, updateLine, taken,
     docId, saving, setSaving, saveStatus, clientRequested,
-    restoreOffer, restoreBackup, discardBackup,
+    misplaced, restoreOffer, restoreBackup, discardBackup,
     formRef, docIdRef, savedKeyRef, issuingRef,
     persist, flush, serialized, cancelAutoSave, saveDraft, applyOverrides, fillEmptiedDate, dueFollows: due.follows,
   }
