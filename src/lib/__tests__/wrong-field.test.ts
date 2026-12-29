@@ -35,6 +35,8 @@ test('a rule names the field it is about, with a sentence in both languages', ()
   }
 })
 
+// The day of a payment or a refund, asked before the amount
+const PAID_ON = /const issue = paymentDateIssue\(\w+, today\(\)\)\n\s*if \(issue\) \{ wrong\.say\(\{ field: 'date', why: issue === 'required' \? 'lifecycle\.payments\.dateRequired' : 'lifecycle\.payments\.dateFuture' \}\); return \}\n[^\n]*\n\s*/.source
 // Which form asks which rule, and where its fields stand; the last three check for themselves
 const FORMS: [form: string, says: RegExp, fields: readonly string[], fieldsIn?: string][] = [
   ['projects/ProjectDialog.tsx', /const invalid = projectProblem\(values\)\n\s*if \(invalid\) \{ wrong\.say\(invalid\); return \}/, RULES.project[1].map(([f]) => f)],
@@ -43,8 +45,8 @@ const FORMS: [form: string, says: RegExp, fields: readonly string[], fieldsIn?: 
   ['recurring/MakeRecurringDialog.tsx', /const invalid = validateSchedule\([^\n]*\n\s*if \(invalid\) \{ wrong\.say\(invalid\); return \}/, RULES.schedule[1].map(([f]) => f)],
   ['recurring/RecurringList.tsx', /const invalid = validateSchedule\([^\n]*\n\s*if \(invalid\) \{ wrong\.say\(invalid\); return \}/, RULES.schedule[1].map(([f]) => f), 'recurring/MakeRecurringDialog.tsx'],
   ['projects/StatementDialog.tsx', /wrong\.say\(\{ field: to \? 'from' : 'to', why: 'projects\.statement\.rangeInvalid' \}\); return/, ['from', 'to']],
-  ['layout/PaymentPanel.tsx', /if \(!amt \|\| amt <= 0\) \{ wrong\.say\(\{ field: 'amount', why: 'payments\.invalidAmount' \}\); return \}/, ['date', 'amount']],
-  ['layout/CreditNoteSettlement.tsx', /if \(amt <= 0\) \{ wrong\.say\(\{ field: 'amount', why: 'payments\.invalidAmount' \}\); return \}/, ['date', 'amount']],
+  ['layout/PaymentPanel.tsx', new RegExp(PAID_ON + /if \(!amt \|\| amt <= 0\) \{ wrong\.say\(\{ field: 'amount', why: 'payments\.invalidAmount' \}\); return \}/.source), ['date', 'amount']],
+  ['layout/CreditNoteSettlement.tsx', new RegExp(PAID_ON + /if \(amt <= 0\) \{ wrong\.say\(\{ field: 'amount', why: 'payments\.invalidAmount' \}\); return \}/.source), ['date', 'amount']],
 ]
 
 test('every form marks each field its rule can name, with the sentence below it, until something is changed', () => {
