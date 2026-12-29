@@ -15,17 +15,24 @@ type Pay = { id: string; document_id: string; amount: number; kind: string; date
 // As alike as two ids can be: a payment that got the id of another invoice's would be left out without a word
 const [A, B] = ['1', '2'].map(n => `00000000-0000-4000-8000-00000000000${n}`)
 const world = {
-  status: {} as Record<string, string>, price: {} as Record<string, number>, payments: [] as Pay[], events: [] as string[],
+  status: {} as Record<string, string>, price: {} as Record<string, number>, payments: [] as Pay[], events: [] as string[], removed: 0,
   // How many requests read the invoices before the first of them gets its answer
   together: 1, waiting: [] as (() => void)[],
   reset(together: number) {
-    Object.assign(this, { status: { [A]: 'sent', [B]: 'overdue' }, price: { [A]: 1000, [B]: 500 }, payments: [], events: [], together, waiting: [] })
+    Object.assign(this, { status: { [A]: 'sent', [B]: 'overdue' }, price: { [A]: 1000, [B]: 500 }, payments: [], events: [], removed: 0, together, waiting: [] })
+  },
+  // As „Entfernen“ on the invoice's page does it, with its line in the history
+  remove(id: string) {
+    this.payments = this.payments.filter(p => p.id !== id)
+    this.removed++
+    this.status[A] = 'overdue'
   },
   async read(ids: string[]) {
     const rows = ids.filter(id => ['draft', 'sent', 'overdue'].includes(this.status[id])).map(id => ({
       id, number: `R-${id.at(-1)}`, status: this.status[id], date: '2026-12-01', tax_treatment: 'at_vat', discount_type: null, discount_value: null, clients: null,
       document_items: [{ line_type: 'item', sort_order: 0, quantity: 1, unit_price: this.price[id], vat_rate: 20, discount_type: null, discount_value: null }],
       payments: this.payments.filter(p => p.document_id === id).map(({ id: key, amount, kind }) => ({ id: key, amount, kind })),
+      document_events: id === A ? Array.from({ length: this.removed }, (_, i) => ({ id: `e${i}` })) : [],
     }))
     if (this.waiting.length + 1 < this.together) await new Promise<void>(go => { this.waiting.push(go) })
     else { this.together = 1; this.waiting.splice(0).forEach(go => go()) }
@@ -38,7 +45,10 @@ const world = {
         const id = op.filters[0][2] as string
         return { data: { status: this.status[id], payments: this.payments.filter(p => p.document_id === id) } }
       }
-      if (op.table === 'documents' && op.action === 'select') return this.read(ids!).then(data => ({ data }))
+      if (op.table === 'documents' && op.action === 'select') {
+        assert.ok(hasFilter(op, 'eq', 'document_events.type', 'payment_removed'), 'of the history only the removed payments')
+        return this.read(ids!).then(data => ({ data }))
+      }
       if (op.table === 'documents' && op.action === 'update') {
         const moved = ids!.filter(id => hasFilter(op, 'in', 'status') && ['sent', 'overdue'].includes(this.status[id]))
         for (const id of moved) this.status[id] = 'paid'
@@ -99,19 +109,31 @@ test('one after the other: what a raised price leaves open is another payment, a
   world.status[A] = 'sent'
   await paid([A])
   assert.deepEqual(money(), ['1 1200', '1 600'])
-  world.payments.shift()
-  world.status[A] = 'sent'
+  world.remove(world.payments[0].id)
   await paid([A])
   assert.deepEqual([money(), new Set(world.payments.map(p => p.id)).size], [['1 1200', '1 600'], 2])
 })
 
+// Removed on the phone and recorded with the right date, the payment had the id of the removed one: the desktop, which still
+// showed that one, removed the new one, and the paid invoice was overdue again
+test('a payment recorded anew after one was removed is another one for a page that still shows the removed one', async () => {
+  world.reset(1)
+  await paid([A], '2026-12-28')
+  const [shown] = world.payments
+  world.remove(shown.id)
+  world.together = 2
+  await Promise.all([paid([A]), paid([A])])
+  assert.deepEqual(world.payments.map(p => p.date), ['2026-12-10'], 'twice at the same moment is once, then too')
+  world.remove(shown.id)
+  assert.deepEqual(world.payments.map(p => p.date), ['2026-12-10'])
+})
+
 test('the id of the closing payment is a free one, the same for the same payments and another for every invoice', () => {
-  const first = closingPaymentId(A, []), other = { id: '9a9a9a9a-1111-4111-8111-9a9a9a9a9a9a' }
+  const first = closingPaymentId(A, [], 0), other = { id: '9a9a9a9a-1111-4111-8111-9a9a9a9a9a9a' }
   assert.match(first, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
-  assert.deepEqual([closingPaymentId(A, []), closingPaymentId(A, [other])], [first, first])
-  const second = closingPaymentId(A, [other, { id: first }])
-  assert.equal(new Set([first, second, closingPaymentId(A, [{ id: second }, { id: first }]), closingPaymentId(B, [])]).size, 4)
-  assert.equal(closingPaymentId(A, [{ id: second }]), first, 'free again once removed')
+  assert.deepEqual([closingPaymentId(A, [], 0), closingPaymentId(A, [other], 0)], [first, first])
+  const second = closingPaymentId(A, [other, { id: first }], 0), third = closingPaymentId(A, [{ id: second }, { id: first }], 0)
+  assert.equal(new Set([first, second, third, closingPaymentId(B, [], 0), closingPaymentId(A, [{ id: second }], 1), closingPaymentId(A, [], 2)]).size, 6)
 })
 
 // After a lost answer the second try finds nothing left to do. That is no refusal: the invoice is paid. With the date or the

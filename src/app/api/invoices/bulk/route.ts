@@ -55,9 +55,10 @@ export async function PATCH(req: Request) {
 
   const { data: docs, error: lookupErr } = await supabase
     .from('documents')
-    .select(`id, number, status, date, due_date, created_at, recurring_schedule_id, tax_treatment, discount_type, discount_value, clients(name, company, payment_days), ${ITEM_COLS}, payments(id, amount, kind)`)
+    .select(`id, number, status, date, due_date, created_at, recurring_schedule_id, tax_treatment, discount_type, discount_value, clients(name, company, payment_days), ${ITEM_COLS}, payments(id, amount, kind), document_events(id)`)
     .in('id', ids)
     .eq('type', 'invoice')
+    .eq('document_events.type', 'payment_removed')
     .in('status', sourcesFor(target))
   if (lookupErr) return databaseError(lookupErr)
   const invoices = docs ?? []
@@ -93,7 +94,7 @@ export async function PATCH(req: Request) {
     // moment counted the same one, so this can never overpay an invoice.
     const rows = invoices
       .map(d => ({
-        id: closingPaymentId(d.id, d.payments ?? []),
+        id: closingPaymentId(d.id, d.payments ?? [], d.document_events?.length ?? 0),
         document_id: d.id,
         date: paidDate as string,
         amount: calcTotals(
