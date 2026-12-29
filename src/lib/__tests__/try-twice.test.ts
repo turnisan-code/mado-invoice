@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeSupabase, type Op } from '@/lib/__tests__/fake-supabase'
 import { isUuid } from '@/lib/auth'
+import { makeT } from '@/lib/i18n'
 import { timerEntryId } from '@/lib/projects'
 import { quickClientPayload, saveClient } from '@/lib/services/clients'
 import { insertPayments, recordInvoicePayments, recordRefund, type NewPayment } from '@/lib/services/payments'
@@ -158,6 +159,22 @@ test('a timer stopped again after a lost answer makes its one entry longer and l
   // Unticked meanwhile, it stays unbillable even when the page was loaded anew, which knows of no earlier stop: the timer
   // leaves that column to the database
   assert.match(readFileSync(join(import.meta.dirname, '../../../supabase/schema.sql'), 'utf8'), /create table time_entries \([^;]*?\n\s*billable\s+boolean not null default true,/)
+})
+
+test('a timer stopped again when its entry is billed by now says which time is not logged', async () => {
+  const db = database(), id = timerEntryId('7f4a1c2e-90ab-4cde-8f01-23456789abcd', Date.parse('2026-12-28T10:00:00Z'))
+  const stop = (minutes: number) => saveTimeEntry(db.client, { project_id: 'p1', date: '2026-12-28', minutes }, undefined, id)
+  await stop(60)
+  db.stored('time_entries')[0].invoiced_document_id = 'd9'
+  assert.deepEqual([await stop(120), db.stored('time_entries').map(e => e.minutes)], [{ entry: null, error: null }, [60]])
+  // The timer is gone by then, so the owner reads the time it had
+  assert.match(readFileSync(join(import.meta.dirname, '../../components/projects/ProjectTimer.tsx'), 'utf8'),
+    /if \(!data\) \{ toast\.warning\(t\('projects\.timer\.billed', \{ duration: formatDuration\(minutes\) \}\), \{ duration: 8000 \}\); return \}/)
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('projects.timer.billed', { duration: '2:00' })), [
+    '2:00 h nicht erfasst: Ein Teil davon ist schon verrechnet. Den Rest mit „Zeit erfassen“ nachtragen.', '2:00 h not logged: part of it is billed already. Add the rest with “Log time”.',
+  ])
+  // The button the sentence names
+  assert.deepEqual((['de', 'en'] as const).map(lang => makeT(lang)('projects.logTime')), ['Zeit erfassen', 'Log time'])
 })
 
 test('a client and a project saved again after a lost answer are one, as typed last', async () => {

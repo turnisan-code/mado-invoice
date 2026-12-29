@@ -897,6 +897,7 @@ export const de = {
       running: 'Timer läuft',
       stopped: '{duration} h erfasst — Beschreibung ergänzen.',
       failed: 'Zeiteintrag konnte nicht gespeichert werden — der Timer läuft weiter.',
+      billed: '{duration} h nicht erfasst: Ein Teil davon ist schon verrechnet. Den Rest mit „Zeit erfassen“ nachtragen.',
       hint: 'Der Timer läuft auf diesem Gerät.',
       capped: 'Der Timer lief länger als 24 Stunden — erfasst wurden 24:00 h am Starttag. Dauer bei Bedarf korrigieren.',
     },

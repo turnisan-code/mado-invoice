@@ -895,6 +895,7 @@ export const en = {
       running: 'Timer running',
       stopped: '{duration} h logged — add a description.',
       failed: 'Could not save the time entry — the timer keeps running.',
+      billed: '{duration} h not logged: part of it is billed already. Add the rest with “Log time”.',
       hint: 'The timer runs on this device.',
       capped: 'The timer ran for more than 24 hours — 24:00 h were logged on the day it started. Correct the duration if needed.',
     },

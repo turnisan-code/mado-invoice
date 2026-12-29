@@ -74,8 +74,8 @@ export default function ProjectTimer({ projectId, onStopped }: { projectId: stri
     setSaving(false)
     if (error) { toast.error(t('projects.timer.failed'), { description: knownApiError(t, error) }); return }
     writeTimer(projectId, null)
-    // An earlier stop was stored, only its answer got lost, and that entry is billed by now
-    if (!data) return
+    // An earlier stop was stored, only its answer got lost, and that entry is billed by now: it stays as it is
+    if (!data) { toast.warning(t('projects.timer.billed', { duration: formatDuration(minutes) }), { duration: 8000 }); return }
     if (capped) toast.warning(t('projects.timer.capped'))
     else toast.success(t('projects.timer.stopped', { duration: formatDuration(minutes) }))
     onStopped(data)
