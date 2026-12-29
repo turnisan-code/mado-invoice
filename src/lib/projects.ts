@@ -240,6 +240,18 @@ export function linesNet(lines: readonly InvoiceLine[]): number {
   return roundCents(lines.reduce((s, l) => s + (l.line_type === 'item' ? lineAmount(l) : 0), 0))
 }
 
+// The ticks where unbilled entries are put on an invoice: all rows but those taken out, or, after „Keine auswählen“,
+// none but those put in. So a row that a load of the page brings while that window is open is ticked like the rest
+export type Ticks = { all: boolean; but: ReadonlySet<string> }
+
+export const ticked = (ticks: Ticks, id: string) => ticks.all !== ticks.but.has(id)
+
+export function toggleTick(ticks: Ticks, id: string): Ticks {
+  const but = new Set(ticks.but)
+  if (!but.delete(id)) but.add(id)
+  return { ...ticks, but }
+}
+
 // "2 time entries and 1 expense", leaving out a kind with none.
 export function entriesLabel(t: TFn, time: number, expenses: number): string {
   const parts = [

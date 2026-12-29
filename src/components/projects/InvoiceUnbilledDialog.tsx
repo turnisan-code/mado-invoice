@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Dialog } from '@/components/ui/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { formatDate, formatMoney } from '@/lib/utils/document'
-import { buildInvoiceLines, entryAmount, entryRate, expensePrice, formatDuration, INVOICE_GROUPINGS, linesNet } from '@/lib/projects'
+import { buildInvoiceLines, entryAmount, entryRate, expensePrice, formatDuration, INVOICE_GROUPINGS, linesNet, ticked, toggleTick, type Ticks } from '@/lib/projects'
 import { useT } from '@/lib/i18n/client'
 import { n } from '@/lib/i18n'
 import type { InvoiceGrouping, Project, ProjectExpense, TimeEntry, VatRate } from '@/types'
@@ -27,24 +27,16 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
   const router = useRouter()
   const { t, lang } = useT()
   const id = useId()
-  const [timeIds, setTimeIds] = useState(() => new Set(entries.map(e => e.id)))
-  const [expenseIds, setExpenseIds] = useState(() => new Set(expenses.map(x => x.id)))
+  const [ticks, setTicks] = useState<Ticks>({ all: true, but: new Set() })
   const [grouping, setGrouping] = useState<InvoiceGrouping>('entry')
   const [creating, setCreating] = useState(false)
 
-  const chosenEntries = entries.filter(e => timeIds.has(e.id))
-  const chosenExpenses = expenses.filter(x => expenseIds.has(x.id))
+  const chosenEntries = entries.filter(e => ticked(ticks, e.id))
+  const chosenExpenses = expenses.filter(x => ticked(ticks, x.id))
   const lines = buildInvoiceLines(project, chosenEntries, chosenExpenses, grouping, vatRate)
   const itemCount = lines.filter(l => l.line_type === 'item').length
   const selected = chosenEntries.length + chosenExpenses.length
   const missingRate = chosenEntries.some(e => entryRate(e, project) <= 0)
-
-  const toggle = (set: Set<string>, rowId: string) => {
-    const next = new Set(set)
-    if (next.has(rowId)) next.delete(rowId)
-    else next.add(rowId)
-    return next
-  }
   const allSelected = selected === entries.length + expenses.length
 
   async function create() {
@@ -93,10 +85,7 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
         <div className="flex justify-end -mb-2">
           <button
             type="button"
-            onClick={() => {
-              setTimeIds(new Set(allSelected ? [] : entries.map(e => e.id)))
-              setExpenseIds(new Set(allSelected ? [] : expenses.map(x => x.id)))
-            }}
+            onClick={() => setTicks({ all: !allSelected, but: new Set() })}
             disabled={creating}
             className="text-xs text-neutral-500 dark:text-neutral-400 underline underline-offset-2 min-h-9 sm:min-h-0"
           >
@@ -108,7 +97,7 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
           {entries.length > 0 && <p className={groupClass}>{t('projects.invoice.time')}</p>}
           {entries.map(e => (
             <label key={e.id} className={rowClass}>
-              <input type="checkbox" checked={timeIds.has(e.id)} onChange={() => setTimeIds(s => toggle(s, e.id))} disabled={creating} className={`${checkboxClass} mt-0.5 shrink-0`} />
+              <input type="checkbox" checked={ticked(ticks, e.id)} onChange={() => setTicks(s => toggleTick(s, e.id))} disabled={creating} className={`${checkboxClass} mt-0.5 shrink-0`} />
               <span className="flex-1 min-w-0">
                 <span className="block text-sm truncate">{e.description || <span className="text-neutral-500 dark:text-neutral-400">{t('projects.entries.noDescription')}</span>}</span>
                 <span className="block text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{formatDate(e.date, lang)} · {formatDuration(e.minutes)} h × {formatMoney(entryRate(e, project))}</span>
@@ -119,7 +108,7 @@ export default function InvoiceUnbilledDialog({ project, clientName, entries, ex
           {expenses.length > 0 && <p className={groupClass}>{t('projects.invoice.expenses')}</p>}
           {expenses.map(x => (
             <label key={x.id} className={rowClass}>
-              <input type="checkbox" checked={expenseIds.has(x.id)} onChange={() => setExpenseIds(s => toggle(s, x.id))} disabled={creating} className={`${checkboxClass} mt-0.5 shrink-0`} />
+              <input type="checkbox" checked={ticked(ticks, x.id)} onChange={() => setTicks(s => toggleTick(s, x.id))} disabled={creating} className={`${checkboxClass} mt-0.5 shrink-0`} />
               <span className="flex-1 min-w-0">
                 <span className="block text-sm truncate">{x.description}</span>
                 <span className="block text-xs text-neutral-500 dark:text-neutral-400">{formatDate(x.date, lang)} · {x.vat_rate} %</span>
