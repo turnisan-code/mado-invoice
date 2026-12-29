@@ -113,7 +113,7 @@ export default async function DashboardPage() {
 
       {/* On a phone a row like the one to „Belege“ above it, else a line under the title */}
       {statementUntil && (
-        <Link href="/bank" className="-mt-5 md:-mt-4 flex md:inline-flex min-h-11 md:min-h-0 items-center justify-between gap-2 rounded-lg px-1 md:px-0 text-sm text-neutral-600 dark:text-neutral-400 hover:text-foreground">
+        <Link href="/bank" className="-mt-5 md:-mt-4 flex md:inline-flex min-h-11 md:min-h-0 items-center justify-between gap-2 rounded-lg px-1 md:px-0 text-sm text-neutral-600 dark:text-neutral-400 hover:text-foreground dark:hover:text-foreground">
           {t('dashboard.statementUntil', { date: formatDate(statementUntil, lang) })}
           <ChevronRight size={18} aria-hidden className="shrink-0 text-neutral-400 dark:text-neutral-500 md:hidden" />
         </Link>

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 
 const SRC = join(import.meta.dirname, '..', '..')
 
@@ -89,4 +90,25 @@ test('the look at the classes sees pale words and leaves icons alone', () => {
   assert.deepEqual(at('<Info size={14} className="text-neutral-400" /><button className="h-8 w-8 flex items-center justify-center text-neutral-400"><X size={12} /></button>'), [])
   assert.deepEqual(at('<span className="text-neutral-400"><Clip size={12} aria-hidden /></span><span aria-hidden className="text-neutral-400">·</span>'), [])
   assert.equal(pale(join(SRC, 'app/portal/x.tsx'), '<p className="text-neutral-900">x</p>').length, 0)
+})
+
+// ── Under the mouse ──────────────────────────────────────────────────────────
+// `dark:` comes after `hover:` in the style sheet: beside a colour for dark mode, one for the mouse needs its own there
+function swallowed(file: string, source = readFileSync(file, 'utf8')): string[] {
+  const out: string[] = []
+  const visit = (n: ts.Node) => {
+    const classes = ts.isStringLiteralLike(n) ? n.text : ts.isTemplateExpression(n) ? [n.head, ...n.templateSpans.map(s => s.literal)].map(x => x.text).join(' ') : ''
+    const [mouse, dark, both] = ['hover:', 'dark:', 'dark:hover:'].map(on => classes.split(/\s+/).some(x => x.startsWith(`${on}text-`) && /^([a-z]+-\d+|white|black|foreground)(\/\d+)?$/.test(x.slice(on.length + 5))))
+    if (mouse && dark && !both) out.push(`${relative(SRC, file)}: ${classes.trim()}`)
+    ts.forEachChild(n, visit)
+  }
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS))
+  return out
+}
+
+test('what takes another colour under the mouse does so in dark mode too', () => {
+  assert.deepEqual(files.flatMap(f => swallowed(f)), [])
+  const x = (classes: string) => swallowed(join(SRC, 'x.tsx'), `<button className={\`\${icon} ${classes}\`}>x</button>`)
+  assert.deepEqual(x('text-neutral-500 dark:text-neutral-400 hover:text-red-600'), ['x.tsx: text-neutral-500 dark:text-neutral-400 hover:text-red-600'])
+  assert.deepEqual(x('text-neutral-500 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400'), [])
 })

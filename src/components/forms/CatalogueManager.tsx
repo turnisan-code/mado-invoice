@@ -390,7 +390,7 @@ export default function CatalogueManager({ initialItems, usage }: Props) {
                       onKeyDown={e => { if (e.key === 'Escape') cancelRenameCat() }}
                       className="text-base md:text-xs font-semibold uppercase tracking-widest bg-transparent border-b border-neutral-400 dark:border-neutral-500 outline-none focus:border-neutral-700 dark:focus:border-neutral-200 text-neutral-700 dark:text-neutral-200 w-40 pb-0.5"
                     />
-                    <button type="submit" title={t('common.save')} aria-label={t('catalogue.saveSectionName')} className={`${iconBtn} text-green-600 hover:text-green-700 dark:text-green-400`}><Check size={14} /></button>
+                    <button type="submit" title={t('common.save')} aria-label={t('catalogue.saveSectionName')} className={`${iconBtn} text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300`}><Check size={14} /></button>
                     <button type="button" title={t('common.cancel')} aria-label={t('catalogue.cancelRenaming')} onClick={cancelRenameCat} className={`${iconBtn} text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200`}><X size={14} /></button>
                   </form>
                 ) : (
