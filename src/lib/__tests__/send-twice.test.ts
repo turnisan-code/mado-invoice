@@ -163,6 +163,9 @@ test('both dialogs send what makes a second try known, end each request, and do 
   assert.match(dunning, /lastSentAt: draft\.lastSentAt/)
   assert.match(dunning, /if \(mode === 'gmail' && online\) toast\.error\(t\('messages\.sendUnanswered'\)/)
   assert.match(dunning, /if \(data\.already\) toast\.info\(t\('dunning\.already'/)
+  // Left after a lost answer and opened again: the next level was in it, under the button that named the one just sent
+  assert.match(dunning, /const next = data as ReminderDraft\s+(?:\/\/[^\n]*\s+)?if \(next\.lastSentAt && Date\.parse\(next\.lastSentAt\) !== Date\.parse\(sentAt \?\? ''\)\) \{\s+toast\.info\(t\('dunning\.already', \{ title: nextTitle, [^\n]*\s+setOpen\(false\)\s+router\.refresh\(\)\s+return\s+\}\s+setDraft\(next\)/)
+  assert.match(code('layout/InvoicePageClient.tsx'), /<ReminderButton\s+key=\{`\$\{reminderLevel\}:\$\{reminderSentAt \?\? ''\}`\}/, 'the refreshed page brings the button its next level')
   // Everything the dialog waits for with its buttons locked
   assert.equal((dunning.match(/\bfetch\(/g) ?? []).length, 4)
   assert.equal((dunning.match(/signal: AbortSignal\.timeout\(ANSWER_MS\)/g) ?? []).length + (dunning.match(/\{ signal \}/g) ?? []).length, 4)

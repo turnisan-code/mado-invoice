@@ -80,6 +80,13 @@ export default function ReminderButton({ documentId, reminderSentAt, reminderLev
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { reportError(t, data, t('dunning.couldNotPrepare')); setOpen(false); return }
       const next = data as ReminderDraft
+      // Sent since this page was loaded, its answer got lost: the button still names that one, the draft is the next level
+      if (next.lastSentAt && Date.parse(next.lastSentAt) !== Date.parse(sentAt ?? '')) {
+        toast.info(t('dunning.already', { title: nextTitle, date: formatDate(next.lastSentAt, lang) }), { duration: 8000 })
+        setOpen(false)
+        router.refresh()
+        return
+      }
       setDraft(next)
       setFields({ to: next.to, cc: next.cc.join(', '), bcc: '', subject: next.subject, body: next.body })
     } catch (err) {
