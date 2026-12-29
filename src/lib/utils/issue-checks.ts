@@ -144,8 +144,22 @@ export function clientUidMissing({ type, items, discount, taxTreatment, client }
     && calcTotals(items.filter(i => !isDeductionLine(i)), [], discount, taxTreatment).total > 10_000
 }
 
-// Why a line has 0 %, as an invoice may say it: an exemption, its paragraph, or costs only passed on
-const ZERO_RATE_REASON = /steuerfrei|befrei|steuerbar|durchlauf|exempt|disbursement|outside the scope|zero.rated|\b(?:ust|mwst|vat)[.\s-]{0,2}(?:frei|free)|§\s*\d|\bart(?:\.|ikel|icle)\s*\d/i
+// Why a line has 0 %, as an invoice may say it. „befreit“ or „nicht“ count only beside the tax they speak of, and a
+// paragraph only with the law on VAT: „Kilometergeld (§ 26 EStG)“ or „Durchlauf 2 der Korrektur“ give no reason
+const TAX = String.raw`(?:(?:\b|umsatz|mehrwert)steuer(?:bar\w*|pflichtig\w*)?|\bust|\bmwst|\bvat|\btax(?:able)?)\b(?![ -]?(?:id|nr|no\b|num|reg))`
+const ZERO_RATE_REASON = new RegExp([
+  // steuerfrei, USt.-frei, Steuerbefreiung, VAT exempt
+  String.raw`(?:steuer|\b(?:ust|mwst|vat|tax))[.\s-]{0,2}(?:be)?(?:frei|free|exempt)|zero.rated|\bexempt under\b|\bbefreit (?:nach|gem|lt|laut)`,
+  // nicht steuerbar, keine USt, unterliegt nicht der Umsatzsteuer, outside the scope of VAT; USt entfällt
+  String.raw`\b(?:nicht|keine?|ohne|befreit|not|no|without|exempt|free|outside|out of)\b[^.,;\n]{0,30}?${TAX}`,
+  String.raw`${TAX}\.?[^.,;\n]{0,20}?\b(?:nicht|entfällt|befreit|not)\b`,
+  // durchlaufender Posten, im Namen und auf Rechnung des Kunden, on your behalf, in the client's name
+  String.raw`durchlauf(?:end|posten)|durchl\. ?posten|\bi[mn] (?!eigene|meine|unsere)(?:\w+ )?namen\b|\bnamens (?:und|de[sr])\b|\bauf rechnung de[sr]\b`,
+  String.raw`disbursement|pass.through|\bbehalf\b|\bin (?:your |their |the (?:\S+['’]s? )?)name\b`,
+  // Übergang der Steuerschuld, innergemeinschaftliche Lieferung, § 6 Abs. 1 UStG
+  String.raw`steuerschuld|reverse.charge|innergemeinschaftlich|intra.community|ausfuhrlieferung|differenzbesteuer|kleinunternehm`,
+  String.raw`(?<!§ ?1[12]\b[^§\n]{0,20})\bustg\b|mwst.?syst|vat directive`,
+].join('|'), 'i')
 
 // Likewise a line with 0 % beside Austrian VAT whose reason no text of the invoice gives: an exemption has to
 // be named there (§ 11 UStG), and only what is passed on in the client's own name carries no VAT.

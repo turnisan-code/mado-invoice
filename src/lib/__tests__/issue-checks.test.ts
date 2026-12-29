@@ -182,3 +182,23 @@ test('a line with 0 % beside Austrian VAT is pointed out while no text of the in
   assert.match(read('lib/mcp/actions/issue.ts'), /if \(d\.zero_rate_unexplained\) out\.push\(notice\('mcp\.approve\.notices\.zeroRate', \{ number \}\)\)/)
   assert.equal(makeT('de')('issueChecks.zeroRate'), 'Eine Position hat 0 % USt. Der Grund gehört auf die Rechnung (§ 11 UStG), etwa „steuerfrei“ oder „durchlaufender Posten“ in die Anmerkungen.')
 })
+
+test('the reason for 0 % is found in the words an invoice has for it, not in words that only look like one', () => {
+  // In the line's own text, and in the notes
+  const asked = (text: string) => [[text, null], ['Drehgenehmigung MA 46', text]].map(([description, notes]) =>
+    zeroRateUnexplained({ type: 'invoice', items: [line(100), line(300, { vat_rate: 0, description })], notes, taxTreatment: 'at_vat' }))
+  for (const reason of [
+    // The words the hint itself proposes
+    'steuerfrei', 'durchlaufender Posten', 'exempt from VAT', 'disbursement',
+    'Drehgenehmigung MA 46, im Namen und auf Rechnung des Kunden bezahlt', 'Hotel Graz, in Ihrem Namen gebucht', 'Durchlaufposten', 'USt.-frei', 'von der Umsatzsteuer befreit',
+    'Kurs, § 6 Abs. 1 Z 11 UStG', 'Schadenersatz, nicht steuerbar', 'nicht umsatzsteuerpflichtig', 'Der Ersatz unterliegt nicht der Umsatzsteuer', 'keine USt, da Schadenersatz', 'MwSt. entfällt',
+    'Übergang der Steuerschuld auf den Leistungsempfänger', 'Reverse Charge', 'innergemeinschaftliche Lieferung',
+    'tax-free', 'exempt from Austrian VAT', 'not subject to VAT', 'not taxable in Austria', 'out of scope of VAT', 'VAT does not apply (damages)', 'Hotel, paid in the client’s name', 'paid on your behalf',
+  ]) assert.deepEqual(asked(reason), [false, false], reason)
+  for (const none of [
+    // Costs passed on take the rate of the service, whatever the income tax law says of them
+    'Kilometergeld lt. § 26 Z 4 EStG', 'Diäten gemäß § 26 EStG', 'Taxi, im eigenen Namen bezahlt',
+    'Verzugszinsen gemäß § 456 UGB', 'Auftragsverarbeitung nach Art. 28 DSGVO', 'Rechnung gemäß § 11 Abs. 1 UStG', 'Alle Preise zzgl. USt.', 'Zahlbar ohne Abzug, USt-ID ATU12345678',
+    'Artikel 5 der Kollektion', 'Kurzfilm namens „Aurora“', 'Fernsteuerbare Kamera', 'Durchlauf 2 der Korrektur', 'Befreiung der Räume', 'Work outside the scope of the original brief', 'Client has no VAT number',
+  ]) assert.deepEqual(asked(none), [true, true], none)
+})
