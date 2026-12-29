@@ -58,6 +58,13 @@ test('„Bezahlt“ in the status menu, after that step failed, promises no seco
   ])
 })
 
+// Only a new due date brought the page up to date. With the amount raised in the editor, „Bezahlt“ promised no payment and
+// recorded one, and the old amount entered on the payment card made the invoice paid, with the rest still open
+test('what is changed on an issued invoice reaches the payment card and „Bezahlt“ with that save', () => {
+  const hook = readFileSync(join(import.meta.dirname, '..', '..', 'components/forms/builder/useDocumentForm.ts'), 'utf8')
+  assert.match(hook, /if \(mountedRef\.current && \(saved\.statusChanged \|\| \(type === 'invoice' && !!doc\?\.number\)\)\) router\.refresh\(\)\s+return id/)
+})
+
 test('every red on the payment card has its lighter one for dark mode', () => {
   const reds = panel.match(/['"`][^'"`]*\btext-red-\d+[^'"`]*['"`]/g) ?? []
   assert.ok(reds.length >= 3)
